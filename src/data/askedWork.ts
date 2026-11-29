@@ -5,7 +5,7 @@
 // queued turn before any event of it is recorded. Nothing new is asked of the
 // service.
 import { CockpitEvent, SessionSummary } from '../types';
-import { ApiTurn } from './jobs';
+import { ApiOn, ApiTurn } from './jobs';
 import { pairToolCalls } from './turns';
 import { formatElapsed, RUNNER_WAIT_MS, steadyNow } from './liveStatus';
 
@@ -16,29 +16,126 @@ export interface AskedWork {
   agent?: string;
   // The turn that asked for it.
   by?: string;
+  // The watched turn, when the work is read from an on.
+  turn?: string;
+  // The watched turn is a review (review_turn), from the turn list.
+  review?: boolean;
   state: 'queued' | 'running';
   // When the work started running (ms), when the turn list says.
   sinceMs?: number;
+  // The asked session's title, from the sessions list.
+  title?: string;
+  // The harness of the asked turn's agent. shell is the no-model agent that
+  // runs a command (run_command, once a command is an ordinary asked turn):
+  // the work is then a command, and its session's title its command line.
+  harness?: string;
+  // Why queued work waits, from the turn's own fields: ahead is how many of
+  // the asked session's turns are before it, and behind the one directly
+  // before it (its number and state) when the turn list has it.
+  ahead?: number;
+  behind?: { turn: string; number?: number; state: string };
 }
 
-// The work `session` asked for that is queued or running, oldest first. A
-// session that ended (its turn finished, failed or stopped, or ran and closed)
-// is left out: its result comes back as a turn of the asking session.
-export function askedWork(sessions: SessionSummary[], session: string, turnsOf?: (session: string) => ApiTurn[]): AskedWork[] {
+// The turn directly before a queued turn in its own session: the latest asked
+// of those still queued or running. Undefined when the list has none.
+export function blockerOf(t: ApiTurn, turns: ApiTurn[]): AskedWork['behind'] {
+  const when = (x: ApiTurn) => x.asked || x.started || '';
+  const before = turns
+    .filter((x) => x.id !== t.id && (x.state === 'running' || x.state === 'queued') && (!when(t) || when(x) <= when(t)))
+    .sort((a, b) => when(a).localeCompare(when(b)));
+  const last = before[before.length - 1];
+  return last ? { turn: last.id, number: last.number, state: last.state } : undefined;
+}
+
+// Why a queued turn waits, from its fields and its session's turns.
+function waitOf(t: ApiTurn | undefined, turns: ApiTurn[]): Pick<AskedWork, 'ahead' | 'behind'> {
+  if (!t || t.state !== 'queued') return {};
+  const ahead = typeof t.ahead === 'number' && t.ahead > 0 ? t.ahead : undefined;
+  return ahead ? { ahead, behind: blockerOf(t, turns) } : {};
+}
+
+// The work `session` waits on that is queued or running, oldest first.
+//
+// With the ons (GET /api/v0/ons), that is every turn an on delivers to this
+// session, whoever registered it -- the turn an on names, or each queued or
+// running turn of the session an on's filter names: several sessions may wait on one turn, and a
+// coordinator that took over another's work shows it, while the one it replaced
+// does not. One line per watched turn. A turn the list does not have, or one
+// that ended (its result is on its way), is left out, and so is the session's
+// own turn.
+//
+// Without them (an older service, or before the first read), it is the work
+// the session started: the asked sessions whose origin names it. A session that
+// ended (its turn finished, failed or stopped, or ran and closed) is left out:
+// its result comes back as a turn of the asking session.
+export function askedWork(
+  sessions: SessionSummary[],
+  session: string,
+  turnsOf?: (session: string) => ApiTurn[],
+  ons?: ApiOn[] | null,
+  turnById?: (turn: string) => ApiTurn | undefined
+): AskedWork[] {
+  if (ons && turnById) return waitedOn(sessions, session, ons, turnById, turnsOf);
   const out: AskedWork[] = [];
   for (const s of sessions) {
     if (s.origin?.kind !== 'asked' || s.origin.session !== session) continue;
     const turns = turnsOf?.(s.id) ?? [];
     const running = turns.find((t) => t.state === 'running');
-    const base = { id: s.id, agent: s.first_agent_id ?? running?.agent_id ?? turns[0]?.agent_id ?? s.agent, by: s.origin.turn };
+    const queued = turns.find((t) => t.state === 'queued');
+    const base = {
+      id: s.id,
+      agent: s.first_agent_id ?? running?.agent_id ?? turns[0]?.agent_id ?? s.agent,
+      by: s.origin.turn,
+      title: s.title || undefined,
+      turn: (running ?? queued)?.id,
+      harness: (running ?? queued ?? turns[0])?.agent ?? s.agent,
+    };
     if (running || s.open) {
       const at = running?.started ? Date.parse(running.started) : NaN;
       out.push({ ...base, state: 'running', sinceMs: isNaN(at) ? undefined : at });
     } else if (turns.some((t) => t.state === 'queued')) {
-      out.push({ ...base, state: 'queued' });
+      out.push({ ...base, state: 'queued', ...waitOf(turns.find((t) => t.state === 'queued'), turns) });
     }
   }
   return out.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+// The turns the ons say `session` waits on: see askedWork.
+function waitedOn(
+  sessions: SessionSummary[],
+  session: string,
+  ons: ApiOn[],
+  turnById: (turn: string) => ApiTurn | undefined,
+  turnsOf?: (session: string) => ApiTurn[]
+): AskedWork[] {
+  const out: AskedWork[] = [];
+  const seen = new Set<string>();
+  const add = (on: ApiOn, t: ApiTurn | undefined) => {
+    if (!t || seen.has(t.id) || t.session === session || (t.state !== 'queued' && t.state !== 'running')) return;
+    seen.add(t.id);
+    const row = sessions.find((s) => s.id === t.session);
+    const at = t.state === 'running' && t.started ? Date.parse(t.started) : NaN;
+    out.push({
+      id: t.session,
+      agent: t.agent_id ?? row?.first_agent_id ?? t.agent,
+      by: on.by?.session === session ? on.by.turn : undefined,
+      turn: t.id,
+      review: t.kind === 'review' || undefined,
+      state: t.state === 'running' ? 'running' : 'queued',
+      sinceMs: isNaN(at) ? undefined : at,
+      title: row?.title || undefined,
+      harness: t.agent,
+      ...waitOf(t, turnsOf?.(t.session) ?? []),
+    });
+  };
+  for (const on of ons) {
+    if (on.event !== 'turn.completed' || on.session !== session) continue;
+    // An on over one turn: that turn.
+    if (on.turn) add(on, turnById(on.turn));
+    // An on over a whole session: each of its turns still queued or running.
+    else if (on.filter?.session) for (const t of turnsOf?.(on.filter.session) ?? []) add(on, t);
+  }
+  return out.sort((a, b) => a.id.localeCompare(b.id) || (a.turn ?? '').localeCompare(b.turn ?? ''));
 }
 
 // True when the asking turn's events show the ask as a review: the tool call
@@ -84,9 +181,23 @@ export function queuedWaitMs(id: string, at = steadyNow()): number {
 export function askedLine(w: AskedWork, name: string, review: boolean, askerRunning: boolean, now: number, waitedMs?: number): string {
   if (w.state === 'queued') {
     if (askerRunning) return `${name}${review ? ' review' : ''} queued · starts when this turn ends`;
+    // Behind its own session's earlier turns: says which, from the turn list.
+    if (w.ahead) {
+      const b = w.behind;
+      const which = b ? `behind ${b.number ? `turn ${b.number}` : 'its earlier turn'}${b.state === 'running' ? ', running' : ', queued'}` : `behind ${w.ahead === 1 ? '1 earlier turn' : `${w.ahead} earlier turns`}`;
+      return `${name}${review ? ' review' : ''} queued · ${which}`;
+    }
     if (waitedMs !== undefined && waitedMs < RUNNER_WAIT_MS) return review ? `Waiting for the ${name} review` : `Waiting for ${name}`;
     return `${name}${review ? ' review' : ''} queued · waiting for a runner`;
   }
   const what = `${name} ${review ? 'is reviewing' : 'is working on it'}`;
   return w.sinceMs !== undefined ? `${what} · ${formatElapsed(now - w.sinceMs)}` : what;
+}
+
+// The harness of the no-model agent that runs a command.
+export const SHELL_HARNESS = 'shell';
+
+// Whether asked work is a command (its agent's harness is shell) or an agent's turn.
+export function askedType(w: Pick<AskedWork, 'harness'>): 'command' | 'agent' {
+  return w.harness === SHELL_HARNESS ? 'command' : 'agent';
 }

@@ -154,4 +154,56 @@ describe('the apply panel', () => {
     // #d-body is the one area that scrolls, as in every other panel.
     expect(all.find(([sel]) => sel === '#d-body')?.[1]).toMatch(/overflow-y:\s*auto/);
   });
+
+  it('the conversation never scrolls sideways; wide content wraps or scrolls in its own box', () => {
+    const body = (sel: string) => rules(css).filter(([s]) => s.split(',').map((x) => x.trim()).includes(sel)).map(([, b]) => b).join(';');
+    expect(body('#c-msgs')).toMatch(/overflow-x:\s*hidden/);
+    expect(body('.m-user .bubble')).toMatch(/overflow-wrap:\s*anywhere/);
+    expect(body('.md-reply img')).toMatch(/max-width:\s*100%/);
+    expect(body('.md-reply .md-code pre')).toMatch(/overflow-x:\s*auto/);
+    expect(body('.md-reply .md-table')).toMatch(/overflow-x:\s*auto/);
+  });
+
+  it('the scroll-to-the-newest button centres on the message box, not the whole column', () => {
+    // Its strip takes the box's own width; centred on the column, it drifts
+    // right of the box when the panel is closed or a side column folded.
+    const width = (sel: string) =>
+      rules(css)
+        .filter(([s, b]) => s.split(',').map((x) => x.trim()).includes(sel) && /max-width:/.test(b))
+        .map(([, b]) => /max-width:\s*([^;]+)/.exec(b)![1].trim())
+        .pop();
+    expect(width('.c-jump-at')).toBeDefined();
+    expect(width('.c-jump-at')).toBe(width('#c-reply .box'));
+  });
+
+  it('the AgentBus card and dialogs take the theme, not the navy column or fixed colours', () => {
+    // The navy column changes the tokens for everything in it; the card and the
+    // dialogs reset them by sitting in every token block beside :root.
+    const blocks = rules(css).filter(([sel]) => /(^|,)\s*:root\b/.test(sel)).map(([sel]) => sel.split(',').map((x) => x.trim()));
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const b of blocks) {
+      expect(b).toContain('.modal-back');
+      expect(b).toContain('.bus-card');
+    }
+    const fixed = rules(css).filter(([sel, body]) => /\.bus-card\b/.test(sel) && !/:root/.test(sel) && /#[0-9a-fA-F]{3,6}\b/.test(body));
+    expect(fixed).toEqual([]);
+  });
+
+  it('every chat bubble and the message box use the one bubble radius', () => {
+    const bubble = /(\.bubble\b|(^|[\s,])\.box\b)/;
+    const radii = rules(css).filter(([sel, body]) => bubble.test(sel) && /border-radius\s*:/.test(body));
+    expect(radii.length).toBeGreaterThan(0);
+    for (const [sel, body] of radii) expect([sel, /border-radius\s*:\s*([^;]+)/.exec(body)![1].trim()]).toEqual([sel, 'var(--bubble-radius)']);
+    expect(css).toMatch(/--bubble-radius:\s*0\.85em;/);
+  });
+
+  it('the session chart scrolls in its box instead of drawing past it, bars sharing it down to 2px', () => {
+    const body = (sel: string) => rules(css).find(([s]) => s === sel)?.[1] ?? '';
+    expect(body('.ctx-bars')).toMatch(/overflow-x: auto/);
+    expect(body('.ctx-bars')).toMatch(/border: 1px solid var\(--line\)/);
+    expect(body('.ctx-track')).toMatch(/display: flex/);
+    expect(body('.ctx-bar')).toMatch(/flex: 1 1 0/);
+    expect(body('.ctx-bar')).toMatch(/min-width: 2px/);
+    expect(body('.ctx-track.dense')).toMatch(/gap: 1px/);
+  });
 });

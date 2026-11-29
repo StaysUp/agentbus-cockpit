@@ -1,3 +1,4 @@
+import { readOutcome, WorkspaceOutcome } from './outcome';
 import {
   QueuedTurn,
   ConnectView,
@@ -38,9 +39,10 @@ import {
   TurnList,
   AppSummary,
   AppDef,
+  TurnText,
 } from '../types';
 import { FolderInfo } from './folders';
-import { ConfigFound, FoundPath, Policy, SettingsInfo, Versioned } from './settings';
+import { Compaction, ConfigFound, FoundPath, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
@@ -212,37 +214,56 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/turns?session=<id>: one session's turns, newest first, a page
   // at a time. The first page starts with the turns still queued: they are
   // left out here, since the conversation shows a queued message as its own
-  // pending copy until its turn starts. Every page is read (before = next_before until it is null), so
-  // the turns can be numbered from the oldest. The list's cursor is the first
-  // page's: later pages are computed at that seq or after it. A page from
-  // another store means the store changed mid-read: read the list again once.
+  // pending copy until its turn starts. The turns are numbered from the oldest.
+  //
+  // The older pages are read once per session (every page, before =
+  // next_before until it is null), and kept. A read after that asks for the
+  // first page only: every running or new turn is on it, and a turn that left
+  // it had ended long before. The kept rows fill in the rest; a row on the
+  // first page replaces its kept copy. The list's cursor is the first page's.
+  // A page from another store means the store changed: everything is read
+  // again, once.
+  private olderRows = new Map<string, { store: string; rows: ApiTurn[] }>();
+
   async getTurns(sessionId: string): Promise<TurnList> {
+    const page = async (before: number | null) => {
+      const params = new URLSearchParams({ session: sessionId });
+      if (before !== null) params.set('before', String(before));
+      const res = await fetch(`${this.baseUrl}/api/v0/turns?${params}`, { headers: this.headers() });
+      if (!res.ok) throw new Error(`Failed to fetch turns: ${await apiError(res)}`);
+      return res.json() as Promise<{ store: string; seq: number; turns?: ApiTurn[]; next_before?: number | null }>;
+    };
+    const list = (store: string, seq: number, rows: ApiTurn[]): TurnList => {
+      const started = rows.filter((t) => t.state !== 'queued');
+      this.olderRows.set(sessionId, { store, rows: started });
+      return { store, seq, turns: [...started].reverse().map((t, i) => turnRow(t, i + 1)) };
+    };
     for (let attempt = 0; attempt < 2; attempt++) {
-      const rows: ApiTurn[] = [];
-      let first: { store: string; seq: number } | null = null;
-      let before: number | null = null;
+      const first = await page(null);
+      const rows: ApiTurn[] = [...(first.turns || [])];
+      const kept = this.olderRows.get(sessionId);
+      const more = first.next_before !== null && first.next_before !== undefined;
+      if (!more) return list(first.store, first.seq, rows);
+      if (kept && kept.store === first.store) {
+        const onFirst = new Set(rows.map((t) => t.id));
+        return list(first.store, first.seq, [...rows, ...kept.rows.filter((t) => !onFirst.has(t.id))]);
+      }
+      let before: number | null = first.next_before!;
       let restart = false;
-      for (;;) {
-        const params = new URLSearchParams({ session: sessionId });
-        if (before !== null) params.set('before', String(before));
-        const res = await fetch(`${this.baseUrl}/api/v0/turns?${params}`, { headers: this.headers() });
-        if (!res.ok) throw new Error(`Failed to fetch turns: ${await apiError(res)}`);
-        const data = await res.json();
-        if (first === null) first = { store: data.store, seq: data.seq };
-        else if (data.store !== first.store) {
+      while (before !== null && before !== undefined) {
+        const data = await page(before);
+        if (data.store !== first.store) {
           restart = true;
           break;
         }
         rows.push(...(data.turns || []));
-        if (data.next_before === null || data.next_before === undefined) break;
-        before = data.next_before;
+        before = data.next_before ?? null;
       }
-      if (restart) continue;
-      const turns = rows
-        .filter((t) => t.state !== 'queued')
-        .reverse()
-        .map((t, i) => turnRow(t, i + 1));
-      return { store: first!.store, seq: first!.seq, turns };
+      if (restart) {
+        this.olderRows.delete(sessionId);
+        continue;
+      }
+      return list(first.store, first.seq, rows);
     }
     throw new Error(`Store changed while reading the turns of ${sessionId}; try again`);
   }
@@ -346,12 +367,13 @@ export class LiveDataSource implements DataSource {
   // turn, read from the record. The turn list carries neither, so the cockpit
   // loads each shown turn's text from here. The prompt has system reminders
   // taken out, as the former list preview did.
-  async getTurnText(session: string, turn: string): Promise<{ prompt: string; reply?: string }> {
+  async getTurnText(session: string, turn: string): Promise<TurnText> {
     const params = new URLSearchParams({ session });
     const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const t = ((await res.json()) as { turn?: ApiTurn }).turn;
-    return { prompt: extractCleanPrompt(t?.prompt ?? ''), reply: t?.reply || undefined };
+    const replies = Array.isArray(t?.replies) ? t.replies.filter((r) => typeof r?.text === 'string' && r.text !== '') : [];
+    return { prompt: extractCleanPrompt(t?.prompt ?? ''), reply: t?.reply || undefined, replies: replies.length ? replies : undefined };
   }
 
   // GET /api/v0/agents: the saved agents, in the order they were made.
@@ -559,6 +581,17 @@ export class LiveDataSource implements DataSource {
   async getInstructions(): Promise<Versioned<string>> {
     const r = await this.versioned<{ text: string }>('GET', '/api/v0/settings/instructions');
     return { value: r.value.text ?? '', etag: r.etag };
+  }
+
+  // GET and PUT /api/v0/settings/compaction: the compaction points and the
+  // history budget. A PUT sends every field as read with the one changed: a
+  // field left out goes back to its default.
+  async getCompaction(): Promise<Versioned<Compaction>> {
+    return this.versioned<Compaction>('GET', '/api/v0/settings/compaction');
+  }
+
+  async putCompaction(c: Compaction, etag: string): Promise<Versioned<Compaction>> {
+    return this.versioned<Compaction>('PUT', '/api/v0/settings/compaction', etag, c);
   }
 
   async putInstructions(text: string, etag: string): Promise<Versioned<string>> {
@@ -810,10 +843,10 @@ export class LiveDataSource implements DataSource {
     return Array.isArray(body?.workspaces) ? body.workspaces : [];
   }
 
-  // POST /api/v0/workspaces/<id>/close: removes the workspace's copy. 200
-  // closed, 202 still waiting behind a turn. A 409 (another apply, discard,
-  // update or close in flight) and every other refusal reject with the API's
-  // words.
+  // POST /api/v0/workspaces/<id>/close: removes the workspace's copy. 202
+  // queued with the event to follow (workspace.closed says it ran); 200 closed
+  // with already. A 409 (another apply, discard, update or close in flight)
+  // and every other refusal reject with the API's words.
   async closeWorkspace(workspace: string): Promise<CloseState> {
     const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/close`, {
       method: 'POST',
@@ -865,9 +898,9 @@ export class LiveDataSource implements DataSource {
   }
 
   // POST /api/v0/workspaces/<id>/apply: writes the workspace's unapplied
-  // changes to the person's folder, up to `turn` when given. 200 applied (or
-  // already), 202 still running, 409 refused with each file and why. All three
-  // are answers; any other status is an error in the API's words.
+  // changes to the person's folder, up to `turn` when given. 202 queued with
+  // the event to follow on the outcome route, which says applied, refused (each
+  // file and why) or failed. Any other status is an error in the API's words.
   async applyWorkspace(workspace: string, turn?: string): Promise<ApplyState> {
     const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/apply`, {
       method: 'POST',
@@ -875,25 +908,22 @@ export class LiveDataSource implements DataSource {
       body: JSON.stringify(turn ? { turn } : {}),
     });
     if (res.ok) return res.json();
-    if (res.status === 409) {
-      const text = await res.text().catch(() => '');
-      let body: unknown;
-      try {
-        body = JSON.parse(text);
-      } catch {
-        // Not JSON: the text is the error.
-      }
-      if (body && typeof (body as ApplyState).state === 'string') return body as ApplyState;
-      const msg = (body as { error?: unknown } | undefined)?.error;
-      throw new Error(typeof msg === 'string' && msg ? msg : text.trim() || 'agentbus answered 409');
-    }
     throw new Error(await apiError(res));
   }
 
+  // GET /api/v0/workspaces/<id>/outcome?event=<id>: how one action stands,
+  // the action whose 202 named the event. Waiting reads queued or running.
+  async getWorkspaceOutcome(workspace: string, event: string): Promise<WorkspaceOutcome> {
+    const q = new URLSearchParams({ event });
+    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/outcome?${q}`, { headers: this.headers() });
+    if (!res.ok) throw new Error(await apiError(res));
+    return readOutcome(await res.json());
+  }
+
   // POST /api/v0/workspaces/<id>/discard: drops the workspace's unapplied
-  // changes. 200 with the changes dropped (or already, nothing to drop); 202
-  // still running; 409 when a turn or apply is in flight. The conversation
-  // stays; dropped_turns names the turns whose file changes went.
+  // changes. 202 queued with the event to follow; the outcome names the turns
+  // whose file changes went (dropped_turns). 409 when another action is in
+  // flight. The conversation stays.
   async discardWorkspace(workspace: string): Promise<DiscardState> {
     const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/discard`, {
       method: 'POST',
@@ -904,9 +934,9 @@ export class LiveDataSource implements DataSource {
   }
 
   // POST /api/v0/workspaces/<id>/update: merges the person's folder as it is
-  // now into the copy. 200 with state updated (the folder was merged in) or
-  // conflict (the files that changed on both sides; nothing changed); 202 still
-  // running; 409 when an apply, discard or update is in flight.
+  // now into the copy. 202 queued with the event to follow; the outcome says
+  // updated, conflict (the files changed on both sides; nothing changed),
+  // merged, or failed. 409 when another action is in flight.
   // mode merge leaves both sides in conflicting files for the agent (merged).
   async updateWorkspace(workspace: string, mode?: 'merge'): Promise<UpdateState> {
     const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/update`, {

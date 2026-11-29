@@ -4,6 +4,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { TOO_LATE } from '../components/ConvoColumn';
 import { checkConnection } from '../data/connection';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { buildTurns } from '../data/turns';
@@ -111,10 +112,14 @@ function fakeService(opts: {
   // POST /workspaces: the first of the three calls. Without it, a workspace
   // ws_new1 is made from the body.
   workspaces?: (body: unknown) => Response | Promise<Response>;
+  // GET /workspaces: the workspace list. Without it the service has none (404).
+  workspaceList?: Record<string, unknown>[];
   // POST /sessions: the second call. Without it, session 'new1' is made.
   makeSession?: (body: { workspace?: string; title?: string }) => Response | Promise<Response>;
   // POST /turns with session: a session's next turn.
   messages?: (id: string, body: unknown) => Response | Promise<Response>;
+  // POST /turns/<id>/stop. Without it the service answers 404.
+  stop?: (turn: string) => Response | Promise<Response>;
   // Turns per page of GET /turns.
   turnPage?: number;
   // PATCH /sessions/<id>: a rename. Without it the row's title changes.
@@ -140,6 +145,8 @@ function fakeService(opts: {
   // Stored events have a seq: number the ones the test gave in order.
   let stored = 0;
   for (const list of Object.values(state.events)) for (const e of list) e.seq ??= ++stored;
+  // As a real store's, a later event's seq is above every stored one.
+  seq = Math.max(seq, stored);
   const fn = vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     const method = init?.method ?? 'GET';
@@ -182,6 +189,7 @@ function fakeService(opts: {
     // A new session is three calls: POST /workspaces, POST /sessions, then
     // POST /turns with the created session. The workspace owns the folder and
     // the mode; the first turn of a fresh session names 'new1'.
+    if (p === '/api/v0/workspaces' && method === 'GET' && opts.workspaceList) return json({ workspaces: opts.workspaceList });
     if (p === '/api/v0/workspaces' && method === 'POST') {
       if (opts.workspaces) return opts.workspaces(body);
       const b = body as { folder?: string; folder_ref?: string; machine?: string; sandbox?: boolean };
@@ -191,6 +199,8 @@ function fakeService(opts: {
       const b = body as { workspace?: string; title?: string };
       return opts.makeSession ? opts.makeSession(b) : json({ session: 'new1', workspace: b.workspace, title: b.title }, 201);
     }
+    const stopAt = /^\/api\/v0\/turns\/([^/]+)\/stop$/.exec(p);
+    if (stopAt && method === 'POST' && opts.stop) return opts.stop(decodeURIComponent(stopAt[1]));
     if (p === '/api/v0/turns' && method === 'POST') {
       // The freshly created session is 'new1'; its first turn is 'Tn'. An
       // existing session's next turn is 'Tnext' (or the messages hook).
@@ -376,19 +386,52 @@ describe('New session', () => {
     r.unmount();
   });
 
+  it('a queued first message shows in the new session at once, and stays until its turn starts', async () => {
+    const svc = fakeService({
+      sessions: [row('s1')],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      runs: () => json({ session: 'new1', turn: 'Tq', state: 'queued', ahead: 0 }, 202),
+    });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'fix the build');
+    await submitForm(dialog);
+    await settle();
+    // Not listed yet, no turn started: the message is already there, queued.
+    const queued = () => r.container.querySelector('#convo .tb.pending.queued');
+    expect(queued()?.querySelector('.bubble')?.textContent).toBe('fix the build');
+    // The session is listed; its turn is still queued (left out of the turn
+    // list): the same message stays, queued.
+    svc.state.sessions = [row('new1', { open: true, resumable: true, last: '2026-11-05T10:00:00Z' }), row('s1')];
+    await svc.push(ev({ session: 'new1', kind: 'session.registered', agent: 'claude', folder: '/Users/ana/x' }));
+    await settle();
+    expect(r.container.querySelector('#convo')?.getAttribute('data-session')).toBe('new1');
+    expect(queued()?.querySelector('.bubble')?.textContent).toBe('fix the build');
+    // Its turn starts: the turn shows the message, and the queued copy goes.
+    await svc.push(ev({ session: 'new1', kind: 'turn.started', turn: 'Tq', exchange: 'xq', text: 'fix the build' }));
+    await settle();
+    expect(queued()).toBeNull();
+    expect([...r.container.querySelectorAll('#convo .bubble')].map((b) => b.textContent)).toEqual(['fix the build']);
+    r.unmount();
+  });
+
   it('on a service that lists folders, none is picked for the person; the one picked goes by folder_ref and connector', async () => {
     const folders = [
       { ref: 'fld_00000000000000a1', name: 'app', machine: 'con_1', runner: 'run_1' },
       { ref: 'fld_00000000000000b2', name: 'site', machine: 'con_2', runner: 'run_2' },
     ];
-    localStorage.setItem('agentbus.folders', JSON.stringify(['/Users/ana/old']));
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
+    const svc = fakeService({ sessions: [row('s1', { folder: '/Users/ana/old' })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
     const picks = Array.from(dialog.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
-    expect(picks.map((b) => b.textContent)).toEqual(['app', 'site', '/Users/ana/old']);
+    expect(picks.map((b) => b.textContent)).toEqual(['app', 'site', 'old']);
+    expect(picks[2].getAttribute('title')).toBe('/Users/ana/old');
     // Nothing is picked until the person picks. Start with no folder says
     // which field is missing, and starts nothing.
     expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
@@ -407,7 +450,7 @@ describe('New session', () => {
     expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'read the README' });
     expect(r.container.querySelector('.new-dialog')).toBeNull();
     // A folder by reference is not a path to remember.
-    expect(JSON.parse(localStorage.getItem('agentbus.folders') ?? '[]')).toEqual(['/Users/ana/old']);
+    expect(localStorage.getItem('agentbus.folders')).toBeNull();
     r.unmount();
   });
 
@@ -446,20 +489,27 @@ describe('New session', () => {
     r.unmount();
   });
 
-  it('with no sessions, the column shows a short line and + Session; the chat says the first step', async () => {
+  it('with no sessions, the column shows a short line and New; the chat says the first step', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS });
     const r = await mount(svc);
-    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet.');
+    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Press New and pick a folder to start one.');
+    // The line names the button as it reads on screen.
+    expect(r.container.querySelector('#sessions .colhead button.new-session')?.textContent).toBe('New');
     expect(r.container.querySelector('#sessions .colhead button.new-session')).not.toBeNull();
-    expect(r.container.querySelector('#convo')!.textContent).toContain('Start one with + Session.');
+    // The chat names the same button, as it reads on screen.
+    expect(r.container.querySelector('#convo .c-empty .empty')!.textContent).toBe('Start one with New in the Sessions column.');
     r.unmount();
   });
 
-  it('with no agent saved, + Session waits and the chat says to add one first', async () => {
+  it('with no agent saved, New waits and the chat says to add one first', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS, saved: [] });
     const r = await mount(svc);
     expect(r.container.querySelector('#sessions button.new-session')).toBeNull();
-    expect(r.container.querySelector('#convo')!.textContent).toContain('First add an agent with + Agent. Then start a session.');
+    // No New button here, so the column does not name it: it gives the first step.
+    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Add an agent first.');
+    expect(r.container.querySelector('#convo .c-empty .empty')!.textContent).toBe('First add an agent with New in the Agents column. Then start a session.');
+    // The line names the Agents column's button as it reads on screen.
+    expect(r.container.querySelector('#agents button.add-agent')?.textContent).toBe('New');
     r.unmount();
   });
 });
@@ -1004,15 +1054,24 @@ describe('New session: name, no first message, folders', () => {
     r.unmount();
   });
 
-  it('shows at most five recent folders, newest first', async () => {
-    localStorage.setItem('agentbus.folders', JSON.stringify(['/a1', '/a2', '/a3', '/a4', '/a5', '/a6', '/a7']));
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+  it('shows the folders of the newest 10 sessions, from the record, short, with the whole path on hover', async () => {
+    // 12 sessions, each in its own folder; session n started n minutes past 9.
+    // Two folders end in the same part (app): each shows enough to tell them apart.
+    const path = (n: number) => (n === 12 ? '/Users/ana/work/app' : n === 11 ? '/Users/ana/play/app' : `/Users/ana/p${n}`);
+    const sessions = Array.from({ length: 12 }, (_, i) =>
+      row(`s${i + 1}`, { folder: path(i + 1), started: `2026-11-05T09:${String(i + 1).padStart(2, '0')}:00Z` })
+    );
+    // Listed oldest first, so the order shown is the record's, not the list's.
+    const svc = fakeService({ sessions, events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const { r, dialog } = await openDialog(svc);
-    expect(Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent)).toEqual(['/a1', '/a2', '/a3', '/a4', '/a5']);
-    await setValue(dialog.querySelector('input[name="folder"]'), '/b');
-    await setValue(dialog.querySelector('textarea[name="prompt"]'), 'x');
-    await submitForm(dialog);
-    expect(JSON.parse(localStorage.getItem('agentbus.folders') ?? '[]')).toEqual(['/b', '/a1', '/a2', '/a3', '/a4']);
+    const picks = Array.from(dialog.querySelectorAll('.nd-recent button'));
+    expect(picks.map((b) => b.getAttribute('title'))).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3].map(path));
+    expect(picks.map((b) => b.textContent)).toEqual(['work/app', 'play/app', 'p10', 'p9', 'p8', 'p7', 'p6', 'p5', 'p4', 'p3']);
+    // A pick fills the field with the whole path.
+    await click(picks[1]);
+    expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('/Users/ana/play/app');
+    // Nothing read from or kept in this browser for it.
+    expect(localStorage.getItem('agentbus.folders')).toBeNull();
     r.unmount();
   });
 
@@ -1023,7 +1082,7 @@ describe('New session: name, no first message, folders', () => {
       'this server has no folders of its own: name folder_ref and machine from GET /api/v0/folders, which lists the folders its runners own',
     ];
     const svc = fakeService({
-      sessions: [row('s1')],
+      sessions: [row('s1', { folder: undefined })],
       events: { s1: oneTurn('s1', 'hi') },
       agents: AGENTS,
       folders,
@@ -1329,6 +1388,57 @@ describe('The prompt box', () => {
     });
     expect(state()).toBe('queued · waiting for a runner');
     r.unmount();
+  });
+
+  describe('a message still queued', () => {
+    const queuedSvc = (stop: (turn: string) => Response) =>
+      fakeService({
+        sessions: [row('s1', { resumable: true })],
+        events: { s1: oneTurn('s1', 'first') },
+        messages: (id) => json({ session: id, turn: 't_q', state: 'queued', ahead: 1 }, 202),
+        stop,
+      });
+    const sendQueued = async (svc: ReturnType<typeof fakeService>) => {
+      const r = await mount(svc);
+      await setValue(box(r), 'make it blue');
+      await submitForm(r.container.querySelector('#c-reply form'));
+      await settle();
+      return r;
+    };
+    const row_ = (r: { container: HTMLElement }) => r.container.querySelector('.tb.pending.queued');
+    const stops = (svc: ReturnType<typeof fakeService>) => svc.reqs.filter((q) => q.method === 'POST' && q.path.endsWith('/stop')).map((q) => q.path);
+
+    it('Cancel stops its turn before it starts, and the message goes', async () => {
+      const svc = queuedSvc(() => json({}, 202));
+      const r = await sendQueued(svc);
+      expect(row_(r)!.querySelector('.bubble')!.textContent).toBe('make it blue');
+      await click(row_(r)!.querySelector('.pend-cancel'));
+      await settle();
+      expect(stops(svc)).toEqual(['/api/v0/turns/t_q/stop']);
+      expect(row_(r)).toBeNull();
+      expect(box(r).value).toBe('');
+      r.unmount();
+    });
+
+    it('Edit stops it and puts its text back in the box, to send again as a new turn', async () => {
+      const svc = queuedSvc(() => json({}, 202));
+      const r = await sendQueued(svc);
+      await click(row_(r)!.querySelector('.pend-edit'));
+      await settle();
+      expect(stops(svc)).toEqual(['/api/v0/turns/t_q/stop']);
+      expect(row_(r)).toBeNull();
+      expect(box(r).value).toBe('make it blue');
+      r.unmount();
+    });
+
+    it('a Cancel that comes after the turn started leaves the message and says so', async () => {
+      const svc = queuedSvc(() => json({ error: 'the turn has ended' }, 409));
+      const r = await sendQueued(svc);
+      await click(row_(r)!.querySelector('.pend-cancel'));
+      await settle();
+      expect(row_(r)!.textContent).toContain(TOO_LATE);
+      r.unmount();
+    });
   });
 
   it('what was typed stays in its own session’s box across a switch and back', async () => {
@@ -2180,9 +2290,18 @@ describe('New session: the machine, then a folder on it', () => {
     );
 
   it('lists the machines, offline ones disabled, every listed folder with its machine, and the picked machine\'s recents', async () => {
-    localStorage.setItem('agentbus.folders.con_a', JSON.stringify(['/Users/ana/web']));
-    localStorage.setItem('agentbus.folders.con_c', JSON.stringify(['/work/ops']));
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: FOLDERS, runners: MACHINES });
+    // Each session's machine is its workspace's, from the workspace list.
+    const svc = fakeService({
+      sessions: [row('s1', { folder: '/Users/ana/web', workspace: 'ws_a' }), row('s2', { folder: '/work/ops', workspace: 'ws_c' })],
+      workspaceList: [
+        { workspace: 'ws_a', machine: 'con_a', sandbox: true, created: '2026-11-05T09:00:00Z' },
+        { workspace: 'ws_c', machine: 'con_c', sandbox: true, created: '2026-11-05T09:00:00Z' },
+      ],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      folders: FOLDERS,
+      runners: MACHINES,
+    });
     const { r, dialog } = await openDialog(svc);
     const options = await optionsOf(dialog, 'machine');
     expect(options).toEqual([
@@ -2195,12 +2314,12 @@ describe('New session: the machine, then a folder on it', () => {
       ['app', 'mac'],
       ['infra', 'vm'],
     ]);
-    expect(picks(dialog)).toEqual(['appmac', 'infravm', '/Users/ana/web']);
+    expect(picks(dialog)).toEqual(['appmac', 'infravm', 'web']);
     // A folder of one machine is dropped when another machine is picked.
     await click(dialog.querySelector('.nd-recent button'));
     expect(dialog.querySelector('.nd-recent button.on code')?.textContent).toBe('app');
     await choose(dialog, 'con_c');
-    expect(picks(dialog)).toEqual(['appmac', 'infravm', '/work/ops']);
+    expect(picks(dialog)).toEqual(['appmac', 'infravm', 'ops']);
     expect(dialog.querySelector('.nd-recent button.on')).toBeNull();
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('');
     r.unmount();
@@ -2218,8 +2337,7 @@ describe('New session: the machine, then a folder on it', () => {
     await setValue(dialog.querySelector('textarea[name="prompt"]'), 'x');
     await submitForm(dialog);
     expect(workspaceBody(svc)).toEqual({ folder_ref: 'fld_00000000000000c1', machine: 'con_c', sandbox: true });
-    // Remembered by reference, so it is offered first next time; never as a path.
-    expect(JSON.parse(localStorage.getItem('agentbus.folderRefs') ?? '[]')).toEqual(['fld_00000000000000c1']);
+    // A listed folder is sent by reference, never remembered as a path.
     expect(localStorage.getItem('agentbus.folders.con_c')).toBeNull();
     r.unmount();
   });
@@ -2244,18 +2362,17 @@ describe('New session: the machine, then a folder on it', () => {
     r.unmount();
   });
 
-  it('offers recently used folders first, and a folder on an offline machine cannot be picked', async () => {
+  it('a folder on an offline machine is listed as offline and cannot be picked', async () => {
     const folders = [
       ...FOLDERS,
       { ref: 'fld_00000000000000b1', name: 'docs', machine: 'con_b', runner: 'run_box' },
     ];
-    localStorage.setItem('agentbus.folderRefs', JSON.stringify(['fld_00000000000000c1', 'fld_00000000000000b1']));
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders, runners: MACHINES });
     const { r, dialog } = await openDialog(svc);
     expect(listed(dialog)).toEqual([
+      ['app', 'mac'],
       ['infra', 'vm'],
       ['docs', 'box · offline'],
-      ['app', 'mac'],
     ]);
     const docs = Array.from(dialog.querySelectorAll('.nd-recent button')).find((b) => b.querySelector('code')?.textContent === 'docs') as HTMLButtonElement;
     expect(docs.disabled).toBe(true);
@@ -2482,14 +2599,15 @@ describe('Several folders', () => {
   });
 
   it('the picks show each folder once: one recent path in two spellings, and a recent path of a listed folder', async () => {
-    localStorage.setItem('agentbus.folders', JSON.stringify(['/Users/ana/Sites/app', '/Users/ana/x', '/Users/ana/x/', '/Users/ana/y']));
     const folders = [{ ref: 'fld_00000000000000a1', name: 'app' }];
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
+    const at = (id: string, folder: string, m: number) => row(id, { folder, started: `2026-11-05T09:0${m}:00Z` });
+    const sessions = [at('s1', '/Users/ana/Sites/app', 4), at('s2', '/Users/ana/x', 3), at('s3', '/Users/ana/x/', 2), at('s4', '/Users/ana/y', 1)];
+    const svc = fakeService({ sessions, events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    expect(Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent)).toEqual(['app', '/Users/ana/x', '/Users/ana/y']);
+    expect(Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent)).toEqual(['app', 'x', 'y']);
     r.unmount();
   });
 
@@ -2517,3 +2635,62 @@ describe('Several folders', () => {
     r.unmount();
   });
 });
+
+describe('what the cockpit asks the service for (performance, 2026-11-28)', () => {
+  // A 200-turn session opened after a restart (no text cached), then a running
+  // turn whose stream makes the list be read again every 2 s for 60 s.
+  it('a 200-turn session after a restart, then 60 s of a running turn', async () => {
+    // The browser tells the chat which turns are near the screen; here the
+    // test does, as a scroll would.
+    const observed: { cb: IntersectionObserverCallback; els: Element[] }[] = [];
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        els: Element[] = [];
+        constructor(public cb: IntersectionObserverCallback) {
+          observed.push(this);
+        }
+        observe(el: Element) {
+          this.els.push(el);
+        }
+        disconnect() {}
+      }
+    );
+    const events: CockpitEvent[] = [];
+    for (let n = 1; n <= 200; n++) events.push(...oneTurn('s1', `message ${n}`, n));
+    const svc = fakeService({ sessions: [row('s1', { turns: 200, resumable: true })], events: { s1: events } });
+    const r = await mount(svc);
+    await settle();
+    const lists = () => svc.reqs.filter((q) => q.method === 'GET' && q.path === '/api/v0/turns' && (q.query ?? '').includes('session=s1')).length;
+    const texts = () => svc.reqs.filter((q) => q.method === 'GET' && /^\/api\/v0\/turns\/[^/]+$/.test(q.path)).length;
+    // Opened: both pages of the list once, and the text of the newest 20 turns.
+    expect({ lists: lists(), texts: texts() }).toEqual(CALLS.open);
+    const bubbles = () => [...r.container.querySelectorAll('#convo .tb')].map((t) => t.querySelector('.m-user .bubble')?.textContent ?? '');
+    expect(bubbles().length).toBe(200);
+    expect(bubbles().slice(-20)).toEqual(Array.from({ length: 20 }, (_, i) => `message ${181 + i}`));
+    // Scrolled to the top: the first turns come near the screen, and their text is read.
+    const io = observed[observed.length - 1];
+    await act(async () => {
+      io.cb(io.els.slice(0, 3).map((target) => ({ target, isIntersecting: true }) as unknown as IntersectionObserverEntry), io as never);
+      await new Promise((done) => setTimeout(done, 80));
+    });
+    await settle();
+    expect(bubbles().slice(0, 3)).toEqual(['message 1', 'message 2', 'message 3']);
+    expect(texts()).toBe(CALLS.open.texts + 3);
+    const before = { lists: lists(), texts: texts() };
+    // 60 s of a running turn: one stream event every 2 s, each re-reading the list.
+    await svc.push(ev({ session: 's1', kind: 'turn.started', turn: 'T201-s1', exchange: 'x201', text: 'message 201' }));
+    for (let i = 0; i < 29; i++) {
+      await svc.push(ev({ session: 's1', kind: i % 2 ? 'model.responded' : 'model.requested', turn: 'T201-s1', exchange: 'x201', status: 200, text: 'ok' }));
+      await settle();
+    }
+    await settle();
+    expect({ lists: lists() - before.lists, texts: texts() - before.texts }).toEqual(CALLS.poll);
+    expect(r.container.querySelector('#convo')!.textContent).toContain('message 201');
+    r.unmount();
+  }, 30_000);
+});
+
+// What the counting test above measured. Before (0.6.7): opening read 2 list
+// pages and 200 texts; 60 s of a running turn read 90 list pages and 32 texts.
+const CALLS = { open: { lists: 2, texts: 20 }, poll: { lists: 30, texts: 32 } };

@@ -1,21 +1,25 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
+import { ArrowDown } from 'lucide-react';
+import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, turnNotes } from '../data/turns';
-import { Level, QueuedTurn, SavedAgent, SessionDetail, ShellRun, Started, Turn } from '../types';
+import { Level, QueuedTurn, SavedAgent, SessionDetail, ShellRun, Started, Turn, TurnDetail, Answer } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
 import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
-import { AskedWork, askedLine, askedReview, queuedWaitMs } from '../data/askedWork';
+import { AskedWork, askedLine, askedReview, askedType, queuedWaitMs } from '../data/askedWork';
+import { commandEnded, shortLine } from '../data/commands';
 import { PencilIcon, TitleEdit } from './TitleEdit';
 import { SessionStatus } from './Icons';
+import { CommandLine } from './CommandLine';
+import { ApiCommand } from '../data/jobs';
 import { ShellEntry } from './ShellEntry';
 import { Button, Select } from './Controls';
 import { Notice } from './Notice';
 import { PRODUCT, SESSION, STATE } from '../words';
-import { formatDuration } from '../utils/format';
+import { formatDuration, formatWhen } from '../utils/format';
 import { commandsAfter } from '../data/shell';
 import { BackButton } from './BackButton';
 import { TOO_BIG } from './Changes';
@@ -65,6 +69,22 @@ interface ConvoColumnProps {
   agentDot?: (agent: SavedAgent) => React.ReactNode;
   // Given only when the source can stop a turn. Rejects with the API's message.
   onStop?: (turn: Turn) => Promise<void>;
+  // Stops a queued message's turn before it starts (POST
+  // /api/v0/turns/{id}/stop): its Cancel, and its Edit, which then puts the
+  // text back in the box to send again. not-running: it started or ended
+  // first. Absent: a queued message offers neither.
+  onCancelQueued?: (turn: string) => Promise<'stopping' | 'not-running'>;
+  // Told which turns are on screen or near it, as the chat scrolls, so their
+  // text is read only then.
+  onNearTurns?: (turns: string[]) => void;
+  // The commands this session's turns handed to AgentBus (run_command): each
+  // shows under the turn that asked, or at the foot when that turn is not on
+  // screen. onStopCommand: absent, no Stop.
+  // Stops a turn this session asked for, by its id (POST
+  // /api/v0/turns/{id}/stop): the Stop of an agent's row in Waiting on.
+  onStopAsked?: (turn: string) => Promise<'stopping' | 'not-running'>;
+  agentCommands?: ApiCommand[];
+  onStopCommand?: (id: string) => Promise<'stopping' | 'not-running'>;
   // The turns the person asked to stop that have not ended yet.
   stopping?: ReadonlySet<string>;
   // Turns whose file changes a Discard dropped: each carries a small
@@ -249,7 +269,58 @@ export interface Pending {
   error?: string;
   // What it was sent with: the agent it named, if any.
   agent?: string;
+  // A Cancel or Edit of it while queued is on its way.
+  cancelling?: 'cancel' | 'edit';
+  // Why a Cancel or Edit did not take, in plain words or the API's.
+  cancelError?: string;
 }
+
+// An asked session's title is cut to this many characters on its line; the
+// whole title is on hover.
+const ASKED_TITLE_MAX = 48;
+// A title cut to ASKED_TITLE_MAX at a word's end, with an ellipsis.
+export function shortTitle(t: string): string {
+  if (t.length <= ASKED_TITLE_MAX) return t;
+  const cut = t.slice(0, ASKED_TITLE_MAX - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > ASKED_TITLE_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+// How far off screen a turn's text is read ahead of it, in px.
+const NEAR_PX = 800;
+
+// Stop on a Waiting on row: asks once, says Stopping… until the row goes, and
+// shows a refusal in the API's words. The work ended first: the row goes on
+// the next read, so nothing more is said.
+const WaitStop: React.FC<{ onStop: () => Promise<'stopping' | 'not-running'> }> = ({ onStop }) => {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const stop = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await onStop();
+    } catch (e) {
+      setBusy(false);
+      setErr((e as Error).message);
+    }
+  };
+  return (
+    <>
+      <Button kind="link" className="wait-stop" disabled={busy} onClick={stop}>
+        {busy ? 'Stopping…' : 'Stop'}
+      </Button>
+      {err && (
+        <Notice kind="error" inline>
+          {err}
+        </Notice>
+      )}
+    </>
+  );
+};
+
+// A queued message whose Cancel came after its turn started.
+export const TOO_LATE = 'It had already started, so it was not cancelled.';
 
 // An update of a session's pending messages.
 export type PendingUpdate = (list: Pending[]) => Pending[];
@@ -263,7 +334,7 @@ export { RUNNER_WAIT_MS };
 
 // A key for one message: its turn carries it, so the message is matched to
 // the turn that runs it.
-function messageKey(): string {
+export function messageKey(): string {
   const rand =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
@@ -283,6 +354,13 @@ export function cannotContinue(turns: Turn[]): string {
   return `This ${SESSION} cannot take another message. Start a new one.`;
 }
 
+// A turn's answers before its last: shown above the last, which is turn.reply.
+// From the turn's own answers (the single turn's replies), else its events.
+function earlierAnswers(turn: Turn, detail: TurnDetail | undefined): Answer[] {
+  const all = turn.answers ?? detail?.answers ?? [];
+  return all.length > 1 ? all.slice(0, -1) : [];
+}
+
 export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   session,
   selectedTurn,
@@ -294,6 +372,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   open,
   onSend,
   onStop,
+  onCancelQueued,
+  onNearTurns,
+  agentCommands,
+  onStopCommand,
+  onStopAsked,
   stopping,
   discardedTurns,
   live,
@@ -374,6 +457,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // off; a scroll back to the end turns it on. The code's own scrolls to the
   // end land at the end, so they keep it on.
   const followRef = useRef(true);
+  // Whether the newest message is out of view, so the jump-to-end button shows.
+  const [awayFromEnd, setAwayFromEnd] = useState(false);
+  const readEnd = () => {
+    const el = msgsRef.current;
+    if (el) setAwayFromEnd(!followsEnd(el));
+  };
   // Each turn's block, by turn id, so a turn that just ended can be brought to
   // the top of the view.
   const turnEls = useRef(new Map<string, HTMLDivElement>());
@@ -381,6 +470,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     const el = msgsRef.current;
     if (!el) return;
     el.scrollTop = endTop(el);
+    setAwayFromEnd(false);
   };
   // Bring a turn's reply to the top of the view, its start first. Falls back to
   // the whole turn block when the reply is not on screen (an error, no reply).
@@ -391,7 +481,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     const el = msgsRef.current;
     const turnEl = turnEls.current.get(turnId);
     if (!el || !turnEl) return;
-    const reply = (turnEl.querySelector('.m-agent') as HTMLElement | null) ?? turnEl;
+    // The newest answer: a turn that answered more than once has earlier ones above it.
+    const replies = turnEl.querySelectorAll<HTMLElement>('.m-agent');
+    const reply = replies[replies.length - 1] ?? turnEl;
     const replyTop = el.scrollTop + (reply.getBoundingClientRect().top - el.getBoundingClientRect().top);
     el.scrollTop = replyStartTop(replyTop, el);
   };
@@ -399,7 +491,18 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // The person scrolled: follow the end again only once they are back at it.
   const onMsgsScroll = () => {
     const el = msgsRef.current;
-    if (el) followRef.current = followsEnd(el);
+    if (!el) return;
+    followRef.current = followsEnd(el);
+    setAwayFromEnd(!followRef.current);
+    // The conversation never scrolls sideways: wide things scroll in their own
+    // box. A browser can still shift it (a scrollIntoView, a text selection
+    // dragged past the edge), so a sideways offset is put back at once.
+    if (el.scrollLeft !== 0) el.scrollLeft = 0;
+  };
+  // The person asked for the newest message: go there and follow it again.
+  const jumpToEnd = () => {
+    followRef.current = true;
+    scrollToEnd();
   };
 
   // While a turn runs, the content grows (a live line arrives, a queued message
@@ -413,6 +516,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     if (!el || !content || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       if (followRef.current && runningNowRef.current !== null) el.scrollTop = endTop(el);
+      readEnd();
     });
     ro.observe(content);
     return () => ro.disconnect();
@@ -471,15 +575,20 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // A failed one stays, with Retry and Edit, until the person acts on it.
   const turnCount = session.turnsList.length;
   const keys = session.turnsList.map((t) => t.key).filter(Boolean).join('\n');
+  const turnIds = session.turnsList.map((t) => t.id).join('\n');
   useEffect(() => {
     const listed = new Set(session.turnsList.map((t) => t.key).filter(Boolean));
+    const ids = new Set(session.turnsList.map((t) => t.id));
     setPending((list) => {
       // A message whose own turn is listed goes in any state: a failed copy
-      // whose request did get through is not left beside its turn.
-      const next = list.filter((p) => (keyed ? !listed.has(p.key) : p.state === 'failed' || turnCount <= p.turnsAtSend));
+      // whose request did get through is not left beside its turn. Its turn is
+      // known by its key, or by the id the service answered with.
+      const next = list.filter((p) =>
+        p.turn && ids.has(p.turn) ? false : keyed ? !listed.has(p.key) : p.state === 'failed' || turnCount <= p.turnsAtSend
+      );
       return next.length === list.length ? list : next;
     });
-  }, [turnCount, keys, keyed]);
+  }, [turnCount, keys, keyed, turnIds]);
 
   // The events a running turn's status is read from: its loaded events, or
   // the stream's copy of the session's latest turn.
@@ -487,7 +596,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     live === undefined || turn.state !== 'running' ? undefined : turn.detail?.events ?? (live?.turn === turn.id ? live.events : undefined);
   const anyRunning = live !== undefined && session.turnsList.some((t) => t.state === 'running');
   const now = useNow(
-    anyRunning || (asked ?? []).length > 0 || pending.some((p) => p.state === 'queued' && !p.ahead)
+    anyRunning ||
+      (asked ?? []).length > 0 ||
+      (agentCommands ?? []).some((c) => c.state === 'running') ||
+      pending.some((p) => p.state === 'queued' && !p.ahead)
   );
 
   const lastTurn = session.turnsList[turnCount - 1];
@@ -642,6 +754,31 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     inputRef.current?.focus();
   };
 
+  // Cancel or Edit a message still queued: its turn is stopped before it
+  // starts. Cancel drops it; Edit then puts its text back in the box, its
+  // agent picked, to send again as a new turn. A turn that started first is
+  // not stopped: its message stays, and says so.
+  const withdraw = async (p: Pending, how: 'cancel' | 'edit') => {
+    if (!onCancelQueued || !p.turn || p.cancelling) return;
+    const set = (patch: Partial<Pending>) => setPending((list) => list.map((x) => (x.key === p.key ? { ...x, ...patch } : x)));
+    set({ cancelling: how, cancelError: undefined });
+    try {
+      const r = await onCancelQueued(p.turn);
+      if (r === 'not-running') {
+        set({ cancelling: undefined, cancelError: TOO_LATE });
+        return;
+      }
+      setPending((list) => list.filter((x) => x.key !== p.key));
+      if (how === 'edit') {
+        if (p.agent) setPicked(p.agent);
+        setDraft((d) => (d.trim() === '' ? p.prompt : `${d}\n${p.prompt}`));
+        inputRef.current?.focus();
+      }
+    } catch (err) {
+      set({ cancelling: undefined, cancelError: (err as Error).message });
+    }
+  };
+
   // A queued message whose turn ends without starting (refused, stopped)
   // shows as failed, with why.
   const sessionId = session.id;
@@ -667,6 +804,48 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       clearInterval(id);
     };
   }, [waiting, queuedTurn, sessionId]);
+
+  // The turns on screen or within NEAR_PX of it, told as the chat scrolls.
+  // A browser without IntersectionObserver is told every turn.
+  const nearRef = useRef(onNearTurns);
+  nearRef.current = onNearTurns;
+  const turnIdList = session.turnsList.map((t) => t.id).join('\n');
+  useEffect(() => {
+    if (!nearRef.current || turnIdList === '') return;
+    const ids = turnIdList.split('\n');
+    if (typeof IntersectionObserver === 'undefined') {
+      nearRef.current(ids);
+      return;
+    }
+    const idOf = new Map<Element, string>();
+    for (const id of ids) {
+      const el = turnEls.current.get(id);
+      if (el) idOf.set(el, id);
+    }
+    const seen = new Set<string>();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          const id = idOf.get(e.target);
+          if (e.isIntersecting && id) seen.add(id);
+        }
+        if (seen.size > 0 && !timer)
+          timer = setTimeout(() => {
+            timer = null;
+            const batch = [...seen];
+            seen.clear();
+            nearRef.current?.(batch);
+          }, 50);
+      },
+      { root: msgsRef.current, rootMargin: `${NEAR_PX}px 0px` }
+    );
+    for (const el of idOf.keys()) io.observe(el);
+    return () => {
+      io.disconnect();
+      if (timer) clearTimeout(timer);
+    };
+  }, [turnIdList, session.id]);
 
   // One message not yet a turn. A refused one carries the service's words,
   // Edit (back to the box) and Dismiss.
@@ -700,6 +879,21 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                     : `${STATE.queued} · waiting for a runner`
                 : `${STATE.waiting} for the agent`}
           </span>
+          {p.state === 'queued' && p.turn && onCancelQueued && (
+            <>
+              <Button kind="link" className="pend-edit" disabled={!!p.cancelling} onClick={() => withdraw(p, 'edit')}>
+                {p.cancelling === 'edit' ? 'Editing…' : 'Edit'}
+              </Button>
+              <Button kind="link" className="pend-cancel" disabled={!!p.cancelling} onClick={() => withdraw(p, 'cancel')}>
+                {p.cancelling === 'cancel' ? 'Cancelling…' : 'Cancel'}
+              </Button>
+            </>
+          )}
+          {p.cancelError && (
+            <Notice kind="error" inline>
+              {p.cancelError}
+            </Notice>
+          )}
         </div>
       )}
     </div>
@@ -711,16 +905,27 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // Each "!" command goes after the turn that started before it.
   const placed = commandsAfter(session.turnsList, commands ?? []);
 
-  // One line per piece of asked work, at the foot of the conversation where
-  // the agent's own status shows: queued, then running, gone when it ends.
+  // One line per piece of asked work, in the Waiting on list above the
+  // message box: queued, then running, gone when it ends.
   // "review" only when the asking turn's tool call was review_turn.
   const askerRunning = session.turnsList.some((t) => t.state === 'running');
   const askedLines = (asked ?? []).map((w) => {
     const by = w.by ? session.turnsList.find((t) => t.id === w.by) : undefined;
     const events = by ? by.detail?.events ?? (live?.turn === by.id ? live.events : undefined) : undefined;
     const waited = w.state === 'queued' ? queuedWaitMs(w.id) : undefined;
-    return { w, line: askedLine(w, agentNameOf(w.agent, agents), askedReview(events, w.id), askerRunning, now, waited) };
+    // A command (a turn of the shell agent) reads as a command does: its state
+    // and how long it has run, with no agent to name.
+    if (askedType(w) === 'command') {
+      return { w, line: w.state === 'running' ? `running${w.sinceMs !== undefined ? ` · ${formatElapsed(now - w.sinceMs)}` : ''}` : 'queued' };
+    }
+    return { w, line: askedLine(w, agentNameOf(w.agent, agents), !!w.review || askedReview(events, w.id), askerRunning, now, waited) };
   });
+
+  // The session's commands still queued or running (GET /api/v0/commands, a
+  // service where a command is not yet an asked turn). One a row of asked
+  // work already shows, as a turn of the shell agent, is left out.
+  const askedTurns = new Set((asked ?? []).map((w) => w.turn).filter(Boolean));
+  const waitingCommands = (agentCommands ?? []).filter((c) => !commandEnded(c) && !askedTurns.has(c.id));
 
   // The chat is prompts and replies, under one header line per turn. A turn's
   // calls and how it continued are in the panel, so opening a turn never
@@ -896,6 +1101,24 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                     </div>
                   )}
 
+                  {/* A turn that answered more than once (the agent resumed after
+                      its own background command) shows each earlier answer, in
+                      order, with when it came; turn.reply is the last one. */}
+                  {earlierAnswers(turn, detail).map((a, i) => (
+                    <React.Fragment key={i}>
+                      <div className="m-agent md-reply earlier">
+                        <Markdown text={a.text} files={{ session: session.id, folder: session.folder }} />
+                      </div>
+                      <div className="tb-foot">
+                        <span className="tb-stat">
+                          <time dateTime={a.time} title={new Date(a.time).toLocaleString()}>
+                            {formatWhen(a.time)}
+                          </time>
+                        </span>
+                      </div>
+                    </React.Fragment>
+                  ))}
+
                   {answer && !showLive && (
                     <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
                       {/* The agent's reply is markdown, shown formatted. The turn panel keeps it raw. */}
@@ -935,6 +1158,14 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                           <code className="tb-folder">{turnFolder(turn)}</code> ·{' '}
                         </>
                       ) : null}
+                      {formatWhen(turn.endedAt) ? (
+                        <>
+                          <time dateTime={turn.endedAt} title={new Date(turn.endedAt!).toLocaleString()}>
+                            {formatWhen(turn.endedAt)}
+                          </time>{' '}
+                          ·{' '}
+                        </>
+                      ) : null}
                       {turn.durationMs !== undefined ? `${formatDuration(turn.durationMs)} · ` : ''}
                       {formatTokens(turn.usage)} tokens
                       {formatCost(turn.costUsd) ? (
@@ -946,31 +1177,99 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   </div>
                 </div>
                 {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+                {(agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
+                  <CommandLine key={c.id} c={c} onStop={onStopCommand} />
+                ))}
                 {refusedAfter(ti + 1).map(pendingRow)}
               </React.Fragment>
             );
           })}
+          {(agentCommands ?? [])
+            .filter((c) => !session.turnsList.some((t) => t.id === c.turn))
+            .map((c) => (
+              <CommandLine key={c.id} c={c} onStop={onStopCommand} />
+            ))}
           {pending.filter((p) => !(p.state === 'failed' && p.turnsAtSend < turnCount)).map(pendingRow)}
-          {askedLines.map(({ w, line }) => (
-            <div key={w.id} className="m-live m-asked" role="status" data-asked={w.id} data-state={w.state}>
-              <span className={`live-line ${w.state === 'running' ? 'run' : 'dim'}`}>
-                {w.state === 'running' ? <i className="spin run-spin" aria-hidden /> : null}
-                <span className="live-text">
-                  {w.state === 'running' && onOpenSession ? (
-                    <OpenSessionLink session={w.id} onOpen={onOpenSession}>
-                      {line}
-                    </OpenSessionLink>
-                  ) : (
-                    line
-                  )}
-                </span>
-              </span>
-            </div>
-          ))}
         </div>
       </div>
 
       <div id="c-reply">
+        {awayFromEnd && (
+          // A strip as wide as the message box, so the button centres on the
+          // box and the messages, not on the whole column.
+          <div className="c-jump-at">
+            <button type="button" className="icon-btn c-jump" onClick={jumpToEnd} aria-label="Scroll to the newest message" title="Scroll to the newest message">
+              <ArrowDown size={16} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {(askedLines.length > 0 || waitingCommands.length > 0) && (
+          // Everything this session waits for: the turns it asked other agents
+          // for, and its commands still queued or running. A row goes when its
+          // work ends; the result shows where it always did.
+          <div className="waiting-on" role="group" aria-label="Waiting on">
+            <div className="sub-h first">Waiting on</div>
+            {askedLines.map(({ w, line }) => {
+              const type = askedType(w);
+              return (
+                <div key={w.turn ?? w.id} className="wait-row" data-type={type} data-state={w.state}>
+                  <span className="chip wait-type">{type}</span>
+                  <div className="m-live m-asked" role="status" data-asked={w.id} data-state={w.state}>
+                    <span className={`live-line ${w.state === 'running' ? 'run' : 'dim'}`}>
+                      {w.state === 'running' ? <i className="spin run-spin" aria-hidden /> : null}
+                      <span className="live-text">
+                        {w.title && (
+                          <>
+                            {type === 'command' ? (
+                              <code className="asked-title wait-cmd" title={w.title}>
+                                $ {shortLine(w.title, 48)}
+                              </code>
+                            ) : (
+                              <span className="asked-title" title={w.title}>
+                                {shortTitle(w.title)}
+                              </span>
+                            )}
+                            <span className="sep"> · </span>
+                          </>
+                        )}
+                        <span className="asked-line">
+                          {w.state === 'running' && onOpenSession ? (
+                            <OpenSessionLink session={w.id} onOpen={onOpenSession}>
+                              {line}
+                            </OpenSessionLink>
+                          ) : (
+                            line
+                          )}
+                        </span>
+                      </span>
+                    </span>
+                  </div>
+                  {w.turn && onStopAsked && <WaitStop onStop={() => onStopAsked(w.turn!)} />}
+                </div>
+              );
+            })}
+            {waitingCommands.map((c) => (
+              <div key={c.id} className="wait-row" data-type="command" data-command={c.id} data-state={c.state}>
+                <span className="chip wait-type">command</span>
+                <div className="m-live wait-text" role="status">
+                  <span className={`live-line ${c.state === 'running' ? 'run' : 'dim'}`}>
+                    {c.state === 'running' ? <i className="spin run-spin" aria-hidden /> : null}
+                    <span className="live-text">
+                      <code className="asked-title wait-cmd" title={c.line}>
+                        $ {shortLine(c.line, 48)}
+                      </code>
+                      <span className="sep"> · </span>
+                      <span className="asked-line">
+                        {c.state === 'running' ? `running · ${formatElapsed(now - Date.parse(c.created))}` : 'queued'}
+                      </span>
+                    </span>
+                  </span>
+                </div>
+                {onStopCommand && <WaitStop onStop={() => onStopCommand(c.id)} />}
+              </div>
+            ))}
+          </div>
+        )}
         {approvals}
         {applyBar?.tooBig ? (
           <div className="apply-bar too-big">
