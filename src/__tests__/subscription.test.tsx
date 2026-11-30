@@ -104,9 +104,19 @@ describe('ConnectStep', () => {
       expect(container.querySelector('.cs-status')?.textContent).toBe('connected');
       expect(container.querySelector('.cs-until')?.textContent).toBe(done);
       expect(container.querySelector('.cs-connect')?.textContent).toBe('Connect again');
+      expect(container.querySelector('.cs-next')?.textContent).toBe('Next: start a session in a folder with + New in Sessions.');
+      expect(container.querySelector('.cs-next')?.className).toContain('form-hint');
       noLogin(container, link);
     });
   }
+
+  it('does not say what is next for a sign-in that was already kept', async () => {
+    const api = { ...fakeApi(), list: vi.fn(async () => ({ subscriptions: [{ harness: 'claude', connected: true, expired: false }] })) };
+    const { container } = await render(<ConnectStep harness="claude" api={api} />);
+    await flush();
+    expect(phase(container)).toBe('connected');
+    expect(container.querySelector('.cs-next')).toBeNull();
+  });
 
   it('shows nothing where the service connects no subscriptions', async () => {
     const api = { ...fakeApi(), list: vi.fn(async () => null) };
