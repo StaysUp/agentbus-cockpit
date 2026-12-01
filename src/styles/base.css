@@ -35,9 +35,6 @@
   --amber: #9A5A04;
   --amber-bg: #FCEFD6;
   --amber-dot: #E09A1F;
-  --hint: #6B5B00;
-  --hint-bg: #FFF8B8;
-  --hint-line: #F2D600;
   --red: #B42318;
   --red-bg: #FDECEA;
   --blue: #1466D1;
@@ -91,9 +88,6 @@
     --amber: #F5B54A;
     --amber-bg: rgba(245,181,74,.14);
     --amber-dot: #F5B54A;
-    --hint: #FFE45C;
-    --hint-bg: rgba(255,228,92,.14);
-    --hint-line: #FFE45C;
     --red: #FF8A7A;
     --red-bg: rgba(255,138,122,.13);
     --blue: #80B4FF;

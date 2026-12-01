@@ -5,7 +5,7 @@ import { LOADING } from '../words';
 // amber. An error is something that did not happen (a refusal, a failed
 // read); a warning is something to know before acting (files not applied, a
 // folder too big to track). A hint is neither: it names the next step to take
-// (bright yellow). inline sits inside a line of text.
+// (the accent tints). inline sits inside a line of text.
 export type NoticeKind = 'error' | 'warn' | 'hint';
 
 export const Notice: React.FC<{
