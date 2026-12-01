@@ -1009,7 +1009,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     };
   }, [dataSource, sessionCount, picking]);
   useEffect(() => {
-    if (!dataSource.listAgents || agentsDialog !== null || page !== 'cockpit') return;
+    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'settings')) return;
     let active = true;
     dataSource.listAgents().then(
       (list) => active && setSavedAgents(list),
