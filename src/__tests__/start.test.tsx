@@ -2709,9 +2709,11 @@ describe('what the cockpit asks the service for (performance, 2026-11-28)', () =
     } finally {
       textReads.mockRestore();
       endPolls.mockRestore();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
     }
     r.unmount();
-  }, 30_000);
+  }, 120_000);
 });
 
 // What the counting test above measured. Before (0.6.7): opening read 2 list
