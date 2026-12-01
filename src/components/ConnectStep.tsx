@@ -63,7 +63,12 @@ export const CardHead: React.FC<{ name: string; ok: boolean; state: string; deta
 
 export type ConnectPhase = 'not-connected' | 'connecting' | 'connected' | 'failed';
 
-export const ConnectStep: React.FC<{ harness: string; api: SubscriptionApi; inForm?: boolean }> = ({ harness, api, inForm }) => {
+export const ConnectStep: React.FC<{
+  harness: string;
+  api: SubscriptionApi;
+  inForm?: boolean;
+  noAgentYet?: boolean;
+}> = ({ harness, api, inForm, noAgentYet }) => {
   const [list, setList] = useState<SubscriptionList | null | undefined>(undefined);
   const [listError, setListError] = useState<string | null>(null);
   // The connect started here, or one found running on open.
@@ -381,7 +386,10 @@ export const ConnectStep: React.FC<{ harness: string; api: SubscriptionApi; inFo
     </div>
     {connected && phase === 'connected' && (
       <Notice kind="hint" className="cs-next">
-        <HintIcon />Next: {inForm ? 'save the agent, then ' : ''}start a {SESSION} in a folder with + New in {Sessions}.
+        <HintIcon />
+        {noAgentYet && !inForm
+          ? `Next: add an agent that uses this sign-in, then start a ${SESSION}.`
+          : <>Next: {inForm ? 'save the agent, then ' : ''}start a {SESSION} in a folder with + New in {Sessions}.</>}
       </Notice>
     )}
     </>

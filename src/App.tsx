@@ -1764,6 +1764,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         disconnectLabel={disconnectLabel}
         subscriptions={subscriptionApi}
         atSubscriptions={settingsAtSubs}
+        noAgentYet={canKeepAgents && savedAgents?.length === 0}
       />
     );
   }
