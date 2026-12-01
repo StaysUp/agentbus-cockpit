@@ -51,7 +51,10 @@ const MODE_NOTE: Record<WorkspaceMode, string> = {
 // for programs (it names fields and endpoints), so the dialog says what the
 // person can do instead. Any other refusal shows the service's words.
 export function folderRefusal(message: string): string | null {
-  if (/not an existing directory|absolute path|no such file|does not exist/i.test(message)) return 'That folder does not exist.';
+  if (/existing directory|no such file|does not exist/i.test(message)) return 'That folder does not exist.';
+  // After the line above: "an absolute path to an existing directory" names
+  // both, and the service gives it for a missing folder too.
+  if (/must be an absolute path/i.test(message)) return 'That is not a full path. Type one that starts with `/` or `~/`.';
   if (/machine is offline|machine .* is offline|no machine is online/i.test(message))
     return 'That machine is offline. Run `agentbus runner` on it, or pick another machine.';
   if (/has no folders of its own|folder_ref|connector is not connected|machines are online/i.test(message))

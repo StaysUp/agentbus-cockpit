@@ -1212,6 +1212,10 @@ describe('New session: name, no first message, folders', () => {
     const answers = [
       'folder must be an absolute path to an existing directory, at most 4096 bytes',
       'this server has no folders of its own: name folder_ref and machine from GET /api/v0/folders, which lists the folders its runners own',
+      'the folder does not exist on the chosen machine',
+      'the folder is not an existing directory',
+      'folder must be an absolute path or start with ~/, at most 4096 bytes',
+      'the store is busy',
     ];
     const svc = fakeService({
       sessions: [row('s1', { folder: undefined })],
@@ -1229,10 +1233,39 @@ describe('New session: name, no first message, folders', () => {
     await submitForm(dialog);
     await settle();
     expect(dialog.querySelector('.form-error')?.textContent).toBe('This service cannot use that folder. Pick one of the folders listed under the field.');
+    for (const words of [
+      'That folder does not exist.',
+      'That folder does not exist.',
+      'That is not a full path. Type one that starts with / or ~/.',
+      // A refusal that is not about the folder keeps the service's words.
+      'the store is busy',
+    ]) {
+      await submitForm(dialog);
+      await settle();
+      expect(dialog.querySelector('.form-error')?.textContent).toBe(words);
+    }
     // One field: a typed path, with the listed folders under it.
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('/config/Sites/');
     expect(Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent)).toEqual(['app']);
     expect(dialog.textContent).not.toContain('-folder');
+    r.unmount();
+  });
+
+  it('a relative path is refused as one, never as a folder that does not exist', async () => {
+    const svc = fakeService({
+      sessions: [row('s1')],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      workspaces: () => json({ error: 'folder must be an absolute path or start with ~/, at most 4096 bytes' }, 400),
+    });
+    const { r, dialog } = await openDialog(svc);
+    await setValue(dialog.querySelector('input[name="folder"]'), 'agentbus-playground');
+    await submitForm(dialog);
+    await settle();
+    expect(dialog.querySelector('.form-error')?.textContent).toBe('That is not a full path. Type one that starts with / or ~/.');
+    expect(Array.from(dialog.querySelectorAll('.form-error code')).map((c) => c.textContent)).toEqual(['/', '~/']);
+    expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('agentbus-playground');
+    expect(sessionBody(svc)).toBeUndefined();
     r.unmount();
   });
 });
