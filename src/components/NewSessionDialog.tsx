@@ -1,12 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { FolderInfo, isAgentBusCopy, lastMachine, lastMode, RECENT_KEEP, recentFolders, rememberMode, shortPaths } from '../data/folders';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup, WorkspaceMode } from '../types';
 import { agentLine } from './AgentsDialog';
 import { Button, Seg, Select } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
-import { CloseIcon, PlusIcon } from './Icons';
+import { AgentLogo, ChevIcon, CloseIcon, FolderOpenIcon, PlusIcon, TickIcon } from './Icons';
 import { Notice, WithCode } from './Notice';
-import { LOADING, PRODUCT, SESSION } from '../words';
+import { LOADING, SESSION } from '../words';
 
 interface NewSessionDialogProps {
   // The folders sessions were started in, from the record, newest first:
@@ -18,10 +18,9 @@ interface NewSessionDialogProps {
   loadAgents: () => Promise<SavedAgent[]>;
   // The harnesses, to say which agents cannot start here. Optional.
   loadHarnesses?: () => Promise<Harness[]>;
-  // Sets the session up (folder, mode, agent, name) and opens its empty
-  // conversation, where the first message is sent like every other. Rejects
-  // with the API's message when the folder or agent is refused.
-  onStart: (req: SessionSetup, title?: string) => Promise<void>;
+  // Sets up the workspace and opens its conversation, which sends the
+  // optional first message. Rejects with the API's message on setup refusal.
+  onStart: (req: SessionSetup, title?: string, firstMessage?: string) => Promise<void>;
   onClose: () => void;
   initialAgent?: string;
   // Opens the agents dialog, to add one.
@@ -129,6 +128,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     // usable is derived from machines each render.
   }, [machines, machineTouched, machine]);
   const picked = usable.find((m) => m.machine === machine);
+  const singleMachine = usable.length === 1 && picked?.online ? picked : undefined;
   // The listed folders and the recent paths of the machine picked; all of
   // them on a service that names no machine. At most ten recent paths,
   // newest first, from the record; from this browser only when the record
@@ -148,19 +148,19 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // the picks with it.
   const [wheres, setWheres] = useState<(Where | null)[]>([null]);
   const [active, setActive] = useState(0);
+  const pathHintId = useId();
+  const messageHintId = useId();
   const folderKey = folders.map((f) => f.ref).join(',');
   useEffect(() => {
     setWheres((ws) => ws.map((cur) => (cur && 'ref' in cur && !folders.some((f) => f.ref === cur.ref) ? null : cur)));
     // folders is derived from allFolders and machine each render.
   }, [folderKey]);
   const setRow = (i: number, w: Where | null) => setWheres((ws) => ws.map((x, j) => (j === i ? w : x)));
-  const pick = (w: Where) => {
-    const at = Math.min(active, wheres.length - 1);
+  const pick = (at: number, w: Where) => {
+    setActive(at);
     setTypedRow(null);
     setRow(at, w);
-    // The folder just picked may leave the list (a typed match under the
-    // fold goes back under it), taking the focused button with it: the field
-    // has the focus.
+    // Return to the field after picking so the path can still be edited.
     rowRefs.current[at]?.focus();
   };
   // Adding or removing a row takes the button that did it away (remove goes
@@ -191,6 +191,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     if (m !== machine) {
       setWheres([null]);
       setActive(0);
+      setTypedRow(null);
     }
     setMachine(m);
   };
@@ -203,8 +204,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // reference is sent). AgentBus's own copies are never offered.
   //   - The recent folders lead, newest first (up to RECENT_KEEP). With no
   //     recent folder yet, the newest listed ones do.
-  //   - Every other listed folder is under one "All folders" fold.
   //   - While a path is being typed, every folder that matches it shows instead.
+  //   - The selected folder stays visible with the recent suggestions.
   const pathOf = (f: FolderInfo) => folderPaths?.get(f.ref);
   const listed = folders.filter((f) => {
     const p = pathOf(f);
@@ -233,15 +234,17 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const leadPicks = recentEntries.length > 0 ? recentEntries : restEntries.slice(0, RECENT_KEEP);
   // Each shown by its last part, or enough of its path to tell it from
   // another with the same last part. Worked out over every folder, so a label
-  // does not change when the fold opens. A listed folder whose path is not
+  // does not change when the suggestions are filtered. A listed folder whose path is not
   // known and whose name another has too gets the end of its reference.
   const everyPick = [...recentEntries, ...restEntries];
+  const hasSuggestions = everyPick.length > 0;
   const shortOf = shortPaths([...new Set(everyPick.flatMap((e) => (e.path ? [e.path] : [])))]);
   const pickLabel = (e: FolderPick) =>
     e.path ? (shortOf.get(e.path) ?? e.name) : everyPick.filter((x) => x.name === e.name).length > 1 && e.ref ? `${e.name} · ${e.ref.slice(-4)}` : e.name;
   // The row being typed in, and what it holds. Picking a folder is not typing.
   const [typedRow, setTypedRow] = useState<number | null>(null);
   const [name, setName] = useState('');
+  const [prompt, setPrompt] = useState('');
   // The session's mode, remembered per viewer: direct (the agent works in the
   // folder as it is), copy (the default: a copy behind a wall, whose changes
   // you apply) or sandbox (a copy under the permission rules).
@@ -287,24 +290,25 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const machineOk = !byMachine || (!!picked && picked.online);
   const ready = agent !== '' && hasWhere && rowsOk && machineOk && !starting;
 
-  // A path being typed in a row (not one picked): the picks narrow to the
-  // folders whose name or path holds what is typed. When none does, the
-  // recent folders and the fold show as before.
-  const typing = (i: number, w: Where | null) => typedRow === i && !!w && 'path' in w && w.path.trim() !== '';
-  const matches = (e: FolderPick, text: string) => `${e.name} ${e.path ?? ''}`.toLowerCase().includes(text.trim().toLowerCase());
   // One folder under the field: its short label, its whole path (or reference)
   // on hover.
-  const pickButton = (e: FolderPick, w: Where | null) => (
-    <button
-      type="button"
-      key={e.key}
-      className={`pick${keyOf(w) === e.key ? ' on' : ''}`}
-      title={e.path ?? e.ref ?? e.name}
-      onClick={() => pick(e.where)}
-    >
-      <code>{pickLabel(e)}</code>
-    </button>
-  );
+  const pickButton = (e: FolderPick, w: Where | null, i: number) => {
+    const selected = keyOf(w) === e.key;
+    return (
+      <button
+        type="button"
+        key={e.key}
+        className={`pick${selected ? ' on' : ''}`}
+        aria-pressed={selected}
+        title={e.path ?? e.ref ?? e.name}
+        onClick={() => pick(i, e.where)}
+      >
+        <FolderOpenIcon />
+        <code>{pickLabel(e)}</code>
+        {selected && <TickIcon />}
+      </button>
+    );
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -325,7 +329,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           ? { folder_ref: one.ref, machine: one.machine }
           : { folder: one.path.trim(), ...(byMachine ? { machine: machine } : {}) };
       rememberMode(mode);
-      await onStart({ agent, ...at, mode }, name.trim() || undefined);
+      await onStart({ agent, ...at, mode }, name.trim() || undefined, prompt.trim() ? prompt : undefined);
     } catch (err) {
       const msg = (err as Error).message;
       setError((wheres.some((w) => w && 'path' in w) && folderRefusal(msg)) || msg);
@@ -346,6 +350,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             options={(agents ?? []).map((a) => ({
               value: a.id,
               label: a.name,
+              icon: <AgentLogo harness={a.harness} />,
               hint: found(a) ? undefined : 'not installed',
               disabled: !found(a),
             }))}
@@ -364,147 +369,170 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             )}
           </div>
         )}
-        {byMachine && (
-          <label>
-            <span>Machine</span>
-            <Select
-              name="machine"
-              label="Machine"
-              value={picked ? machine : ''}
-              placeholder="Pick a machine"
-              options={usable.map((m) => ({
-                value: m.machine!,
-                label: m.name,
-                hint: m.online ? undefined : 'offline',
-                disabled: !m.online,
-              }))}
-              onChange={pickMachine}
-            />
-          </label>
-        )}
-        {byMachine && !usable.some((m) => m.online) && (
-          <div className="nd-note">
-            No machine is online. Run <code>agentbus runner</code> on one.
-          </div>
-        )}
-        <div className="nd-folders" role="group" aria-labelledby="nd-folders-label">
-          <span id="nd-folders-label">{several ? 'Folders' : 'Folder'}</span>
-          {wheres.map((w, i) => {
-            const dup = isDup(i);
-            const bad = dup || (tried && !filled(w));
-            const atRow = i === Math.min(active, wheres.length - 1);
-            return (
-              <React.Fragment key={i}>
-                <div className="nd-frow">
-                  <input
-                    name={i === 0 ? 'folder' : `folder-${i + 1}`}
-                    ref={(el) => {
-                      rowRefs.current[i] = el;
-                    }}
-                    type="text"
-                    aria-label={several ? `Folder ${i + 1}` : 'Folder'}
-                    aria-invalid={bad ? true : undefined}
-                    className={bad ? 'invalid' : undefined}
-                    value={rowText(w)}
-                    onFocus={() => setActive(i)}
-                    onChange={(e) => {
-                      setTypedRow(i);
-                      setRow(i, { path: e.target.value });
-                    }}
-                    placeholder={everyPick.length > 0 ? 'Pick one below, or type a path' : 'Path to a folder'}
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
-                  {several && (
-                    <button
-                      type="button"
-                      className="icon-btn nd-remove"
-                      aria-label={`Remove folder ${i + 1}`}
-                      title="Remove folder"
-                      onClick={() => removeFolder(i)}
-                    >
-                      <CloseIcon />
-                    </button>
-                  )}
-                </div>
-                {dup && (
-                  <Notice kind="error" className="nd-dup">
-                    This folder is already in the list.
-                  </Notice>
-                )}
-                {atRow && everyPick.length > 0 && (
-                  <div className="nd-recent">
-                    {typing(i, w) && everyPick.some((e) => matches(e, (w as { path: string }).path))
-                      ? everyPick.filter((e) => matches(e, (w as { path: string }).path)).map((e) => pickButton(e, w))
-                      : leadPicks.map((e) => pickButton(e, w))}
+        <section className="nd-workspace" aria-label="Workspace">
+          {byMachine && !singleMachine && (
+            <label>
+              <span>Machine</span>
+              <Select
+                name="machine"
+                label="Machine"
+                value={picked ? machine : ''}
+                placeholder="Pick a machine"
+                options={usable.map((m) => ({
+                  value: m.machine!,
+                  label: m.name,
+                  hint: m.online ? undefined : 'offline',
+                  disabled: !m.online,
+                }))}
+                onChange={pickMachine}
+              />
+            </label>
+          )}
+          {byMachine && !usable.some((m) => m.online) && (
+            <div className="nd-note">
+              No machine is online. Run <code>agentbus runner</code> on one.
+            </div>
+          )}
+          <div className="nd-folders" role="group" aria-labelledby="nd-folders-label"
+            aria-describedby={singleMachine ? 'nd-workspace-machine' : undefined}>
+            <div className="nd-folder-heading">
+              <span className="nd-lab" id="nd-folders-label">{several ? 'Folders' : 'Folder'}</span>
+              {singleMachine && <span className="nd-machine-name" id="nd-workspace-machine">{singleMachine.name}</span>}
+            </div>
+            {wheres.map((w, i) => {
+              const dup = isDup(i);
+              const bad = dup || (tried && !filled(w));
+              const atRow = i === Math.min(active, wheres.length - 1);
+              const query = atRow && typedRow === i && w && 'path' in w ? w.path.trim().toLowerCase() : '';
+              const matches = query ? everyPick.filter(({ name, path }) => `${name} ${path ?? ''}`.toLowerCase().includes(query)) : [];
+              const selected = atRow && w && !query ? everyPick.find((e) => e.key === keyOf(w)) : undefined;
+              const leading = selected && !leadPicks.includes(selected)
+                ? [selected, ...leadPicks.slice(0, RECENT_KEEP - 1)]
+                : leadPicks;
+              const suggestions = matches.length > 0 ? matches : leading;
+              return (
+                <React.Fragment key={i}>
+                  <div className="nd-frow">
+                    <input
+                      name={i === 0 ? 'folder' : `folder-${i + 1}`}
+                      ref={(el) => {
+                        rowRefs.current[i] = el;
+                      }}
+                      type="text"
+                      aria-label={several ? `Folder ${i + 1}` : 'Folder'}
+                      aria-describedby={!hasSuggestions && machineOk ? pathHintId : undefined}
+                      aria-invalid={bad ? true : undefined}
+                      className={bad ? 'invalid' : undefined}
+                      value={rowText(w)}
+                      onFocus={() => setActive(i)}
+                      onChange={(e) => {
+                        setTypedRow(i);
+                        setRow(i, { path: e.target.value });
+                      }}
+                      placeholder={hasSuggestions ? 'Search or enter a folder path' : '/path/to/project'}
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
+                    {several && (
+                      <button
+                        type="button"
+                        className="icon-btn nd-remove"
+                        aria-label={`Remove folder ${i + 1}`}
+                        title="Remove folder"
+                        onClick={() => removeFolder(i)}
+                      >
+                        <CloseIcon />
+                      </button>
+                    )}
                   </div>
-                )}
-              </React.Fragment>
-            );
-          })}
-        </div>
-        {hasWhere && !twice && mixed && tried && (
-          <Notice kind="error" className="nd-missing">
-            All folders of a session are on one machine.
-          </Notice>
-        )}
-        {!hasWhere && tried && (
-          <Notice kind="error" className="nd-missing">
-            {several ? 'Pick a folder for each row, or remove it.' : 'Pick a folder to start.'}
-          </Notice>
-        )}
-        {mode !== 'direct' && wheres.length < MAX_FOLDERS && (
-          <div className="nd-add">
-            <Button kind="quiet" small className="nd-add-folder" onClick={addFolder}>
-              <PlusIcon />
-              Add folder
-            </Button>
-            {!several && <span className="nd-note">Work in several folders in one copy.</span>}
+                  {dup && (
+                    <Notice kind="error" className="nd-dup">
+                      This folder is already in the list.
+                    </Notice>
+                  )}
+                  {atRow && suggestions.length > 0 && (
+                    <div className="nd-recent" role="group" aria-label="Suggested folders">
+                      {suggestions.map((e) => pickButton(e, w, i))}
+                    </div>
+                  )}
+                </React.Fragment>
+              );
+            })}
+            {!hasSuggestions && machineOk && (
+              <span className="nd-note nd-path-hint" id={pathHintId}>Paste the full path to a project folder on this machine.</span>
+            )}
           </div>
-        )}
-        <div className="nd-note">
-          {byMachine ? `A folder on ${picked?.name ?? 'the machine picked'}.` : `A folder on the machine ${PRODUCT} runs on.`}
-        </div>
-        <div className="nd-field nd-sandbox">
-          <span>Where it runs</span>
-          <Seg
-            label="Where the session runs"
-            dataKey="mode"
-            value={mode}
-            options={[
-              {
-                value: 'direct',
-                label: 'Direct',
-                disabled: several,
-                title: several ? 'Direct works in one folder' : undefined,
-              },
-              { value: 'copy', label: 'Copy' },
-              { value: 'sandbox', label: 'Sandbox', title: 'A copy that also runs under your permission rules' },
-            ]}
-            onChange={(v) => setMode(v as WorkspaceMode)}
-          />
-          <div className="nd-note">{MODE_NOTE[mode]}</div>
-        </div>
-        <label>
-          <span>Name (optional)</span>
-          <input
-            name="name"
-            type="text"
-            value={name}
-            maxLength={120}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="From the first message"
-            autoComplete="off"
-          />
-        </label>
+          {hasWhere && !twice && mixed && tried && (
+            <Notice kind="error" className="nd-missing">
+              All folders of a session are on one machine.
+            </Notice>
+          )}
+          {!hasWhere && tried && (
+            <Notice kind="error" className="nd-missing">
+              {several ? 'Pick a folder for each row, or remove it.' : 'Pick a folder to start.'}
+            </Notice>
+          )}
+          {mode !== 'direct' && wheres.length < MAX_FOLDERS && (
+            <div className="nd-add">
+              <Button kind="quiet" small className="nd-add-folder" onClick={addFolder}>
+                <PlusIcon />
+                Add folder
+              </Button>
+            </div>
+          )}
+          <div className="nd-sandbox">
+            <span className="nd-lab">Workspace mode</span>
+            <Seg
+              label="Workspace mode"
+              dataKey="mode"
+              value={mode}
+              options={[
+                {
+                  value: 'direct',
+                  label: 'Direct',
+                  disabled: several,
+                  title: several ? 'Direct works in one folder' : undefined,
+                },
+                { value: 'copy', label: 'Copy' },
+                { value: 'sandbox', label: 'Sandbox', title: 'A copy that also runs under your permission rules' },
+              ]}
+              onChange={(v) => setMode(v as WorkspaceMode)}
+            />
+            <div className="nd-note">{MODE_NOTE[mode]}</div>
+          </div>
+        </section>
+        <details className="nd-session-details">
+          <summary tabIndex={0}><ChevIcon /> Session name and first message (optional)</summary>
+          <div className="nd-session-fields">
+            <label>
+              <span>Session name</span>
+              <input
+                name="name"
+                type="text"
+                value={name}
+                maxLength={120}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="From the first message"
+                autoComplete="off"
+              />
+            </label>
+            <div>
+              <label>
+                <span>First message to the agent</span>
+                <textarea name="prompt" rows={3} value={prompt} aria-describedby={messageHintId} onChange={(e) => setPrompt(e.target.value)} />
+              </label>
+              <p className="nd-note" id={messageHintId}>Start session sends this message immediately.</p>
+            </div>
+          </div>
+        </details>
         {error && (
           <Notice kind="error">
             <WithCode text={error} />
           </Notice>
         )}
         <DialogActions>
-          <Button kind="primary" type="submit" className="nd-start" disabled={starting || !agents || !machineOk}>
-            {starting ? 'Starting…' : 'Start'}
+          <Button kind="primary" type="submit" className="nd-start" disabled={starting || !agent || !machineOk}>
+            {starting ? 'Starting…' : 'Start session'}
           </Button>
         </DialogActions>
     </Dialog>

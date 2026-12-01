@@ -59,6 +59,8 @@
 
   /* Tap targets at least 40px high. */
   #app button, #app .tb.pick, #app [role="button"], #app [role="tab"] { min-height: 40px; }
+  #app .signin-dot[role="button"] { min-height: 0; }
+  #app .nd-frow > input[type="text"] { min-height: 44px; }
   #app .icon-btn, #app .col-back, #app .agents-menu, #app .c-rename { min-width: 40px; }
   #app .colhead { height: auto; min-height: 3.5rem; }
 

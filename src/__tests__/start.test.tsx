@@ -342,21 +342,24 @@ afterEach(() => {
 });
 
 describe('New session', () => {
-  it('the dialog lists the saved agents and disables the ones whose harness is not installed', async () => {
+  it('the dialog shows agent logos and disables agents whose harness is not installed', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
     expect(dialog).not.toBeNull();
-    const options = await optionsOf(dialog, 'agent');
-    expect(options.map((o) => o[0])).toEqual(['claude', 'codex']);
-    expect(options[0][2]).toBe(false);
-    expect(options[1][2]).toBe(true);
+    const select = selectIn(dialog, 'agent')!;
+    expect(select.querySelector('.ctl-option-icon[aria-hidden="true"] img.claude')).not.toBeNull();
+    await click(select);
+    const options = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"]'));
+    expect(options.map((o) => [o.dataset.value, o.disabled])).toEqual([['claude', false], ['codex', true]]);
+    expect(options.map((o) => o.querySelector('.ctl-option-icon img')?.className)).toEqual(['ag-logo claude', 'ag-logo codex']);
+    await click(select);
     expect(document.querySelector('[role="listbox"]')).toBeNull();
-    // An agent and a folder, then an optional name. No message box: the first
-    // message is typed in the conversation.
-    expect(Array.from(dialog.querySelectorAll('input, [role="combobox"], textarea')).map((e) => e.getAttribute('name'))).toEqual(['agent', 'folder', 'name']);
+    // An agent and a folder, then an optional name and first message.
+    expect(Array.from(dialog.querySelectorAll('input, [role="combobox"], textarea')).map((e) => e.getAttribute('name'))).toEqual(['agent', 'folder', 'name', 'prompt']);
+    expect(dialog.querySelector('details')?.open).toBe(false);
     // No browser-drawn select anywhere in the dialog.
     expect(dialog.querySelector('select')).toBeNull();
     expect(dialog.textContent).toContain('Claude Code · default model · subscription');
@@ -396,14 +399,13 @@ describe('New session', () => {
     r.unmount();
   });
 
-  it('the dialog has no message box: it sets the session up, and the first message is typed in the conversation', async () => {
+  it('opens the conversation without submitting a turn when the optional message is empty', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
-    expect(dialog.querySelector('textarea')).toBeNull();
-    expect(dialog.textContent).not.toMatch(/first message/i);
+    expect(dialog.querySelector('details')?.open).toBe(false);
     await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
     await submitForm(dialog);
     // Starting made only the workspace: no session and no turn yet.
@@ -440,6 +442,29 @@ describe('New session', () => {
     // with the prompt "!ls".
     expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'shell', prompt: 'ls', idempotency_key: expect.any(String) });
     r.unmount();
+  });
+
+  it('sends the optional first message from the form once through the conversation send path', async () => {
+    const svc = fakeService({ sessions: [], agents: AGENTS });
+    const r = await mount(svc);
+    try {
+      await click(r.container.querySelector('#sessions button.new-session'));
+      await settle();
+      const dialog = r.container.querySelector('.new-dialog')!;
+      await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+      await click(dialog.querySelector('summary'));
+      await setValue(dialog.querySelector('input[name="name"]'), 'Check the project');
+      await setValue(dialog.querySelector('textarea[name="prompt"]'), '!ls');
+      await submitForm(dialog);
+      await settle();
+
+      expect(sessionBody(svc)).toEqual({ workspace: 'ws_new1', title: 'Check the project', idempotency_key: expect.any(String) });
+      expect(svc.reqs.filter((q) => q.method === 'POST' && q.path === '/api/v0/turns').map((q) => q.body))
+        .toEqual([{ session: 'new1', agent: 'shell', prompt: 'ls', idempotency_key: expect.any(String) }]);
+      expect(r.container.querySelector('.new-dialog')).toBeNull();
+    } finally {
+      r.unmount();
+    }
   });
 
   it('a queued first message shows in the new session at once, and stays until its turn starts', async () => {
@@ -500,7 +525,8 @@ describe('New session', () => {
     expect(lead().map((b) => b.textContent)).toEqual(['site']);
     await click(lead()[0]);
     await act(async () => {});
-    expect(lead().map((b) => b.textContent)).toEqual(['old']);
+    expect(lead().map((b) => b.textContent)).toEqual(['site', 'old']);
+    expect(lead()[0].getAttribute('aria-pressed')).toBe('true');
     expect((dialog.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
     await startWith(r, dialog, 'read the README');
     // A listed folder goes by its reference and machine, on the workspace.
@@ -550,21 +576,37 @@ describe('New session', () => {
     r.unmount();
   });
 
-  it('with no sessions, the column shows a short line and New; the chat says the first step', async () => {
-    const svc = fakeService({ sessions: [], agents: AGENTS });
+  it('opens the same New session form from the header and both empty states', async () => {
+    const agents = AGENTS.map((a) => a.name === 'codex' ? { ...a, found: true } : a);
+    const svc = fakeService({ sessions: [], agents, folders: [{ ref: 'fld_00000000000000a1', name: 'project' }] });
     const r = await mount(svc);
-    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Press New and pick a folder to start one.');
-    // The line names the button as it reads on screen.
-    expect(r.container.querySelector('#sessions .colhead button.new-session')?.textContent).toBe('New');
-    expect(r.container.querySelector('#sessions .colhead button.new-session')).not.toBeNull();
-    expect(r.container.querySelector('#convo .form-hint')?.textContent).toContain('Start a session: pick a folder and send a first message.');
-    r.unmount();
+    try {
+      await click(r.container.querySelector('#agents [data-agent="codex"]'));
+      for (const selector of [
+        '#sessions .colhead button.new-session',
+        '#sessions .empty .new-session-action',
+        '#convo .c-empty .next-step-go',
+      ]) {
+        await click(r.container.querySelector(selector));
+        await settle();
+        const dialogs = r.container.querySelectorAll('.session-dialog');
+        expect(dialogs).toHaveLength(1);
+        const dialog = dialogs[0];
+        expect(selectIn(dialog, 'agent')?.value).toBe(selector.includes('next-step') ? 'claude' : 'codex');
+        expect(dialog.querySelector('.nd-recent .pick')?.textContent).toBe('project');
+        await click(dialog.querySelector('.dlg-cancel'));
+        expect(r.container.querySelector('.session-dialog')).toBeNull();
+      }
+    } finally {
+      r.unmount();
+    }
   });
 
   it('with no agent saved, New waits and the chat says to add one first', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS, saved: [] });
     const r = await mount(svc);
     expect(r.container.querySelector('#sessions button.new-session')).toBeNull();
+    expect(r.container.querySelector('.new-session-action')).toBeNull();
     // No New button here, so the column does not name it: it gives the first step.
     expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Add an agent first.');
     // The line names the Agents column's button as it reads on screen.
@@ -2414,6 +2456,20 @@ describe('New session: the machine, then a folder on it', () => {
   const picks = (dialog: Element) => Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent);
   const choose = (dialog: Element, v: string) => chooseOpt(dialog, 'machine', v);
 
+  it('shows the only online machine beside the folder and starts on it', async () => {
+    const svc = fakeService({ sessions: [], agents: AGENTS, folders: FOLDERS, runners: [MACHINES[0]] });
+    const { r, dialog } = await openDialog(svc);
+    try {
+      expect(selectIn(dialog, 'machine')).toBeNull();
+      expect(dialog.querySelector('#nd-workspace-machine')?.textContent).toBe('mac');
+      await setValue(dialog.querySelector('input[name="folder"]'), '/work/demo');
+      await submitForm(dialog);
+      expect(workspaceBody(svc)).toEqual({ folder: '/work/demo', machine: 'con_a', mode: 'copy' });
+    } finally {
+      r.unmount();
+    }
+  });
+
   it('lists the machines, offline ones disabled, and shows only the picked machine\'s folders and recents', async () => {
     // Each session's machine is its workspace's, from the workspace list.
     const svc = fakeService({
@@ -2822,6 +2878,21 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
   };
   const buttons = (d: Element) => Array.from(d.querySelectorAll('.nd-recent button')) as HTMLButtonElement[];
 
+  it('asks for a path directly when the machine has no known folders', async () => {
+    const svc = fakeService({ sessions: [], agents: AGENTS, folders: [] });
+    const { r, dialog } = await openDialog(svc);
+    try {
+      const input = dialog.querySelector<HTMLInputElement>('input[name="folder"]')!;
+      expect(dialog.querySelector('.nd-recent')).toBeNull();
+      expect(dialog.querySelector('.nd-path-hint')?.id).toBe(input.getAttribute('aria-describedby'));
+      await setValue(input, '/work/first-project');
+      await submitForm(dialog);
+      expect(workspaceBody(svc)).toEqual({ folder: '/work/first-project', mode: 'copy' });
+    } finally {
+      r.unmount();
+    }
+  });
+
   it('shows the recent folders only, newest first, with no fold; the rest is found by typing', async () => {
     const { r, dialog } = await open();
     expect(buttons(dialog).map((b) => b.textContent)).toEqual(['Sites/r3', 'notes']);
@@ -2912,17 +2983,18 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     r.unmount();
   });
 
-  it('picking a folder found by typing, under the fold, leaves the focus in the field', async () => {
+  it('keeps a picked search result visible and returns focus to the folder field', async () => {
     const { r, dialog } = await open();
     const input = dialog.querySelector('input[name="folder"]') as HTMLInputElement;
     await act(async () => input.focus());
     await setValue(input, 'proj17');
     const found = buttons(dialog);
     expect(found.map((b) => b.textContent)).toEqual(['proj17']);
-    // The button has the focus, as after a Tab, and goes when the pick is made.
+    // Focus moves back to the field after choosing a suggestion with the keyboard.
     await act(async () => found[0].focus());
     await click(found[0]);
-    expect(dialog.contains(found[0])).toBe(false);
+    expect(dialog.querySelector('input[type="search"]')).toBeNull();
+    expect(dialog.querySelector('.nd-recent [aria-pressed="true"]')?.textContent).toBe('proj17');
     expect(document.activeElement).toBe(input);
     r.unmount();
   });

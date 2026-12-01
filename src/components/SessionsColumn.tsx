@@ -103,15 +103,10 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         )}
       </header>
       <div className="colbody">
-        {/* The line names the New button only when it is there. With no agent
-            saved it is not: the first step is an agent. */}
         {empty && (
           <p className="empty">
-            {onNewSession
-              ? `No ${SESSIONS} yet. Press New and pick a folder to start one.`
-              : noAgentYet
-                ? `No ${SESSIONS} yet. Add an agent first.`
-                : `No ${SESSIONS} yet.`}
+            {noAgentYet ? `No ${SESSIONS} yet. Add an agent first.` : `No ${SESSIONS} yet.`}
+            {onNewSession && <> <Button kind="link" className="new-session-action" onClick={onNewSession}>Start a {SESSION}</Button></>}
           </p>
         )}
         {sessions.map((s) => {

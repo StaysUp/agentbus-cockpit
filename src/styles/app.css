@@ -20,11 +20,9 @@ code { font-size: .86em; }
 .brand { font-size: 1.0938rem; font-weight: 680; letter-spacing: -.01em; padding: 0 0.625rem 1rem; }
 .col-lab { font-size: var(--fs-s); font-weight: 600; color: var(--ink3); padding: 0.75rem 0.625rem 0.3125rem; }
 .agent { display: flex; align-items: center; gap: 0.625rem; padding: 0.5rem 0.625rem; white-space: normal; }
-.agent .mark { width: 1.5rem; height: 1.5rem; border-radius: 0.375rem; display: grid; place-items: center; color: #fff; font-size: var(--fs-xs); font-weight: 750; flex: none; }
-/* Each vendor's own colour, so agents tell apart at a glance; any other harness is grey. */
-.agent .mark.claude { background: #C2603E; }
-.agent .mark.codex { background: #1F1F23; }
-.agent .mark.agy { background: #3B6CC9; }
+.agent .mark { width: 1.5rem; height: 1.5rem; border-radius: 0.375rem; display: grid; place-items: center; background: var(--side-hi); color: var(--side-ink); flex: none; }
+.agent .mark .ag-logo { display: block; width: 1.125rem; height: 1.125rem; object-fit: contain; }
+#agents .ag-logo.opencode { filter: invert(1); }
 .ag-t { display: flex; flex-direction: column; flex: 1; min-width: 0; line-height: 1.25; }
 .ag-t b { font-size: 0.9062rem; font-weight: 600; color: var(--ink); }
 .ag-t span { font-size: var(--fs-s); color: var(--ink3); font-weight: 400; }
@@ -464,23 +462,33 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .new-dialog input[type="text"], .new-dialog textarea { font: inherit; font-size: var(--fs-s); line-height: 1rem; padding: 0.375rem 0.5rem; border: 1px solid var(--line2); border-radius: 0.375rem; background: var(--panel); color: var(--ink); resize: vertical; }
 .new-dialog input[name^="folder"] { font-family: var(--mono); font-size: var(--fs-xs); }
 .new-dialog input:focus, .new-dialog textarea:focus { border-color: var(--ink3); }
-.nd-recent { display: flex; flex-direction: column; gap: 1px; margin-top: -0.375rem; }
+.nd-recent { display: grid; gap: 0.125rem; min-width: 0; max-height: 9rem; overflow-y: auto; padding: 0.25rem; border: 1px solid var(--line); border-radius: var(--sel-r); }
 /* The folder rows: one label, a field each, a remove icon at a row's end when
    there are several; the picks sit under the row being edited. */
 .nd-folders { display: flex; flex-direction: column; gap: 0.25rem; }
 .nd-folders > span { font-size: var(--fs-xs); color: var(--ink3); }
 .nd-frow { display: flex; align-items: center; gap: 0.25rem; }
 .nd-frow input { flex: 1; min-width: 0; }
+.nd-folders > .nd-path-hint { margin: 0.125rem 0 0; font-size: var(--fs-xs); font-weight: 400; color: var(--ink3); }
 .nd-frow .nd-remove { flex: none; width: 1.75rem; height: 1.75rem; }
-.nd-folders .nd-recent, .nd-folders .form-error { margin-top: 0; }
+.nd-folders .form-error { margin-top: 0; }
 .nd-add { display: flex; align-items: center; gap: 0.5rem; margin-top: -0.25rem; }
 .nd-add .nd-note { margin-top: 0; }
-.nd-recent button { text-align: left; padding: 2px 0.375rem; border-radius: 0.3125rem; color: var(--ink3); }
-.nd-recent button:hover, .nd-recent button.on { color: var(--ink); }
-.nd-recent code { font-size: var(--fs-xs); }
+.nd-recent button { display: flex; align-items: center; gap: 0.5rem; min-width: 0; min-height: 1.75rem; padding: 0.25rem 0.5rem; text-align: left; color: var(--ink2); }
+.nd-recent button > svg { flex: none; }
+.nd-recent code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); }
 .nd-note { font-size: var(--fs-xs); color: var(--ink3); margin-top: -0.375rem; }
 .nd-sandbox { display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.125rem; }
 .nd-sandbox .nd-note { margin-top: 0; }
+.nd-workspace { display: grid; min-width: 0; gap: 0.625rem; padding: 0.75rem; border: 1px solid var(--line); border-radius: var(--sel-r); }
+.nd-folder-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.125rem 0.5rem; }
+.nd-machine-name { font-size: var(--fs-xs); color: var(--ink3); overflow-wrap: anywhere; }
+.nd-workspace .nd-sandbox { border-top: 1px solid var(--line); padding-top: 0.625rem; margin-top: 0; }
+.nd-session-details > summary { display: flex; align-items: center; gap: 0.375rem; min-height: 1.75rem; color: var(--ink2); cursor: pointer; list-style: none; font-size: var(--fs-s); }
+.nd-session-details > summary::-webkit-details-marker { display: none; }
+.nd-session-details[open] > summary svg { transform: rotate(90deg); }
+.nd-session-fields { display: grid; gap: 0.625rem; padding-top: 0.5rem; }
+.nd-session-fields .nd-note { margin: 0.25rem 0 0; }
 /* A quiet confirmation: Settings' "Saved.", the apply panel's "Applied." */
 .nd-note.ok { color: var(--green); }
 .nd-actions { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.1875rem; }
@@ -700,7 +708,6 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 /* The Agents column: every saved agent, its access under its name, and on
    the selected one Edit and Remove. */
 #agents .agent { flex-wrap: wrap; }
-#agents .agent .mark:not(.claude):not(.codex):not(.agy) { background: var(--ink3); }
 #agents .ag-t .q-l { overflow: hidden; text-overflow: ellipsis; }
 /* The usage line stays on one line. */
 #agents .ag-t .plan-line { white-space: nowrap; }
@@ -943,8 +950,13 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 /* Select: the turn view's picker look. field = a form box, quiet = text and a chevron, icon = the chevron alone. */
 .ctl-select { display: inline-flex; align-items: center; gap: 0.375rem; min-width: 0; font: inherit; color: var(--ink); cursor: pointer; text-align: left; }
 .ctl-select .cs-v { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ctl-select svg { flex: none; color: var(--ink3); transition: transform .15s; }
-.ctl-select.open svg { transform: rotate(180deg); }
+.ctl-select > svg { flex: none; color: var(--ink3); transition: transform .15s; }
+.ctl-select.open > svg { transform: rotate(180deg); }
+.ctl-option-icon { flex: none; width: 1.125rem; height: 1.125rem; display: grid; place-items: center; }
+.ctl-option-icon .ag-logo { display: block; width: 100%; height: 100%; object-fit: contain; }
+@media (prefers-color-scheme: dark) {
+  .ctl-option-icon .ag-logo.opencode { filter: invert(1); }
+}
 .ctl-select.empty .cs-v { color: var(--ink3); }
 .ctl-select:disabled { cursor: default; }
 .ctl-select:disabled .cs-v { color: var(--ink3); }
@@ -1176,9 +1188,6 @@ input.invalid, textarea.invalid { border-color: var(--bad); }
 }
 #agents .colhead, .pg-list .colhead, #plist .colhead { border-bottom-color: transparent; }
 #agents .pick.on .ag-t span, .pg-list .pick.on .pl-n { color: var(--side-ink); }
-#agents .agent .mark.claude { background: #C2603E; }
-#agents .agent .mark.codex, .agent .mark.codex { background: #1A7EF2; }
-#agents .agent .mark.agy, .agent .mark.agy { background: #6E56CF; }
 #agents .agent .mark .signin-dot { box-shadow: 0 0 0 2px var(--side); }
 .side-link { border-radius: var(--sel-r); min-height: 2rem; }
 .side-link:hover, .side-link.feedback-link:hover { background: var(--row-hover); }

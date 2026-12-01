@@ -12,6 +12,7 @@ import { DownIcon } from './Icons';
 export interface Option {
   value: string;
   label: React.ReactNode;
+  icon?: React.ReactNode;
   // A quiet second part on the option's line, such as a model's provider.
   hint?: React.ReactNode;
   disabled?: boolean;
@@ -78,6 +79,7 @@ const Menu: React.FC<{
               onClick={() => onPick(o.value)}
             >
               <span className="ck">{o.value === value ? '✓' : ''}</span>
+              {o.icon && <span className="ctl-option-icon" aria-hidden="true">{o.icon}</span>}
               <span className="mi-l">{o.label}</span>
               {o.hint && <span className="tag">{o.hint}</span>}
             </button>
@@ -191,7 +193,12 @@ export const Select: React.FC<{
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={onKey}
       >
-        {variant !== 'icon' && <span className="cs-v">{chosen ? chosen.label : (placeholder ?? '')}</span>}
+        {variant !== 'icon' && (
+          <>
+            {chosen?.icon && <span className="ctl-option-icon" aria-hidden="true">{chosen.icon}</span>}
+            <span className="cs-v">{chosen ? chosen.label : (placeholder ?? '')}</span>
+          </>
+        )}
         <DownIcon />
       </button>
       {open && btn.current && (
