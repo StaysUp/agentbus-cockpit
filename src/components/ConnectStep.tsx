@@ -87,6 +87,7 @@ export const ConnectStep: React.FC<{
   // The login took the code: nothing more is sent while it checks it.
   const [sent, setSent] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [backInSetup, setBackInSetup] = useState(false);
   // The last connect failed because the login did not take the code.
   const [rejected, setRejected] = useState(false);
   // Cancel was clicked for the login on screen: the button stays held
@@ -163,7 +164,8 @@ export const ConnectStep: React.FC<{
   // kept. One read at a time: the next is asked for once the last answered.
   const running = view?.state === 'running';
   const signingIn = starting || running;
-  const dedicated = !!onSigningInChange && signingIn;
+  const dedicated = !!onSigningInChange && signingIn && !backInSetup;
+  const inSetup = !!onSigningInChange && signingIn && backInSetup;
   const providerPage = running ? view?.output[0] : undefined;
   const link = providerPage && /^https?:\/\//i.test(providerPage) ? providerPage : undefined;
   const canReturnToSetup = starting || !api.cancel || cancelling || cancelError !== null;
@@ -176,13 +178,14 @@ export const ConnectStep: React.FC<{
     cancellingRef.current = true;
     openingRef.current = null;
     setCancelling(true);
+    setCancelError(null);
     const request = api.cancel(harness);
     cancelRequest.current = request;
     request.catch((err: Error) => {
       if (!current(id)) return;
       cancellingRef.current = false;
       setCancelling(false);
-      if (dedicated) setCancelError(err.message);
+      if (onSigningInChange) setCancelError(err.message);
     }).finally(() => {
       if (cancelRequest.current === request) cancelRequest.current = null;
     });
@@ -193,24 +196,20 @@ export const ConnectStep: React.FC<{
       cancel();
       return;
     }
-    // Stop following this attempt locally. Its late answers must not take
-    // over the restored form or a later attempt.
-    ++loginRef.current;
-    startingRef.current = false;
-    setStarting(false);
-    setView(null);
-    fresh();
+    // Keep tracking the login, but abandon any pending browser navigation.
+    openingRef.current = null;
+    setBackInSetup(true);
   };
   useImperativeHandle(ref, () => ({ leave }));
   useLayoutEffect(() => {
-    onSigningInChange?.(signingIn);
-  }, [onSigningInChange, signingIn]);
+    onSigningInChange?.(dedicated);
+  }, [onSigningInChange, dedicated]);
   useEffect(() => {
     if (dedicated) signInStatus.current?.focus();
-    else if (onSigningInChange && loginRef.current > 0) {
-      step.current?.querySelector<HTMLButtonElement>('.cs-connect')?.focus();
+    else if (onSigningInChange && (inSetup || (loginRef.current > 0 && document.activeElement === document.body))) {
+      step.current?.querySelector<HTMLButtonElement>('.cs-resume, .cs-connect')?.focus();
     }
-  }, [dedicated, onSigningInChange]);
+  }, [dedicated, inSetup, onSigningInChange]);
   useEffect(() => {
     if (!running) return;
     // stopped ends this loop of reads when the effect is cleaned up.
@@ -268,7 +267,7 @@ export const ConnectStep: React.FC<{
       else read('return');
     };
     t = setTimeout(read, pollMs);
-    if (dedicated) {
+    if (onSigningInChange) {
       window.addEventListener('focus', checkOnReturn);
       document.addEventListener('visibilitychange', checkOnReturn);
     }
@@ -278,7 +277,7 @@ export const ConnectStep: React.FC<{
       window.removeEventListener('focus', checkOnReturn);
       document.removeEventListener('visibilitychange', checkOnReturn);
     };
-  }, [api, dedicated, harness, running, reload]);
+  }, [api, onSigningInChange, harness, running, reload]);
 
   if (list === undefined && listError) {
     return (
@@ -317,6 +316,7 @@ export const ConnectStep: React.FC<{
     const id = ++loginRef.current;
     startingRef.current = true;
     setStarting(true);
+    setBackInSetup(false);
     setFailed(null);
     setRejected(false);
     setConnected(false);
@@ -405,15 +405,11 @@ export const ConnectStep: React.FC<{
           : link
             ? 'Ready to sign in'
             : 'Preparing sign-in…';
-  const actions = phase === 'connecting' && api.cancel ? (
+  const cancelAction = phase === 'connecting' && api.cancel && (!inSetup || !starting) ? (
     <Button kind="secondary" small className="cs-cancel" onClick={cancel} disabled={cancelling || starting}>
       {cancelling ? 'Cancelling…' : 'Cancel'}
     </Button>
-  ) : (
-    <Button kind="secondary" small className="cs-connect" onClick={connect} disabled={phase === 'connecting'}>
-      {label}
-    </Button>
-  );
+  ) : null;
 
   const canCopy = typeof navigator.clipboard?.writeText === 'function';
   const copyBeforeOpening = !!oneTime && canCopy && copyState === null && !signInRequested;
@@ -467,7 +463,7 @@ export const ConnectStep: React.FC<{
   };
 
   return (
-    <div className={`connect-step${dedicated ? ' cs-dedicated' : ''}`} data-harness={harness} data-phase={phase} ref={step}>
+    <div className={`connect-step${dedicated ? ' cs-dedicated' : inSetup ? ' cs-in-setup' : ''}`} data-harness={harness} data-phase={phase} ref={step}>
       {dedicated ? (
         <span ref={signInStatus} className="cs-progress" role="status" tabIndex={-1}>
           {(!link || cancelling || verifying || waitingForBrowser) && <span className="cs-spinner" aria-hidden="true" />}
@@ -476,17 +472,29 @@ export const ConnectStep: React.FC<{
       ) : <CardHead
         name={harnessName(harness)}
         ok={phase === 'connected'}
-        state={status}
+        state={inSetup ? (starting ? 'Preparing sign-in…' : 'Sign-in in progress') : status}
         detail={phase === 'connected' && until ? until : undefined}
       >
-        {actions}
+        {inSetup ? (
+          <>
+            <Button kind="secondary" small className="cs-resume" onClick={() => setBackInSetup(false)}>
+              Resume sign-in
+            </Button>
+            {cancelAction}
+          </>
+        ) : (cancelAction ?? (
+          <Button kind="secondary" small className="cs-connect" onClick={connect} disabled={phase === 'connecting'}>
+            {label}
+          </Button>
+        ))}
       </CardHead>}
+      {inSetup && cancelError && <Notice kind="error">{cancelError}</Notice>}
       {phase === 'failed' && (
         <Notice kind="error" className="cs-why">
           {why}
         </Notice>
       )}
-      {phase === 'connecting' && (
+      {phase === 'connecting' && !inSetup && (
         <div className="cs-login">
           {!dedicated && link && (
             <a className={buttonClass('primary', true, 'cs-open')} href={link} target="_blank" rel="noreferrer noopener">

@@ -213,21 +213,31 @@ describe('subscription sign-in in New agent', () => {
     }
   });
 
-  it('does not open the provider if cancellation was requested while the clipboard was pending', async () => {
+  it.each(['Cancel sign-in', 'Back to setup'])('does not open the provider after %s while the clipboard is pending', async (action) => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null);
     let finishCopy!: () => void;
     const writeText = vi.fn((_code: string) => new Promise<void>((resolve) => { finishCopy = resolve; }));
     vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
-    const api = { ...fakeApi('codex', url), connect: vi.fn(async () => pending), cancel: vi.fn(async () => {}) };
+    const cancel = vi.fn(async () => {});
+    const api = { ...fakeApi('codex', url), connect: vi.fn(async () => pending), cancel: action === 'Cancel sign-in' ? cancel : undefined };
     const view = await render(<ConnectStep harness="codex" api={api} onSigningInChange={vi.fn()} />);
     try {
       await click(view.container.querySelector('.cs-connect'));
       await click(view.container.querySelector('.cs-open'));
-      await click(view.container.querySelector('.cs-cancel'));
+      const dismiss = view.container.querySelector('.cs-cancel');
+      expect(dismiss?.textContent).toBe(action);
+      await click(dismiss);
       await act(async () => finishCopy());
-      expect(api.cancel).toHaveBeenCalledExactlyOnceWith('codex');
       expect(open).not.toHaveBeenCalled();
       expect(view.container.querySelector('.cs-open')).toBeNull();
+      if (action === 'Cancel sign-in') {
+        expect(cancel).toHaveBeenCalledExactlyOnceWith('codex');
+      } else {
+        expect(cancel).not.toHaveBeenCalled();
+        await click(view.container.querySelector('.cs-resume'));
+        expect(view.container.querySelector('.cs-code')?.textContent).toBe('DEMO-CODE');
+        expect(api.connect).toHaveBeenCalledTimes(1);
+      }
     } finally {
       view.unmount();
       open.mockRestore();
@@ -266,7 +276,7 @@ describe('subscription sign-in in New agent', () => {
     }
   });
 
-  it('Esc restores the draft while Connect is pending and ignores its late answer', async () => {
+  it('Esc restores the draft and keeps a pending sign-in available in setup', async () => {
     let finishStart!: (view: ConnectView) => void;
     const api = {
       ...fakeApi('codex', url),
@@ -285,11 +295,46 @@ describe('subscription sign-in in New agent', () => {
       await act(async () => {
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
       });
+      expect(container.querySelector('.cs-status')?.textContent).toBe('Preparing sign-in…');
       await act(async () => finishStart(pending));
       expect(container.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('New agent');
       expect(container.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe('Codex reviewer');
+      expect(container.querySelector('.cs-status')?.textContent).toBe('Sign-in in progress');
+      expect(container.querySelector<HTMLButtonElement>('.cs-cancel')?.disabled).toBe(false);
+      expect(document.activeElement).toBe(container.querySelector('.cs-resume'));
+      await click(container.querySelector('.cs-resume'));
+      expect(container.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Connect Codex');
+      expect(container.querySelector('.cs-code')?.textContent).toBe('DEMO-CODE');
+      expect(api.connect).toHaveBeenCalledTimes(1);
       expect(api.cancel).not.toHaveBeenCalled();
       expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('keeps the cancel error and lets the user retry cancellation from setup', async () => {
+    const api = {
+      ...fakeApi('codex', url),
+      connect: vi.fn(async () => pending),
+      cancel: vi.fn<NonNullable<SubscriptionApi['cancel']>>()
+        .mockRejectedValueOnce(new Error('Could not cancel sign-in.'))
+        .mockResolvedValueOnce(undefined),
+    };
+    const view = await render(<AgentsDialog loadHarnesses={loadHarnesses} subscriptions={api}
+      createAgent={vi.fn()} updateAgent={vi.fn()} onClose={vi.fn()} />);
+    try {
+      const { container } = view;
+      await click(container.querySelector('.cs-connect'));
+      await click(container.querySelector('.cs-cancel'));
+      expect(container.querySelector('.cs-cancel')?.textContent).toBe('Back to setup');
+      await click(container.querySelector('.cs-cancel'));
+      expect(container.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('New agent');
+      expect(container.querySelector('.cs-status')?.textContent).toBe('Sign-in in progress');
+      expect(container.querySelector('.connect-step')?.textContent).toContain('Could not cancel sign-in.');
+      await click(container.querySelector('.cs-cancel'));
+      expect(api.cancel).toHaveBeenCalledTimes(2);
+      expect(api.connect).toHaveBeenCalledTimes(1);
     } finally {
       view.unmount();
     }
