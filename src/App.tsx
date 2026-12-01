@@ -90,6 +90,7 @@ interface Draft {
   id: number;
   req: SessionSetup;
   title?: string;
+  firstMessage?: string;
   session?: string;
   workspace: string;
 }
@@ -965,11 +966,16 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   );
   const loadSaved = useCallback(() => dataSource.listAgents!(), [dataSource]);
   const canKeepAgents = !!(dataSource.listAgents && dataSource.getHarnesses && dataSource.createAgent);
-  
-  const firstStep =
-    canStart && allSessions
-      ? nextStep(savedAgents, dataSource.listSubscriptions ? subs : null, allSessions.length)
-      : null;
+  const noAgentYet = canStart && canKeepAgents && savedAgents?.length === 0;
+  const firstStep = canStart && allSessions
+    ? nextStep(savedAgents, dataSource.listSubscriptions ? subs : null, allSessions.length)
+    : null;
+  const openNewSessionFor = (agent?: string) =>
+    setNewSession({ agent: agent ?? savedAgents?.find((a) => a.id === selectedAgentId)?.id });
+  const openNewSession = canStart && (!canKeepAgents || !!savedAgents?.length)
+    ? () => openNewSessionFor()
+    : undefined;
+  const closeNewSession = () => setNewSession(null);
   // The Connect step of a subscription agent and the Subscriptions part of
   // Settings, where control keeps the person's own subscriptions: every
   // turn uses them.
@@ -1191,7 +1197,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const [lastUpdates, setLastUpdates] = useState<Record<string, { result?: string; conflicts?: string[] }>>({});
   const [draft, setDraft] = useState<Draft | null>(null);
   const draftSeq = useRef(0);
-  const startRun = async (req: SessionSetup, title?: string) => {
+  const startRun = async (req: SessionSetup, title?: string, firstMessage?: string) => {
     // Make the workspace now, while the form is still open. That is where the
     // runner checks the folder, so a bad one is refused here: the error
     // throws out to the dialog, which stays open with everything kept, and no
@@ -1208,8 +1214,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setAwaitedTurn(null);
     setAwaitedSession(null);
     setPanelOpen(false);
-    setDraft({ id: ++draftSeq.current, req, title, workspace });
-    setNewSession(null);
+    setDraft({ id: ++draftSeq.current, req, title, firstMessage, workspace });
+    closeNewSession();
     columns.forward('convo');
   };
   // The draft's first message, once sent. A message sent after it goes to
@@ -1780,17 +1786,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           columns.forward('convo');
         }}
         onAgents={() => setAgentsMenu(true)}
-        // New session starts on the selected agent when it is a saved one.
-        // With no agent saved yet, New waits: the column and the chat say to add one first.
-        onNewSession={
-          canStart && (!canKeepAgents || (savedAgents?.length ?? 0) > 0)
-            ? () => setNewSession({ agent: savedAgents?.find((a) => a.id === selectedAgentId)?.id })
-            : undefined
-        }
+        onNewSession={openNewSession}
         onRename={renameSession}
         agents={savedAgents}
         empty={personSessions.length === 0}
-        noAgentYet={canStart && canKeepAgents && savedAgents?.length === 0}
+        noAgentYet={noAgentYet}
         showArchived={showArchived}
         archivedCount={archivedCount}
         onToggleArchived={archivedCount > 0 || showArchived ? () => setShowArchived((v) => !v) : undefined}
@@ -1810,6 +1810,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           }}
           resumable
           focusOnOpen
+          initialMessage={draft.firstMessage}
+          onInitialMessageSent={() => setDraft((cur) => cur?.id === draft.id ? { ...cur, firstMessage: undefined } : cur)}
           onSend={sendDraft}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
           onCancelQueued={cancelQueued}
@@ -1897,7 +1899,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
                       }
                     : undefined
                 }
-                onNewSession={(agent) => setNewSession({ agent })}
+                onNewSession={openNewSessionFor}
               />
             ) : (
               <p className="empty">
@@ -2008,12 +2010,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           onStart={startRun}
           folders={folders}
           machines={runners.runners ?? []}
-          onClose={() => setNewSession(null)}
+          onClose={closeNewSession}
           initialAgent={newSession.agent}
           onAddAgent={
             canKeepAgents
               ? () => {
-                  setNewSession(null);
+                  closeNewSession();
                   setAgentsDialog({});
                 }
               : undefined

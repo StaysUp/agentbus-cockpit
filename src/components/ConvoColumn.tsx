@@ -93,6 +93,9 @@ interface ConvoColumnProps {
   // The message box takes the focus when this conversation opens: a new
   // session, whose first message is typed here.
   focusOnOpen?: boolean;
+  // One message submitted with the New session form.
+  initialMessage?: string;
+  onInitialMessageSent?: () => void;
   // Commands of the sessions this one waits on, shown under their session's row.
   waitedCommands?: ApiCommand[];
   onStopCommand?: (id: string) => Promise<'stopping' | 'not-running'>;
@@ -424,6 +427,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onNearTurns,
   agentCommands,
   focusOnOpen,
+  initialMessage,
+  onInitialMessageSent,
   waitedCommands,
   onStopCommand,
   onStopAsked,
@@ -460,7 +465,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const folders = useFolders();
   const sessionFolder = folderLabel(session.folder, sessionFolderRef(session), folders);
   const turnFolder = (t: Turn) => folderLabel(t.folder, t.folderRef, folders);
-  const [draft, setDraft] = useState(savedDraft ?? '');
+  const [draft, setDraft] = useState(savedDraft ?? initialMessage ?? '');
   useEffect(() => {
     onDraftChange?.(session.id, draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -858,9 +863,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // of the shell agent in this session, in its workspace, queued behind its
   // turns like any message. It needs no agent picked. The message keeps its
   // "!", so Edit puts it back as it was typed.
-  const send = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const prompt = draft;
+  const sendPrompt = async (prompt: string) => {
     const line = bangLine(prompt);
     if (!canSend || prompt.trim() === '' || (line === null && needsAgent)) return;
     const p: Pending = {
@@ -883,6 +886,17 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       set({ state: 'failed', error: refusalText((err as Error).message, p.agent, nextName) });
     }
   };
+  const send = (e: React.FormEvent) => {
+    e.preventDefault();
+    void sendPrompt(draft);
+  };
+  const initialMessageSent = useRef(false);
+  useEffect(() => {
+    if (!initialMessage || initialMessageSent.current) return;
+    initialMessageSent.current = true;
+    onInitialMessageSent?.();
+    void sendPrompt(initialMessage);
+  }, [initialMessage, onInitialMessageSent, sendPrompt]);
   // A refused message leaves the screen when it is dismissed.
   const dismiss = (p: Pending) => setPending((list) => list.filter((x) => x.key !== p.key));
   // Back to the box: the failed message leaves the list, its text goes
