@@ -385,7 +385,7 @@ export const ConnectStep: React.FC<{
       {listError && <Notice kind="error">{listError}</Notice>}
     </div>
     {connected && phase === 'connected' && (
-      <Notice kind="hint" className="cs-next">
+      <Notice kind="hint" className="cs-next" role="status">
         <HintIcon />
         {noAgentYet && !inForm
           ? `Next: add an agent that uses this sign-in, then start a ${SESSION}.`
