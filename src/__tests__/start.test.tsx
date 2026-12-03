@@ -1213,7 +1213,7 @@ describe('New session: name, no first message, folders', () => {
       'folder must be an absolute path to an existing directory, at most 4096 bytes',
       'this server has no folders of its own: name folder_ref and machine from GET /api/v0/folders, which lists the folders its runners own',
       'the folder does not exist on the chosen machine',
-      'the folder is not an existing directory',
+      'the folder is a file, not a directory',
       'folder must be an absolute path or start with ~/, at most 4096 bytes',
       'the store is busy',
     ];
@@ -1235,8 +1235,11 @@ describe('New session: name, no first message, folders', () => {
     expect(dialog.querySelector('.form-error')?.textContent).toBe('This service cannot use that folder. Pick one of the folders listed under the field.');
     for (const words of [
       'That folder does not exist.',
-      'That folder does not exist.',
-      'That is not a full path. Type one that starts with / or ~/.',
+      // The path is there, but it is a file.
+      'That is a file, not a folder.',
+      // The typed path is a full one, so this refusal is about its length,
+      // which the service's words name.
+      'folder must be an absolute path or start with ~/, at most 4096 bytes',
       // A refusal that is not about the folder keeps the service's words.
       'the store is busy',
     ]) {
@@ -1265,6 +1268,25 @@ describe('New session: name, no first message, folders', () => {
     expect(dialog.querySelector('.form-error')?.textContent).toBe('That is not a full path. Type one that starts with / or ~/.');
     expect(Array.from(dialog.querySelectorAll('.form-error code')).map((c) => c.textContent)).toEqual(['/', '~/']);
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('agentbus-playground');
+    expect(sessionBody(svc)).toBeUndefined();
+    r.unmount();
+  });
+
+  it('a full path over 4096 bytes keeps the service words, which name the limit', async () => {
+    const refusal = 'folder must be an absolute path or start with ~/, at most 4096 bytes';
+    const svc = fakeService({
+      sessions: [row('s1')],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      workspaces: () => json({ error: refusal }, 400),
+    });
+    const { r, dialog } = await openDialog(svc);
+    for (const long of [`/Users/ana/${'a'.repeat(4096)}`, `~/${'a'.repeat(4096)}`]) {
+      await setValue(dialog.querySelector('input[name="folder"]'), long);
+      await submitForm(dialog);
+      await settle();
+      expect(dialog.querySelector('.form-error')?.textContent).toBe(refusal);
+    }
     expect(sessionBody(svc)).toBeUndefined();
     r.unmount();
   });

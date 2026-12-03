@@ -50,11 +50,14 @@ const MODE_NOTE: Record<WorkspaceMode, string> = {
 // A refused typed folder, in plain words. The service's own text is written
 // for programs (it names fields and endpoints), so the dialog says what the
 // person can do instead. Any other refusal shows the service's words.
-export function folderRefusal(message: string): string | null {
+// paths are the folders as typed. The service gives one text for a relative
+// path and for one over 4096 bytes, so only a typed path that is relative
+// gets the plain words; the long one keeps the service's, which name the limit.
+export function folderRefusal(message: string, paths: string[]): string | null {
+  if (/is a file, not a directory/i.test(message)) return 'That is a file, not a folder.';
+  const relative = paths.some((p) => !(p.startsWith('/') || p === '~' || p.startsWith('~/')));
+  if (relative && /must be an absolute path/i.test(message)) return 'That is not a full path. Type one that starts with `/` or `~/`.';
   if (/existing directory|no such file|does not exist/i.test(message)) return 'That folder does not exist.';
-  // After the line above: "an absolute path to an existing directory" names
-  // both, and the service gives it for a missing folder too.
-  if (/must be an absolute path/i.test(message)) return 'That is not a full path. Type one that starts with `/` or `~/`.';
   if (/machine is offline|machine .* is offline|no machine is online/i.test(message))
     return 'That machine is offline. Run `agentbus runner` on it, or pick another machine.';
   if (/has no folders of its own|folder_ref|connector is not connected|machines are online/i.test(message))
@@ -331,7 +334,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
       await onStart({ agent, ...at, mode }, name.trim() || undefined);
     } catch (err) {
       const msg = (err as Error).message;
-      setError((wheres.some((w) => w && 'path' in w) && folderRefusal(msg)) || msg);
+      const typed = wheres.flatMap((w) => (w && 'path' in w ? [w.path.trim()] : []));
+      setError((typed.length > 0 && folderRefusal(msg, typed)) || msg);
       setStarting(false);
     }
   };
