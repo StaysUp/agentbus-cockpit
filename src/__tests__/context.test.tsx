@@ -3,7 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { ContextTab, LONG_CHARS } from '../components/ContextTab';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { layoutContext, splitReplayed, turnInfo, TurnInfo } from '../data/context';
+import {
+  blocksOf,
+  FALLBACK_IMAGE_TOKENS,
+  imageDimensions,
+  layoutContext,
+  pieceApproxTokens,
+  resizedDimensions,
+  splitReplayed,
+  sum,
+  turnInfo,
+  TurnInfo,
+} from '../data/context';
 import { CallContext, ContextPiece, DataSource } from '../types';
 import { click, ev, flush, jsonl, render, openCall } from './helpers';
 
@@ -351,6 +362,151 @@ describe('Context tab, a three-turn chain', () => {
       expect.stringContaining('5 messages'),
     ]);
     expect(body.textContent).not.toContain('holds the turns before');
+    r.unmount();
+  });
+});
+
+function bytesToB64(bytes: number[]): string {
+  return btoa(String.fromCharCode(...bytes));
+}
+
+function fakePng(width: number, height: number, extraB64 = 0): string {
+  const b = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+    (width >>> 24) & 0xff, (width >>> 16) & 0xff, (width >>> 8) & 0xff, width & 0xff,
+    (height >>> 24) & 0xff, (height >>> 16) & 0xff, (height >>> 8) & 0xff, height & 0xff,
+  ];
+  return bytesToB64(b) + 'A'.repeat(extraB64);
+}
+
+function fakeJpeg(width: number, height: number): string {
+  return bytesToB64([
+    0xff, 0xd8,
+    0xff, 0xe0, 0x00, 0x04, 0x00, 0x00,
+    0xff, 0xc0, 0x00, 0x0b, 0x08,
+    (height >> 8) & 0xff, height & 0xff,
+    (width >> 8) & 0xff, width & 0xff,
+    0x03, 0x01, 0x11, 0x00,
+    0xff, 0xd9,
+  ]);
+}
+
+function fakeGif(width: number, height: number): string {
+  return bytesToB64([
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61,
+    width & 0xff, (width >> 8) & 0xff,
+    height & 0xff, (height >> 8) & 0xff,
+  ]);
+}
+
+function fakeWebpLossless(width: number, height: number): string {
+  const bits = ((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14);
+  return bytesToB64([
+    0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00,
+    0x57, 0x45, 0x42, 0x50,
+    0x56, 0x50, 0x38, 0x4c,
+    0x00, 0x00, 0x00, 0x00,
+    0x2f,
+    bits & 0xff, (bits >> 8) & 0xff, (bits >> 16) & 0xff, (bits >> 24) & 0xff,
+  ]);
+}
+
+describe('Image token estimation', () => {
+  it('reads pixel dimensions from PNG, JPEG, GIF, and WebP base64 headers', () => {
+    expect(imageDimensions(fakePng(960, 2700))).toEqual({ width: 960, height: 2700 });
+    expect(imageDimensions(fakeJpeg(800, 600))).toEqual({ width: 800, height: 600 });
+    expect(imageDimensions(fakeGif(400, 300))).toEqual({ width: 400, height: 300 });
+    expect(imageDimensions(fakeWebpLossless(1000, 500))).toEqual({ width: 1000, height: 500 });
+    expect(imageDimensions('not-valid-image-data')).toBeNull();
+  });
+
+  it('scales large screenshots down to the model limit and estimates ~1,900 tokens for 960x2700', () => {
+    const r = resizedDimensions(960, 2700);
+    expect(r).toEqual({ width: 711, height: 2000 });
+    expect(Math.round((r.width * r.height) / 750)).toBe(1896);
+
+    const data = fakePng(960, 2700, 196_800);
+    const imgMsg = user([
+      { type: 'text', text: 'check this screenshot' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data } },
+    ]);
+    // Server overstatement from base64 bytes (~74,000 tokens).
+    expect(imgMsg.approx_tokens!).toBeGreaterThan(70_000);
+
+    const est = pieceApproxTokens(imgMsg, 'anthropic')!;
+    expect(est).toBeGreaterThan(1800);
+    expect(est).toBeLessThan(2100);
+  });
+
+  it('handles screenshots inside tool_result and OpenAI input_image blocks', () => {
+    const data = fakePng(960, 2700, 196_800);
+    const toolResMsg = user([
+      {
+        type: 'tool_result',
+        tool_use_id: 'tu_1',
+        content: [
+          { type: 'text', text: 'Captured page' },
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data } },
+        ],
+      },
+    ]);
+    const est = pieceApproxTokens(toolResMsg, 'anthropic')!;
+    expect(est).toBeGreaterThan(1800);
+    expect(est).toBeLessThan(2100);
+
+    const codexMsg = piece('input_item', 'user', {
+      type: 'message',
+      role: 'user',
+      content: [{ type: 'input_image', image_url: `data:image/png;base64,${data}` }],
+    });
+    const codexEst = pieceApproxTokens(codexMsg, 'openai')!;
+    expect(codexEst).toBeGreaterThan(1000);
+    expect(codexEst).toBeLessThan(2000);
+  });
+
+  it('falls back cleanly when an image block lacks readable dimensions', () => {
+    const badImg = user([
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA'.repeat(50_000) } },
+    ]);
+    const est = pieceApproxTokens(badImg, 'anthropic')!;
+    expect(est).toBeGreaterThanOrEqual(FALLBACK_IMAGE_TOKENS);
+    expect(est).toBeLessThan(2000);
+  });
+
+  it('leaves text-only estimates completely unchanged', () => {
+    const textMsg = user('hello world');
+    const sys = piece('system', 'text', { type: 'text', text: 'system prompt' });
+    expect(pieceApproxTokens(textMsg, 'anthropic')).toBe(textMsg.approx_tokens);
+    expect(sum([textMsg, sys], 'anthropic').approxTokens).toBe((textMsg.approx_tokens ?? 0) + (sys.approx_tokens ?? 0));
+  });
+
+  it('ContextTab shows pixel-based estimate for a screenshot message and marks it as an estimate', async () => {
+    const data = fakePng(960, 2700, 196_800);
+    const call = ctx([
+      user([
+        { type: 'text', text: 'look at this' },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data } },
+      ]),
+    ]);
+    const { load } = loader({ x: call });
+    const r = await render(<ContextTab turn="T1" exchange="x" load={load} />);
+    await flush();
+    await flush();
+
+    const fresh = r.container.querySelector('.ctx-fold.msg-new')!;
+    const metaText = fresh.querySelector('.ctx-meta')!.textContent!;
+    expect(metaText).toMatch(/\d+ B≈1,9\d\d tok/);
+    expect(metaText).not.toMatch(/7[0-9],\d{3}/);
+
+    const sumTok = r.container.querySelector('.ctx-sum .ctx-tok')!;
+    expect(sumTok.textContent).toContain('(est.)');
+    expect(sumTok.getAttribute('title')).toMatch(/estimated/i);
+
+    // Image block opens with dimensions/estimate summary instead of dumping 196KB of base64.
+    expect(fresh.textContent).toContain('711×2000');
+    expect(fresh.textContent).not.toContain('AAAA'.repeat(20));
+    expect(blocksOf(call.pieces[0].json, 'user')[1]).toMatchObject({ type: 'image', note: '711×2000 · ≈1,896 tok' });
     r.unmount();
   });
 });

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LOADING } from '../words';
-import { Block, blocksOf, layoutContext, leafTools, MessageRow, PieceRow, ReplayGroup, splitReplayed, sum, Sum, toolCount, turnInfo } from '../data/context';
+import { Block, blocksOf, layoutContext, leafTools, MessageRow, pieceApproxTokens, PieceRow, ReplayGroup, splitReplayed, sum, Sum, toolCount, turnInfo } from '../data/context';
 import { AddedPiece, addedLabel } from '../data/turns';
 import { CallContext, ContextPiece, TurnDetail } from '../types';
 
@@ -51,15 +51,27 @@ function keep(load: LoadContext, key: string, ctx: CallContext) {
   m.set(key, ctx);
 }
 
+export function cachedFullCall(load: LoadContext, turn: string, exchange: string): CallContext | undefined {
+  return cached(load, `${turn}|${exchange}|full`);
+}
+
+export async function loadFullCall(load: LoadContext, turn: string, exchange: string): Promise<CallContext> {
+  const hit = cachedFullCall(load, turn, exchange);
+  if (hit) return hit;
+  const ctx = await load(turn, exchange, true);
+  keep(load, `${turn}|${exchange}|full`, ctx);
+  return ctx;
+}
+
 type Read = { ctx?: CallContext; error?: string; loading?: boolean };
 
 const bytes = (n: number) => `${n.toLocaleString()} B`;
-const TOK_TITLE = "The service's estimate (bytes ÷ 2.66), not the model's own count. The exact count of the whole call is Tokens above.";
+const TOK_TITLE = "Estimated tokens (bytes ÷ 2.66 for text; pixel size for images), not the model's own count. The exact count of the whole call is Tokens above.";
 
-const Tok: React.FC<{ n: number | null | undefined }> = ({ n }) =>
+const Tok: React.FC<{ n: number | null | undefined; est?: boolean }> = ({ n, est }) =>
   typeof n === 'number' ? (
     <span className="ctx-tok" title={TOK_TITLE}>
-      ≈{Math.round(n).toLocaleString()} tok
+      ≈{Math.round(n).toLocaleString()} tok{est ? ' (est.)' : ''}
     </span>
   ) : null;
 
@@ -341,7 +353,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
   const small = shown.size <= AUTO_FULL_BYTES;
   const bodyProps = (byUser: boolean) => ({ need: needFull, full, ask: byUser || small, callSize: shown.size });
   const model = typeof shown.request?.model === 'string' ? shown.request.model : undefined;
-  const all = sum(shown.pieces);
+  const all = sum(shown.pieces, shown.vendor);
   // The tools item and the base instructions of a codex call show in the
   // Tools and System sections; they keep their numbers in the groups' ranges.
   const inSection = (m: MessageRow) => m.item === 'system' || m.item === 'tools';
@@ -369,7 +381,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
   const msgMeta = (p: ContextPiece) => (
     <>
       <span>{bytes(p.size)}</span>
-      <Tok n={p.approx_tokens} />
+      <Tok n={pieceApproxTokens(p, shown.vendor)} />
     </>
   );
   const message = (m: MessageRow, open: boolean) => (
@@ -409,7 +421,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
           {all.count} pieces, {bytes(all.size)}
         </span>
         {model && <code>{model}</code>}
-        <Tok n={all.approxTokens} />
+        <Tok n={all.approxTokens} est />
         {!full.ctx && !full.loading && (
           <button className="ctx-more" onClick={needFull}>
             Read the text ({bytes(shown.size)})
@@ -432,13 +444,13 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
               {layout.system.some((r) => holdsAdded(piece(r.pieceIndex)?.json, added)) && <span className="ctx-tag ab">AgentBus</span>}
             </>
           }
-          meta={<SumMeta s={sum(layout.system.map((r) => r.piece))} noun={layout.system.length === 1 ? 'block' : 'blocks'} />}
+          meta={<SumMeta s={sum(layout.system.map((r) => r.piece), shown.vendor)} noun={layout.system.length === 1 ? 'block' : 'blocks'} />}
         >
           {() => layout.system.map(pieceRow)}
         </Fold>
       )}
       {layout.tools.length > 0 && (
-        <Fold title="Tools" meta={<SumMeta s={sum(layout.tools.map((r) => r.piece))} noun={nTools === undefined ? undefined : 'tools'} count={nTools} />}>
+        <Fold title="Tools" meta={<SumMeta s={sum(layout.tools.map((r) => r.piece), shown.vendor)} noun={nTools === undefined ? undefined : 'tools'} count={nTools} />}>
           {() => layout.tools.map(pieceRow)}
         </Fold>
       )}
@@ -452,7 +464,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
             key={`${g.kind}-${g.turnId ?? ''}-${g.from}`}
             className="replayed"
             title={title}
-            meta={<SumMeta s={sum(rows.map((m) => m.piece))} noun={rows.length === 1 ? 'message' : 'messages'} />}
+            meta={<SumMeta s={sum(rows.map((m) => m.piece), shown.vendor)} noun={rows.length === 1 ? 'message' : 'messages'} />}
           >
             {() => (
               <>
