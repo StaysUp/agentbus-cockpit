@@ -4,6 +4,7 @@ import { App } from '../App';
 import { ContextTab, LONG_CHARS } from '../components/ContextTab';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import {
+  adjustMadeOf,
   blocksOf,
   FALLBACK_IMAGE_TOKENS,
   imageDimensions,
@@ -474,11 +475,42 @@ describe('Image token estimation', () => {
     expect(est).toBeLessThan(2000);
   });
 
-  it('leaves text-only estimates completely unchanged', () => {
+  it('leaves text-only estimates completely unchanged, even when tool arguments mention image fields', () => {
     const textMsg = user('hello world');
     const sys = piece('system', 'text', { type: 'text', text: 'system prompt' });
+    const toolArgMsg = piece('message', 'assistant', {
+      role: 'assistant',
+      content: [{ type: 'tool_use', id: 'tu_1', name: 'draw', input: { type: 'image', width: 1024, height: 1024 } }],
+    });
+    const toolSchema = piece('tool', 'draw', { name: 'draw', input_schema: { type: 'image', width: 1024, height: 1024 } });
     expect(pieceApproxTokens(textMsg, 'anthropic')).toBe(textMsg.approx_tokens);
-    expect(sum([textMsg, sys], 'anthropic').approxTokens).toBe((textMsg.approx_tokens ?? 0) + (sys.approx_tokens ?? 0));
+    expect(pieceApproxTokens(toolArgMsg, 'anthropic')).toBe(toolArgMsg.approx_tokens);
+    expect(pieceApproxTokens(toolSchema, 'anthropic')).toBe(toolSchema.approx_tokens);
+    expect(sum([textMsg, sys, toolArgMsg, toolSchema], 'anthropic').approxTokens).toBe(
+      (textMsg.approx_tokens ?? 0) + (sys.approx_tokens ?? 0) + (toolArgMsg.approx_tokens ?? 0) + (toolSchema.approx_tokens ?? 0)
+    );
+  });
+
+  it('adjustMadeOf updates upward too when a compressed large image has pixel tokens above its byte estimate', () => {
+    const data = fakePng(2000, 2000, 100);
+    const imgJson = {
+      role: 'user',
+      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }],
+    };
+    const msg = user(imgJson.content);
+    const call: CallContext = { exchange: 'x-small', vendor: 'anthropic', size: msg.size, pieces: [msg] };
+    const made = {
+      exchange: 'x-small',
+      vendor: 'anthropic',
+      bytes: msg.size,
+      approx_tokens: msg.approx_tokens!,
+      parts: [{ kind: 'message', label: 'user', approx_tokens: msg.approx_tokens!, bytes: msg.size, count: 1 }],
+      note: '',
+    };
+    const expected = Math.round((2000 * 2000) / 750); // 5333
+    const adj = adjustMadeOf(made, call);
+    expect(adj.parts[0].approx_tokens).toBeGreaterThanOrEqual(expected);
+    expect(adj.approx_tokens).toBeGreaterThanOrEqual(expected);
   });
 
   it('ContextTab shows pixel-based estimate for a screenshot message and marks it as an estimate', async () => {

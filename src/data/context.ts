@@ -422,15 +422,19 @@ function collectImages(v: unknown, out: ImageEstimate[], vendor?: string): void 
     for (const item of v) collectImages(item, out, vendor);
     return;
   }
-  if (!v || typeof v !== 'object') return;
-  const est = imageBlockEstimate(v, vendor);
+  const o = rec(v);
+  if (!o) return;
+  const est = imageBlockEstimate(o, vendor);
   if (est) {
     out.push(est);
     return;
   }
-  for (const val of Object.values(v as Record<string, unknown>)) {
-    if (val && typeof val === 'object') collectImages(val, out, vendor);
-  }
+  // Only walk message and tool-result/output content containers; never scan
+  // tool_use arguments or tool schemas as image blocks.
+  const type = str(o.type);
+  if (type === 'tool_use' || type === 'function_call' || type === 'custom_tool_call') return;
+  if (o.content !== undefined) collectImages(o.content, out, vendor);
+  if (o.output !== undefined) collectImages(o.output, out, vendor);
 }
 
 export function findImages(json: unknown, vendor?: string): ImageEstimate[] {
@@ -445,7 +449,7 @@ export function findImages(json: unknown, vendor?: string): ImageEstimate[] {
 // estimates when json contains image blocks.
 export function pieceApproxTokens(piece: ContextPiece, vendor?: string): number | undefined {
   if (typeof piece.approx_tokens !== 'number') return undefined;
-  if (piece.json === undefined) return piece.approx_tokens;
+  if (piece.json === undefined || (piece.kind !== 'message' && piece.kind !== 'input_item')) return piece.approx_tokens;
   const images = findImages(piece.json, vendor);
   if (images.length === 0) return piece.approx_tokens;
   const imgBlockBytes = images.reduce((n, im) => n + im.blockBytes, 0);
@@ -465,7 +469,7 @@ export function adjustMadeOf(made: Composition, call: CallContext): Composition 
     if (images.length === 0) continue;
     const rawTok = typeof pc.approx_tokens === 'number' ? pc.approx_tokens : Math.round(pc.size / 2.66);
     const fixedTok = pieceApproxTokens(pc, call.vendor);
-    if (fixedTok === undefined || rawTok <= fixedTok) continue;
+    if (fixedTok === undefined || rawTok === fixedTok) continue;
     // Only adjust when the server's piece estimate looks byte-based (~size / 2.66).
     if (rawTok < Math.round(pc.size / 2.66) * 0.85) continue;
     const delta = rawTok - fixedTok;
@@ -473,7 +477,7 @@ export function adjustMadeOf(made: Composition, call: CallContext): Composition 
     deltas.set(key, (deltas.get(key) ?? 0) + delta);
     totalDelta += delta;
   }
-  if (totalDelta <= 0) return made;
+  if (totalDelta === 0) return made;
   const parts = made.parts
     .map((part) => {
       let sub = 0;
@@ -484,7 +488,7 @@ export function adjustMadeOf(made: Composition, call: CallContext): Composition 
           deltas.delete(k);
         }
       }
-      return sub > 0 ? { ...part, approx_tokens: Math.max(0, part.approx_tokens - sub) } : part;
+      return sub !== 0 ? { ...part, approx_tokens: Math.max(0, part.approx_tokens - sub) } : part;
     })
     .sort((a, b) => b.approx_tokens - a.approx_tokens);
   return { ...made, approx_tokens: Math.max(0, made.approx_tokens - totalDelta), parts };

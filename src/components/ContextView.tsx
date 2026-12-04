@@ -163,23 +163,25 @@ export const ContextView: React.FC<Props> = ({ session, turn, loadTurn, loadSess
     Promise.all([loadTurn(session, turn), wholeSession(loadSession, session)])
       .then(async ([t, s]) => {
         if (!live) return;
-        let refined = t;
+        setTc(t);
+        setSc(s);
+        setError(undefined);
+        setLoading(false);
         if (loadContext && t.made_of?.exchange && t.made_of.bytes <= AUTO_FULL_BYTES) {
           try {
             const call = await loadFullCall(loadContext, turn, t.made_of.exchange);
             if (!live) return;
-            refined = { ...t, made_of: adjustMadeOf(t.made_of, call) };
+            const adjusted = adjustMadeOf(t.made_of, call);
+            if (adjusted !== t.made_of) setTc({ ...t, made_of: adjusted });
           } catch {
             // Keep the server's made_of when the call body cannot be read.
           }
         }
-        setTc(refined);
-        setSc(s);
-        setError(undefined);
       })
-      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => {
-        if (live) setLoading(false);
+      .catch((e: unknown) => {
+        if (!live) return;
+        setError(e instanceof Error ? e.message : String(e));
+        setLoading(false);
       });
     return () => {
       live = false;

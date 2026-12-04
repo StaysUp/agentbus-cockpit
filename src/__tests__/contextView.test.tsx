@@ -342,6 +342,40 @@ describe('ContextView', () => {
     expect(r2.container.querySelector('table.grid tbody')!.textContent).toContain('~200');
     r2.unmount();
   });
+
+  it('does not let a late failed call-refinement read overwrite a newer rev snapshot', async () => {
+    const { act } = await import('react');
+    let rejectFirst!: (err: Error) => void;
+    let calls = 0;
+    const loadContext = async () => {
+      calls += 1;
+      if (calls === 1) return new Promise<CallContext>((_res, rej) => { rejectFirst = rej; });
+      return { exchange: 'x2', vendor: 'anthropic', size: 1000, pieces: [] };
+    };
+    const loadTurn = async (_s: string, _t: string) =>
+      calls === 0 ? turnCtx : { ...turnCtx, window: { ...turnCtx.window!, percent_full: 44 } };
+    const el = (rev: number) => (
+      <ContextView key="race" session="s1" turn="T2" loadTurn={loadTurn} loadSession={async () => sessionCtx} loadContext={loadContext} rev={rev} />
+    );
+    const r = await render(el(0));
+    await flush();
+    expect(r.container.textContent).toContain('25%');
+
+    await act(async () => {
+      r.root.render(el(1));
+    });
+    await flush();
+    expect(r.container.textContent).toContain('44%');
+
+    await act(async () => {
+      rejectFirst(new Error('late network fail'));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(r.container.textContent).toContain('44%');
+    expect(r.container.textContent).not.toContain('25%');
+    r.unmount();
+  });
 });
 
 unmountAll();
