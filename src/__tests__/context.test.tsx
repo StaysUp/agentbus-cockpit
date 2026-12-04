@@ -513,6 +513,36 @@ describe('Image token estimation', () => {
     expect(adj.approx_tokens).toBeGreaterThanOrEqual(expected);
   });
 
+  it('adjustMadeOf still updates individual parts when signed deltas cancel across parts', () => {
+    const small = piece('message', 'assistant', {
+      role: 'assistant',
+      content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: fakePng(2000, 2000, 100) } }],
+    });
+    const smallFixed = pieceApproxTokens(small, 'anthropic')!;
+    const upDelta = smallFixed - small.approx_tokens!; // negative (upward) delta
+    const bigBase = user([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: fakePng(100, 100, 14_000) } }]);
+    const bigFixed = pieceApproxTokens(bigBase, 'anthropic')!;
+    // Give user piece a downward delta that exactly cancels assistant's upward delta.
+    const bigRaw = bigFixed + upDelta;
+    const big = { ...bigBase, approx_tokens: bigRaw };
+    const call: CallContext = { exchange: 'x-bal', vendor: 'anthropic', size: big.size + small.size, pieces: [big, small] };
+    const made = {
+      exchange: 'x-bal',
+      vendor: 'anthropic',
+      bytes: big.size + small.size,
+      approx_tokens: big.approx_tokens + small.approx_tokens!,
+      parts: [
+        { kind: 'message', label: 'user', approx_tokens: big.approx_tokens, bytes: big.size, count: 1 },
+        { kind: 'message', label: 'assistant', approx_tokens: small.approx_tokens!, bytes: small.size, count: 1 },
+      ],
+      note: '',
+    };
+    const adj = adjustMadeOf(made, call);
+    expect(adj.approx_tokens).toBe(made.approx_tokens);
+    expect(adj.parts.find((p) => p.label === 'assistant')!.approx_tokens).toBe(smallFixed);
+    expect(adj.parts.find((p) => p.label === 'user')!.approx_tokens).toBe(big.approx_tokens - upDelta);
+  });
+
   it('ContextTab shows pixel-based estimate for a screenshot message and marks it as an estimate', async () => {
     const data = fakePng(960, 2700, 196_800);
     const call = ctx([

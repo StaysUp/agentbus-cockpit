@@ -477,7 +477,7 @@ export function adjustMadeOf(made: Composition, call: CallContext): Composition 
     deltas.set(key, (deltas.get(key) ?? 0) + delta);
     totalDelta += delta;
   }
-  if (totalDelta === 0) return made;
+  if (Array.from(deltas.values()).every((d) => d === 0)) return made;
   const parts = made.parts
     .map((part) => {
       let sub = 0;
