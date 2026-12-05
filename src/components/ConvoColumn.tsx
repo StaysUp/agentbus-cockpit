@@ -1,6 +1,6 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'lucide-react';
-import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
+import { formatElapsed, liveStatus, LiveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
 import { programOf } from '../data/program';
 import { Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnDetail, Answer } from '../types';
@@ -407,6 +407,239 @@ export function cannotContinue(turns: Turn[]): string {
 function earlierAnswers(turn: Turn, detail: TurnDetail | undefined): Answer[] {
   const all = turn.answers ?? detail?.answers ?? [];
   return all.length > 1 ? all.slice(0, -1) : [];
+}
+
+interface TurnHandlers {
+  onSelectTurn: (turn: Turn) => void;
+  onOpenSession?: (sessionId: string) => void;
+  onStopAsked?: (turn: string) => Promise<'stopping' | 'not-running'>;
+  turnEls: Map<string, HTMLDivElement>;
+}
+
+interface TurnRowProps {
+  turn: Turn;
+  isFirst: boolean;
+  mark: string;
+  stopping: boolean;
+  discarded: boolean;
+  hasLive: boolean;
+  status: LiveStatus | undefined;
+  sessionId: string;
+  sessionRawFolder: string | undefined;
+  folderNote: string | undefined;
+  agents: SavedAgent[] | undefined;
+  canOpenSession: boolean;
+  canStopAsked: boolean;
+  handlersRef: React.RefObject<TurnHandlers>;
+}
+
+function TurnRow({
+  turn,
+  isFirst,
+  mark,
+  stopping,
+  discarded,
+  hasLive,
+  status,
+  sessionId,
+  sessionRawFolder,
+  folderNote,
+  agents,
+  canOpenSession,
+  canStopAsked,
+  handlersRef,
+}: TurnRowProps) {
+  const setTurnEl = useCallback(
+    (el: HTMLDivElement | null) => {
+      const map = handlersRef.current.turnEls;
+      if (el) map.set(turn.id, el);
+      else map.delete(turn.id);
+    },
+    [handlersRef, turn.id]
+  );
+
+  // A turn of the shell agent (a "!" line) reads as a command: its
+  // line, its state, and once it ended how, with its output.
+  if (turn.agent === SHELL_HARNESS) {
+    return (
+      <>
+        {!isFirst && <div className="tsep" />}
+        <div className="cmd-turn" data-turn={turn.id} ref={setTurnEl}>
+          <CommandLine c={turnCommand(turn)} onStop={canStopAsked ? (id) => handlersRef.current.onStopAsked!(id) : undefined} />
+        </div>
+      </>
+    );
+  }
+
+  // Calls and the answer come from the turn's events, which are
+  // loaded when the turn is opened. Until then the list's row gives
+  // the call count, the last call's model and a preview of its reply.
+  const detail = turn.detail;
+  const calls = detail ? detail.modelCalls.length : turn.modelCalls;
+  const lastCall = detail?.modelCalls[detail.modelCalls.length - 1];
+  const model = detail ? lastCall?.requested.model : turn.model;
+  // turn.reply is the one source of the turn's text: App fills it
+  // from the single turn (its whole reply) first, then the events,
+  // then the list. Opening the turn must not fall back to the events'
+  // partial text over the single turn's whole reply.
+  const answer = turn.reply;
+  const answerCut = !detail && turn.replyTruncated;
+  const notes = turnNotes(detail);
+  // While the turn runs, one line stands where its reply will be:
+  // it never grows. The reply replaces it once the last reply is in.
+  const showLive =
+    hasLive && turn.state === 'running' && !(status && !status.running && answer) && !(status?.state === 'finishing' && answer);
+  const replyIn = hasLive && turn.state === 'running' && !showLive;
+  // The turn header's facts: the agent that ran the turn, the model
+  // that made it (once, see turnHeadFacts), then its calls. A line
+  // breaks between facts and between the parts of the agent's name,
+  // never inside one.
+  const head = turnHeadFacts(turnAgentName(turn, agents), model);
+  const facts = [
+    head.agent.length > 0 ? (
+      <i className="tb-agent">
+        {head.agent.map((part, i) => (
+          <React.Fragment key={i}>
+            {i > 0 && <><span className="sep"> ·</span>{' '}</>}
+            <span className="tb-fact">{part}</span>
+          </React.Fragment>
+        ))}
+      </i>
+    ) : null,
+    head.model ? (
+<i className="tb-model">{head.model}</i>
+    ) : null,
+    calls !== undefined ? <i className="tb-calls">{calls} {calls === 1 ? 'model call' : 'model calls'}</i> : null,
+  ].filter((x): x is React.ReactElement => x !== null);
+
+  return (
+    <>
+      {!isFirst && <div className="tsep" />}
+      <div
+        className={`tb pick ${mark}`}
+        ref={setTurnEl}
+        onClick={(e) => {
+          // A click that ends a text selection in this turn is the
+          // person copying, not opening the turn. So is the second
+          // or third click of a double or triple click.
+          if (e.detail > 1 || selectsText(e.currentTarget)) return;
+          handlersRef.current.onSelectTurn(turn);
+        }}
+      >
+        <div className="tb-h">
+          <b>Turn {turn.turnNumber}</b>
+          {facts.length > 0 && (
+            <>
+              {' '}
+              <span>
+                {facts.map((x, i) => (
+                  <React.Fragment key={i}>
+                    {i > 0 && <><span className="sep"> ·</span>{' '}</>}
+                    {x}
+                  </React.Fragment>
+                ))}
+              </span>
+            </>
+          )}
+        </div>
+        <OriginLine turn={turn} agents={agents} onOpenSession={canOpenSession ? (id) => handlersRef.current.onOpenSession!(id) : undefined} />
+        <div className={`m-user${turn.origin ? ' from-agent' : ''}`}>
+          <div className={`bubble${turn.origin?.kind === 'result' ? ' delivered' : ''}`}>
+            {turn.prompt}
+            {turn.promptTruncated ? '…' : ''}
+          </div>
+        </div>
+
+        {showLive && (
+          <div className="m-live">
+            {status ? (
+              <LiveLine status={status} />
+            ) : (
+              <span className="live-line run">
+                <i className="spin run-spin" aria-hidden />
+                <span className="live-text">{STATE.running}</span>
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* A turn that answered more than once (the agent resumed after
+            its own background command) shows each earlier answer, in
+            order, with when it came; turn.reply is the last one. */}
+        {earlierAnswers(turn, detail).map((a, i) => (
+          <React.Fragment key={i}>
+            <div className="m-agent md-reply earlier">
+              <Markdown text={a.text} files={{ session: sessionId, folder: sessionRawFolder }} />
+            </div>
+            <div className="tb-foot">
+              <span className="tb-stat">
+                <time dateTime={a.time} title={new Date(a.time).toLocaleString()}>
+                  {formatWhen(a.time)}
+                </time>
+              </span>
+            </div>
+          </React.Fragment>
+        ))}
+
+        {answer && !showLive && (
+          <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
+            {/* The agent's reply is markdown, shown formatted. The turn panel keeps it raw. */}
+            <Markdown text={answer} cut={answerCut} files={{ session: sessionId, folder: sessionRawFolder }} />
+          </div>
+        )}
+
+        {notes.replayErrors.map((msg, i) => (
+          <Notice key={i} kind="error" className="turn-error">
+            The earlier turns could not be replayed: {msg}
+          </Notice>
+        ))}
+
+        <div className="tb-foot">
+          {replyIn && !stopping && status?.running && status.state === 'finishing' ? (
+            // The reply is in and the turn waits on something (a
+            // background command, the agent's exit): the same line
+            // the session card shows, in full, with its time.
+            <LiveLine status={status} className="tb-live" />
+          ) : (turn.state !== 'finished' || turn.stopped) && !(showLive && !stopping) && (
+            <span
+              className={`tb-state ${turnStateClass(turn)}`}
+              title={turn.state === 'failed' && turn.error ? turn.error : undefined}
+            >
+              {turn.state === 'running' && stopping ? STATE.stopping : replyIn ? STATE.finishing : stateLabel(turn)}
+              {turn.state === 'failed' && !turn.stopped && turn.error ? ` · ${turn.error}` : ''}
+            </span>
+          )}
+          {(turn.discarded || discarded) && (
+            <span className="tb-discarded" title="A Discard dropped this turn's changes">
+              Discarded
+            </span>
+          )}
+          <span className="tb-stat">
+            {folderNote ? (
+              <>
+                <code className="tb-folder">{folderNote}</code> ·{' '}
+              </>
+            ) : null}
+            {formatWhen(turn.endedAt) ? (
+              <>
+                <time dateTime={turn.endedAt} title={new Date(turn.endedAt!).toLocaleString()}>
+                  {formatWhen(turn.endedAt)}
+                </time>{' '}
+                ·{' '}
+              </>
+            ) : null}
+            {turn.durationMs !== undefined ? `${formatDuration(turn.durationMs)} · ` : ''}
+            {formatTokens(turn.usage)} tokens
+            {formatCost(turn.costUsd) ? (
+              <>
+                {' '}· <Cost usd={turn.costUsd} complete={turn.costComplete} />
+              </>
+            ) : null}
+          </span>
+        </div>
+      </div>
+    </>
+  );
 }
 
 export const ConvoColumn: React.FC<ConvoColumnProps> = ({
@@ -1107,6 +1340,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // The chat is prompts and replies, under one header line per turn. A turn's
   // calls and how it continued are in the panel, so opening a turn never
   // makes the chat move. An error line is the exception: it stays on its turn.
+  const handlers: TurnHandlers = { onSelectTurn, onOpenSession, onStopAsked, turnEls: turnEls.current };
+  const handlersRef = useRef<TurnHandlers>(handlers);
+  handlersRef.current = handlers;
 
   return (
     <main id="convo" data-session={session.id}>
@@ -1189,9 +1425,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             const after = (
               <>
                 {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
-                {(agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
-                  <CommandLine key={c.id} c={c} onStop={onStopCommand} />
-                ))}
+                {turn.agent !== SHELL_HARNESS &&
+                  (agentCommands ?? [])
+                    .filter((c) => c.turn === turn.id)
+                    .map((c) => <CommandLine key={c.id} c={c} onStop={onStopCommand} />)}
                 {refusedAfter(ti + 1).map(pendingRow)}
               </>
             );
@@ -1203,200 +1440,28 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             const isSelected = selectedTurn?.id === turn.id;
             // The selected turn carries the mark at the turn and call levels.
             const mark = panelOpen && isSelected && level !== 'session' ? 'sel lvl-sel' : '';
-            // Calls and the answer come from the turn's events, which are
-            // loaded when the turn is opened. Until then the list's row gives
-            // the call count, the last call's model and a preview of its reply.
-            const detail = turn.detail;
-            const calls = detail ? detail.modelCalls.length : turn.modelCalls;
-            const lastCall = detail?.modelCalls[detail.modelCalls.length - 1];
-            const model = detail ? lastCall?.requested.model : turn.model;
-            // turn.reply is the one source of the turn's text: App fills it
-            // from the single turn (its whole reply) first, then the events,
-            // then the list. Opening the turn must not fall back to the events'
-            // partial text over the single turn's whole reply.
-            const answer = turn.reply;
-            const answerCut = !detail && turn.replyTruncated;
-            const notes = turnNotes(detail);
-            // While the turn runs, one line stands where its reply will be:
-            // it never grows. The reply replaces it once the last reply is in.
             const liveEvents = liveEventsOf(turn);
             const status = liveEvents && liveEvents.length > 0 ? liveStatus(liveEvents, now, turn.agent) : undefined;
-            const showLive =
-              live !== undefined && turn.state === 'running' && !(status && !status.running && answer) && !(status?.state === 'finishing' && answer);
-            const replyIn = live !== undefined && turn.state === 'running' && !showLive;
-            // The turn header's facts: the agent that ran the turn, the model
-            // that made it (once, see turnHeadFacts), then its calls. A line
-            // breaks between facts and between the parts of the agent's name,
-            // never inside one.
-            const head = turnHeadFacts(turnAgentName(turn, agents), model);
-            const facts = [
-              head.agent.length > 0 ? (
-                <i className="tb-agent">
-                  {head.agent.map((part, i) => (
-                    <React.Fragment key={i}>
-                      {i > 0 && <><span className="sep"> ·</span>{' '}</>}
-                      <span className="tb-fact">{part}</span>
-                    </React.Fragment>
-                  ))}
-                </i>
-              ) : null,
-              head.model ? (
-<i className="tb-model">{head.model}</i>
-              ) : null,
-              calls !== undefined ? <i className="tb-calls">{calls} {calls === 1 ? 'model call' : 'model calls'}</i> : null,
-            ].filter((x): x is React.ReactElement => x !== null);
-
-            // A turn of the shell agent (a "!" line) reads as a command: its
-            // line, its state, and once it ended how, with its output.
-            if (turn.agent === SHELL_HARNESS) {
-              return (
-                <React.Fragment key={turn.id}>
-                  {ti > 0 && <div className="tsep" />}
-                  <div
-                    className="cmd-turn"
-                    data-turn={turn.id}
-                    ref={(el) => {
-                      if (el) turnEls.current.set(turn.id, el);
-                      else turnEls.current.delete(turn.id);
-                    }}
-                  >
-                    <CommandLine c={turnCommand(turn)} onStop={onStopAsked} />
-                  </div>
-                  {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
-                  {refusedAfter(ti + 1).map(pendingRow)}
-                </React.Fragment>
-              );
-            }
-
+            const tf = turnFolder(turn);
+            const folderNote = tf && tf !== sessionFolder ? tf : undefined;
             return (
               <React.Fragment key={turn.id}>
-                {ti > 0 && <div className="tsep" />}
-                <div
-                  className={`tb pick ${mark}`}
-                  ref={(el) => {
-                    if (el) turnEls.current.set(turn.id, el);
-                    else turnEls.current.delete(turn.id);
-                  }}
-                  onClick={(e) => {
-                    // A click that ends a text selection in this turn is the
-                    // person copying, not opening the turn. So is the second
-                    // or third click of a double or triple click.
-                    if (e.detail > 1 || selectsText(e.currentTarget)) return;
-                    onSelectTurn(turn);
-                  }}
-                >
-                  <div className="tb-h">
-                    <b>Turn {turn.turnNumber}</b>
-                    {facts.length > 0 && (
-                      <>
-                        {' '}
-                        <span>
-                          {facts.map((x, i) => (
-                            <React.Fragment key={i}>
-                              {i > 0 && <><span className="sep"> ·</span>{' '}</>}
-                              {x}
-                            </React.Fragment>
-                          ))}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                  <OriginLine turn={turn} agents={agents} onOpenSession={onOpenSession} />
-                  <div className={`m-user${turn.origin ? ' from-agent' : ''}`}>
-                    <div className={`bubble${turn.origin?.kind === 'result' ? ' delivered' : ''}`}>
-                      {turn.prompt}
-                      {turn.promptTruncated ? '…' : ''}
-                    </div>
-                  </div>
-
-                  {showLive && (
-                    <div className="m-live">
-                      {status ? (
-                        <LiveLine status={status} />
-                      ) : (
-                        <span className="live-line run">
-                          <i className="spin run-spin" aria-hidden />
-                          <span className="live-text">{STATE.running}</span>
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {/* A turn that answered more than once (the agent resumed after
-                      its own background command) shows each earlier answer, in
-                      order, with when it came; turn.reply is the last one. */}
-                  {earlierAnswers(turn, detail).map((a, i) => (
-                    <React.Fragment key={i}>
-                      <div className="m-agent md-reply earlier">
-                        <Markdown text={a.text} files={{ session: session.id, folder: session.folder }} />
-                      </div>
-                      <div className="tb-foot">
-                        <span className="tb-stat">
-                          <time dateTime={a.time} title={new Date(a.time).toLocaleString()}>
-                            {formatWhen(a.time)}
-                          </time>
-                        </span>
-                      </div>
-                    </React.Fragment>
-                  ))}
-
-                  {answer && !showLive && (
-                    <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
-                      {/* The agent's reply is markdown, shown formatted. The turn panel keeps it raw. */}
-                      <Markdown text={answer} cut={answerCut} files={{ session: session.id, folder: session.folder }} />
-                    </div>
-                  )}
-
-                  {notes.replayErrors.map((msg, i) => (
-                    <Notice key={i} kind="error" className="turn-error">
-                      The earlier turns could not be replayed: {msg}
-                    </Notice>
-                  ))}
-
-                  <div className="tb-foot">
-                    {replyIn && !stopping?.has(turn.id) && status?.running && status.state === 'finishing' ? (
-                      // The reply is in and the turn waits on something (a
-                      // background command, the agent's exit): the same line
-                      // the session card shows, in full, with its time.
-                      <LiveLine status={status} className="tb-live" />
-                    ) : (turn.state !== 'finished' || turn.stopped) && !(showLive && !stopping?.has(turn.id)) && (
-                      <span
-                        className={`tb-state ${turnStateClass(turn)}`}
-                        title={turn.state === 'failed' && turn.error ? turn.error : undefined}
-                      >
-                        {turn.state === 'running' && stopping?.has(turn.id) ? STATE.stopping : replyIn ? STATE.finishing : stateLabel(turn)}
-                        {turn.state === 'failed' && !turn.stopped && turn.error ? ` · ${turn.error}` : ''}
-                      </span>
-                    )}
-                    {(turn.discarded || discardedTurns?.has(turn.id)) && (
-                      <span className="tb-discarded" title="A Discard dropped this turn's changes">
-                        Discarded
-                      </span>
-                    )}
-                    <span className="tb-stat">
-                      {turnFolder(turn) && turnFolder(turn) !== sessionFolder ? (
-                        <>
-                          <code className="tb-folder">{turnFolder(turn)}</code> ·{' '}
-                        </>
-                      ) : null}
-                      {formatWhen(turn.endedAt) ? (
-                        <>
-                          <time dateTime={turn.endedAt} title={new Date(turn.endedAt!).toLocaleString()}>
-                            {formatWhen(turn.endedAt)}
-                          </time>{' '}
-                          ·{' '}
-                        </>
-                      ) : null}
-                      {turn.durationMs !== undefined ? `${formatDuration(turn.durationMs)} · ` : ''}
-                      {formatTokens(turn.usage)} tokens
-                      {formatCost(turn.costUsd) ? (
-                        <>
-                          {' '}· <Cost usd={turn.costUsd} complete={turn.costComplete} />
-                        </>
-                      ) : null}
-                    </span>
-                  </div>
-                </div>
+                <TurnRow
+                  turn={turn}
+                  isFirst={ti === 0}
+                  mark={mark}
+                  stopping={!!stopping?.has(turn.id)}
+                  discarded={!!discardedTurns?.has(turn.id)}
+                  hasLive={live !== undefined}
+                  status={status}
+                  sessionId={session.id}
+                  sessionRawFolder={session.folder}
+                  folderNote={folderNote}
+                  agents={agents}
+                  canOpenSession={!!onOpenSession}
+                  canStopAsked={!!onStopAsked}
+                  handlersRef={handlersRef}
+                />
                 {after}
               </React.Fragment>
             );
