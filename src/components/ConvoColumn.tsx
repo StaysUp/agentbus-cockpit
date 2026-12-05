@@ -409,6 +409,46 @@ function earlierAnswers(turn: Turn, detail: TurnDetail | undefined): Answer[] {
   return all.length > 1 ? all.slice(0, -1) : [];
 }
 
+function sameAnswers(a: Answer[] | undefined, b: Answer[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].text !== b[i].text || a[i].time !== b[i].time) return false;
+  }
+  return true;
+}
+
+function samePlain(a: object | null | undefined, b: object | null | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ak = Object.keys(a);
+  if (ak.length !== Object.keys(b).length) return false;
+  const oa = a as Record<string, unknown>;
+  const ob = b as Record<string, unknown>;
+  for (const k of ak) {
+    if (!Object.prototype.hasOwnProperty.call(ob, k) || oa[k] !== ob[k]) return false;
+  }
+  return true;
+}
+
+function sameTurn(a: Turn, b: Turn): boolean {
+  if (a === b) return true;
+  const ak = Object.keys(a) as (keyof Turn)[];
+  if (ak.length !== Object.keys(b).length) return false;
+  for (const k of ak) {
+    if (!Object.prototype.hasOwnProperty.call(b, k)) return false;
+    if (a[k] === b[k]) continue;
+    if (k === 'usage' || k === 'origin') {
+      if (!samePlain(a[k], b[k])) return false;
+    } else if (k === 'answers') {
+      if (!sameAnswers(a.answers, b.answers)) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
 interface TurnHandlers {
   onSelectTurn: (turn: Turn) => void;
   onOpenSession?: (sessionId: string) => void;
@@ -424,6 +464,9 @@ interface TurnRowProps {
   discarded: boolean;
   hasLive: boolean;
   status: LiveStatus | undefined;
+  // Local calendar day (from Date.now(), matching formatWhen); unused inside
+  // TurnRow — only busts memoization when the day rolls over past midnight.
+  dayKey: string;
   sessionId: string;
   sessionRawFolder: string | undefined;
   folderNote: string | undefined;
@@ -433,7 +476,28 @@ interface TurnRowProps {
   handlersRef: React.RefObject<TurnHandlers>;
 }
 
-function TurnRow({
+function sameTurnRowProps(a: TurnRowProps, b: TurnRowProps): boolean {
+  return (
+    a.isFirst === b.isFirst &&
+    a.mark === b.mark &&
+    a.stopping === b.stopping &&
+    a.discarded === b.discarded &&
+    a.hasLive === b.hasLive &&
+    a.status === b.status &&
+    a.dayKey === b.dayKey &&
+    a.sessionId === b.sessionId &&
+    a.sessionRawFolder === b.sessionRawFolder &&
+    a.folderNote === b.folderNote &&
+    a.agents === b.agents &&
+    a.canOpenSession === b.canOpenSession &&
+    a.canStopAsked === b.canStopAsked &&
+    sameTurn(a.turn, b.turn)
+  );
+}
+
+// One rendered turn. Memoized so finished, unchanged turns are skipped while a
+// later turn streams, polls, or ticks, or while the person types.
+const TurnRow = React.memo(function TurnRow({
   turn,
   isFirst,
   mark,
@@ -640,7 +704,7 @@ function TurnRow({
       </div>
     </>
   );
-}
+}, sameTurnRowProps);
 
 export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   session,
@@ -1343,6 +1407,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const handlers: TurnHandlers = { onSelectTurn, onOpenSession, onStopAsked, turnEls: turnEls.current };
   const handlersRef = useRef<TurnHandlers>(handlers);
   handlersRef.current = handlers;
+  const localNow = new Date();
+  const dayKey = `${localNow.getFullYear()}-${localNow.getMonth()}-${localNow.getDate()}`;
 
   return (
     <main id="convo" data-session={session.id}>
@@ -1454,6 +1520,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   discarded={!!discardedTurns?.has(turn.id)}
                   hasLive={live !== undefined}
                   status={status}
+                  dayKey={dayKey}
                   sessionId={session.id}
                   sessionRawFolder={session.folder}
                   folderNote={folderNote}
