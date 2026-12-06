@@ -348,7 +348,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     ? `${PRODUCT} adds your OpenRouter key to each call.`
                     : apiKey
                       ? `${PRODUCT} adds your ${vendorKeys[access?.key_name ?? ""]?.label ?? access?.label ?? "API key"} to each call.`
-                      : `${PRODUCT} adds your ${hName} sign-in to each call.`}
+                      : `Use your ${hName} sign-in.`}
                 </span>
               </div>
               {subscriptions && form.access === "subscription" && form.harness && (

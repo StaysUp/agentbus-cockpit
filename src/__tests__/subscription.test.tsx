@@ -140,6 +140,14 @@ describe('ConnectStep', () => {
     expect(container.querySelector('.cs-next')).toBeNull();
   });
 
+  it('shows the runner login guidance for a service without Connect routes', async () => {
+    const api = { ...fakeApi(), list: async () => ({ subscriptions: [{ harness: 'claude', usage_known: false }] }) };
+    const { container } = await render(<ConnectStep harness="claude" api={api} inForm />);
+    await flush();
+    expect(container.querySelector('button')).toBeNull();
+    expect(container.textContent).toContain('Claude Code uses its own login on the machine running the turn.');
+  });
+
   it('shows nothing where the service connects no subscriptions', async () => {
     const api = { ...fakeApi(), list: vi.fn(async () => null) };
     const { container } = await render(<ConnectStep harness="claude" api={api} />);

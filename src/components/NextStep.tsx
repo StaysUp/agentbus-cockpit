@@ -18,7 +18,7 @@ export const NextStep: React.FC<{
   let act: (() => void) | undefined;
   switch (step.kind) {
     case 'add-agent':
-      text = `Add your first agent, then connect it to start a ${SESSION}.`;
+      text = `Add your first agent to start a ${SESSION}.`;
       label = 'Add agent';
       act = onAddAgent;
       break;

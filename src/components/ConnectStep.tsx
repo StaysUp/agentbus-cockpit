@@ -206,6 +206,11 @@ export const ConnectStep: React.FC<{
     );
   }
 
+  // Since 0.6.11 the service omits both connection flags and the Connect routes.
+  if (sub.connected === undefined && sub.expired === undefined) {
+    return <span className="nd-note">{harnessName(harness)} uses its own login on the machine running the turn. Check its status in Machines.</span>;
+  }
+
   const phase: ConnectPhase =
     starting || running
       ? 'connecting'
