@@ -4,10 +4,11 @@ import { AgentFields, SavedAgent } from '../types';
 // its list after a refusal or a lost reply before choosing another name.
 export async function saveDetectedAgent(
   fields: AgentFields,
-  known: SavedAgent[],
   create: (fields: AgentFields) => Promise<SavedAgent>,
   list: () => Promise<SavedAgent[]>,
 ): Promise<SavedAgent> {
+  // Only a service response during this save can establish an existing ID.
+  let known: SavedAgent[] = [];
   for (let number = 1; ; number++) {
     const suffix = number === 1 ? '' : ` (${number})`;
     // AgentBus limits names to 100 UTF-8 bytes. A long provider model can
@@ -20,7 +21,11 @@ export async function saveDetectedAgent(
       try {
         return await create({ ...fields, name });
       } catch (error) {
-        known = await list().catch(() => []);
+        try {
+          known = await list();
+        } catch {
+          throw new Error(`${(error as Error).message}. The agent may have been saved. Reopen New session to check.`);
+        }
         taken = find(known);
         if (!taken) throw error;
       }

@@ -1203,7 +1203,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setAgentsKey((k) => k + 1);
   };
   const saveDetected = async (fields: AgentFields): Promise<SavedAgent> => {
-    const saved = await saveDetectedAgent(fields, savedAgents ?? [], (f) => dataSource.createAgent!(f), loadSaved);
+    const saved = await saveDetectedAgent(fields, (f) => dataSource.createAgent!(f), loadSaved);
     setSavedAgents((list) => [...(list ?? []).filter((a) => a.id !== saved.id), saved]);
     setAgentsKey((key) => key + 1);
     return saved;

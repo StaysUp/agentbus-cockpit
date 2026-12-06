@@ -643,6 +643,20 @@ describe('New session', () => {
     r.unmount();
   });
 
+  it('creates a fresh agent when another client deleted the agent cached by App', async () => {
+    const svc = fakeService({ sessions: [], agents: AGENTS, saved: [SAVED[0]] });
+    const r = await mount(svc);
+    svc.state.saved = [];
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    await setValue(dialog.querySelector('input[name="folder"]'), '/work');
+    await startWith(r, dialog, 'hi');
+    expect(svc.state.saved).toMatchObject([{ id: 'a_1', harness: 'claude' }]);
+    expect(sentBody(svc)).toMatchObject({ agent: 'a_1' });
+    r.unmount();
+  });
+
   it('starts with a detected harness and saves it only on first use', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS, saved: [] });
     const r = await mount(svc);
