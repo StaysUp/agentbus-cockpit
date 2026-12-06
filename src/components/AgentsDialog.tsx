@@ -78,7 +78,7 @@ function autoName(f: FormState, harnesses: Harness[]): string {
 // harness uses its own default (a fixed name can be one the account
 // refuses, as gpt-5.5 on a ChatGPT sign-in); the first offered on
 // OpenRouter or a provider such as xAI, which need one.
-function startModel(acc: AccessOption | undefined): string {
+export function startModel(acc: AccessOption | undefined): string {
   if (!acc || acc.kind === "subscription" || acc.kind === "api") return "";
   return acc.models[0] ?? "";
 }

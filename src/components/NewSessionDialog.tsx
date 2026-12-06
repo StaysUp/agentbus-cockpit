@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderInfo, isAgentBusCopy, lastMachine, lastMode, RECENT_KEEP, recentFolders, rememberMode, shortPaths } from '../data/folders';
-import { Harness, RunnerInfo, SavedAgent, SessionSetup, WorkspaceMode } from '../types';
-import { agentLine } from './AgentsDialog';
-import { Button, Seg, Select } from './Controls';
+import { AccessOption, AgentFields, Harness, RunnerInfo, SavedAgent, SessionSetup, WorkspaceMode } from '../types';
+import { agentLine, startModel } from './AgentsDialog';
+import { Button, Combo, Seg, Select } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
 import { CloseIcon, PlusIcon } from './Icons';
 import { Notice, WithCode } from './Notice';
-import { LOADING, PRODUCT, SESSION } from '../words';
+import { harnessName, LOADING, PRODUCT, SESSION } from '../words';
 
 interface NewSessionDialogProps {
   // The folders sessions were started in, from the record, newest first:
@@ -16,6 +16,7 @@ interface NewSessionDialogProps {
   recentFolders?: (machine?: string) => string[] | null;
   // The saved agents (GET /api/v0/agents).
   loadAgents: () => Promise<SavedAgent[]>;
+  saveDetected?: (fields: AgentFields) => Promise<SavedAgent>;
   // The harnesses, to say which agents cannot start here. Optional.
   loadHarnesses?: () => Promise<Harness[]>;
   // Sets the session up (folder, mode, agent, name) and opens its empty
@@ -39,6 +40,10 @@ interface NewSessionDialogProps {
   // names no machine, where the folder is a path on the one AgentBus runs on.
   machines?: RunnerInfo[];
 }
+
+// A shell advertises access "none" for command turns. The agent creation
+// API accepts only model-backed access.
+const availableAccess = (option: AccessOption) => !option.disabled && option.kind !== 'none';
 
 // What each mode does, under the choice.
 const MODE_NOTE: Record<WorkspaceMode, string> = {
@@ -97,6 +102,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   recentFolders: fromRecord,
   folderPaths,
   loadAgents,
+  saveDetected,
   loadHarnesses,
   onStart,
   onClose,
@@ -108,7 +114,9 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const [agents, setAgents] = useState<SavedAgent[] | null>(null);
   const [harnesses, setHarnesses] = useState<Harness[] | undefined>(undefined);
   const [agentsError, setAgentsError] = useState<string | null>(null);
-  const [agent, setAgent] = useState(initialAgent ?? '');
+  const [selection, setSelection] = useState(initialAgent ?? '');
+  const [accessKind, setAccessKind] = useState('');
+  const [modelInput, setModelInput] = useState<string | undefined>();
   // The machines a session can start on: each runner that reports its
   // machine. A connector from before 0.5 takes no work.
   const usable = machines.filter((m) => m.role !== 'connector' && !!m.machine);
@@ -189,6 +197,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const pickMachine = (m: string) => {
     setMachineTouched(true);
     if (m !== machine) {
+      setAccessKind('');
+      setModelInput(undefined);
       setWheres([null]);
       setActive(0);
     }
@@ -264,8 +274,6 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         if (!active) return;
         setAgents(list);
         setHarnesses(hs);
-        const ok = (a: SavedAgent) => !hs || hs.some((h) => h.name === a.harness && h.found);
-        setAgent((cur) => (list.some((a) => a.id === cur && ok(a)) ? cur : (list.find(ok)?.id ?? '')));
       },
       (err: Error) => active && setAgentsError(err.message)
     );
@@ -274,7 +282,27 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     };
   }, [loadAgents, loadHarnesses]);
 
+  const detected = saveDetected && agents ? (harnesses ?? []).filter((h) =>
+    !h.disabled && h.access?.some(availableAccess) &&
+    (byMachine ? picked?.online && picked.harnesses?.some((r) => r.name === h.name && r.found) : h.found) &&
+    !agents.some((a) => a.harness === h.name)
+  ) : [];
+  const options = [
+    ...(agents ?? []).map((a) => ({ value: a.id, label: a.name, disabled: !found(a), hint: found(a) ? undefined : 'not installed' })),
+    ...detected.map((h) => ({ value: 'detected:' + h.name, label: harnessName(h.name, h.label), hint: 'installed', disabled: false })),
+  ];
+  const agent = options.find((o) => o.value === selection && !o.disabled)?.value ?? options.find((o) => !o.disabled)?.value ?? '';
   const chosen = agents?.find((a) => a.id === agent);
+  const tool = detected.find((h) => 'detected:' + h.name === agent);
+  const accessOptions = tool?.access?.filter(availableAccess) ?? [];
+  const access = accessOptions.find((a) => a.kind === accessKind) ?? accessOptions[0];
+  const model = modelInput ?? startModel(access);
+  const needsModel = !!access && access.kind !== 'subscription' && access.kind !== 'api';
+  const changeSelection = (value: string) => {
+    setSelection(value);
+    setAccessKind('');
+    setModelInput(undefined);
+  };
   const filled = (w: Where | null) => !!w && ('ref' in w || w.path.trim() !== '');
   const hasWhere = wheres.every(filled);
   // Several folders are one per row, on one machine: the service refuses the
@@ -287,7 +315,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const mixed = several && rowMachines.size > 1;
   const rowsOk = !twice && !mixed;
   const machineOk = !byMachine || (!!picked && picked.online);
-  const ready = agent !== '' && hasWhere && rowsOk && machineOk && !starting;
+  const ready = agent !== '' && (!needsModel || !!model.trim()) && hasWhere && rowsOk && machineOk && !starting;
 
   // A path being typed in a row (not one picked): the picks narrow to the
   // folders whose name or path holds what is typed. When none does, the
@@ -327,8 +355,20 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         : 'ref' in one
           ? { folder_ref: one.ref, machine: one.machine }
           : { folder: one.path.trim(), ...(byMachine ? { machine: machine } : {}) };
+      let savedId = agent;
+      if (tool && access && saveDetected) {
+        const label = harnessName(tool.name, tool.label);
+        const saved = await saveDetected({
+          harness: tool.name, access: access.kind, name: model.trim() ? label + ' · ' + model.trim() : label,
+          ...(model.trim() ? { model: model.trim() } : {}),
+          ...(access.kind === 'openrouter' && access.key_env ? { key_env: access.key_env } : {}),
+        });
+        savedId = saved.id;
+        setAgents((list) => [...(list ?? []).filter((a) => a.id !== saved.id), saved]);
+        changeSelection(saved.id);
+      }
       rememberMode(mode);
-      await onStart({ agent, ...at, mode, onChecking: () => setChecking(true) }, name.trim() || undefined);
+      await onStart({ agent: savedId, ...at, mode, onChecking: () => setChecking(true) }, name.trim() || undefined);
     } catch (err) {
       setChecking(false);
       const msg = (err as Error).message;
@@ -347,18 +387,36 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             value={agent}
             disabled={!agents}
             placeholder={agents ? 'No agents' : agentsError ? '' : LOADING}
-            options={(agents ?? []).map((a) => ({
-              value: a.id,
-              label: a.name,
-              hint: found(a) ? undefined : 'not installed',
-              disabled: !found(a),
-            }))}
-            onChange={setAgent}
+            options={options}
+            onChange={changeSelection}
           />
         </label>
         {chosen && <div className="nd-note">{agentLine(chosen, harnesses)}</div>}
+        {tool && access && (
+          <>
+            {accessOptions.length > 1 && (
+              <label><span>Access</span>
+                <Select name="access" label="Access" value={access.kind}
+                  options={accessOptions.map((a) => ({ value: a.kind, label: a.label }))}
+                  onChange={(kind) => { setAccessKind(kind); setModelInput(undefined); }} />
+              </label>
+            )}
+            {needsModel && (
+              <label><span>Model</span>
+                <Combo name="model" label="Model" value={model} suggestions={access.models} onChange={setModelInput} />
+              </label>
+            )}
+            <div className="nd-note">
+              {access.kind === 'subscription'
+                ? (picked?.harnesses?.find((h) => h.name === tool.name)?.login === 'no'
+                  ? 'Sign in to this tool on the selected machine before sending a message.'
+                  : 'Uses the tool’s own login and default model.')
+                : `Uses ${access.label}. Manage keys in Settings.`}
+            </div>
+          </>
+        )}
         {agentsError && <Notice kind="error">{agentsError}</Notice>}
-        {agents && agents.length === 0 && (
+        {agents && options.length === 0 && (
           <div className="nd-note">
             No agents yet.{' '}
             {onAddAgent && (
@@ -508,7 +566,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           </Notice>
         )}
         <DialogActions>
-          <Button kind="primary" type="submit" className="nd-start" disabled={starting || !agents || !machineOk}>
+          <Button kind="primary" type="submit" className="nd-start" disabled={starting || !agent || !machineOk || (needsModel && !model.trim())}>
             {checking ? 'Checking…' : starting ? 'Starting…' : 'Start'}
           </Button>
         </DialogActions>

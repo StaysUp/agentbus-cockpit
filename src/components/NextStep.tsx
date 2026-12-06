@@ -9,19 +9,13 @@ import { Notice } from './Notice';
 
 export const NextStep: React.FC<{
   step: Step;
-  onAddAgent?: () => void;
   onConnect?: (agentId: string) => void;
   onNewSession?: (agentId?: string) => void;
-}> = ({ step, onAddAgent, onConnect, onNewSession }) => {
+}> = ({ step, onConnect, onNewSession }) => {
   let text: string;
   let label: string;
   let act: (() => void) | undefined;
   switch (step.kind) {
-    case 'add-agent':
-      text = `Add your first agent, then connect it to start a ${SESSION}.`;
-      label = 'Add agent';
-      act = onAddAgent;
-      break;
     case 'connect':
       text = `Connect ${step.agent.name} to start a ${SESSION}.`;
       label = 'Connect';

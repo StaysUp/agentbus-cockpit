@@ -47,6 +47,7 @@ import {
   RunRequest,
   SessionSetup,
   SavedAgent,
+  AgentFields,
   SessionDetail,
   SessionEventsOptions,
   SessionList,
@@ -1186,6 +1187,22 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     await dataSource.removeAgent!(id);
     setAgentsKey((k) => k + 1);
   };
+  const saveDetected = async (fields: AgentFields): Promise<SavedAgent> => {
+    let saved: SavedAgent;
+    try {
+      saved = await dataSource.createAgent!(fields);
+    } catch (err) {
+      // Another tab may already have created this configuration, or the
+      // create reply may have been lost. The server enforces unique names.
+      const list = await loadSaved().catch(() => []);
+      const existing = list.find((a) => a.name === fields.name && a.harness === fields.harness &&
+        a.access === fields.access && (a.model ?? '') === (fields.model ?? '') && (a.key_env ?? '') === (fields.key_env ?? ''));
+      if (!existing) throw err;
+      saved = existing;
+    }
+    setAgentsKey((key) => key + 1);
+    return saved;
+  };
   // A draft's first message: the session and its first turn, in the workspace
   // the draft already holds. The folder was checked when that workspace was
   // made, so this cannot be refused for the folder.
@@ -1795,16 +1812,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         }}
         onAgents={() => setAgentsMenu(true)}
         // New session starts on the selected agent when it is a saved one.
-        // With no agent saved yet, New waits: the column and the chat say to add one first.
         onNewSession={
-          canStart && (!canKeepAgents || (savedAgents?.length ?? 0) > 0)
+          canStart
             ? () => setNewSession({ agent: savedAgents?.find((a) => a.id === selectedAgentId)?.id })
             : undefined
         }
         onRename={renameSession}
         agents={savedAgents}
         empty={personSessions.length === 0}
-        noAgentYet={canStart && canKeepAgents && savedAgents?.length === 0}
         showArchived={showArchived}
         archivedCount={archivedCount}
         onToggleArchived={archivedCount > 0 || showArchived ? () => setShowArchived((v) => !v) : undefined}
@@ -1902,7 +1917,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
             {firstStep ? (
               <NextStepHint
                 step={firstStep}
-                onAddAgent={canKeepAgents ? () => setAgentsDialog({}) : undefined}
                 onConnect={
                   canKeepAgents
                     ? (id) => {
@@ -2018,6 +2032,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           recentFolders={recentFoldersOf}
           folderPaths={folderPaths}
           loadAgents={loadSaved}
+          saveDetected={canKeepAgents ? saveDetected : undefined}
           loadHarnesses={dataSource.getHarnesses ? loadHarnesses : undefined}
           onStart={startRun}
           folders={folders}

@@ -557,6 +557,33 @@ describe('New session', () => {
     r.unmount();
   });
 
+  it('lists tools on the selected machine and saves the chosen provider model', async () => {
+    const tool = { name: 'opencode', label: 'OpenCode', found: true, access: [
+      { kind: 'openrouter', label: 'OpenRouter', models: ['vendor/model'], key_env: 'OPENROUTER_API_KEY' },
+      { kind: 'xai', label: 'xAI', models: ['grok'] },
+    ] };
+    const runner = (id: string, names: string[]) => ({
+      id, machine: id, role: 'runner', name: id, online: true, labels: [],
+      harnesses: names.map((name) => ({ name, found: true })),
+    });
+    const svc = fakeService({ sessions: [], saved: [], agents: [
+      AGENTS[0], tool, { name: 'shell', found: true, access: [{ kind: 'none', models: [] }] },
+    ], runners: [runner('local', ['claude', 'shell']), runner('remote', ['opencode'])] });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    expect((await optionsOf(dialog, 'agent')).map(([id]) => id)).toEqual(['detected:claude']);
+    await chooseOpt(dialog, 'machine', 'remote');
+    expect((await optionsOf(dialog, 'agent')).map(([id]) => id)).toEqual(['detected:opencode']);
+    await chooseOpt(dialog, 'access', 'xai');
+    await setValue(dialog.querySelector('input[name="model"]'), 'grok-custom');
+    await setValue(dialog.querySelector('input[name="folder"]'), '/work');
+    await startWith(r, dialog, 'hi');
+    expect(svc.state.saved).toMatchObject([{ harness: 'opencode', access: 'xai', model: 'grok-custom' }]);
+    r.unmount();
+  });
+
   it('with no sessions, the column shows a short line and New; the chat says the first step', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS });
     const r = await mount(svc);
@@ -568,16 +595,20 @@ describe('New session', () => {
     r.unmount();
   });
 
-  it('with no agent saved, New waits and the chat says to add one first', async () => {
+  it('starts with a detected harness and saves it only on first use', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS, saved: [] });
     const r = await mount(svc);
-    expect(r.container.querySelector('#sessions button.new-session')).toBeNull();
-    // No New button here, so the column does not name it: it gives the first step.
-    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Add an agent first.');
-    // The line names the Agents column's button as it reads on screen.
-    expect(r.container.querySelector('#agents button.add-agent')?.textContent).toBe('New');
-    expect(r.container.querySelector('#convo .next-step')!.textContent).toContain('Add your first agent, then connect it to start a session.');
-    expect(r.container.querySelector('#convo .next-step-go')!.textContent).toBe('Add agent');
+    await click(r.container.querySelector('#convo .next-step-go'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    const options = await optionsOf(dialog, 'agent');
+    expect(options.map((o) => o[0])).toEqual(['detected:claude']);
+    const creates = () => svc.reqs.filter((q) => q.method === 'POST' && q.path === '/api/v0/agents');
+    expect(creates()).toHaveLength(0);
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await startWith(r, dialog, 'hi');
+    expect(creates().map((r) => r.body)).toEqual([{ name: 'Claude Code', harness: 'claude', access: 'subscription' }]);
+    expect(sentBody(svc)).toMatchObject({ agent: 'a_1' });
     r.unmount();
   });
 });

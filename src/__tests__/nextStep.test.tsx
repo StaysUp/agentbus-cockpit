@@ -23,9 +23,9 @@ describe('nextStep', () => {
     expect(nextStep([CLAUDE], subs(true), 1)).toBeNull();
     expect(nextStep([], subs(true), 3)).toBeNull();
   });
-  it('with no agent, says add one', () => {
-    expect(nextStep([], subs(false), 0)).toEqual({ kind: 'add-agent' });
-    expect(nextStep([], undefined, 0)).toEqual({ kind: 'add-agent' });
+  it('with no saved agent, offers a new session', () => {
+    expect(nextStep([], subs(false), 0)).toEqual({ kind: 'start' });
+    expect(nextStep([], undefined, 0)).toEqual({ kind: 'start' });
   });
   it('waits for the subscriptions rather than flip from start to connect', () => {
     expect(nextStep([CLAUDE], undefined, 0)).toBeNull();
@@ -43,13 +43,8 @@ describe('nextStep', () => {
 
 describe('NextStep', () => {
   it('shows the step in the hint look, and its button does it', async () => {
-    const add = vi.fn();
     const connect = vi.fn();
     const start = vi.fn();
-    const a = await render(<NextStep step={{ kind: 'add-agent' }} onAddAgent={add} />);
-    expect(a.container.querySelector('.form-hint')?.textContent).toContain('Add your first agent');
-    await click(a.container.querySelector('.next-step-go')!);
-    expect(add).toHaveBeenCalled();
     const c = await render(<NextStep step={{ kind: 'connect', agent: CLAUDE }} onConnect={connect} />);
     expect(c.container.querySelector('.form-hint')?.textContent).toContain('Connect Claude Code to start a session.');
     await click(c.container.querySelector('.next-step-go')!);
@@ -59,7 +54,7 @@ describe('NextStep', () => {
     expect(start).toHaveBeenCalledWith('codex');
   });
   it('leaves out a button the source cannot act on', async () => {
-    const r = await render(<NextStep step={{ kind: 'add-agent' }} />);
+    const r = await render(<NextStep step={{ kind: 'start' }} />);
     expect(r.container.querySelector('.next-step-go')).toBeNull();
   });
 });
