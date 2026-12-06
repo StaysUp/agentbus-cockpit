@@ -142,7 +142,17 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                   {call.tools.map((tc) => (
                     <tr key={tc.requested.id} className="ev" onClick={() => onOpenEvent?.(turn, tc.requested.id)}>
                       <td>
-                        <code>{tc.requested.tool_name}</code>
+                        <button
+                          type="button"
+                          className="row-open"
+                          aria-label={`Open ${tc.requested.tool_name ?? 'tool call'}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenEvent?.(turn, tc.requested.id);
+                          }}
+                        >
+                          <code>{tc.requested.tool_name}</code>
+                        </button>
                       </td>
                       <td className="sm">
                         <code>{toolInputSummary(tc.requested.tool_input).slice(0, 80)}</code>
