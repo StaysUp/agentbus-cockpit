@@ -1,3 +1,4 @@
+import { saveDetectedAgent } from './data/saveDetected';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
@@ -1188,18 +1189,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setAgentsKey((k) => k + 1);
   };
   const saveDetected = async (fields: AgentFields): Promise<SavedAgent> => {
-    let saved: SavedAgent;
-    try {
-      saved = await dataSource.createAgent!(fields);
-    } catch (err) {
-      // Another tab may already have created this configuration, or the
-      // create reply may have been lost. The server enforces unique names.
-      const list = await loadSaved().catch(() => []);
-      const existing = list.find((a) => a.name === fields.name && a.harness === fields.harness &&
-        a.access === fields.access && (a.model ?? '') === (fields.model ?? '') && (a.key_env ?? '') === (fields.key_env ?? ''));
-      if (!existing) throw err;
-      saved = existing;
-    }
+    const saved = await saveDetectedAgent(fields, savedAgents ?? [], (f) => dataSource.createAgent!(f), loadSaved);
+    setSavedAgents((list) => [...(list ?? []).filter((a) => a.id !== saved.id), saved]);
     setAgentsKey((key) => key + 1);
     return saved;
   };
@@ -2039,6 +2030,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           machines={runners.runners ?? []}
           onClose={() => setNewSession(null)}
           initialAgent={newSession.agent}
+          onEditAgent={dataSource.updateAgent ? (edit) => {
+            setNewSession(null);
+            setAgentsDialog({ edit });
+          } : undefined}
           onAddAgent={
             canKeepAgents
               ? () => {

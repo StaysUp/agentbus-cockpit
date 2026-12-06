@@ -9,7 +9,8 @@ import { checkConnection } from '../data/connection';
 import { isAgentBusCopy } from '../data/folders';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { buildTurns } from '../data/turns';
-import { CockpitEvent } from '../types';
+import { NewSessionDialog } from '../components/NewSessionDialog';
+import { AgentFields, CockpitEvent, RunnerInfo } from '../types';
 import { choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, panelOpen, render, rowSession, selectIn, shownSession } from './helpers';
 
 const BASE = 'http://cockpit.test';
@@ -581,6 +582,53 @@ describe('New session', () => {
     await setValue(dialog.querySelector('input[name="folder"]'), '/work');
     await startWith(r, dialog, 'hi');
     expect(svc.state.saved).toMatchObject([{ harness: 'opencode', access: 'xai', model: 'grok-custom' }]);
+    r.unmount();
+  });
+
+  it('keeps a remote-only agent available after a folder refusal and a failed agent list refresh', async () => {
+    const runner = { id: 'remote', machine: 'remote', role: 'runner', name: 'Remote', online: true,
+      last_seen: '', labels: [], harnesses: [{ name: 'claude', found: true }] };
+    const svc = fakeService({ sessions: [], agents: [{ ...AGENTS[0], found: false }], saved: [], runners: [runner],
+      workspaces: (body) => (body as { folder: string }).folder === '/missing'
+        ? json({ error: 'not an existing directory' }, 400) : json({ workspace: 'ws_new1' }, 201) });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (new URL(input).pathname === '/api/v0/agents' && !init?.method && svc.state.saved.length) return json({}, 503);
+      return svc.fn(input, init);
+    });
+    await setValue(dialog.querySelector('input[name="folder"]'), '/missing');
+    await submitForm(dialog);
+    expect(dialog.textContent).toContain('Saved Claude Code.');
+    expect(dialog.textContent).toContain('Edit saved agent');
+    expect(await optionsOf(dialog, 'agent')).toEqual([['a_1', 'Claude Code', false]]);
+    await setValue(dialog.querySelector('input[name="folder"]'), '/work');
+    await startWith(r, dialog, 'hi');
+    expect(sentBody(svc)).toMatchObject({ agent: 'a_1' });
+    expect(svc.state.saved).toHaveLength(1);
+    r.unmount();
+  });
+
+  it('drops a typed provider model when a new runner report changes the effective tool', async () => {
+    const saved = vi.fn(async (f: AgentFields) => ({ ...f, id: 'new' }));
+    const loadAgents = async () => [];
+    const loadHarnesses = async () => [AGENTS[0], { name: 'opencode', found: true,
+      access: [{ kind: 'openrouter', label: 'OpenRouter', models: ['vendor/model'] }] }];
+    const show = (names: string[]) => {
+      const runner: RunnerInfo = { id: 'r', machine: 'm', role: 'runner', name: 'Mac', online: true,
+        last_seen: '', labels: [], harnesses: names.map((name) => ({ name, found: true })) };
+      return <NewSessionDialog machines={[runner]} loadAgents={loadAgents} loadHarnesses={loadHarnesses}
+        saveDetected={saved} onStart={async () => {}} onClose={() => {}} />;
+    };
+    const r = await render(show(['claude', 'opencode']));
+    await chooseOpt(r.container, 'agent', 'detected:opencode');
+    await setValue(r.container.querySelector('input[name="model"]'), 'custom/model');
+    await act(async () => { r.root.render(show(['claude'])); });
+    await setValue(r.container.querySelector('input[name="folder"]'), '/work');
+    await submitForm(r.container.querySelector('.new-dialog'));
+    expect(saved).toHaveBeenCalledWith({ name: 'Claude Code', access: 'subscription', harness: 'claude' });
     r.unmount();
   });
 
@@ -2491,7 +2539,7 @@ describe('New session: the machine, then a folder on it', () => {
     online,
     last_seen: '2026-11-12T08:00:00Z',
     labels: [],
-    harnesses: [],
+    harnesses: [{ name: 'claude', found: true }],
   });
   const MACHINES = [
     machine('mac', 'con_a', true),
