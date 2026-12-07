@@ -116,7 +116,9 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const [agents, setAgents] = useState<SavedAgent[] | null>(null);
   const [harnesses, setHarnesses] = useState<Harness[] | undefined>(undefined);
   const [agentsError, setAgentsError] = useState<string | null>(null);
-  const [selection, setSelection] = useState(initialAgent ?? '');
+  // Only an untouched picker may default to the first available agent.
+  // An empty string means a previous choice was lost and must be made again.
+  const [selection, setSelection] = useState(initialAgent);
   const [configuration, setConfiguration] = useState<{ tool: string; access: string; model?: string }>();
   const [lastSaved, setLastSaved] = useState<SavedAgent>();
   // The machines a session can start on: each runner that reports its
@@ -296,7 +298,13 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     }),
     ...detected.map((h) => ({ value: 'detected:' + h.name, label: harnessName(h.name, h.label), hint: 'installed', disabled: false })),
   ];
-  const agent = options.find((o) => o.value === selection && !o.disabled)?.value ?? options.find((o) => !o.disabled)?.value ?? '';
+  const agent = options.find((o) => !o.disabled && (selection === undefined || o.value === selection))?.value ?? '';
+  useEffect(() => {
+    if (agents && selection && !agent) {
+      setSelection('');
+      setConfiguration(undefined);
+    }
+  }, [agents, selection, agent]);
   const chosen = agents?.find((a) => a.id === agent);
   const tool = detected.find((h) => 'detected:' + h.name === agent);
   const accessOptions = tool?.access?.filter(availableAccess) ?? [];
@@ -307,6 +315,10 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const changeSelection = (value: string) => {
     setSelection(value);
     setConfiguration(undefined);
+  };
+  const configureTool = (kind: string, value?: string) => {
+    setSelection(agent);
+    setConfiguration({ tool: agent, access: kind, model: value });
   };
   const filled = (w: Where | null) => !!w && ('ref' in w || w.path.trim() !== '');
   const hasWhere = wheres.every(filled);
@@ -398,11 +410,12 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             label="Agent"
             value={agent}
             disabled={!agents}
-            placeholder={agents ? 'No agents' : agentsError ? '' : LOADING}
+            placeholder={agents ? (options.length ? 'Choose an agent' : 'No agents') : agentsError ? '' : LOADING}
             options={options}
             onChange={changeSelection}
           />
         </label>
+        {selection === '' && <div className="nd-note">Agent availability changed. Choose an agent to continue.</div>}
         {chosen && <div className="nd-note">{agentLine(chosen, harnesses)}</div>}
         {tool && access && (
           <>
@@ -410,12 +423,12 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               <label><span>Access</span>
                 <Select name="access" label="Access" value={access.kind}
                   options={accessOptions.map((a) => ({ value: a.kind, label: a.label }))}
-                  onChange={(kind) => setConfiguration({ tool: agent, access: kind })} />
+                  onChange={(kind) => configureTool(kind)} />
               </label>
             )}
             {needsModel && (
               <label><span>Model</span>
-                <Combo name="model" label="Model" value={model} suggestions={access.models} onChange={(value) => setConfiguration({ tool: agent, access: access.kind, model: value })} />
+                <Combo name="model" label="Model" value={model} suggestions={access.models} onChange={(value) => configureTool(access.kind, value)} />
               </label>
             )}
             <div className="nd-note">

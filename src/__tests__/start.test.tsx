@@ -611,7 +611,8 @@ describe('New session', () => {
     r.unmount();
   });
 
-  it('drops a typed provider model when a new runner report changes the effective tool', async () => {
+  it.each([true, false])('requires reselection when a configured tool disappears (explicit picker choice: %s)', async (pickTool) => {
+    const start = vi.fn(async () => {});
     const saved = vi.fn(async (f: AgentFields) => ({ ...f, id: 'new' }));
     const loadAgents = async () => [];
     const loadHarnesses = async () => [AGENTS[0], { name: 'opencode', found: true,
@@ -620,14 +621,23 @@ describe('New session', () => {
       const runner: RunnerInfo = { id: 'r', machine: 'm', role: 'runner', name: 'Mac', online: true,
         last_seen: '', labels: [], harnesses: names.map((name) => ({ name, found: true })) };
       return <NewSessionDialog machines={[runner]} loadAgents={loadAgents} loadHarnesses={loadHarnesses}
-        saveDetected={saved} onStart={async () => {}} onClose={() => {}} />;
+        saveDetected={saved} onStart={start} onClose={() => {}} />;
     };
-    const r = await render(show(['claude', 'opencode']));
-    await chooseOpt(r.container, 'agent', 'detected:opencode');
-    await setValue(r.container.querySelector('input[name="model"]'), 'custom/model');
+    const r = await render(show(pickTool ? ['claude', 'opencode'] : ['opencode']));
+    if (pickTool) await chooseOpt(r.container, 'agent', 'detected:opencode');
+    else await setValue(r.container.querySelector('input[name="model"]'), 'custom/model');
     await act(async () => { r.root.render(show(['claude'])); });
     await setValue(r.container.querySelector('input[name="folder"]'), '/work');
     await submitForm(r.container.querySelector('.new-dialog'));
+    expect(saved).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+    expect((r.container.querySelector('.nd-start') as HTMLButtonElement).disabled).toBe(true);
+    // Even if the tool comes back, the user must make a fresh choice.
+    await act(async () => { r.root.render(show(['claude', 'opencode'])); });
+    expect(selectIn(r.container, 'agent')!.value).toBe('');
+    await chooseOpt(r.container, 'agent', 'detected:claude');
+    await submitForm(r.container.querySelector('.new-dialog'));
+    expect(start).toHaveBeenCalledTimes(1);
     expect(saved).toHaveBeenCalledWith({ name: 'Claude Code', access: 'subscription', harness: 'claude' });
     r.unmount();
   });
@@ -650,6 +660,8 @@ describe('New session', () => {
     await click(r.container.querySelector('#sessions button.new-session'));
     await settle();
     const dialog = r.container.querySelector('.new-dialog')!;
+    expect(selectIn(dialog, 'agent')!.value).toBe('');
+    await chooseOpt(dialog, 'agent', 'detected:claude');
     await setValue(dialog.querySelector('input[name="folder"]'), '/work');
     await startWith(r, dialog, 'hi');
     expect(svc.state.saved).toMatchObject([{ id: 'a_1', harness: 'claude' }]);
