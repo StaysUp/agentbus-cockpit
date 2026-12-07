@@ -645,6 +645,38 @@ describe('New session', () => {
     r.unmount();
   });
 
+  it('keeps New Session open when a runner loses its only tool during an agent save', async () => {
+    let rejectSave!: (reason: Error) => void;
+    const saveDetected = vi.fn(() => new Promise<never>((_, reject) => { rejectSave = reject; }));
+    const addAgent = vi.fn();
+    const start = vi.fn();
+    const loadAgents = async () => [];
+    const loadHarnesses = async () => [AGENTS[0]];
+    const show = (found: boolean) => {
+      const runner: RunnerInfo = { id: 'r', machine: 'm', role: 'runner', name: 'Mac', online: true,
+        last_seen: '', labels: [], harnesses: [{ name: 'claude', found }] };
+      return <NewSessionDialog machines={[runner]} loadAgents={loadAgents} loadHarnesses={loadHarnesses}
+        saveDetected={saveDetected} onStart={start} onAddAgent={addAgent} onClose={() => {}} />;
+    };
+    const r = await render(show(true));
+    const dialog = r.container.querySelector('.new-dialog')!;
+    await setValue(dialog.querySelector('input[name="folder"]'), '/work');
+    await submitForm(dialog);
+    expect(saveDetected).toHaveBeenCalledTimes(1);
+    await act(async () => { r.root.render(show(false)); });
+    const add = dialog.querySelector<HTMLButtonElement>('.nd-link')!;
+    expect(add.textContent).toBe('Add one');
+    await click(add);
+    expect(addAgent).not.toHaveBeenCalled();
+
+    await act(async () => { rejectSave(new Error('Save refused')); });
+    expect(dialog.textContent).toContain('Save refused');
+    expect(start).not.toHaveBeenCalled();
+    await click(add);
+    expect(addAgent).toHaveBeenCalledTimes(1);
+    r.unmount();
+  });
+
   it.each(['different option', 'default option', 'model edit'])('requires reselection when a confirmed tool disappears (%s)', async (confirmation) => {
     const start = vi.fn(async () => {});
     const saved = vi.fn(async (f: AgentFields) => ({ ...f, id: 'new' }));

@@ -451,7 +451,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           <div className="nd-note">
             No agents yet.{' '}
             {onAddAgent && (
-              <Button kind="link" className="nd-link" onClick={onAddAgent}>
+              <Button kind="link" className="nd-link" disabled={starting} onClick={onAddAgent}>
                 Add one
               </Button>
             )}
@@ -599,7 +599,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         {error && lastSaved && lastSaved.id === agent && (
           <div className="nd-note">
             Saved {lastSaved.name}. You can retry with another folder.{' '}
-            {onEditAgent && <Button kind="link" onClick={() => onEditAgent(lastSaved)}>Edit saved agent</Button>}
+            {onEditAgent && <Button kind="link" disabled={starting} onClick={() => onEditAgent(lastSaved)}>Edit saved agent</Button>}
           </div>
         )}
         <DialogActions>
