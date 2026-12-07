@@ -1,5 +1,7 @@
 import { AgentFields, SavedAgent } from '../types';
 
+export class UnconfirmedAgentSave extends Error {}
+
 // The service enforces unique names, including concurrent creates. Re-read
 // its list after a refusal or a lost reply before choosing another name.
 export async function saveDetectedAgent(
@@ -24,7 +26,7 @@ export async function saveDetectedAgent(
         try {
           known = await list();
         } catch {
-          throw new Error(`${(error as Error).message}. The agent may have been saved. Reopen New session to check.`);
+          throw new UnconfirmedAgentSave(`${(error as Error).message}. The agent may have been saved. Reopen New session to check.`);
         }
         taken = find(known);
         if (!taken) throw error;

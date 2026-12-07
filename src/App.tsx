@@ -2039,6 +2039,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           recentFolders={recentFoldersOf}
           folderPaths={folderPaths}
           loadAgents={loadSaved}
+          onAgentsLoaded={setSavedAgents}
           saveDetected={canKeepAgents ? saveDetected : undefined}
           loadHarnesses={dataSource.getHarnesses ? loadHarnesses : undefined}
           onStart={startRun}

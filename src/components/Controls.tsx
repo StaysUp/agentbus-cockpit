@@ -98,13 +98,14 @@ export const Select: React.FC<{
   value: string;
   options: Option[];
   onChange: (v: string) => void;
+  onReselect?: (v: string) => void;
   placeholder?: string;
   disabled?: boolean;
   variant?: 'field' | 'quiet' | 'icon';
   className?: string;
   title?: string;
   align?: 'left' | 'right';
-}> = ({ name, label, value, options, onChange, placeholder, disabled, variant = 'field', className, title, align }) => {
+}> = ({ name, label, value, options, onChange, onReselect, placeholder, disabled, variant = 'field', className, title, align }) => {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const btn = useRef<HTMLButtonElement>(null);
@@ -137,6 +138,7 @@ export const Select: React.FC<{
     setOpen(false);
     btn.current?.focus();
     if (v !== value) onChange(v);
+    else onReselect?.(v);
   };
   const step = (d: number) => {
     let i = active;

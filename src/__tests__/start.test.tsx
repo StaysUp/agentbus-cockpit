@@ -611,7 +611,41 @@ describe('New session', () => {
     r.unmount();
   });
 
-  it.each([true, false])('requires reselection when a configured tool disappears (explicit picker choice: %s)', async (pickTool) => {
+  it('requires reopening after an unconfirmed save before starting with another configuration', async () => {
+    const svc = fakeService({ sessions: [], agents: AGENTS, saved: [] });
+    const r = await mount(svc);
+    const open = async () => {
+      await click(r.container.querySelector('#sessions button.new-session'));
+      await settle();
+      return r.container.querySelector('.new-dialog')!;
+    };
+    const dialog = await open();
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const reply = await svc.fn(input, init);
+      if (new URL(input).pathname === '/api/v0/agents') throw new Error('Connection lost');
+      return reply;
+    });
+    await setValue(dialog.querySelector('input[name="folder"]'), '/work');
+    await submitForm(dialog);
+    expect(dialog.textContent).toContain('Reopen New session');
+    await chooseOpt(dialog, 'access', 'openrouter');
+    expect((dialog.querySelector('.nd-start') as HTMLButtonElement).disabled).toBe(true);
+    await submitForm(dialog);
+    expect(svc.state.saved).toHaveLength(1);
+
+    vi.stubGlobal('fetch', svc.fn);
+    await click(dialog.querySelector('.dlg-cancel'));
+    const reopened = await open();
+    expect(await optionsOf(reopened, 'agent')).toEqual([['a_1', 'Claude Code', false]]);
+    await chooseOpt(reopened, 'agent', 'a_1');
+    await setValue(reopened.querySelector('input[name="folder"]'), '/work');
+    await startWith(r, reopened, 'hi');
+    expect(sentBody(svc)).toMatchObject({ agent: 'a_1' });
+    expect(svc.state.saved).toHaveLength(1);
+    r.unmount();
+  });
+
+  it.each(['different option', 'default option', 'model edit'])('requires reselection when a confirmed tool disappears (%s)', async (confirmation) => {
     const start = vi.fn(async () => {});
     const saved = vi.fn(async (f: AgentFields) => ({ ...f, id: 'new' }));
     const loadAgents = async () => [];
@@ -623,8 +657,8 @@ describe('New session', () => {
       return <NewSessionDialog machines={[runner]} loadAgents={loadAgents} loadHarnesses={loadHarnesses}
         saveDetected={saved} onStart={start} onClose={() => {}} />;
     };
-    const r = await render(show(pickTool ? ['claude', 'opencode'] : ['opencode']));
-    if (pickTool) await chooseOpt(r.container, 'agent', 'detected:opencode');
+    const r = await render(show(confirmation === 'different option' ? ['claude', 'opencode'] : ['opencode']));
+    if (confirmation !== 'model edit') await chooseOpt(r.container, 'agent', 'detected:opencode');
     else await setValue(r.container.querySelector('input[name="model"]'), 'custom/model');
     await act(async () => { r.root.render(show(['claude'])); });
     await setValue(r.container.querySelector('input[name="folder"]'), '/work');

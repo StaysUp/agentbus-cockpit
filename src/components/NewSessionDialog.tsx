@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderInfo, isAgentBusCopy, lastMachine, lastMode, RECENT_KEEP, recentFolders, rememberMode, shortPaths } from '../data/folders';
+import { UnconfirmedAgentSave } from '../data/saveDetected';
 import { AccessOption, AgentFields, Harness, RunnerInfo, SavedAgent, SessionSetup, WorkspaceMode } from '../types';
 import { agentLine, startModel } from './AgentsDialog';
 import { Button, Combo, Seg, Select } from './Controls';
@@ -16,6 +17,7 @@ interface NewSessionDialogProps {
   recentFolders?: (machine?: string) => string[] | null;
   // The saved agents (GET /api/v0/agents).
   loadAgents: () => Promise<SavedAgent[]>;
+  onAgentsLoaded?: (agents: SavedAgent[]) => void;
   saveDetected?: (fields: AgentFields) => Promise<SavedAgent>;
   // The harnesses, to say which agents cannot start here. Optional.
   loadHarnesses?: () => Promise<Harness[]>;
@@ -103,6 +105,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   recentFolders: fromRecord,
   folderPaths,
   loadAgents,
+  onAgentsLoaded,
   saveDetected,
   loadHarnesses,
   onStart,
@@ -264,7 +267,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const [checking, setChecking] = useState(false);
   // Start was pressed with something missing: the missing field says so.
   const [tried, setTried] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
 
   const found = (name: string) => {
     if (byMachine) return !!picked?.online && !!picked.harnesses?.some((h) => h.name === name && h.found);
@@ -277,6 +280,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
       ([list, hs]) => {
         if (!active) return;
         setAgents(list);
+        onAgentsLoaded?.(list);
         setHarnesses(hs);
       },
       (err: Error) => active && setAgentsError(err.message)
@@ -284,7 +288,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     return () => {
       active = false;
     };
-  }, [loadAgents, loadHarnesses]);
+  }, [loadAgents, loadHarnesses, onAgentsLoaded]);
 
   const detected = saveDetected && agents ? (harnesses ?? []).filter((h) =>
     !h.disabled && h.access?.some(availableAccess) &&
@@ -332,7 +336,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const mixed = several && rowMachines.size > 1;
   const rowsOk = !twice && !mixed;
   const machineOk = !byMachine || (!!picked && picked.online);
-  const ready = agent !== '' && (!needsModel || !!model.trim()) && hasWhere && rowsOk && machineOk && !starting;
+  const canStart = !!agent && machineOk && (!needsModel || !!model.trim()) && !starting && !(error instanceof UnconfirmedAgentSave);
+  const ready = canStart && hasWhere && rowsOk;
 
   // A path being typed in a row (not one picked): the picks narrow to the
   // folders whose name or path holds what is typed. When none does, the
@@ -376,7 +381,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         setAgents((list) => [...(list ?? []).filter((a) => a.id !== saved.id), saved]);
         changeSelection(saved.id);
       } catch (err) {
-        setError((err as Error).message);
+        setError(err as Error);
         setStarting(false);
         return;
       }
@@ -396,7 +401,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     } catch (err) {
       setChecking(false);
       const msg = (err as Error).message;
-      setError((wheres.some((w) => w && 'path' in w) && folderRefusal(msg)) || msg);
+      setError(new Error((wheres.some((w) => w && 'path' in w) && folderRefusal(msg)) || msg));
       setStarting(false);
     }
   };
@@ -413,6 +418,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             placeholder={agents ? (options.length ? 'Choose an agent' : 'No agents') : agentsError ? '' : LOADING}
             options={options}
             onChange={changeSelection}
+            onReselect={setSelection}
           />
         </label>
         {selection === '' && <div className="nd-note">Agent availability changed. Choose an agent to continue.</div>}
@@ -587,7 +593,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         {checking && !error && <div className="nd-note nd-checking">The machine is checking the folder…</div>}
         {error && (
           <Notice kind="error">
-            <WithCode text={error} />
+            <WithCode text={error.message} />
           </Notice>
         )}
         {error && lastSaved && lastSaved.id === agent && (
@@ -597,7 +603,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           </div>
         )}
         <DialogActions>
-          <Button kind="primary" type="submit" className="nd-start" disabled={starting || !agent || !machineOk || (needsModel && !model.trim())}>
+          <Button kind="primary" type="submit" className="nd-start" disabled={!canStart}>
             {checking ? 'Checking…' : starting ? 'Starting…' : 'Start'}
           </Button>
         </DialogActions>
