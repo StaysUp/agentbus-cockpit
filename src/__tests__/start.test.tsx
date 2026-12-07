@@ -3020,14 +3020,33 @@ describe('The folder picker: recent folders first, the rest on demand', () => {
     expect(isAgentBusCopy('C:\\Users\\ana\\demo-data\\runs\\ws_62cdf54fda6298fa')).toBe(true);
     expect(isAgentBusCopy('C:\\Users\\ana\\Sites\\agentbus-framework')).toBe(false);
     expect(isAgentBusCopy('C:\\Users\\ana\\agentbus\\sessions\\notes\\ws_x')).toBe(false);
+    expect(isAgentBusCopy('\\\\server\\share\\agentbus-copies\\ws_ab12')).toBe(true);
+    expect(isAgentBusCopy('\\\\server\\share\\app')).toBe(false);
 
     const labels = shortPaths([
       'C:\\Users\\ana\\Sites\\r3',
       'C:\\Users\\ana\\career\\r3',
       'D:\\work\\unique-app\\',
+      '\\\\server\\share\\app',
     ]);
     expect(labels.get('C:\\Users\\ana\\Sites\\r3')).toBe('Sites\\r3');
     expect(labels.get('C:\\Users\\ana\\career\\r3')).toBe('career\\r3');
     expect(labels.get('D:\\work\\unique-app\\')).toBe('unique-app');
+    expect(labels.get('\\\\server\\share\\app')).toBe('app');
+
+    const uncAndMixed = shortPaths([
+      '\\\\server\\share\\app',
+      '\\\\other\\share\\app',
+      '\\\\server\\a\\doc',
+      '\\\\server\\b\\doc',
+      'C:\\Users\\ana/Sites/r3',
+      'C:\\Users\\ana/career/r3',
+    ]);
+    expect(uncAndMixed.get('\\\\server\\share\\app')).toBe('\\\\server\\share\\app');
+    expect(uncAndMixed.get('\\\\other\\share\\app')).toBe('\\\\other\\share\\app');
+    expect(uncAndMixed.get('\\\\server\\a\\doc')).toBe('a\\doc');
+    expect(uncAndMixed.get('\\\\server\\b\\doc')).toBe('b\\doc');
+    expect(uncAndMixed.get('C:\\Users\\ana/Sites/r3')).toBe('Sites/r3');
+    expect(uncAndMixed.get('C:\\Users\\ana/career/r3')).toBe('career/r3');
   });
 });
