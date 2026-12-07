@@ -153,7 +153,8 @@ export function recentFromSessions(
 // Each path's short label: its last part, or as many of its last parts as it
 // takes to tell it from the others in the list.
 export function shortPaths(paths: string[]): Map<string, string> {
-  const parts = paths.map((p) => p.replace(/\/+$/, '').split('/').filter(Boolean));
+  const parts = paths.map((p) => p.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean));
+  const sepOf = (p: string) => (p.includes('\\') && !p.includes('/') ? '\\' : '/');
   const depth = parts.map(() => 1);
   for (let round = 0; round < 64; round++) {
     const label = (i: number) => parts[i].slice(-depth[i]).join('/');
@@ -169,7 +170,7 @@ export function shortPaths(paths: string[]): Map<string, string> {
     if (!changed) break;
   }
   // Every part needed: the path as it is.
-  return new Map(paths.map((p, i) => [p, depth[i] < parts[i].length ? parts[i].slice(-depth[i]).join('/') : p]));
+  return new Map(paths.map((p, i) => [p, depth[i] < parts[i].length ? parts[i].slice(-depth[i]).join(sepOf(p)) : p]));
 }
 
 const WORKSPACE_ID = /^ws_[0-9a-f]{16}$/;
@@ -182,7 +183,7 @@ const WORKSPACE_ID = /^ws_[0-9a-f]{16}$/;
 // or a ws_ folder in it is not one. A copy in a data folder of any other name
 // (AGENTBUS_HOME) is told by its folder name: a workspace id, ws_ and 16 hex digits.
 export function isAgentBusCopy(path: string): boolean {
-  const parts = path.split('/').filter(Boolean);
+  const parts = path.split(/[\\/]/).filter(Boolean);
   // Whatever the data folder is called (AGENTBUS_HOME moves it), a copy is
   // kept in a folder named by its workspace id: ws_ and 16 hex digits.
   if (parts.some((p) => WORKSPACE_ID.test(p))) return true;
