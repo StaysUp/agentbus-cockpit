@@ -2062,8 +2062,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           review={
             sendMessage && reviewOptions.length > 0
               ? {
-                  options: reviewOptions.map((a) => ({ id: a.id, name: a.name })),
+                  options: reviewOptions.map((a) => ({ id: a.id, name: a.name, harness: a.harness })),
                   defaultAgent: defaultReviewer,
+                  authorHarness,
                   onReview: reviewTurn,
                   onMerge: mergeTurn,
                 }

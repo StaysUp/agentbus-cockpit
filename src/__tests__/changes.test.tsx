@@ -11,7 +11,7 @@ import { ApplyPreview, ApplyState, DiscardState, TurnChangesPage, TurnDiff, Upda
 // getWorkspaceChanges/applyWorkspace/discardWorkspace act on the session's
 // workspace; these tests build sessions without a workspace field, so the
 // cockpit falls back to the session id ('c1') as the workspace.
-import { click, ev, flush, liveReplay, panelOpen, render, untilAdvanced } from './helpers';
+import { choose, click, ev, flush, liveReplay, panelOpen, render, untilAdvanced } from './helpers';
 import type { WorkspaceOutcome } from '../data/outcome';
 
 // A test that fakes the clock gets the real one back after it.
@@ -1152,6 +1152,67 @@ describe('Update from my folder', () => {
       'Please review all changes that have not been applied yet, across every unapplied turn. List any problems, most serious first.'
     );
     expect(REVIEW_REQUEST).not.toMatch(/turn \d/);
+  });
+
+  // Harness is compared, not vendor: a Claude Code agent can run an
+  // OpenRouter model, so the note names the harness.
+  const SAME_HARNESS = 'Same harness as the author (Claude Code). Add an agent from another vendor for an independent review.';
+  const sameHarnessReview = () => ({
+    options: [
+      { id: 'cl', name: 'Claude', harness: 'claude' },
+      { id: 'cx', name: 'Codex', harness: 'codex' },
+    ],
+    defaultAgent: 'cl',
+    authorHarness: 'claude',
+    onReview: vi.fn(),
+    onMerge: vi.fn(),
+  });
+
+  it('a reviewer on the author\'s harness gets one note under the action bar; Review stays enabled', async () => {
+    const review = sameHarnessReview();
+    const r = await render(<ApplyPanel preview={preview} apply={vi.fn()} review={review} />);
+    // Its own line in the bar, under the button row: never inside the
+    // Review controls, so the buttons keep one line as before.
+    const bar = r.container.querySelector('.ap-actions')!;
+    const note = bar.querySelector('.ap-review-note')!;
+    expect(note.textContent).toBe(SAME_HARNESS);
+    expect(note.parentElement).toBe(bar);
+    expect(bar.lastElementChild).toBe(note);
+    expect(r.container.querySelector('.ap-review')!.textContent).not.toContain('Same harness');
+    const row = bar.querySelector(':scope > .ap-row')!;
+    expect(row.contains(button(r.container, 'Review')!)).toBe(true);
+    expect(row.contains(button(r.container, 'Apply')!)).toBe(true);
+    expect(button(r.container, 'Review')!.disabled).toBe(false);
+    await click(button(r.container, 'Review')!);
+    expect(review.onReview).toHaveBeenCalledWith('cl');
+    r.unmount();
+  });
+
+  it('no note for a reviewer on another harness, and none without an author harness', async () => {
+    const r = await render(<ApplyPanel preview={preview} apply={vi.fn()} review={{ ...sameHarnessReview(), defaultAgent: 'cx' }} />);
+    expect(r.container.textContent).not.toContain('Same harness as the author');
+    r.unmount();
+    const r2 = await render(<ApplyPanel preview={preview} apply={vi.fn()} review={{ ...sameHarnessReview(), authorHarness: '' }} />);
+    expect(r2.container.textContent).not.toContain('Same harness as the author');
+    r2.unmount();
+  });
+
+  it('the note follows the picker, not the default', async () => {
+    const r = await render(<ApplyPanel preview={preview} apply={vi.fn()} review={{ ...sameHarnessReview(), defaultAgent: 'cx' }} />);
+    expect(r.container.textContent).not.toContain('Same harness as the author');
+    await choose(r.container, 'reviewer', 'cl');
+    expect(r.container.textContent).toContain(SAME_HARNESS);
+    await choose(r.container, 'reviewer', 'cx');
+    expect(r.container.textContent).not.toContain('Same harness as the author');
+    r.unmount();
+  });
+
+  it('no note while Merge stands in for Review', async () => {
+    const markers: ApplyPreview = { ...preview, conflicts: [{ path: 'a.txt', why: 'still holds conflict markers', markers: true }] };
+    const r = await render(<ApplyPanel preview={markers} apply={vi.fn()} review={sameHarnessReview()} />);
+    expect(button(r.container, 'Merge')).not.toBeUndefined();
+    expect(r.container.textContent).not.toContain('Same harness as the author');
+    r.unmount();
   });
 
   it('no conflicts: the Update button is disabled', async () => {
