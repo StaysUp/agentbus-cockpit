@@ -6,7 +6,7 @@
 // one before it.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ConvoColumn, currentAgent, editText } from '../components/ConvoColumn';
+import { authorHarness, ConvoColumn, currentAgent, editText } from '../components/ConvoColumn';
 import { bangLine, turnCommand } from '../data/commands';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { createEmptyUsage } from '../data/turns';
@@ -200,6 +200,17 @@ describe('a turn of the shell agent in the chat', () => {
 
   it('leaves the conversation on the agent before it', () => {
     expect(currentAgent([turn(), ran])).toBe('ag_claude');
+  });
+
+  it('the author harness is the recorded one, past commands and a deleted saved agent', () => {
+    // ag_builder was deleted: the saved list no longer has it, but the turn
+    // recorded its harness.
+    const built = turn({ agent: 'claude', agentId: 'ag_builder' });
+    expect(authorHarness([built, ran], [{ id: 'ag_claude', harness: 'claude' }])).toBe('claude');
+    expect(authorHarness([built], undefined)).toBe('claude');
+    // An older record without the harness: the saved agent names it.
+    expect(authorHarness([turn({ agent: undefined, agentId: 'ag_cx' })], [{ id: 'ag_cx', harness: 'codex' }])).toBe('codex');
+    expect(authorHarness([])).toBe('');
   });
 
   it('reads as a command from the turn record', () => {

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
-import { agentNameOf, ConvoColumn, currentAgent, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
+import { agentNameOf, authorHarness as authorHarnessOf, ConvoColumn, currentAgent, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
 import { SettingsPage } from './components/SettingsPage';
@@ -2064,7 +2064,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
               ? {
                   options: reviewOptions.map((a) => ({ id: a.id, name: a.name, harness: a.harness })),
                   defaultAgent: defaultReviewer,
-                  authorHarness,
+                  authorHarness: authorHarnessOf(turns, savedAgents),
                   onReview: reviewTurn,
                   onMerge: mergeTurn,
                 }
