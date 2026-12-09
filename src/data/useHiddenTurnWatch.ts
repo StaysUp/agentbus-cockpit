@@ -19,7 +19,11 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean): voi
     let alive = true;
     const last = new Map<string, string>();
     let first = true;
+    let reading = false;
+    // One read at a time, so an older answer cannot arrive after a newer one.
     const read = async () => {
+      if (reading) return;
+      reading = true;
       try {
         const rows = await dataSource.getSessions();
         if (!alive) return;
@@ -31,6 +35,8 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean): voi
         first = false;
       } catch {
         // The next read tries again.
+      } finally {
+        reading = false;
       }
     };
     read();
