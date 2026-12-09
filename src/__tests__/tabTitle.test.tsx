@@ -137,29 +137,32 @@ describe('a tab hidden long enough to give its stream back', () => {
   });
 });
 
-describe('overlapping approval reads', () => {
-  it('an older, slower answer does not make a waiting command count twice', async () => {
+describe('slow approval reads', () => {
+  it('one read at a time: polls do not pile up behind a slow read, and its answer is used and counted once', async () => {
     vi.useFakeTimers();
     const a: HeldApproval = { id: 'a', session: 's1', turn: 't_1', agent: 'claude', commands: ['git push'], rule: 'git push', requested: '2026-11-16T00:00:00Z' };
-    const answers: Array<() => void> = [];
-    let n = 0;
+    const slow: Array<(list: HeldApproval[]) => void> = [];
+    let calls = 0;
     const ds: Partial<DataSource> = {
       decideApproval: async () => {},
       listApprovals: () => {
-        n++;
-        if (n === 1) return Promise.resolve([]); // the baseline
-        if (n === 2) return new Promise<HeldApproval[]>((res) => answers.push(() => res([]))); // slow, old
-        return Promise.resolve([a]);
+        calls++;
+        if (calls === 1) return Promise.resolve([]); // the baseline
+        return new Promise<HeldApproval[]>((res) => slow.push(res));
       },
     };
-    await render(<ApprovalsPanel dataSource={ds as DataSource} />);
-    await flush();
+    const { container } = await render(<ApprovalsPanel dataSource={ds as DataSource} />);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
     setVisibility('hidden');
-    await vi.advanceTimersByTimeAsync(2100); // read 2 starts and hangs
-    await vi.advanceTimersByTimeAsync(2100); // read 3 answers [a]: counted once
+    // Several polls come due while the second read is still out: none starts.
+    await act(async () => vi.advanceTimersByTimeAsync(7000));
+    expect(calls).toBe(2);
+    await act(async () => slow[0]([a]));
+    expect(container.textContent).toContain('git push');
     expect(document.title).toBe('(1) AgentBus');
-    answers.forEach((f) => f()); // the old empty answer arrives late
-    await vi.advanceTimersByTimeAsync(2100); // read 4 answers [a] again
+    // The next poll reads again; the same command is not counted twice.
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
+    await act(async () => slow[1]([a]));
     expect(document.title).toBe('(1) AgentBus');
   });
 });
