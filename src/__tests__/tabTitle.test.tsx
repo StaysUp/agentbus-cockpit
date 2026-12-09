@@ -8,6 +8,8 @@ import { App } from '../App';
 import { ApprovalsPanel } from '../components/ApprovalsPanel';
 import { DataSource, HeldApproval, SavedAgent } from '../types';
 import { noteAttention, resetAttention } from '../utils/tabAttention';
+import { STREAM_HIDDEN_MS } from '../data/useTabShown';
+import { HIDDEN_POLL_MS } from '../data/useHiddenTurnWatch';
 import { ev, flush, liveReplay, render, shownSession, unmountAll, until } from './helpers';
 
 function setVisibility(state: 'visible' | 'hidden') {
@@ -103,5 +105,61 @@ describe('the approvals panel and the tab title', () => {
     list = [ap('a1')];
     await vi.advanceTimersByTimeAsync(2100);
     expect(document.title).toBe('AgentBus');
+  });
+});
+
+describe('a tab hidden long enough to give its stream back', () => {
+  it('still counts a turn that ends, by reading the session list', async () => {
+    vi.useFakeTimers();
+    const SAVED: SavedAgent[] = [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }];
+    const events = [
+      ev({ session: 'p', kind: 'run.started', hold: 'h1', agent: 'claude', agent_id: 'claude', folder: '/w' }),
+      ev({ session: 'p', kind: 'turn.started', turn: 'T1', text: 'hello', agent: 'claude', agent_id: 'claude', folder: '/w' }),
+    ];
+    const lr = liveReplay(events, { listAgents: async () => SAVED });
+    let state: 'working' | 'completed' = 'working';
+    const rows = async () => (await lr.source.getSessions()).map((r) => ({ ...r, state }));
+    const source: DataSource = { ...lr.source, getSessions: rows };
+    await render(<App dataSource={source} />);
+    await act(async () => vi.advanceTimersByTimeAsync(100));
+    setVisibility('hidden');
+    // Past STREAM_HIDDEN_MS the stream is given back, and the first read fills
+    // the baseline while the turn is still working.
+    await act(async () => vi.advanceTimersByTimeAsync(STREAM_HIDDEN_MS + 100));
+    expect(lr.unsubscribed()).toBeGreaterThan(0);
+    expect(document.title).toBe('AgentBus');
+    state = 'completed';
+    await act(async () => vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS + 100));
+    expect(document.title).toBe('(1) AgentBus');
+    // Read again, the same ended turn is not counted twice.
+    await act(async () => vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS * 2));
+    expect(document.title).toBe('(1) AgentBus');
+  });
+});
+
+describe('overlapping approval reads', () => {
+  it('an older, slower answer does not make a waiting command count twice', async () => {
+    vi.useFakeTimers();
+    const a: HeldApproval = { id: 'a', session: 's1', turn: 't_1', agent: 'claude', commands: ['git push'], rule: 'git push', requested: '2026-11-16T00:00:00Z' };
+    const answers: Array<() => void> = [];
+    let n = 0;
+    const ds: Partial<DataSource> = {
+      decideApproval: async () => {},
+      listApprovals: () => {
+        n++;
+        if (n === 1) return Promise.resolve([]); // the baseline
+        if (n === 2) return new Promise<HeldApproval[]>((res) => answers.push(() => res([]))); // slow, old
+        return Promise.resolve([a]);
+      },
+    };
+    await render(<ApprovalsPanel dataSource={ds as DataSource} />);
+    await flush();
+    setVisibility('hidden');
+    await vi.advanceTimersByTimeAsync(2100); // read 2 starts and hangs
+    await vi.advanceTimersByTimeAsync(2100); // read 3 answers [a]: counted once
+    expect(document.title).toBe('(1) AgentBus');
+    answers.forEach((f) => f()); // the old empty answer arrives late
+    await vi.advanceTimersByTimeAsync(2100); // read 4 answers [a] again
+    expect(document.title).toBe('(1) AgentBus');
   });
 });
