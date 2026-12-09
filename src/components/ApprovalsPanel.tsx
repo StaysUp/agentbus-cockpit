@@ -20,11 +20,16 @@ export const ApprovalsPanel: React.FC<{
   // The approvals already seen: one that is new while the tab is hidden counts
   // in the tab title. The first read only fills it.
   const seen = useRef<Set<string> | null>(null);
+  // Reads can overlap (a slow one while the next poll starts): only the newest
+  // one's answer counts, so an old answer cannot clear what was counted.
+  const readNo = useRef(0);
 
   const reload = useCallback(async () => {
     if (!dataSource.listApprovals) return;
+    const mine = ++readNo.current;
     try {
       const got = await dataSource.listApprovals();
+      if (mine !== readNo.current) return;
       if (got) {
         if (seen.current) {
           for (const a of got) if (!seen.current.has(a.id)) noteAttention();
