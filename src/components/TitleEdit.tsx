@@ -57,7 +57,8 @@ export const TitleEdit: React.FC<TitleEditProps> = ({ title, onSave, onDone, cla
         aria-label="Session name"
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          // Let Enter confirm an IME candidate without saving the name.
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
             e.preventDefault();
             void save();
           } else if (e.key === 'Escape') {
