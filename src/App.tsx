@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { noteAttention } from './utils/tabAttention';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
 import { agentNameOf, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
@@ -852,6 +853,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           if (c) costBufferRef.current.push(c);
           setAllSessions((list) => list && list.map((row) => addStreamedCost(row, event)));
         }
+        // A turn's end, while the tab is hidden, counts in the tab title.
+        if (event.kind === 'run.ended' && !event.probe) noteAttention();
         if (SUMMARY_KINDS.has(event.kind) || !knownSessionsRef.current.has(event.session)) {
           knownSessionsRef.current.add(event.session);
           setListKey((k) => k + 1);
