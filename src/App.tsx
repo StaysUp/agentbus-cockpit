@@ -19,6 +19,7 @@ import { useColumns } from './columns';
 import { BackButton } from './components/BackButton';
 import { type SettingsApi } from './data/settings';
 import { useTabShown } from './data/useTabShown';
+import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
 import { KeysApi } from './components/OpenRouterKey';
 import { SignInDot, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
@@ -753,6 +754,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // few connections to control. Back on the cockpit, the stream starts again
   // from a new snapshot, which reads the list and the shown session again.
   const tabShown = useTabShown();
+  // Once the tab has let its stream go, a turn that ends is seen by reading
+  // the session list now and then, so the tab title can still count it.
+  useHiddenTurnWatch(dataSource, !tabShown);
   // Whether the live stream is up, for the AgentBus card's dot. Undefined
   // before it first says, and for a source that does not stream.
   const [streamUp, setStreamUp] = useState<boolean | undefined>(undefined);
