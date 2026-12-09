@@ -2348,14 +2348,21 @@ describe('The sessions list and rename', () => {
     r.unmount();
   });
 
-  it.each(['#sessions .s-rename', '#c-head .c-rename'])('Enter confirming an IME candidate keeps the name editor open (%s)', async (pencil) => {
+  it.each([
+    { pencil: '#sessions .s-rename', isComposing: true, keyCode: 0 },
+    { pencil: '#c-head .c-rename', isComposing: true, keyCode: 0 },
+    { pencil: '#sessions .s-rename', isComposing: false, keyCode: 229 },
+    { pencil: '#c-head .c-rename', isComposing: false, keyCode: 229 },
+  ])('Enter confirming an IME candidate keeps the name editor open ($pencil, isComposing=$isComposing, keyCode=$keyCode)', async ({ pencil, isComposing, keyCode }) => {
     const svc = fakeService({ sessions: [row('s1', { title: 'first words' })], events: { s1: oneTurn('s1', 'one') } });
     const r = await mount(svc);
     await click(r.container.querySelector(pencil));
     const box = r.container.querySelector('.title-edit input') as HTMLInputElement;
     await setValue(box, '日本語');
-    const confirm = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true });
+    const confirm = new KeyboardEvent('keydown', { key: 'Enter', isComposing, keyCode, bubbles: true, cancelable: true });
     await act(async () => {
+      // Safari can end composition before delivering the confirming Enter.
+      if (!isComposing) box.dispatchEvent(new CompositionEvent('compositionend', { data: '日本語', bubbles: true }));
       box.dispatchEvent(confirm);
     });
     await settle();
@@ -2364,10 +2371,12 @@ describe('The sessions list and rename', () => {
     expect(box.disabled).toBe(false);
     expect(confirm.defaultPrevented).toBe(false);
 
-    // Once composition has ended, a separate Enter saves the completed name.
     await act(async () => {
-      box.dispatchEvent(new CompositionEvent('compositionend', { data: '日本語', bubbles: true }));
-      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      if (isComposing) box.dispatchEvent(new CompositionEvent('compositionend', { data: '日本語', bubbles: true }));
+    });
+    // A separate, ordinary Enter saves the completed name.
+    await act(async () => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
     });
     await settle();
     expect(svc.reqs.filter((q) => q.method === 'PATCH').map((q) => q.body)).toEqual([{ title: '日本語' }]);
