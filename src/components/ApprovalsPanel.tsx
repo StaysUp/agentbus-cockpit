@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DataSource, HeldApproval, ApprovalDecision } from '../types';
 import { ApprovalCard } from './ApprovalCard';
+import { noteAttention } from '../utils/tabAttention';
 
 // How often to re-read the commands waiting for a person.
 const POLL_MS = 2000;
@@ -16,12 +17,21 @@ export const ApprovalsPanel: React.FC<{
   const [approvals, setApprovals] = useState<HeldApproval[]>([]);
   const list = dataSource.listApprovals;
   const decideFn = dataSource.decideApproval;
+  // The approvals already seen: one that is new while the tab is hidden counts
+  // in the tab title. The first read only fills it.
+  const seen = useRef<Set<string> | null>(null);
 
   const reload = useCallback(async () => {
     if (!dataSource.listApprovals) return;
     try {
       const got = await dataSource.listApprovals();
-      if (got) setApprovals(got);
+      if (got) {
+        if (seen.current) {
+          for (const a of got) if (!seen.current.has(a.id)) noteAttention();
+        }
+        seen.current = new Set(got.map((a) => a.id));
+        setApprovals(got);
+      }
     } catch {
       // Keep the last list; the next poll retries.
     }
