@@ -21,13 +21,13 @@ export type AllowedImageType = (typeof ALLOWED_IMAGE_TYPES)[number];
 
 const ALLOWED_TYPE_SET = new Set<string>(ALLOWED_IMAGE_TYPES);
 
-const EXT_TO_TYPE: Record<string, AllowedImageType> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-};
+const EXT_TO_TYPE = new Map<string, AllowedImageType>([
+  ['png', 'image/png'],
+  ['jpg', 'image/jpeg'],
+  ['jpeg', 'image/jpeg'],
+  ['gif', 'image/gif'],
+  ['webp', 'image/webp'],
+]);
 
 // Whether the service supports image attachments: POST /api/v0/attachments
 // present in its OpenAPI description.
@@ -76,7 +76,7 @@ export function inferImageType(file: Pick<File, 'type' | 'name'>): AllowedImageT
     const dot = file.name.lastIndexOf('.');
     if (dot >= 0) {
       const ext = file.name.slice(dot + 1).toLowerCase();
-      if (ext in EXT_TO_TYPE) return EXT_TO_TYPE[ext];
+      return EXT_TO_TYPE.get(ext) ?? null;
     }
   }
   return null;
