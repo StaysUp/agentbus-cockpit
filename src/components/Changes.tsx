@@ -358,7 +358,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   const discardInFlight = useRef(false);
   const [discardError, setDiscardError] = useState<string | null>(null);
   const [discardChanged, setDiscardChanged] = useState(false);
-  const [rejectedDiscardEvent, setRejectedDiscardEvent] = useState<string | null>(null);
+  const [rejectedDiscardToken, setRejectedDiscardToken] = useState<string | null>(null);
   const panelRef = useRef<HTMLElement>(null);
   const restoreDiscardFocus = useRef(false);
   const dismissDiscard = useCallback(() => {
@@ -412,7 +412,8 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   const matchingDiscard = discardConfirmation !== null && preview !== null && !error && !preview.stale && (
     preview === discardConfirmation || (
       !!preview.event && preview.event === discardConfirmation.event && preview.store === discardConfirmation.store &&
-      preview.discard_preview === discardConfirmation.discard_preview
+      preview.discard_preview === discardConfirmation.discard_preview &&
+      preview.discard_preview_event === discardConfirmation.discard_preview_event
     )
   );
   const confirming = discardConfirmation !== null && (matchingDiscard || discarding);
@@ -462,16 +463,16 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
 
   const doDiscard = async () => {
     if (!discard || !discardConfirmation || !matchingDiscard || !canDiscard || discardInFlight.current) return;
-    const event = discardConfirmation.discard_preview === true ? discardConfirmation.event : undefined;
+    const token = discardConfirmation.discard_preview === true ? discardConfirmation.discard_preview_event : undefined;
     const at = Date.now();
     discardInFlight.current = true;
     setDiscarding(true);
     setDiscardError(null);
     try {
-      const result = await discard(event);
+      const result = await discard(token);
       if (result.state === 'stale') {
         dismissDiscard();
-        setRejectedDiscardEvent(event ?? null);
+        setRejectedDiscardToken(token ?? null);
         setDiscardError(result.error ?? 'The preview is out of date. Review the latest changes, then confirm again.');
         refreshRef.current?.();
         return;
@@ -625,9 +626,13 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   const reviewers = review?.options ?? [];
   const reviewerId = reviewers.some((o) => o.id === reviewer) ? reviewer : review?.defaultAgent ?? '';
   const canReview = reviewers.length > 0 && has && !tooBig;
+  const guardedDiscard = preview?.discard_preview === true;
+  const discardToken = preview?.discard_preview_event;
+  const eligibleDiscard = !!discardToken && discardToken === preview?.event;
+  const discardNeedsRefresh = !!discard && has && !error && !preview?.stale && guardedDiscard && !eligibleDiscard;
   // A conflict in the person's folder does not block a reset of the copy.
   const canDiscard = !!discard && has && !pending && !discarding && !tooBig && !error && !preview?.stale &&
-    (preview?.discard_preview !== true || (!!preview.event && preview.event !== rejectedDiscardEvent));
+    (!guardedDiscard || (eligibleDiscard && discardToken !== rejectedDiscardToken));
   // Update is offered when an apply would be refused because the folder changed
   // since the copy was made: it brings the folder in so the apply can go.
   // Merge stands in for Review while files still hold the merge's markers
@@ -684,16 +689,15 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
                         ? 'the changes are being written to your folder'
                         : preview.why || `your folder matches this ${SESSION}`}
                   </div>
-                  {preview.previewed_at && (
+                  {(preview.previewed_at || (discardNeedsRefresh && onRefresh)) && (
                     <div className="nd-note ap-asof">
-                      As of {new Date(preview.previewed_at).toLocaleString()}
+                      {preview.previewed_at && (
+                        <>As of {new Date(preview.previewed_at).toLocaleString()}{onRefresh && ' · '}</>
+                      )}
                       {onRefresh && (
-                        <>
-                          {' · '}
-                          <Button kind="link" small onClick={() => { noteEvent(); onRefresh(); }}>
-                            Refresh
-                          </Button>
-                        </>
+                        <Button kind="link" small onClick={() => { noteEvent(); onRefresh(); }}>
+                          Refresh
+                        </Button>
                       )}
                     </div>
                   )}
@@ -750,7 +754,10 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
               </Notice>
             )}
             {applyError && <Notice kind="error">{applyError}</Notice>}
-            {discardChanged && (
+            {discardNeedsRefresh && (
+              <Notice kind="warn" role="status">Refresh Changes before discarding.</Notice>
+            )}
+            {discardChanged && !discardNeedsRefresh && (
               <Notice kind="warn" role="status">The preview changed. Review the latest changes, then confirm again.</Notice>
             )}
             {discardError && <Notice kind="error" role="alert">{discardError}</Notice>}

@@ -611,8 +611,10 @@ export interface ApplyPreview {
   event?: string;
   store?: string;
   next_before?: number | null;
-  // This service accepts this preview's event on /discard-preview.
+  // This service supports /discard-preview.
   discard_preview?: boolean;
+  // The event accepted by /discard-preview when this page is eligible.
+  discard_preview_event?: string;
   // Out of date: the session changed after this preview was taken, but a fresh
   // one could not run (the runner is offline). why says so.
   stale?: boolean;

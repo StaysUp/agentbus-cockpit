@@ -849,7 +849,9 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
 });
 
 describe('Discard', () => {
-  const guardedPreview = { ...preview, store: 'store_1', event: 'evt_preview_1', discard_preview: true };
+  const guardedPreview = {
+    ...preview, store: 'store_1', event: 'evt_preview_1', discard_preview: true, discard_preview_event: 'evt_preview_1',
+  };
 
   it('a sandbox session shows Discard beside Apply; it asks once in place, then drops the changes', async () => {
     const { queue, readOutcome } = actions();
@@ -885,7 +887,9 @@ describe('Discard', () => {
     const r = await render(<ApplyPanel preview={guardedPreview} discard={discard} />);
     await click(button(r.container, 'Discard'));
     expect(r.container.querySelector('.ap-confirm')).not.toBeNull();
-    const replacement = { ...guardedPreview, event: 'evt_preview_2', turn: 'T2', turns: ['T1', 'T2'] };
+    const replacement = {
+      ...guardedPreview, event: 'evt_preview_2', discard_preview_event: 'evt_preview_2', turn: 'T2', turns: ['T1', 'T2'],
+    };
     await act(async () => r.root.render(<ApplyPanel preview={replacement} discard={discard} />));
     expect(r.container.querySelector('.ap-confirm')).toBeNull();
     expect(r.container.querySelector('[role="status"]')?.textContent).toContain('Review the latest changes');
@@ -902,7 +906,7 @@ describe('Discard', () => {
     const r = await render(<ApplyPanel preview={guardedPreview} discard={discard} onRefresh={onRefresh} />);
     await click(button(r.container, 'Discard'));
     await click(button(r.container.querySelector('.ap-confirm')!, 'Discard'));
-    const replacement = { ...guardedPreview, event: 'evt_preview_2' };
+    const replacement = { ...guardedPreview, event: 'evt_preview_2', discard_preview_event: 'evt_preview_2' };
     await act(async () => r.root.render(<ApplyPanel preview={replacement} discard={discard} onRefresh={onRefresh} />));
     const pending = button(r.container, 'Discarding…')!;
     expect(pending.disabled).toBe(true);
@@ -934,7 +938,7 @@ describe('Discard', () => {
     expect(button(r.container, 'Discard')!.disabled).toBe(true);
     await click(button(r.container, 'Discard'));
     expect(discard).toHaveBeenCalledTimes(1);
-    const replacement = { ...guardedPreview, event: 'evt_preview_2' };
+    const replacement = { ...guardedPreview, event: 'evt_preview_2', discard_preview_event: 'evt_preview_2' };
     await act(async () => r.root.render(<ApplyPanel preview={replacement} discard={discard} onRefresh={onRefresh} />));
     expect(button(r.container, 'Discard')!.disabled).toBe(false);
     expect(discard).toHaveBeenCalledTimes(1);
@@ -946,7 +950,7 @@ describe('Discard', () => {
         return new Response(JSON.stringify({ error: 'no such API path' }), { status: 404 });
       }
       if (url.includes('/changes?')) {
-        const { discard_preview, ...legacyPreview } = guardedPreview;
+        const { discard_preview, discard_preview_event, ...legacyPreview } = guardedPreview;
         return new Response(JSON.stringify(legacyPreview));
       }
       return new Response(JSON.stringify({ state: 'discarded' }));
@@ -984,7 +988,7 @@ describe('Discard', () => {
     }
   });
 
-  it('cannot confirm an out of date preview or a supported preview with no event', async () => {
+  it('cannot confirm an out of date preview', async () => {
     const discard = vi.fn(async (): Promise<DiscardState> => ({}));
     const onRefresh = vi.fn();
     const r = await render(<ApplyPanel preview={guardedPreview} discard={discard} onRefresh={onRefresh} />);
@@ -994,10 +998,57 @@ describe('Discard', () => {
     expect(r.container.querySelector('.ap-confirm')).toBeNull();
     expect(button(r.container, 'Discard')!.disabled).toBe(true);
     expect(onRefresh).toHaveBeenCalledTimes(1);
-    const withoutEvent = { ...guardedPreview, event: undefined };
-    await act(async () => r.root.render(<ApplyPanel preview={withoutEvent} discard={discard} onRefresh={onRefresh} />));
-    expect(button(r.container, 'Discard')!.disabled).toBe(true);
     expect(discard).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 'evt_mismatched'])('requires a matching Discard token for the same readable preview page (%s)', async (token) => {
+    const discard = vi.fn(async (): Promise<DiscardState> => ({}));
+    const onRefresh = vi.fn();
+    const r = await render(<ApplyPanel preview={guardedPreview} apply={vi.fn()} discard={discard} onRefresh={onRefresh} />);
+    await click(button(r.container, 'Discard'));
+    const ineligible = { ...guardedPreview, discard_preview_event: token };
+    await act(async () => r.root.render(<ApplyPanel preview={ineligible} apply={vi.fn()} discard={discard} onRefresh={onRefresh} />));
+    expect(r.container.querySelector('.ap-confirm')).toBeNull();
+    expect(button(r.container, 'Discard')!.disabled).toBe(true);
+    expect(button(r.container, 'Apply')!.disabled).toBe(false);
+    expect(r.container.querySelector('[role="status"]')?.textContent).toContain('Refresh Changes before discarding.');
+    await click(button(r.container, 'Discard'));
+    expect(r.container.querySelector('.ap-confirm')).toBeNull();
+    expect(discard).not.toHaveBeenCalled();
+    await click(button(r.container, 'Refresh'));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    await act(async () => r.root.render(<ApplyPanel preview={guardedPreview} apply={vi.fn()} discard={discard} onRefresh={onRefresh} />));
+    expect(button(r.container, 'Discard')!.disabled).toBe(false);
+    expect(r.container.querySelector('.ap-confirm')).toBeNull();
+    await click(button(r.container, 'Discard'));
+    await click(button(r.container.querySelector('.ap-confirm')!, 'Discard'));
+    expect(discard).toHaveBeenCalledExactlyOnceWith('evt_preview_1');
+  });
+
+  it.each([
+    ['evt_preview_1', 'evt_preview_1'],
+    [undefined, undefined],
+    ['evt_mismatched', undefined],
+  ])('combines preview pages only when they agree on the Discard token (%s)', async (token, expected) => {
+    const pages = [
+      { ...guardedPreview, files: guardedPreview.files.slice(0, 1), next_before: 1 },
+      { ...guardedPreview, files: guardedPreview.files.slice(1), next_before: null, discard_preview_event: token },
+    ];
+    const fetchMock = vi.fn(async (url: string) =>
+      new Response(JSON.stringify(pages[new URL(url).searchParams.has('before') ? 1 : 0]))
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const src = new LiveDataSource({ baseUrl: 'http://cockpit.test' });
+      const joined = await src.getWorkspaceChanges('ws_1');
+      expect(joined.files).toEqual(guardedPreview.files);
+      expect(joined.event).toBe('evt_preview_1');
+      expect(joined.discard_preview).toBe(true);
+      expect(joined.discard_preview_event).toBe(expected);
+      expect(new URL(fetchMock.mock.calls[1][0]).searchParams.get('event')).toBe('evt_preview_1');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('names the full scope before discarding on an older service', async () => {
