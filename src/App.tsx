@@ -756,7 +756,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const tabShown = useTabShown();
   // Once the tab has let its stream go, a turn that ends is seen by reading
   // the session list now and then, so the tab title can still count it.
-  useHiddenTurnWatch(dataSource, !tabShown);
+  useHiddenTurnWatch(dataSource, !tabShown, allSessions);
   // Whether the live stream is up, for the AgentBus card's dot. Undefined
   // before it first says, and for a source that does not stream.
   const [streamUp, setStreamUp] = useState<boolean | undefined>(undefined);
