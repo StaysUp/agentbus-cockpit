@@ -122,7 +122,8 @@ describe('the Agents column', () => {
     const bar = barOf(row);
     expect(bar.getAttribute('aria-valuenow')).toBe('31');
     expect((bar.querySelector('i') as HTMLElement).style.width).toBe('31%');
-    expect(bar.getAttribute('title')).toMatch(/^Weekly limit · 31% left · resets \w+ \d\d:\d\d$/);
+    const day = new Date(now.getTime() + 3 * 86400000).toLocaleDateString([], { weekday: 'short' });
+    expect(bar.getAttribute('title')).toBe(`Weekly limit · 31% left · resets ${day} 10:00`);
     expect(bar.getAttribute('aria-label')).toBe(bar.getAttribute('title'));
     expect(row.querySelector('.plan-line')?.textContent).toMatch(/^5h · 62% left · (\w+ )?\d\d:\d\d$/);
     const other = rowOf(r.container, 'codex');
