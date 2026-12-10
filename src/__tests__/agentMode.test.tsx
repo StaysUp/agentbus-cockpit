@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The mode moves onto the agent (0.6.15, DESIGN_authority item 2): the agent
-// dialog has Mode after Description, Direct for a new agent (people make the
-// chiefs, which run Direct), always saved as mode; a turn its session gives
+// dialog offers Workspace mode in Agent settings, Direct for a new agent,
+// always saved as mode; a turn its session gives
 // more room than the agent's mode is refused with 409, shown in the API's
 // words with a link to the agent.
 import { act } from 'react';
@@ -34,17 +34,18 @@ const dialog = (p: { edit?: SavedAgent; createAgent?: (f: AgentFields) => Promis
       edit={p.edit}
     />
   );
-const labels = () =>
-  Array.from(document.querySelectorAll('.agent-form .ad-set :is(.nd-field, label) > span:first-child')).map((s) => s.textContent);
 const picked = () => document.querySelector('.agent-form [data-mode][aria-checked="true"]')?.getAttribute('data-mode');
+const expandSettings = () => click(document.querySelector('.ad-settings-toggle[aria-expanded="false"]'));
 
 describe('the agent dialog’s Mode', () => {
   const note = () => document.querySelector('.agent-form [data-mode]')!.closest('.nd-field')!.querySelector('.nd-note')!.textContent;
 
-  it('sits after Description and before Harness, with no (optional) mark; Direct for a new agent', async () => {
+  it('shows Direct before Agent settings is expanded and labels the expanded field Workspace mode', async () => {
     const r = await dialog({});
     await flush();
-    expect(labels()).toEqual(['Name', 'Description (optional)', 'Mode', 'Harness', 'Access', 'Model (optional)']);
+    expect([...document.querySelectorAll('.ad-settings-summary strong')].map((s) => s.textContent)).toEqual(['Default', 'Direct']);
+    await expandSettings();
+    expect(document.querySelector('.agent-form [data-mode]')?.closest('.nd-field')?.querySelector(':scope > span')?.textContent).toBe('Workspace mode');
     expect(picked()).toBe('direct');
     expect(note()).toBe('Works in your folder, like your terminal.');
     r.unmount();
@@ -53,6 +54,7 @@ describe('the agent dialog’s Mode', () => {
   it('each choice has its one line', async () => {
     const r = await dialog({});
     await flush();
+    await expandSettings();
     const lines: Record<string, string | null> = {};
     for (const m of ['copy', 'sandbox', 'direct']) {
       await click(document.querySelector(`.agent-form [data-mode="${m}"]`));
@@ -91,7 +93,10 @@ describe('the mode is saved', () => {
       const createAgent = vi.fn(async (f: AgentFields) => ({ ...f, id: 'ag_new' }) as SavedAgent);
       const r = await dialog({ createAgent });
       await flush();
-      if (pick) await click(document.querySelector(`.agent-form [data-mode="${pick}"]`));
+      if (pick) {
+        await expandSettings();
+        await click(document.querySelector(`.agent-form [data-mode="${pick}"]`));
+      }
       await submit();
       expect(createAgent).toHaveBeenCalledTimes(1);
       expect(createAgent.mock.calls[0][0].mode).toBe(pick ?? 'direct');

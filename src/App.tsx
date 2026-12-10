@@ -756,6 +756,19 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // before it first says, and for a source that does not stream.
   const [streamUp, setStreamUp] = useState<boolean | undefined>(undefined);
   const pageShown = ownPageShown(page, dataSource);
+  const loadRunners = useMemo(
+    () =>
+      dataSource.readRunners
+        ? () => dataSource.readRunners!()
+        : dataSource.listRunners
+          ? () => dataSource.listRunners!()
+          : undefined,
+    [dataSource]
+  );
+  // The runners, with the machines waiting for approval; read often while
+  // the Machines page lists them.
+  const runners = useRunners(loadRunners, page === 'machines' ? RUNNERS_PAGE_POLL_MS : undefined);
+  const refreshRunners = loadRunners ? runners.reload : undefined;
   // Settings keeps the stream: a settings.changed on it reads the tab again.
   // The map keeps it too: its nodes come and go with the sessions.
   const streamOn = tabShown && (!pageShown || page === 'settings' || page === 'map');
@@ -766,6 +779,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     const unsubscribe = dataSource.subscribe(
       (event) => {
         noteEventTime(event.time);
+        if (event.kind === 'runner.reported') {
+          refreshRunners?.();
+          return;
+        }
         refreshNow();
         // A settings change has no session: whatever it names is read again.
         if (event.kind === 'settings.changed') {
@@ -898,7 +915,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       if (refreshTimer) clearTimeout(refreshTimer);
       unsubscribe();
     };
-  }, [dataSource, streamOn]);
+  }, [dataSource, streamOn, refreshRunners]);
 
   // Read the session list. A source that streams hands its first list over
   // with the stream's snapshot, so this only runs for later refreshes there.
@@ -1077,18 +1094,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const loadSaved = useCallback(() => dataSource.listAgents!(), [dataSource]);
   const canKeepAgents = !!(dataSource.listAgents && dataSource.getHarnesses && dataSource.createAgent);
   
-  const loadRunners = useMemo(
-    () =>
-      dataSource.readRunners
-        ? () => dataSource.readRunners!()
-        : dataSource.listRunners
-          ? () => dataSource.listRunners!()
-          : undefined,
-    [dataSource]
-  );
-  // The runners, with the machines waiting for approval; read often while
-  // the Machines page lists them.
-  const runners = useRunners(loadRunners, page === 'machines' ? RUNNERS_PAGE_POLL_MS : undefined);
   const firstStep =
     canStart && allSessions
       ? nextStep(savedAgents, dataSource.listSubscriptions ? subs : null, allSessions.length, runners.runners)
@@ -1112,7 +1117,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     };
   }, [dataSource, sessionCount, picking]);
   useEffect(() => {
-    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'settings' && page !== 'map')) return;
+    if (!dataSource.listAgents || (page !== 'cockpit' && page !== 'settings' && page !== 'map')) return;
     let active = true;
     dataSource.listAgents().then(
       (list) => active && setSavedAgents(list),
@@ -1877,6 +1882,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const agentsDialogEl = agentsDialog && canKeepAgents && (
     <AgentsDialog
       loadHarnesses={loadHarnesses}
+      savedAgents={savedAgents}
       createAgent={(f) => dataSource.createAgent!(f)}
       updateAgent={(id, f) => dataSource.updateAgent!(id, f)}
       subscriptions={keysApi}
@@ -1884,6 +1890,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       edit={agentsDialog.edit}
       stale={agentsDialog.stale}
       machines={runners.runners ?? undefined}
+      refreshMachines={refreshRunners}
       onClose={() => setAgentsDialog(null)}
     />
   );

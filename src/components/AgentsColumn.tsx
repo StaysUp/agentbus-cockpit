@@ -5,6 +5,7 @@ import { PlanUsage, usageOf } from './PlanUsage';
 import { SignInDot, signInOf } from './SignInDot';
 import { Button, FoldButton, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
+import { AgentLogo } from './Icons';
 
 interface AgentsColumnProps {
   agents: SavedAgent[];
@@ -83,8 +84,8 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
           const isSelected = selectedAgentId === a.id;
           const body = (
             <>
-              <span className={`mark ${a.harness}`}>
-                {agentMark(a)}
+              <span className="mark">
+                <AgentLogo harness={a.harness} />
                 <SignInDot signIn={signInOf(a, subscriptions, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />
               </span>
               <span className="ag-t">
@@ -157,13 +158,6 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
     </aside>
   );
 };
-
-// The letter on an agent's mark: its harness's, else its name's first.
-function agentMark(a: SavedAgent): string {
-  if (a.harness === 'claude') return 'C';
-  if (a.harness === 'codex') return 'X';
-  return a.name.charAt(0).toUpperCase();
-}
 
 // A saved agent's access and model, in a few words, such as "subscription · haiku".
 function savedLine(a: SavedAgent): string {

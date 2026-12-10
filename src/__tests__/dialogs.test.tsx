@@ -4,11 +4,11 @@ import { AgentsDialog } from '../components/AgentsDialog';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { recentFromSessions } from '../data/folders';
 import { Harness, SavedAgent, SessionSummary } from '../types';
-import { flush, render } from './helpers';
+import { click, flush, render } from './helpers';
 
 // New session and New agent read as one form: one placeholder on every text
 // field, "(optional)" drawn one way, Model's default said once, and the
-// mode called Mode. The styles are checked in dialogsCss.test.ts.
+// mode help shared. The styles are checked in dialogsCss.test.ts.
 
 const HARNESSES: Harness[] = [
   { name: 'claude', label: 'Claude Code', found: true, runners: [], access: [{ kind: 'subscription', label: 'Claude subscription', models: ['sonnet', 'opus'], any_model: true }] } as Harness,
@@ -61,27 +61,41 @@ describe('both dialogs', () => {
 });
 
 describe('New agent', () => {
-  it('says Model’s default once, in its placeholder', async () => {
+  it('shows the defaults while Agent settings is collapsed and the field when expanded', async () => {
     const r = await agentDialog();
     await flush();
-    const model = document.querySelector<HTMLInputElement>('.new-dialog input[name="model"]')!;
-    const said = [model.placeholder, document.querySelector('.new-dialog')!.textContent ?? ''].join(' ').match(/default/gi) ?? [];
-    expect(said.length).toBe(1);
-    expect(model.placeholder).toBe("Claude Code's default");
+    const toggle = document.querySelector('.ad-settings-toggle')!;
+    const settings = document.querySelector<HTMLElement>('.ad-settings-fields')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(settings.hidden).toBe(true);
+    const name = document.querySelector<HTMLInputElement>('.agent-form input[name="name"]')!;
+    expect(name.value).toBe('Claude Code');
+    expect(name.closest('[hidden]')).toBeNull();
+    const summary = document.getElementById(toggle.getAttribute('aria-describedby')!)!;
+    expect([...summary.querySelectorAll('.ad-summary-label')].map((s) => s.textContent)).toEqual(['Model', 'Workspace mode']);
+    expect([...summary.querySelectorAll('strong')].map((s) => s.textContent)).toEqual(['Default', 'Direct']);
+
+    await click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(settings.hidden).toBe(false);
+    const model = document.querySelector('.new-dialog button[name="model"] .cs-v');
+    expect(model?.textContent).toBe('Default');
+    expect((document.querySelector('.new-dialog')?.textContent?.match(/default/gi) ?? []).length).toBe(1);
     r.unmount();
   });
 
-  it('calls the mode Mode, with one muted line for the one chosen', async () => {
+  it('labels the Workspace mode and gives the selected mode one help line', async () => {
     const r = await agentDialog();
     await flush();
+    await click(document.querySelector('.ad-settings-toggle'));
     const field = document.querySelector('.new-dialog [data-mode]')!.closest('.nd-field')!;
-    expect(field.querySelector(':scope > span:first-child')!.textContent).toBe('Mode');
+    expect(field.querySelector(':scope > span:first-child')!.textContent).toBe('Workspace mode');
     expect(field.querySelectorAll('.nd-note').length).toBe(1);
     expect(document.querySelector('.new-dialog')!.textContent).not.toContain('Where it runs');
     r.unmount();
   });
 
-  it('has Harness, Access and Model as plain rows after Mode, no heading, and the sign-in block as a row', async () => {
+  it('groups Model access with sign-in and keeps the field order', async () => {
     const r = await render(
       <AgentsDialog
         loadHarnesses={async () => HARNESSES}
@@ -92,15 +106,16 @@ describe('New agent', () => {
       />
     );
     await flush();
-    // Every field a direct row of the form: no group, no heading.
+    // The setup fields stay outside the disclosure.
     const set = document.querySelector('.new-dialog .ad-set')!;
-    expect([...set.querySelectorAll(':scope > :is(label, .nd-field) > span:first-child')].map((s) => s.textContent)).toEqual(['Name', 'Description (optional)', 'Mode', 'Harness', 'Access', 'Model (optional)']);
+    expect([...set.querySelectorAll(':scope > .nd-field > span:first-child, :scope > .ad-name > label > span:first-child')].map((s) => s.textContent)).toEqual(['Coding tool', 'Model access', 'Name']);
     expect(document.querySelector('.new-dialog .ad-run, .new-dialog .pg-ctl-h, .new-dialog h3')).toBeNull();
-    // The sign-in block: the tool's name, its state, where; a row among the fields.
-    const block = set.querySelector(':scope > .connect-step.own-signin')!;
+    expect(set.querySelector('[data-harness="claude"] img')?.getAttribute('alt')).toBe('');
+    // Model access is grouped with the tool and machine sign-in.
+    const block = set.querySelector(':scope > .ad-access .connect-step.own-signin')!;
     expect(block.querySelector('.cs-name > b')!.textContent).toBe('Claude Code');
-    expect(block.querySelector('.cs-status')!.textContent).toBe('signed in');
     expect(block.querySelector('.cs-until')!.textContent).toBe('on mac');
+    expect(block.querySelector('.cs-status')!.textContent).toBe('signed in');
     r.unmount();
   });
 });

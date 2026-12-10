@@ -2,14 +2,17 @@
 // The first run, from a fresh install (usage report #303): the New agent
 // form before the runner reports, an agent whose access uses no login, the
 // shell, and Codex with no list of models yet.
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { notReported, ownSignIn } from '../components/SignInDot';
 import { Harness, ModelList, RunnerInfo, SavedAgent } from '../types';
-import { flush, render, unmountAll } from './helpers';
+import { choose, click, flush, render, selectIn, unmountAll } from './helpers';
 
 afterEach(() => {
   unmountAll();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.innerHTML = '';
 });
 
@@ -33,6 +36,7 @@ const CLAUDE = {
 } as unknown as Harness;
 
 const card = (c: HTMLElement) => c.querySelector('.own-signin[data-harness="claude"]');
+const statuses = (c: HTMLElement) => [...(card(c)?.querySelectorAll('.cs-status') ?? [])].map((state) => state.textContent);
 
 async function dialog(machines: RunnerInfo[], harnesses: Harness[] = [CLAUDE], edit?: SavedAgent) {
   return render(
@@ -62,7 +66,53 @@ describe('a plan agent before the machine has reported', () => {
     const { container } = await dialog([m]);
     await flush();
     expect(card(container)?.querySelector('.cs-status')?.textContent).toBe('not signed in');
-    expect(card(container)?.textContent).toContain('Sign in to Claude Code on the machine that runs the turn');
+    expect(card(container)?.textContent).toContain('Run this in a terminal on mac.');
+    expect(card(container)?.querySelector('code')?.textContent).toBe('claude auth login');
+  });
+
+  it('keeps reports and sign-in instructions separate for each machine', async () => {
+    const installed = machine({ harnesses: [{ name: 'claude', found: true, login: 'yes' }] });
+    const missing = machine({ id: 'r2', name: 'build', harnesses: [{ name: 'claude', found: false, reason: 'not_installed' }] });
+    const signedOut = machine({ id: 'r3', name: 'dev', harnesses: [{ name: 'claude', found: true, login: 'no' }] });
+    const connector = machine({ id: 'r4', name: 'connector', role: 'connector' });
+    const { container } = await dialog([installed, missing, signedOut, connector]);
+    await flush();
+    expect(statuses(container)).toEqual(['signed in', 'not installed', 'not signed in']);
+    expect([...card(container)!.querySelectorAll('.cs-name b')].map((name) => name.textContent)).toEqual(['mac', 'build', 'dev']);
+    expect(card(container)?.textContent).toContain('Run this in a terminal on dev.');
+  });
+
+  it('copies the command and refreshes once when focus and visibility return together', async () => {
+    const writeText = vi.fn(async (_command: string) => undefined);
+    vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText } } }));
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const refreshMachines = vi.fn();
+    const loadHarnesses = async () => [CLAUDE];
+    const signedOut = machine({ harnesses: [{ name: 'claude', found: true, login: 'no' }] });
+    const make = (machines: RunnerInfo[]) => (
+      <AgentsDialog loadHarnesses={loadHarnesses} createAgent={vi.fn()} updateAgent={vi.fn()}
+        onClose={() => undefined} machines={machines} refreshMachines={refreshMachines} />
+    );
+    const { container, root, unmount } = await render(make([signedOut]));
+    await click(card(container)?.querySelector('button'));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('claude auth login');
+    expect(card(container)?.querySelector('button')?.textContent).toBe('Copied');
+
+    window.dispatchEvent(new Event('focus'));
+    expect(refreshMachines).not.toHaveBeenCalled();
+    hidden.mockReturnValue(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+    expect(refreshMachines).toHaveBeenCalledTimes(1);
+
+    await act(async () => root.render(make([{ ...signedOut, harnesses: [{ name: 'claude', found: true, login: 'yes' }] }])));
+    expect(statuses(container)).toEqual(['signed in']);
+    expect(card(container)?.querySelector('code')).toBeNull();
+    unmount();
+    vi.mocked(performance.now).mockReturnValue(2000);
+    window.dispatchEvent(new Event('focus'));
+    expect(refreshMachines).toHaveBeenCalledTimes(1);
   });
 
   it('identifies an offline signed-in machine instead of saying signed in', async () => {
@@ -79,7 +129,7 @@ describe('a plan agent before the machine has reported', () => {
     const unknown = machine({ id: 'r2', name: 'linux', reported_at: '2026-12-07T10:00:00Z', harnesses: [{ name: 'claude', found: true, login: 'unknown', reason: 'no_status_command' }] });
     const { container } = await dialog([off, unknown]);
     await flush();
-    expect(card(container)?.querySelector('.cs-status')?.textContent).toBe("can't check");
+    expect(statuses(container)).toEqual(['machine offline', "can't check"]);
   });
 
   it("gives no sign-in advice when the tool's sign-in can't be checked", async () => {
@@ -106,7 +156,40 @@ describe('a plan agent before the machine has reported', () => {
     expect(ownSignIn('claude', [off, m])?.checking).toEqual([]);
     const { container } = await dialog([off, m]);
     await flush();
-    expect(card(container)?.querySelector('.cs-status')?.textContent).toBe("can't check");
+    expect(statuses(container)).toEqual(['machine offline', "can't check"]);
+  });
+});
+
+describe('Antigravity CLI installation', () => {
+  it('offers the guide only for a confirmed missing CLI, including on Gemini API key access', async () => {
+    const agy: Harness = {
+      ...CLAUDE, name: 'agy', label: 'Antigravity', found: false,
+      access: [...(CLAUDE.access ?? []), { kind: 'api', label: 'Gemini API key', models: [] }],
+    };
+    const missing = machine({ harnesses: [{ name: 'agy', found: false, reason: 'not_installed' }] });
+    const pending = machine({ id: 'r2', name: 'pending', harnesses: [{ name: 'agy', found: false, reason: 'not_reported' }] });
+    const old = machine({ id: 'r3', name: 'old', harnesses: [{ name: 'agy', found: false, reason: 'older_agentbus' }] });
+    const loadHarnesses = async () => [agy];
+    const make = (machines: RunnerInfo[]) => (
+      <AgentsDialog loadHarnesses={loadHarnesses} createAgent={vi.fn()} updateAgent={vi.fn()}
+        onClose={() => undefined} machines={machines} />
+    );
+    const { container, root } = await render(make([missing, pending, old]));
+    await flush();
+    const setup = container.querySelector('.own-signin')!;
+    expect([...setup.querySelectorAll('.cs-status')].map((status) => status.textContent))
+      .toEqual(['not installed', 'checking', "can't check"]);
+    expect(setup.querySelectorAll('a')).toHaveLength(1);
+    expect(setup.querySelector('a')?.href).toBe('https://antigravity.google/docs/getting-started/?tab=cli#download-and-install');
+    expect(setup.querySelector('a')?.target).toBe('_blank');
+    await choose(container, 'access', 'api');
+    expect(setup.querySelectorAll('.cs-status')).toHaveLength(1);
+    expect(setup.querySelector('a')?.textContent?.trim()).toBe('Install Antigravity CLI');
+    await act(async () => root.render(make([
+      { ...missing, harnesses: [{ name: 'agy', found: true, login: 'yes' }] }, pending, old,
+    ])));
+    expect(container.querySelector('.own-signin')).toBeNull();
+    expect(container.textContent).not.toContain('Not installed where AgentBus runs');
   });
 });
 
@@ -157,7 +240,7 @@ describe('the harness picker', () => {
 describe('Codex with no list of models yet', () => {
   const CODEX = { name: 'codex', label: 'Codex', found: true, runners: [], access: [{ kind: 'subscription', label: 'ChatGPT sign-in', models: [], any_model: true }] } as unknown as Harness;
 
-  it("says an empty model uses Codex's default, not to type an id", async () => {
+  it("shows Default and explains when Codex has not reported its models", async () => {
     const loadModels = vi.fn(async (): Promise<ModelList> => ({ harness: 'codex', access: 'subscription', models: [], source: 'runner' }));
     const { container } = await render(
       <AgentsDialog loadHarnesses={async () => [CODEX]} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
@@ -166,8 +249,7 @@ describe('Codex with no list of models yet', () => {
     const line = container.querySelector('.ad-models')?.textContent ?? '';
     expect(line).toContain("No list of Codex's models yet.");
     expect(line).not.toContain('Type a model id');
-    // Said once, in the placeholder.
-    expect((container.querySelector('input[name="model"]') as HTMLInputElement).placeholder).toBe("Codex's default");
-    expect(container.textContent).not.toMatch(/default/i);
+    await click(container.querySelector('.ad-settings-toggle'));
+    expect(selectIn(container, 'model')?.textContent).toBe('Default');
   });
 });

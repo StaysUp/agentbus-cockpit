@@ -5,7 +5,7 @@ import { Combo } from '../components/Controls';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { Harness, ModelList } from '../types';
-import { click, flush, render } from './helpers';
+import { choose, click, flush, optionsOf, render, selectIn } from './helpers';
 
 const menu = () => document.querySelector('[role="listbox"]');
 
@@ -59,17 +59,17 @@ describe('The agent form and the list of models', () => {
     );
     await flush();
     expect(loadModels).toHaveBeenCalledWith('claude', 'subscription', false);
-    // The default is said once, in the placeholder; the line under the list says no count.
-    expect(container.querySelector('.ad-models')?.textContent).not.toMatch(/models|default/);
+    expect(container.querySelector('.ad-models')?.textContent).toBe('3 models');
     expect(container.querySelector('.ad-models-refresh')).toBeNull();
     await click(container.querySelector('[data-harness="codex"]'));
     await flush();
     expect(loadModels).toHaveBeenLastCalledWith('codex', 'subscription', false);
-    expect(container.querySelector('.ad-models')?.textContent).not.toMatch(/models|default/);
-    const input = container.querySelector('input[name="model"]') as HTMLInputElement;
-    expect(input.value).toBe('');
-    await focus(input);
-    expect([...menu()!.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('data-value'))).toEqual(['gpt-6.1-sol', 'gpt-6-luna']);
+    expect(container.querySelector('.ad-models')?.textContent).toContain('2 models · updated');
+    expect(selectIn(container, 'model')?.value).toBe('');
+    await click(container.querySelector('.ad-settings-toggle'));
+    expect((await optionsOf(container, 'model')).map(([, label]) => label)).toEqual([
+      'Default', 'gpt-6.1-sol', 'gpt-6-luna', 'Custom model ID…',
+    ]);
     await click(container.querySelector('.ad-models-refresh'));
     await flush();
     expect(loadModels).toHaveBeenLastCalledWith('codex', 'subscription', true);
@@ -89,10 +89,12 @@ describe('The agent form and the list of models', () => {
     );
     await flush();
     expect(container.querySelector('.ad-models')?.textContent).toContain("No list of Codex's models yet.");
-    expect((container.querySelector('input[name="model"]') as HTMLInputElement).placeholder).toBe("Codex's default");
-    expect(container.textContent).not.toMatch(/default/i);
+    expect(selectIn(container, 'model')?.textContent).toBe('Default');
     expect(container.querySelector('.ad-models')?.textContent).not.toContain('Type a model id');
-    const input = container.querySelector('input[name="model"]') as HTMLInputElement;
+    await click(container.querySelector('.ad-settings-toggle'));
+    await click(selectIn(container, 'model'));
+    await click([...menu()!.querySelectorAll('[role="option"]')].find((o) => o.textContent === 'Custom model ID…'));
+    const input = container.querySelector('input[name="custom_model"]') as HTMLInputElement;
     await act(async () => {
       const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
       set.call(input, 'gpt-typed');
@@ -143,7 +145,7 @@ describe('The agent form choices', () => {
     await click(container.querySelector('[data-harness="codex"]'));
     await flush();
     expect(on('harness')).toEqual(['codex']);
-    const fields = [...container.querySelectorAll('.ad-set :is(label, .nd-field)')].filter((f) => f.querySelector('.nd-seg'));
+    const fields = [...container.querySelectorAll('.ad-set :is(label, .nd-field)')].filter((f) => f.querySelector('.nd-seg, button[name="access"]'));
     expect(fields.length).toBeGreaterThan(1);
     for (const f of fields) {
       await click(f.querySelector(':scope > span'));
@@ -154,15 +156,17 @@ describe('The agent form choices', () => {
     // Access: with the second option chosen, its heading and note keep it.
     await click(container.querySelector('[data-harness="claude"]'));
     await flush();
-    await click(container.querySelector('[data-access="openrouter"]'));
+    await choose(container, 'access', 'openrouter');
     await flush();
     for (const f of fields) {
       await click(f.querySelector(':scope > span'));
       const note = f.querySelector('.nd-note');
       if (note) await click(note);
     }
-    expect(on('access')).toEqual(['openrouter']);
+    expect(selectIn(container, 'access')?.value).toBe('openrouter');
     // A <label> around the options would name the first one by its whole text.
-    for (const b of container.querySelectorAll('[data-harness], [data-access]')) expect((b as HTMLButtonElement).labels?.length ?? 0).toBe(0);
+    for (const b of container.querySelectorAll<HTMLButtonElement>('[data-harness], button[name="access"]')) {
+      expect(b.labels?.length ?? 0).toBe(0);
+    }
   });
 });

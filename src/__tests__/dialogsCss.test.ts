@@ -36,18 +36,11 @@ describe('both dialogs', () => {
     expect(last).toMatch(/color:\s*var\(--ink3\)/);
   });
 
-  it('draw the sign-in block as a row like the inputs: their border, radius and padding, no shadow', () => {
-    // The value an input ends with: the last rule that sets it wins.
-    const final = (prop: string) =>
-      rules('.new-dialog input[type="text"]')
-        .map((r) => r.match(new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`))?.[1].trim())
-        .filter(Boolean)
-        .at(-1)!;
-    const block = rules('.agent-form .connect-step.own-signin').at(-1)!;
-    for (const prop of ['padding', 'border-radius', 'min-height']) expect(block).toContain(`${prop}: ${final(prop)}`);
-    expect(block).toMatch(/border:\s*1px solid var\(--line2\)/);
+  it('separates the access status within the model access panel', () => {
+    const block = rules('.ad-access .connect-step').at(-1)!;
+    expect(block).toMatch(/border-top:\s*1px solid var\(--line\)/);
+    expect(block).toMatch(/background:\s*transparent/);
     expect(block).toMatch(/box-shadow:\s*none/);
-    expect(block).toMatch(/line-height:\s*1rem/);
   });
 
   it('draw "(optional)" plain, not in the label’s bold', () => {

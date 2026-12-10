@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import { Button, Combo, FieldLabel, Seg, Select } from "./Controls";
 import { Dialog, DialogActions } from "./Dialog";
 import { Loading, Notice } from "./Notice";
@@ -6,19 +6,23 @@ import { accessLabel, harnessName, MODE_NOTE, PRODUCT } from "../words";
 import { agentMode, DEFAULT_AGENT_MODE } from "../data/agentMode";
 import { AccessOption, AgentFields, Harness, ModelList, RunnerInfo, SavedAgent, WorkspaceMode } from "../types";
 import { CardHead } from "./ConnectStep";
+import { AgentLogo, DownIcon } from "./Icons";
 import { APIKey, KeysApi, OpenRouterKey, vendorKeys } from "./OpenRouterKey";
-import { ineligibleWords, ownSignIn, usesOwnLogin } from "./SignInDot";
+import { ineligibleWords, loginOf, notReported, usesOwnLogin } from "./SignInDot";
 
-// The "+ Agent" form, and the same form to edit a saved agent: Name (filled
-// from harness and model until the person types one) and Description first,
-// then Mode (data/agentMode.ts; Direct for a new agent),
-// then Harness, then Access (only what that harness offers), then Model (what
-// that harness and access offer; any id for OpenRouter). Only what works is offered: a
-// harness or an access the service marks not available is left out. The agents themselves
-// are listed in the left column (AgentsColumn), which edits and removes them.
+// Choose a coding tool and its access first. The name follows the tool
+// and model until the person types one. Agent settings holds the model,
+// description and workspace mode.
+
+const workspaceModes = [
+  { value: "direct", label: "Direct" },
+  { value: "copy", label: "Copy" },
+  { value: "sandbox", label: "Sandbox" },
+];
 
 interface AgentsDialogProps {
   loadHarnesses: () => Promise<Harness[]>;
+  savedAgents?: SavedAgent[];
   createAgent: (f: AgentFields) => Promise<SavedAgent>;
   updateAgent: (id: string, f: AgentFields) => Promise<SavedAgent>;
   onClose: () => void;
@@ -32,6 +36,7 @@ interface AgentsDialogProps {
   // The machines and what each reports of its CLIs' own sign-ins: an agent
   // on a plan uses its tool's own sign-in on the machine that runs the turn.
   machines?: RunnerInfo[];
+  refreshMachines?: () => void;
   // The agent on edit was changed elsewhere since the form opened.
   stale?: boolean;
   // The models a harness's access can use now (GET /api/v0/harnesses/<h>/
@@ -79,9 +84,16 @@ const usable = (h: Harness) =>
 const accessesOf = (h?: Harness): AccessOption[] => h?.access ?? [];
 const firstAccess = (h?: Harness) => accessesOf(h).find((x) => !x.disabled);
 
-function autoName(f: FormState, harnesses: Harness[]): string {
-  const label = harnessName(f.harness, harnesses.find((h) => h.name === f.harness)?.label);
-  return f.model ? `${label} · ${f.model}` : label;
+const nameKey = (name: string) => name.trim().toLowerCase();
+const duplicateNameMessage = (name: string) => `“${name.trim()}” is already in use. Choose a different name.`;
+
+function autoName(label: string, model: string, takenNames: ReadonlySet<string>): string {
+  const base = model ? `${label} · ${model}` : label;
+  let name = base;
+  for (let suffix = 2; takenNames.has(nameKey(name)); suffix++) {
+    name = `${base} #${suffix}`;
+  }
+  return name;
 }
 
 // startModel is a new agent's model on acc: none on a subscription, so the
@@ -96,7 +108,7 @@ function startModel(acc: AccessOption | undefined): string {
 function freshForm(harnesses: Harness[]): FormState {
   const h = harnesses.find(usable);
   const acc = firstAccess(h);
-  const f: FormState = {
+  return {
     harness: h?.name ?? "",
     access: acc?.kind ?? "",
     model: startModel(acc),
@@ -108,8 +120,6 @@ function freshForm(harnesses: Harness[]): FormState {
     description: "",
     mode: DEFAULT_AGENT_MODE,
   };
-  f.name = autoName(f, harnesses);
-  return f;
 }
 
 function formOf(a: SavedAgent): FormState {
@@ -156,6 +166,7 @@ const when = (iso: string) => {
 
 export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   loadHarnesses,
+  savedAgents,
   createAgent,
   updateAgent,
   onClose,
@@ -163,6 +174,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   onChanged,
   subscriptions,
   machines,
+  refreshMachines,
   stale,
   loadModels,
 }) => {
@@ -171,8 +183,18 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // The form, once the harnesses are known.
   const [form, setForm] = useState<FormState | null>(null);
   const editing = edit?.id ?? null;
+  const nameInput = useRef<HTMLInputElement>(null);
+  const nameErrorId = useId();
+  const [enterCustomModel, setEnterCustomModel] = useState(false);
+  const [settingsExpanded, setSettingsExpanded] = useState(!!edit);
+  const settingsId = useId();
+  const settingsLabelId = useId();
+  const settingsSummaryId = useId();
+  const accessLabelId = useId();
+  const modelLabelId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<{ value: string; message: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -224,6 +246,12 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const harness = form ? hs.find((h) => h.name === form.harness) : undefined;
   // Its name on screen: the service's label, else the product name.
   const hName = form ? harnessName(form.harness, harness?.label) : "";
+  const takenNames = new Set(savedAgents?.filter((a) => a.id !== editing).map((a) => nameKey(a.name)));
+  const name = form ? (form.named ? form.name : autoName(hName, form.model, takenNames)) : "";
+  const nameErrorText = nameError?.value === name ? nameError.message : undefined;
+  useEffect(() => {
+    if (nameErrorText && !busy) nameInput.current?.focus();
+  }, [nameError, nameErrorText, busy]);
   const access = form
     ? accessesOf(harness).find((x) => x.kind === form.access)
     : undefined;
@@ -248,14 +276,12 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
         if (acc && !keep && !acc.models.includes(f.model))
           f.model = startModel(acc);
       }
-      if (!f.named) f.name = autoName(f, hs);
       return f;
     });
 
   const fields = (f: FormState): AgentFields => {
-    // Mode is always sent: POST /api/v0/agents requires it.
     const out: AgentFields = {
-      name: f.name.trim(),
+      name: name.trim(),
       harness: f.harness,
       access: f.access,
       mode: f.mode,
@@ -275,19 +301,27 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form || busy) return;
-    if (!form.name.trim()) {
-      setError("Give the agent a name.");
+    setError(null);
+    const key = nameKey(name);
+    if (!key || takenNames.has(key)) {
+      setNameError({ value: name, message: key ? duplicateNameMessage(name) : "Enter an agent name." });
       return;
     }
     setBusy(true);
-    setError(null);
+    setNameError(null);
     let saved = false;
     try {
       if (editing) await updateAgent(editing, fields(form));
       else await createAgent(fields(form));
       saved = true;
     } catch (err) {
-      setError((err as Error).message);
+      const message = (err as Error).message;
+      // Another client can take the name between reading the list and saving.
+      if (/^an agent named ".*" already exists$/.test(message)) {
+        setNameError({ value: name, message: duplicateNameMessage(name) });
+      } else {
+        setError(message);
+      }
     } finally {
       setBusy(false);
     }
@@ -306,9 +340,28 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     if (m.label) modelLabels[m.id] = m.label;
   }
   const openRouter = form?.access === "openrouter";
+  const useModelSearch = !!access?.any_model && access.kind !== "subscription";
+  const allowCustomModel = !!access?.any_model && !useModelSearch;
+  const customOption = "\0custom-model";
+  const modelSummary = form?.model ? modelLabels[form.model] || form.model : "Default";
+  const modeSummary = workspaceModes.find((mode) => mode.value === form?.mode)?.label;
+  const modelOptions = [
+    { value: "", label: "Default" },
+    ...offered.filter(Boolean).map((value) => ({
+      value,
+      label: modelLabels[value] ?? value,
+      hint: modelLabels[value] && modelLabels[value] !== value ? value : undefined,
+    })),
+    ...(form?.model && !offered.includes(form.model) ? [{ value: form.model, label: form.model }] : []),
+    ...(allowCustomModel ? [{ value: customOption, label: "Custom model ID…" }] : []),
+  ];
   // A key set in Settings that the access uses: the vendor's (access "api")
   // or a provider's, such as xAI's (access "xai"). The service names it.
   const apiKey = form?.access === "api" || (!openRouter && !!access?.key_name);
+  const ownLogin = usesOwnLogin(access);
+  const harnessMissing = (h: Harness) => !h.found && !machines?.some((machine) =>
+    machine.online && machine.role !== "connector" && machine.harnesses?.some((tool) => tool.name === h.name && tool.found),
+  );
 
   // While a save is in flight nothing closes: its answer would land on
   // whatever came next.
@@ -316,7 +369,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     <Dialog
       title={editing ? `Edit ${edit?.name}` : "New agent"}
       label={editing ? "Edit agent" : "New agent"}
-      className="agents-dialog"
+      className="agents-dialog ad-setup-dialog"
       onClose={onClose}
       busy={busy}
     >
@@ -328,158 +381,217 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
             {/* While a save is in flight nothing in the form changes: the
                 answer closes the form with what was sent. */}
             <fieldset className="ad-set" disabled={busy}>
-              <label>
-                <FieldLabel name="Name" />
-                <input
-                  name="name"
-                  type="text"
-                  value={form.name}
-                  onChange={(e) =>
-                    update({ name: e.target.value, named: true })
-                  }
-                  placeholder="A short name"
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-              </label>
-              <label>
-                <FieldLabel name="Description" optional />
-                <input
-                  name="description"
-                  type="text"
-                  value={form.description}
-                  onChange={(e) => update({ description: e.target.value })}
-                  maxLength={500}
-                  placeholder="What it is for, in a few words"
-                  autoComplete="off"
-                />
-              </label>
-              <div className="nd-field">
-                <FieldLabel name="Mode" />
+              <div className="nd-field ad-tool">
+                <FieldLabel name="Coding tool" />
                 <Seg
-                  label="Mode"
-                  dataKey="mode"
-                  value={form.mode}
-                  options={[
-                    { value: "direct", label: "Direct" },
-                    { value: "copy", label: "Copy" },
-                    { value: "sandbox", label: "Sandbox" },
-                  ]}
-                  onChange={(v) => update({ mode: v as WorkspaceMode })}
-                />
-                <span className="nd-note">{MODE_NOTE[form.mode]}</span>
-              </div>
-              <div className="nd-field">
-                <FieldLabel name="Harness" />
-                <Seg
-                  label="Harness"
+                  label="Coding tool"
                   dataKey="harness"
                   value={form.harness}
                   options={hs
                     .filter((h) => holdsModel(h) && (!h.disabled || h.name === form.harness))
                     .map((h) => ({
                       value: h.name,
-                      label: harnessName(h.name, h.label),
+                      label: <><AgentLogo harness={h.name} />{harnessName(h.name, h.label)}</>,
                       disabled: !usable(h),
-                      title: !h.found ? `Not installed where ${PRODUCT} runs` : undefined,
+                      title: harnessMissing(h) ? `Not installed where ${PRODUCT} runs` : undefined,
                     }))}
-                  onChange={(v) => update({ harness: v })}
+                  onChange={(v) => {
+                    setEnterCustomModel(false);
+                    update({ harness: v });
+                  }}
                 />
-                {harness && !harness.found && <span className="nd-note">Not installed where {PRODUCT} runs.</span>}
+                {harness && harnessMissing(harness) && (
+                  <span className="nd-note">Not installed where {PRODUCT} runs.</span>
+                )}
               </div>
-              <div className="nd-field">
-                <FieldLabel name="Access" />
-                <Seg
-                  label="Access"
-                  dataKey="access"
+              <div className="nd-field ad-group ad-access" role="group" aria-labelledby={accessLabelId}>
+                <FieldLabel name="Model access" id={accessLabelId} />
+                <Select
+                  label="Model access"
+                  name="access"
                   value={form.access}
+                  disabled={busy}
                   options={accessesOf(harness)
                     .filter((x) => !x.disabled || x.kind === form.access)
                     .map((x) => ({
                       value: x.kind,
-                      // One label per access kind, the same for every harness.
-                      label: accessLabel(x.kind, x.label),
+                      label: x.kind === "subscription" ? x.label || accessLabel(x.kind) : accessLabel(x.kind, x.label),
                       disabled: !!x.disabled,
                     }))}
-                  onChange={(v) => update({ access: v })}
+                  onChange={(v) => {
+                    setEnterCustomModel(false);
+                    update({ access: v });
+                  }}
                 />
-                <span className="nd-note">
-                  {openRouter
-                    ? `${PRODUCT} adds your OpenRouter key to each call.`
-                    : apiKey
-                      ? `${PRODUCT} adds your ${vendorKeys[access?.key_name ?? ""]?.label ?? access?.label ?? "API key"} to each call.`
-                      : `Uses ${hName}'s own sign-in on the machine that runs the turn.`}
-                </span>
-              </div>
-              {usesOwnLogin(access) && form.harness && (
-                <OwnSignInCard
-                  harness={form.harness}
-                  name={hName}
-                  machines={machines}
-                  keysOffered={accessesOf(harness).some((x) => x.kind !== "subscription" && !x.disabled)}
-                />
-              )}
-              {subscriptions && openRouter && <OpenRouterKey api={subscriptions} />}
-              {subscriptions && apiKey && access?.key_name && (
-                <APIKey key={access.key_name} api={subscriptions} name={access.key_name} onChange={() => readModels(true)} />
-              )}
-              <label>
-                <FieldLabel name="Model" optional />
-                {access?.any_model ? (
-                  <Combo
-                    name="model"
-                    label="Model"
-                    value={form.model}
-                    onChange={(v) => update({ model: v })}
-                    placeholder={
-                      access.kind === "openrouter"
-                        ? "an OpenRouter model id"
-                        : access.kind !== "api" && access.key_name
-                          ? "a model id"
-                          : `${hName}'s default`
-                    }
-                    suggestions={offered}
-                    labels={modelLabels}
-                  />
-                ) : (
-                  <Select
-                    name="model"
-                    label="Model"
-                    value={form.model}
-                    onChange={(v) => update({ model: v })}
-                    options={[
-                      ...(access?.models ?? []).map((m) => ({ value: m, label: m })),
-                      ...(form.model && !(access?.models ?? []).includes(form.model)
-                        ? [{ value: form.model, label: form.model }]
-                        : []),
-                      { value: "", label: "Harness default" },
-                    ]}
-                  />
-                )}
-                {loadModels && access?.any_model && (
-                  <span className="nd-note ad-models" data-source={listed?.source ?? ""} title={listed ? `From ${sourceText(listed.source, hName, apiKey ? access?.key_name : undefined)}` : undefined}>
-                    {modelsBusy
-                      ? "Loading…"
-                      : modelsError
-                        ? modelsError
-                        : listed && listed.models.length === 0 && listed.source !== "fixed"
-                          ? access.kind === "openrouter" || (access.kind !== "api" && access.key_name)
-                            ? `No list of ${hName}'s models yet. Type a model id above.`
-                            : // The note below says an empty model is the tool's default.
-                              `No list of ${hName}'s models yet.`
-                          : listed?.error
-                          ? listed.error
-                          : listed?.fetched_at
-                            ? `List updated ${when(listed.fetched_at)}`
-                            : ""}{" "}
-                    {listed && listed.source !== "fixed" && (
-                      <Button kind="secondary" small className="ad-models-refresh" onClick={() => readModels(true)} disabled={modelsBusy}>
-                        Refresh
-                      </Button>
-                    )}
+                {(openRouter || apiKey) && (
+                  <span className="nd-note">
+                    {openRouter
+                      ? `${PRODUCT} adds your OpenRouter key to each call.`
+                      : `${PRODUCT} adds your ${vendorKeys[access?.key_name ?? ""]?.label ?? access?.label ?? "API key"} to each call.`}
                   </span>
                 )}
-              </label>
+                {ownLogin && !machines && (
+                  <span className="nd-note">Uses {hName}'s own sign-in on the machine that runs the turn.</span>
+                )}
+                {form.harness && (ownLogin || form.harness === "agy") && (
+                  <OwnSignInCard
+                    key={form.harness}
+                    harness={form.harness}
+                    name={hName}
+                    machines={machines}
+                    refreshMachines={refreshMachines}
+                    ownLogin={ownLogin}
+                    keysOffered={accessesOf(harness).some((x) => x.kind !== "subscription" && !x.disabled)}
+                  />
+                )}
+                {subscriptions && openRouter && <OpenRouterKey api={subscriptions} />}
+                {subscriptions && apiKey && access?.key_name && (
+                  <APIKey key={access.key_name} api={subscriptions} name={access.key_name} onChange={() => readModels(true)} />
+                )}
+              </div>
+              <div className="ad-name">
+                <label>
+                  <FieldLabel name="Name" />
+                  <input
+                    ref={nameInput}
+                    name="name"
+                    type="text"
+                    value={name}
+                    className={nameErrorText ? "invalid" : undefined}
+                    aria-invalid={nameErrorText ? true : undefined}
+                    aria-describedby={nameErrorText ? nameErrorId : undefined}
+                    onChange={(e) => {
+                      setNameError(null);
+                      update({ name: e.target.value, named: true });
+                    }}
+                    placeholder="A short name"
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                </label>
+                {nameErrorText && (
+                  <div id={nameErrorId}><Notice kind="error" role="alert">{nameErrorText}</Notice></div>
+                )}
+              </div>
+              <div className="ad-settings">
+                <button
+                  type="button"
+                  className="ad-settings-toggle"
+                  aria-expanded={settingsExpanded}
+                  aria-controls={settingsId}
+                  aria-labelledby={settingsLabelId}
+                  aria-describedby={settingsExpanded ? undefined : settingsSummaryId}
+                  onClick={() => setSettingsExpanded(!settingsExpanded)}
+                >
+                  <DownIcon />
+                  <span id={settingsLabelId}>Agent settings</span>
+                  {!settingsExpanded && (
+                    <span className="ad-settings-summary" id={settingsSummaryId}>
+                      <span>
+                        <span className="ad-summary-label">Model</span>{" "}
+                        <strong title={modelSummary}>{modelSummary}</strong>
+                      </span>
+                      <span>
+                        <span className="ad-summary-label">Workspace mode</span>{" "}
+                        <strong title={MODE_NOTE[form.mode]}>{modeSummary}</strong>
+                      </span>
+                    </span>
+                  )}
+                </button>
+                <div className="ad-settings-fields" id={settingsId} hidden={!settingsExpanded}>
+                  <div className="nd-field ad-settings-group" role="group" aria-labelledby={modelLabelId}>
+                    <label>
+                      <FieldLabel name="Model" id={modelLabelId} optional />
+                      {useModelSearch ? (
+                        <Combo
+                          name="model"
+                          label="Model"
+                          disabled={!settingsExpanded || busy}
+                          value={form.model}
+                          onChange={(v) => update({ model: v })}
+                          placeholder={
+                            access.kind === "openrouter"
+                              ? "an OpenRouter model id"
+                              : access.kind !== "api" && access.key_name
+                                ? "a model id"
+                                : `${hName}'s default`
+                          }
+                          suggestions={offered}
+                          labels={modelLabels}
+                        />
+                      ) : (
+                        <Select
+                          name="model"
+                          label="Model"
+                          disabled={!settingsExpanded || busy}
+                          value={enterCustomModel ? customOption : form.model}
+                          onChange={(v) => {
+                            setEnterCustomModel(v === customOption);
+                            if (v !== customOption) update({ model: v });
+                          }}
+                          options={modelOptions}
+                        />
+                      )}
+                    </label>
+                    {enterCustomModel && allowCustomModel && (
+                      <label>
+                        <FieldLabel name="Custom model ID" />
+                        <input name="custom_model" value={form.model} onChange={(e) => update({ model: e.target.value })}
+                          spellCheck={false} autoComplete="off" autoFocus />
+                      </label>
+                    )}
+                    {loadModels && access?.any_model && (modelsBusy || modelsError || listed) && (
+                      <div className="ad-models" data-source={listed?.source ?? ""}>
+                        <span role="status" title={listed ? `From ${sourceText(listed.source, hName, apiKey ? access?.key_name : undefined)}` : undefined}>
+                          {modelsBusy
+                            ? "Loading…"
+                            : modelsError
+                              ? modelsError
+                              : listed && listed.models.length === 0 && listed.source !== "fixed"
+                                ? useModelSearch
+                                  ? `No list of ${hName}'s models yet. Type a model id above.`
+                                  : `No list of ${hName}'s models yet.`
+                                : listed?.error
+                                  ? listed.error
+                                  : listed
+                                    ? `${listed.models.length} ${listed.models.length === 1 ? "model" : "models"}${listed.fetched_at ? ` · updated ${when(listed.fetched_at)}` : ""}`
+                                  : ""}
+                        </span>
+                        {listed && listed.source !== "fixed" && (
+                          <Button kind="link" className="ad-models-refresh" onClick={() => readModels(true)} disabled={modelsBusy}>
+                            Refresh
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="nd-field ad-settings-group">
+                    <label>
+                      <FieldLabel name="Description" optional />
+                      <input
+                        name="description"
+                        type="text"
+                        value={form.description}
+                        onChange={(e) => update({ description: e.target.value })}
+                        maxLength={500}
+                        placeholder="What it is for, in a few words"
+                        autoComplete="off"
+                      />
+                    </label>
+                  </div>
+                  <div className="nd-field ad-settings-group">
+                    <FieldLabel name="Workspace mode" />
+                    <Seg
+                      label="Workspace mode"
+                      dataKey="mode"
+                      value={form.mode}
+                      options={workspaceModes}
+                      onChange={(v) => update({ mode: v as WorkspaceMode })}
+                    />
+                    <span className="nd-note">{MODE_NOTE[form.mode]}</span>
+                  </div>
+                </div>
+              </div>
               {stale && !busy && (
                 <Notice kind="warn" className="ad-stale" role="status">
                   Changed elsewhere since you opened it. Saving writes what this form holds.
@@ -498,46 +610,126 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   );
 };
 
-// OwnSignInCard is an agent on a plan's sign-in, as the machines report it:
-// its tool's own sign-in on each machine that runs turns. Nothing to connect
-// here: the person signs in to the tool on that machine. Where no machine
-// reports a sign-in and the harness offers a key, the line says so.
+const loginCommands = new Map([
+  ["claude", "claude auth login"],
+  ["codex", "codex login"],
+  ["agy", "agy"],
+]);
+const machineNames = new Intl.ListFormat("en", { type: "disjunction" });
+const antigravityInstall = "https://antigravity.google/docs/getting-started/?tab=cli#download-and-install";
+
+function runnerSignIn(machine: RunnerInfo, harness: string) {
+  if (!machine.online) return "machine offline";
+  const report = machine.harnesses?.find((tool) => tool.name === harness);
+  if (notReported(machine, report)) return "checking";
+  if (!report) return "can't check";
+  if (!report.found) return report.reason === "not_installed" ? "not installed" : "can't check";
+  switch (loginOf(report)) {
+    case "yes": return "signed in";
+    case "no": return "not signed in";
+    case "ineligible": return "ineligible";
+    default: return "can't check";
+  }
+}
+
+const SignInCommand: React.FC<{ command: string; machines: string[] }> = ({ command, machines }) => {
+  const [copyState, setCopyState] = useState<"copied" | "failed">();
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopyState("copied");
+    } catch {
+      setCopyState("failed");
+    }
+  };
+
+  return (
+    <div className="own-signin-guide">
+      <span className="nd-note">Run this in a terminal on <strong>{machineNames.format(machines)}</strong>.</span>
+      <div className="own-signin-command">
+        <code>{command}</code>
+        <Button kind="secondary" small onClick={copy} aria-live="polite">
+          {copyState === "copied" ? "Copied" : "Copy command"}
+        </Button>
+      </div>
+      {copyState === "failed" && (
+        <span className="nd-note" role="status">Couldn’t copy the command. Select it to copy it manually.</span>
+      )}
+    </div>
+  );
+};
+
+// Each machine reports its own setup. Another machine's sign-in can never
+// stand in for the one that runs the turn.
 const OwnSignInCard: React.FC<{
   harness: string;
   name: string;
   machines?: RunnerInfo[];
+  refreshMachines?: () => void;
+  ownLogin: boolean;
   keysOffered: boolean;
-}> = ({ harness, name, machines, keysOffered }) => {
-  const own = ownSignIn(harness, machines);
-  if (!own) return null;
-  const ok = own.yes.length > 0;
-  // Signed in, with an account the vendor says cannot use the tool (agy):
-  // its own words, on the machines that report it.
-  const ineligible = !ok && own.no.length === 0 && own.ineligible.length > 0;
-  // A machine that has not reported the tool yet: checking. Else no machine
-  // reports the tool's sign-in: it has no status command the runner reads,
-  // so the cockpit can't check it.
-  const checking = !ok && own.no.length === 0 && !ineligible && own.checking.length > 0;
-  const offline = !ok && own.no.length === 0 && !ineligible && !checking && own.unknown.length === 0 && own.offline.length > 0;
-  const state = ok ? "signed in" : own.no.length > 0 ? "not signed in" : checking ? "checking" : offline ? "machine offline" : "can't check";
-  const on = ok ? own.yes : own.no.length > 0 ? own.no : offline ? own.offline : [];
-  // Advice only once a machine has said the tool is not signed in, or not
-  // eligible: before that nothing is known to be wrong.
-  const advise = own.no.length > 0 || ineligible || offline;
+}> = ({ harness, name, machines, refreshMachines, ownLogin, keysOffered }) => {
+  useEffect(() => {
+    if (!refreshMachines) return;
+    let lastRefresh = -Infinity;
+    const checkOnReturn = () => {
+      const now = performance.now();
+      // A single return can dispatch both focus and visibilitychange.
+      if (document.hidden || now - lastRefresh < 250) return;
+      lastRefresh = now;
+      refreshMachines();
+    };
+    window.addEventListener("focus", checkOnReturn);
+    document.addEventListener("visibilitychange", checkOnReturn);
+    return () => {
+      window.removeEventListener("focus", checkOnReturn);
+      document.removeEventListener("visibilitychange", checkOnReturn);
+    };
+  }, [refreshMachines]);
+
+  if (!machines) return null;
+  const rows = machines
+    .filter((machine) => machine.role !== "connector")
+    .map((machine) => ({ machine, state: runnerSignIn(machine, harness) }))
+    .filter(({ state }) => ownLogin || state === "not installed");
+  if (!ownLogin && rows.length === 0) return null;
+
+  const single = rows.length === 1;
+  const phase = rows[0]?.state === "checking" ? "checking"
+    : rows[0]?.state === "signed in" ? "signed-in" : "not-signed-in";
+  const signedOut = rows.filter(({ state }) => state === "not signed in").map(({ machine }) => machine.name);
+  const ineligible = rows.filter(({ state }) => state === "ineligible").map(({ machine }) => machine.name);
+  const offline = rows.filter(({ state }) => state === "machine offline").map(({ machine }) => machine.name);
+  const command = loginCommands.get(harness);
+  const keyAdvice = keysOffered ? ", or pick a key under Model access" : "";
+
   return (
-    <div className="connect-step own-signin" data-harness={harness} data-phase={ok ? "signed-in" : checking ? "checking" : "not-signed-in"}>
-      <CardHead
-        name={name}
-        ok={ok}
-        state={ineligible ? ineligibleWords(harness) : state}
-        detail={(ineligible ? own.ineligible : on).length > 0 ? `on ${(ineligible ? own.ineligible : on).join(", ")}` : undefined}
-      />
-      {!ok && advise && (
-        <span className="nd-note">
-          {offline
-            ? `Bring ${own.offline.join(", ")} online, or sign in to ${name} on another machine${keysOffered ? ", or pick a key under Access" : ""}.`
-            : `Sign in to ${name}${ineligible ? " with an eligible account" : ""} on the machine that runs the turn${keysOffered ? ", or pick a key under Access" : ""}.`}
-        </span>
+    <div className="connect-step own-signin" role="group" aria-label={`${name} setup by machine`}
+      data-harness={harness} data-phase={rows.length <= 1 ? phase : undefined}>
+      {rows.length === 0 && <CardHead name={name} ok={false} state="can't check" />}
+      {rows.map(({ machine, state }) => (
+        <CardHead key={machine.id}
+          name={single ? name : machine.name}
+          state={state === "ineligible" ? ineligibleWords(harness) : state}
+          ok={state === "signed in"}
+          detail={single ? `on ${machine.name}` : undefined}>
+          {state === "not installed" && harness === "agy" && (
+            <a className="lnk" href={antigravityInstall} target="_blank" rel="noopener noreferrer">
+              Install Antigravity CLI
+            </a>
+          )}
+        </CardHead>
+      ))}
+      {signedOut.length > 0 && (command ? (
+        <SignInCommand command={command} machines={signedOut} />
+      ) : (
+        <span className="nd-note">Sign in to {name} on {machineNames.format(signedOut)}{keyAdvice}.</span>
+      ))}
+      {ineligible.length > 0 && (
+        <span className="nd-note">Sign in to {name} with an eligible account on {machineNames.format(ineligible)}{keyAdvice}.</span>
+      )}
+      {offline.length > 0 && offline.length === rows.length && (
+        <span className="nd-note">Bring {machineNames.format(offline)} online{keyAdvice}.</span>
       )}
     </div>
   );

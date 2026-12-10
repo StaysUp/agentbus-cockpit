@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// The agent form (his call 2026-12-08 19:20): Name and Description come
-// first, then Harness, Access and Model, in the new form and the edit form.
+// Choose the coding tool and access before opening the agent settings.
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { Harness, SavedAgent } from '../types';
@@ -11,19 +10,19 @@ const HARNESSES: Harness[] = [
 ];
 const AGENT: SavedAgent = { id: 'ag_rev', name: 'Reviewer', description: 'Reads diffs', harness: 'claude', access: 'subscription', model: 'opus' } as SavedAgent;
 
-const ORDER = ['Name', 'Description (optional)', 'Mode', 'Harness', 'Access', 'Model (optional)'];
+const ORDER = ['Coding tool', 'Model access', 'Name', 'Model (optional)', 'Description (optional)'];
 
 async function fieldsOf(edit?: SavedAgent): Promise<string[]> {
   const r = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} edit={edit} />);
   await flush();
   const set = document.querySelector('.agent-form .ad-set')!;
-  const names = Array.from(set.querySelectorAll(':scope > .nd-field > span:first-child, :scope > label > span:first-child')).map((s) => s.textContent ?? '');
+  const names = Array.from(set.querySelectorAll(':scope > .nd-field > span:first-child, :scope > .ad-name > label > span:first-child, :scope > .ad-settings > .ad-settings-fields > .nd-field > label > span:first-child')).map((s) => s.textContent ?? '');
   r.unmount();
   return names;
 }
 
 describe('the agent form', () => {
-  it('a new agent: Name, Description, then Harness, Access, Model', async () => {
+  it('puts the coding tool and access before model and profile settings', async () => {
     expect(await fieldsOf()).toEqual(ORDER);
   });
 
@@ -42,10 +41,9 @@ describe('the agent form', () => {
       expect(mark('description')?.textContent).toBe('(optional)');
       expect(mark('model')?.textContent).toBe('(optional)');
       expect(mark('model')?.classList.contains('dim')).toBe(true);
-      // Model says its default once, in its placeholder.
+      // Model offers Default without duplicating it in help text.
       const model = document.querySelector('.agent-form [name="model"]')!.closest('label')!;
-      expect((model.querySelector('input[name="model"]') as HTMLInputElement).placeholder).toBe("Claude Code's default");
-      expect(model.textContent).not.toMatch(/default/i);
+      expect(model.querySelector('button[name="model"] .cs-v')?.textContent).toBe(edit?.model ?? 'Default');
       r.unmount();
     }
   });

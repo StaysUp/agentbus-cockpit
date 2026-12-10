@@ -58,7 +58,7 @@
   #p-head .crumb, #p-head .crumb-sep, #p-head .ch-sub { display: none; }
 
   /* Tap targets at least 40px high. */
-  #app button, #app .tb.pick, #app [role="button"], #app [role="tab"] { min-height: 40px; }
+  #app button, #app .tb.pick, #app [role="button"]:not(.signin-dot), #app [role="tab"] { min-height: 40px; }
   #app .icon-btn, #app .col-back, #app .agents-menu, #app .c-rename { min-width: 40px; }
   #app .colhead { height: auto; min-height: 3.5rem; }
 

@@ -1,4 +1,8 @@
 import React from 'react';
+import antigravityLogo from '../assets/agent-logos/antigravity.svg';
+import claudeLogo from '../assets/agent-logos/claude-code.svg';
+import codexLogo from '../assets/agent-logos/codex.svg';
+import opencodeLogo from '../assets/agent-logos/opencode.svg';
 import { WorkspaceMode } from '../types';
 import { stateTone, stateWord, TurnState } from '../data/turnState';
 import type { Tone } from '../data/tree';
@@ -30,6 +34,7 @@ import {
   Server,
   Settings,
   ShieldCheck,
+  Terminal,
   X,
 } from 'lucide-react';
 
@@ -65,6 +70,20 @@ export const CloseIcon: React.FC = () => <X size={16} strokeWidth={2.2} aria-hid
 
 // ShieldIcon marks a session that runs in a copy of the folder (Copy or Sandbox).
 export const ShieldIcon: React.FC = () => <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />;
+
+export const TerminalIcon: React.FC = () => <Terminal size={14} aria-hidden="true" />;
+
+const agentLogos = new Map([
+  ['agy', antigravityLogo],
+  ['claude', claudeLogo],
+  ['codex', codexLogo],
+  ['opencode', opencodeLogo],
+]);
+
+export const AgentLogo: React.FC<{ harness: string }> = ({ harness }) => {
+  const logo = agentLogos.get(harness);
+  return logo ? <img className={`ag-logo ${harness}`} src={logo} alt="" /> : <TerminalIcon />;
+};
 
 // LockIcon marks a closed or archived conversation: it takes no more messages,
 // or is hidden from the list.

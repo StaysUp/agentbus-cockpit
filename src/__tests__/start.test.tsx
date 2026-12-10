@@ -1779,52 +1779,49 @@ describe('Agents', () => {
   const formLabels = (r: { container: HTMLElement }) =>
     Array.from(r.container.querySelectorAll('.agent-form .ad-set :is(label, .nd-field) > span:first-child')).map((x) => x.textContent);
 
-  it('+ Agent opens the form: Name, Description, Harness, Access, Model, and nothing that does not work', async () => {
+  it('+ Agent opens the grouped form and offers only available tools and access', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
     expect(formLabels(r)).toEqual([
+      'Coding tool',
+      'Model access',
       'Name',
-      'Description (optional)',
-      'Mode',
-      'Harness',
-      'Access',
       'Model (optional)',
+      'Description (optional)',
+      'Workspace mode',
     ]);
     const form = r.container.querySelector('.agent-form')!;
     // A harness or an access the service marks not available is left out, not shown disabled.
     expect(form.querySelector('[data-harness="opencode"]')).toBeNull();
-    expect(form.querySelector('[data-access="api"]')).toBeNull();
+    expect((await optionsOf(form, 'access')).map(([kind]) => kind)).not.toContain('api');
     expect(form.textContent).not.toMatch(/Not available yet|coming soon/i);
     expect(form.querySelector('select')).toBeNull();
     // A subscription agent starts with no model, so the harness picks its
     // own; the name follows harness and model.
-    expect((form.querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Claude Code');
+    expect((form.querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Claude Code #2');
+    await click(form.querySelector('.ad-settings-toggle'));
     const models = (await optionsOf(form, 'model')).map((o) => o[0]);
-    expect(models).toEqual(['sonnet', 'opus', 'haiku', '']);
+    expect(models).toEqual(['', 'sonnet', 'opus', 'haiku']);
     r.unmount();
   });
 
-  // A subscription that takes any model name: the field is free text, a
-  // new agent names none (the tool's default), and none is saved when the
-  // field stays empty.
-  it('a subscription agent starts with no model and takes a typed name', async () => {
+  // The tool chooses its own default when the request names no model.
+  it('the first subscription agent starts with the tool name and no model', async () => {
     const codex = {
       name: 'codex',
       label: 'Codex',
       found: true,
       access: [{ kind: 'subscription', label: 'ChatGPT sign-in', models: [], any_model: true }, ...ACCESS([]).slice(1)],
     };
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: [codex] });
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: [codex], saved: [] });
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
     const form = () => r.container.querySelector('.agent-form')!;
-    expect(selectIn(form(), 'model')).toBeNull();
-    const model = form().querySelector('input[name="model"]') as HTMLInputElement;
-    expect(model.value).toBe('');
-    expect(model.placeholder).toBe("Codex's default");
+    expect(selectIn(form(), 'model')?.value).toBe('');
+    expect(selectIn(form(), 'model')?.textContent).toBe('Default');
     expect((form().querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Codex');
     await submitForm(form());
     const post = svc.reqs.find((q) => q.path === '/api/v0/agents' && q.method === 'POST');
@@ -1838,7 +1835,8 @@ describe('Agents', () => {
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
     const form = () => r.container.querySelector('.agent-form')!;
-    await click(form().querySelector('[data-access="openrouter"]'));
+    await chooseOpt(form(), 'access', 'openrouter');
+    await click(form().querySelector('.ad-settings-toggle'));
     expect(selectIn(form(), 'model')).toBeNull();
     const model = form().querySelector('input[name="model"]') as HTMLInputElement;
     expect(model.value).toBe('deepseek/deepseek-v4.1-flash');
@@ -1865,17 +1863,69 @@ describe('Agents', () => {
     r.unmount();
   });
 
-  it('a name the person typed stays when the model changes; a refused save shows the API words', async () => {
+  it('suggests the first available number, ignoring case, and reads the saved name on the next open', async () => {
+    const codex = SAVED[1];
+    const svc = fakeService({
+      sessions: [row('s1')],
+      agents: AGENTS,
+      saved: [{ ...codex, name: 'CODEX' }, { ...codex, id: 'codex3', name: 'Codex #3' }],
+    });
+    const r = await mount(svc);
+    const newAgent = () => click(r.container.querySelector('#agents button.add-agent'));
+    const selectCodex = () => click(r.container.querySelector('.agent-form [data-harness="codex"]'));
+    const name = () => r.container.querySelector<HTMLInputElement>('.agent-form input[name="name"]')!.value;
+    await newAgent();
+    await settle();
+    await selectCodex();
+    expect(name()).toBe('Codex #2');
+    await submitForm(r.container.querySelector('.agent-form'));
+    expect(svc.reqs.find((q) => q.path === '/api/v0/agents' && q.method === 'POST')?.body)
+      .toMatchObject({ name: 'Codex #2', mode: 'direct' });
+    await settle();
+    await newAgent();
+    await settle();
+    await selectCodex();
+    expect(name()).toBe('Codex #4');
+    r.unmount();
+  });
+
+  it('keeps a typed name when the model changes and shows a duplicate by the name field', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
     const form = () => r.container.querySelector('.agent-form')!;
     await setValue(form().querySelector('input[name="name"]'), 'Codex');
+    await click(form().querySelector('.ad-settings-toggle'));
     await chooseOpt(form(), 'model', 'haiku');
-    expect((form().querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Codex');
+    const name = form().querySelector<HTMLInputElement>('input[name="name"]')!;
+    expect(name.value).toBe('Codex');
     await submitForm(form());
-    expect(r.container.querySelector('.agent-form .form-error')?.textContent).toBe('an agent named "Codex" already exists');
+    expect(form().querySelector('.ad-name .form-error')?.textContent).toBe('“Codex” is already in use. Choose a different name.');
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(name);
+    expect(svc.reqs.some((q) => q.path === '/api/v0/agents' && q.method === 'POST')).toBe(false);
+    await setValue(name, 'Codex reviewer');
+    expect(form().querySelector('.ad-name .form-error')).toBeNull();
+    r.unmount();
+  });
+
+  it('shows the same name error if the service rejects a newly taken name', async () => {
+    const svc = fakeService({ sessions: [row('s1')], agents: AGENTS });
+    const inner = svc.fn.getMockImplementation()!;
+    svc.fn.mockImplementation(async (input: string, init?: RequestInit) => {
+      if (new URL(input).pathname === '/api/v0/agents' && init?.method === 'POST') {
+        return json({ error: 'an agent named "Claude Code #2" already exists' }, 400);
+      }
+      return inner(input, init);
+    });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#agents button.add-agent'));
+    await settle();
+    const form = r.container.querySelector('.agent-form');
+    await submitForm(form);
+    expect(form?.querySelector('.ad-name .form-error')?.textContent).toBe('“Claude Code #2” is already in use. Choose a different name.');
+    expect(document.activeElement).toBe(form?.querySelector('input[name="name"]'));
     r.unmount();
   });
 
