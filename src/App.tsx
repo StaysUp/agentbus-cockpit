@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
-import { agentNameOf, authorHarness as authorHarnessOf, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
+import { agentNameOf, authorHarnesses, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
 import { SettingsPage } from './components/SettingsPage';
@@ -2155,7 +2155,13 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
               ? {
                   options: reviewOptions.map((a) => ({ id: a.id, name: a.name, harness: a.harness })),
                   defaultAgent: defaultReviewer,
-                  authorHarness: authorHarnessOf(turns, savedAgents),
+                  // The preview's turns; an older service names only the
+                  // latest unapplied turn. Neither: no note.
+                  authorHarnesses: authorHarnesses(
+                    turns,
+                    shownPreview?.p?.turns ?? (shownPreview?.p?.turn ? [shownPreview.p.turn] : []),
+                    savedAgents
+                  ),
                   onReview: reviewTurn,
                   onMerge: mergeTurn,
                 }

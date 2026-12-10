@@ -293,12 +293,13 @@ interface ApplyPanelProps {
   // chosen from options -- and switches the picker beside Send to it; the
   // person presses Send. A shortcut, not a separate action: nothing is sent
   // here. options are the agents to offer, defaultAgent the one shown first.
-  // authorHarness is the harness of the agent that did the work: a reviewer
-  // on the same harness gets a note under the action bar (the button stays enabled).
+  // authorHarnesses are the harnesses of the agents that wrote the changes
+  // being applied: a reviewer on any of them gets a note under the action bar
+  // (the button stays enabled).
   review?: {
     options: { id: string; name: string; harness?: string }[];
     defaultAgent: string;
-    authorHarness?: string;
+    authorHarnesses?: string[];
     onReview: (agentId: string) => void;
     // After an Update reports files changed on both sides, the Review button
     // becomes Merge: AgentBus puts both sides in those files between conflict
@@ -597,9 +598,11 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   // The picked reviewer runs on the author's harness: a review from the same
   // harness is not independent. Harness, not vendor: a Claude Code agent can
   // run an OpenRouter model. Merge asks for work, not a check, so no note there.
-  const authorHarness = review?.authorHarness;
+  const pickedHarness = reviewers.find((o) => o.id === reviewerId)?.harness;
   const sameHarness =
-    !canMerge && !!authorHarness && reviewers.find((o) => o.id === reviewerId)?.harness === authorHarness;
+    !canMerge && pickedHarness && review?.authorHarnesses?.includes(pickedHarness) ? pickedHarness : '';
+  // One already saved on a harness none of the authors used: pick it; none: add one.
+  const otherSaved = reviewers.some((o) => !!o.harness && !review?.authorHarnesses?.includes(o.harness));
 
   return (
     <section id="right" className="apply-panel">
@@ -789,8 +792,8 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
           </div>
           {sameHarness && !confirming && (
             <p className="ap-review-note">
-              Same harness as the author ({harnessName(authorHarness!)}). Add an agent from another vendor for an independent
-              review.
+              Same harness as the author ({harnessName(sameHarness)}). {otherSaved ? 'Pick' : 'Add'} an agent from another vendor for
+              an independent review.
             </p>
           )}
         </div>

@@ -347,18 +347,25 @@ export function selectsText(el: Element): boolean {
   return (!!sel.anchorNode && el.contains(sel.anchorNode)) || (!!sel.focusNode && el.contains(sel.focusNode));
 }
 
-// The harness of the agent that did the session's latest work, for the
-// Review note that warns when the reviewer shares it. The turn's recorded
-// harness, so a saved agent deleted since still counts; an older record
-// without it is resolved through the saved agent that ran it.
-export function authorHarness(turns: Turn[], saved?: Pick<SavedAgent, 'id' | 'harness'>[]): string {
-  for (let i = turns.length - 1; i >= 0; i--) {
-    const t = turns[i];
-    if (t.agent === SHELL_HARNESS) continue;
-    if (t.agent) return t.agent;
-    if (t.agentId) return saved?.find((a) => a.id === t.agentId)?.harness ?? t.agentId;
+// The harnesses of the agents that wrote the changes being applied, for the
+// Review note that warns when the reviewer shares one. applying is the
+// preview's turns (every turn whose changes Apply would carry), not the
+// latest turn: Review asks in the same session, so the latest turn may be a
+// reviewer's. A turn not loaded adds nothing. Each turn's recorded harness,
+// so a saved agent deleted since still counts; an older record without it is
+// resolved through the saved agent that ran it.
+export function authorHarnesses(
+  turns: Turn[],
+  applying: readonly string[],
+  saved?: Pick<SavedAgent, 'id' | 'harness'>[]
+): string[] {
+  const out = new Set<string>();
+  for (const t of turns) {
+    if (!applying.includes(t.id) || t.agent === SHELL_HARNESS) continue;
+    const h = t.agent || (t.agentId ? saved?.find((a) => a.id === t.agentId)?.harness ?? t.agentId : '');
+    if (h) out.add(h);
   }
-  return '';
+  return [...out];
 }
 
 // The text Edit puts back in the box for a queued message. A command goes
