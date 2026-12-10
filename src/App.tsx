@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { noteAttention } from './utils/tabAttention';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
-import { disposeAttachmentCache, DraftAttachment, revokeBlobUrl } from './components/Attachments';
+import { activateAttachmentCache, disposeAttachmentCache, DraftAttachment, revokeBlobUrl } from './components/Attachments';
 import { agentNameOf, authorHarnesses, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
@@ -1303,6 +1303,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   );
   useEffect(() => {
     if (!fetchAttachment) return;
+    activateAttachmentCache(fetchAttachment);
     return () => disposeAttachmentCache(fetchAttachment);
   }, [fetchAttachment]);
   const [version, setVersion] = useState<VersionInfo | null>(null);
@@ -1510,19 +1511,59 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       setUploadErrors((cur) => (cur[id] ? { ...cur, [id]: null } : cur));
     }
   }, []);
+  const onClearUploadError = useCallback((id: string) => {
+    setUploadErrors((cur) => (cur[id] ? { ...cur, [id]: null } : cur));
+  }, []);
   const onBackgroundUploadSettled = useCallback(
-    (id: string, result: { draft?: string; attachments: DraftAttachment[]; error: string | null }) => {
-      if (result.draft !== undefined) {
-        if (result.draft === '') draftsRef.current.delete(id);
-        else draftsRef.current.set(id, result.draft);
+    (
+      id: string,
+      update: {
+        updateDraft?: (cur: string) => string;
+        updateAttachments: (cur: DraftAttachment[]) => DraftAttachment[];
+        error: string | null;
       }
-      if (result.attachments.length === 0) draftAttachmentsRef.current.delete(id);
-      else draftAttachmentsRef.current.set(id, result.attachments);
-      setUploadErrors((cur) => ({ ...cur, [id]: result.error }));
+    ) => {
+      if (update.updateDraft) {
+        const nextDraft = update.updateDraft(draftsRef.current.get(id) ?? '');
+        if (nextDraft === '') draftsRef.current.delete(id);
+        else draftsRef.current.set(id, nextDraft);
+      }
+      const nextAttachments = update.updateAttachments(draftAttachmentsRef.current.get(id) ?? []);
+      if (nextAttachments.length === 0) draftAttachmentsRef.current.delete(id);
+      else draftAttachmentsRef.current.set(id, nextAttachments);
+      setUploadErrors((cur) => ({ ...cur, [id]: update.error }));
       setDraftRevs((cur) => ({ ...cur, [id]: (cur[id] ?? 0) + 1 }));
     },
     []
   );
+  // Revoke any fallback preview URLs owned by removed pending rows (unless transferred
+  // back into a session's draft), and clean up remaining URLs on App unmount.
+  const prevPendingBySessionRef = useRef<Record<string, Pending[]>>(pendingBySession);
+  useEffect(() => {
+    const prev = prevPendingBySessionRef.current;
+    prevPendingBySessionRef.current = pendingBySession;
+    const stillUsed = new Set<string>();
+    for (const items of draftAttachmentsRef.current.values()) {
+      for (const item of items) {
+        if (item.previewUrl) stillUsed.add(item.previewUrl);
+      }
+    }
+    for (const rows of Object.values(pendingBySession)) {
+      for (const p of rows) {
+        if (p.localAttachmentUrls) {
+          for (const u of Object.values(p.localAttachmentUrls)) stillUsed.add(u);
+        }
+      }
+    }
+    for (const rows of Object.values(prev)) {
+      for (const p of rows) {
+        if (!p.localAttachmentUrls) continue;
+        for (const u of Object.values(p.localAttachmentUrls)) {
+          if (!stillUsed.has(u)) revokeBlobUrl(u);
+        }
+      }
+    }
+  }, [pendingBySession]);
   useEffect(() => {
     const map = draftAttachmentsRef.current;
     return () => {
@@ -1532,6 +1573,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         }
       }
       map.clear();
+      for (const rows of Object.values(prevPendingBySessionRef.current)) {
+        for (const p of rows) {
+          if (!p.localAttachmentUrls) continue;
+          for (const u of Object.values(p.localAttachmentUrls)) revokeBlobUrl(u);
+        }
+      }
     };
   }, []);
   const shownSessionId = shownId;
@@ -2178,6 +2225,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           draftRev={draftRevs[sessionView.id] ?? 0}
           uploadError={uploadErrors[sessionView.id] ?? null}
           onUploadingChange={onUploadingChange}
+          onClearUploadError={onClearUploadError}
           onBackgroundUploadSettled={onBackgroundUploadSettled}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
