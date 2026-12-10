@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { noteAttention } from './utils/tabAttention';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
+import { disposeAttachmentCache } from './components/Attachments';
 import { agentNameOf, authorHarnesses, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
@@ -1300,6 +1301,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     () => (dataSource.fetchAttachment ? (id: string, signal?: AbortSignal) => dataSource.fetchAttachment!(id, signal) : undefined),
     [dataSource]
   );
+  useEffect(() => {
+    if (!fetchAttachment) return;
+    return () => disposeAttachmentCache(fetchAttachment);
+  }, [fetchAttachment]);
   const [version, setVersion] = useState<VersionInfo | null>(null);
   useEffect(() => {
     if (!dataSource.getVersion) return;
