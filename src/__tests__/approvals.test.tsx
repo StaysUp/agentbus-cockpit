@@ -1,11 +1,18 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApprovalCard } from '../components/ApprovalCard';
 import { ApprovalsPanel } from '../components/ApprovalsPanel';
+import { noteEventTime, resetClock } from '../data/liveStatus';
 import { ApprovalGone, ApprovalDecision, DataSource, HeldApproval } from '../types';
 import { click, flush, render, unmountAll } from './helpers';
 
-afterEach(() => unmountAll());
+afterEach(() => {
+  unmountAll();
+  vi.useRealTimers();
+  // The events clock's skew is module-global: left set, it shifts every other
+  // test's countdown. afterEach runs even when an assertion fails.
+  resetClock();
+});
 
 const ap = (over: Partial<HeldApproval> = {}): HeldApproval => ({
   id: 'ap1',
@@ -105,6 +112,24 @@ describe('the approval card', () => {
     // ap()'s requested is well in the past, so no time is left.
     const { container } = await render(<ApprovalCard approval={ap()} decide={async () => {}} />);
     expect(container.querySelector('.ask-card-countdown')?.textContent).toBe('timing out…');
+  });
+
+  it('counts down on the service clock when the browser clock runs ahead of it', async () => {
+    // The service runs elsewhere and its clock is 90 seconds behind this
+    // browser's. One stream event, stamped 90s ago on the service clock and
+    // received now, teaches the events clock that skew; the card counts the
+    // hold on the service's time, not the browser's, or a young approval
+    // shows "timing out…" before a person could ever answer it.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const browserNow = Date.UTC(2026, 11, 1, 12, 1, 30);
+    const serviceNow = browserNow - 90_000;
+    vi.setSystemTime(browserNow);
+    noteEventTime(new Date(serviceNow).toISOString());
+    // Held one second ago on the service clock: 59s to answer.
+    const { container } = await render(
+      <ApprovalCard approval={ap({ requested: new Date(serviceNow - 1_000).toISOString() })} decide={async () => {}} />
+    );
+    expect(container.querySelector('.ask-card-countdown')?.textContent).toBe('59s to answer');
   });
 
   it('steps aside when another answer already took it (409)', async () => {
