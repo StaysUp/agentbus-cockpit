@@ -9,6 +9,7 @@
 // (GET /api/v0/turns, read every few seconds). It asks nothing of its own.
 import { SessionSummary } from '../types';
 import { ApiTurn } from './jobs';
+import { sessionAgent } from './sessionAgent';
 import { stateWord, turnAtWork, turnState, TurnState } from './turnState';
 
 // The harness of the no-model agent that runs a command (run_command).
@@ -191,4 +192,84 @@ export function kindOf(row: Pick<SessionSummary, 'agent' | 'first_agent'>): 'age
 export function endedState(n: Pick<TreeNode, 'row' | 'ended'>): TurnState {
   const st = n.ended ?? turnState(n.row.state);
   return st && !turnAtWork(st) && st !== 'submitted' ? st : 'completed';
+}
+
+// What a tree has cost: each node's own cost plus every session below it. A
+// node with no cost known adds nothing. The sum is complete only when every
+// node in it has a complete cost. usd is undefined when no node has one.
+export interface TreeCost {
+  usd?: number;
+  complete: boolean;
+}
+
+export function treeCost(nodes: TreeNode | readonly TreeNode[]): TreeCost {
+  let usd: number | undefined;
+  let complete = true;
+  const walk = (n: TreeNode) => {
+    const c = n.row.cost_usd;
+    if (typeof c === 'number' && !isNaN(c)) usd = (usd ?? 0) + c;
+    // A cost not known, or known only in part, makes the sum a lower bound.
+    if (typeof c !== 'number' || isNaN(c) || n.row.cost_complete === false) complete = false;
+    n.children.forEach(walk);
+  };
+  (Array.isArray(nodes) ? (nodes as readonly TreeNode[]) : [nodes as TreeNode]).forEach(walk);
+  return { usd, complete };
+}
+
+// The visible title of a node, in Waiting on and on the map: its saved
+// agent's name, then what it was asked, cut short. A command keeps its line.
+// A session whose saved agent the cockpit does not know shows what it was
+// asked alone. Turn ids and API paths never show: the text is cut where the
+// first one starts. whole is the full title, for hover.
+export interface NodeTitle {
+  name?: string;
+  what: string;
+  whole: string;
+}
+
+// How long what it was asked may run after the name, in characters.
+export const WHAT_MAX = 48;
+
+// An API path (with its method), or a turn, session or workspace id.
+const ID_OR_PATH = /(?:\b(?:GET|POST|PUT|PATCH|DELETE)\s+)?\/api\/\S*|\b(?:t|s|ws|cmd)_[0-9a-z]{6,}\b/i;
+// The words that lead up to an id or a path, dropped with it.
+const LEAD_IN = /[\s:,(]*\b(?:in|at|see|of|from|the|turn|session|workspace|read|by)\s*$/i;
+
+export function nodeTitle(row: SessionSummary, agents?: readonly { id: string; name: string }[]): NodeTitle {
+  const whole = row.title || row.id;
+  if (isCommand(row)) return { what: cutShort(whole, WHAT_MAX), whole };
+  const id = sessionAgent(row).id;
+  const name = id ? agents?.find((a) => a.id === id)?.name : undefined;
+  // No title, or nothing left once ids and paths are out, and no name:
+  // "Untitled session", never an empty title.
+  const what = row.title ? cutShort(askedText(row.title), WHAT_MAX) : '';
+  return { ...(name ? { name } : {}), what: what || (name ? '' : UNTITLED), whole };
+}
+
+// The title of a session with none, where no agent's name stands in for it.
+export const UNTITLED = 'Untitled session';
+
+// What a session was asked, up to its first turn id or API path, without the
+// words that led up to it ("in turn", "at"). When the text starts with one,
+// every id and path is taken out instead.
+export function askedText(t: string): string {
+  const flat = t.replace(/\s+/g, ' ').trim();
+  const m = ID_OR_PATH.exec(flat);
+  if (!m) return flat;
+  let before = flat.slice(0, m.index);
+  for (let prev = ''; prev !== before; ) {
+    prev = before;
+    before = before.replace(LEAD_IN, '');
+  }
+  before = before.replace(/[\s:,(.]+$/, '');
+  if (before) return `${before}…`;
+  return flat.replace(new RegExp(ID_OR_PATH.source, 'gi'), '').replace(/\s+/g, ' ').trim();
+}
+
+// Cut at a word, with an ellipsis, when longer than max.
+export function cutShort(t: string, max: number): string {
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }

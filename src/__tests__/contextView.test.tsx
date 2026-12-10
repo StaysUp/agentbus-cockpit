@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { ContextView, partLabel, trackMinPx } from '../components/ContextView';
-import { SessionContext, TurnContext } from '../types';
+import { CallContext, SessionContext, TurnContext } from '../types';
 import { render, flush, unmountAll } from './helpers';
 
 const turnCtx: TurnContext = {
@@ -242,6 +242,138 @@ describe('ContextView', () => {
     );
     await flush();
     expect(r.container.textContent).toContain('the roof fell in');
+    r.unmount();
+  });
+
+  it('marks the Largest prompt token figures as estimates', async () => {
+    const r = await render(
+      <ContextView session="s1" turn="T2" loadTurn={async () => turnCtx} loadSession={async () => sessionCtx} />
+    );
+    await flush();
+    const head = r.container.querySelector('table.grid thead')!;
+    expect(head.textContent).toContain('Est. tokens');
+    expect(head.querySelector('th[title]')?.getAttribute('title')).toMatch(/estimated/i);
+    r.unmount();
+  });
+
+  it('refines image-heavy made_of parts using pixel dimensions while keeping text-only turns unchanged', async () => {
+    const pngHeader = btoa(
+      String.fromCharCode(
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+        0, 0, 3, 0xc0, // 960
+        0, 0, 10, 0x8c // 2700
+      )
+    ) + 'A'.repeat(196_800);
+    const imgJson = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'screenshot' },
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: pngHeader } },
+      ],
+    };
+    const imgRaw = JSON.stringify(imgJson);
+    const imgTokens = Math.round(imgRaw.length / 2.66); // ~74,000
+    const imgTurnCtx: TurnContext = {
+      ...turnCtx,
+      made_of: {
+        exchange: 'x-img',
+        vendor: 'anthropic',
+        bytes: imgRaw.length + 1000,
+        approx_tokens: imgTokens + 376,
+        parts: [
+          { kind: 'message', label: 'user', approx_tokens: imgTokens, bytes: imgRaw.length, count: 1 },
+          { kind: 'tool', approx_tokens: 250, bytes: 665, count: 2 },
+          { kind: 'system', approx_tokens: 126, bytes: 335, count: 1 },
+        ],
+        note: '',
+      },
+    };
+    const imgCall: CallContext = {
+      exchange: 'x-img',
+      vendor: 'anthropic',
+      size: imgRaw.length + 1000,
+      pieces: [
+        { kind: 'message', label: 'user', hash: 'h1', size: imgRaw.length, approx_tokens: imgTokens, json: imgJson },
+        { kind: 'tool', label: 'Bash', hash: 'h2', size: 665, approx_tokens: 250, json: { name: 'Bash' } },
+        { kind: 'system', label: 'text', hash: 'h3', size: 335, approx_tokens: 126, json: { type: 'text', text: 'sys' } },
+      ],
+    };
+
+    const r1 = await render(
+      <ContextView
+        session="s1"
+        turn="T2"
+        loadTurn={async () => imgTurnCtx}
+        loadSession={async () => sessionCtx}
+        loadContext={async () => imgCall}
+      />
+    );
+    await flush();
+    await flush();
+    const row1 = r1.container.querySelector('table.grid tbody tr')!;
+    expect(row1.textContent).toContain('Your messages & tool results');
+    expect(row1.textContent).toContain('~1.9k');
+    expect(row1.textContent).not.toContain('74.0k');
+    r1.unmount();
+
+    // Text-only turn stays unchanged when loadContext is passed.
+    const textCall: CallContext = {
+      exchange: 'x2',
+      vendor: 'anthropic',
+      size: 1000,
+      pieces: [
+        { kind: 'message', label: 'user', hash: 'u', size: 532, approx_tokens: 200, json: { role: 'user', content: 'hi' } },
+        { kind: 'tool', label: 'Bash', hash: 't', size: 266, approx_tokens: 100, json: { name: 'Bash' } },
+        { kind: 'system', label: 'text', hash: 's', size: 202, approx_tokens: 76, json: { type: 'text', text: 'sys' } },
+      ],
+    };
+    const r2 = await render(
+      <ContextView
+        session="s1"
+        turn="T2"
+        loadTurn={async () => turnCtx}
+        loadSession={async () => sessionCtx}
+        loadContext={async () => textCall}
+      />
+    );
+    await flush();
+    await flush();
+    expect(r2.container.querySelector('table.grid tbody')!.textContent).toContain('~200');
+    r2.unmount();
+  });
+
+  it('does not let a late failed call-refinement read overwrite a newer rev snapshot', async () => {
+    const { act } = await import('react');
+    let rejectFirst!: (err: Error) => void;
+    let calls = 0;
+    const loadContext = async () => {
+      calls += 1;
+      if (calls === 1) return new Promise<CallContext>((_res, rej) => { rejectFirst = rej; });
+      return { exchange: 'x2', vendor: 'anthropic', size: 1000, pieces: [] };
+    };
+    const loadTurn = async (_s: string, _t: string) =>
+      calls === 0 ? turnCtx : { ...turnCtx, window: { ...turnCtx.window!, percent_full: 44 } };
+    const el = (rev: number) => (
+      <ContextView key="race" session="s1" turn="T2" loadTurn={loadTurn} loadSession={async () => sessionCtx} loadContext={loadContext} rev={rev} />
+    );
+    const r = await render(el(0));
+    await flush();
+    expect(r.container.textContent).toContain('25%');
+
+    await act(async () => {
+      r.root.render(el(1));
+    });
+    await flush();
+    expect(r.container.textContent).toContain('44%');
+
+    await act(async () => {
+      rejectFirst(new Error('late network fail'));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(r.container.textContent).toContain('44%');
+    expect(r.container.textContent).not.toContain('25%');
     r.unmount();
   });
 });

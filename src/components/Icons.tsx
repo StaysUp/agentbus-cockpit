@@ -29,7 +29,10 @@ import {
   Plus,
   Server,
   Settings,
+  Shield,
   ShieldCheck,
+  ShieldLock,
+  ShieldOff,
   X,
 } from 'lucide-react';
 
@@ -65,6 +68,28 @@ export const CloseIcon: React.FC = () => <X size={16} strokeWidth={2.2} aria-hid
 
 // ShieldIcon marks a session that runs in a copy of the folder (Copy or Sandbox).
 export const ShieldIcon: React.FC = () => <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />;
+
+// An agent's mode as one small icon, in the status marks' style. One shield
+// family, read as permission levels: Direct, in the folder as it is, has
+// none (the shield struck through); Copy, behind the copy wall, a shield;
+// Sandbox, in a copy under the permission rules, a shield with a lock.
+// title is its hover text; the mode's name is its label.
+const MODE_ICON: Record<WorkspaceMode, React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: 'true' }>> = {
+  direct: ShieldOff,
+  copy: Shield,
+  sandbox: ShieldLock,
+};
+
+export const ModeIcon: React.FC<{ mode: WorkspaceMode; label: string; title?: string }> = ({ mode, label, title }) => {
+  const Icon = MODE_ICON[mode];
+  return (
+    <span className="s-icons">
+      <span className={`s-ic mode-ic ${mode}`} data-mode={mode} role="img" title={title || label} aria-label={label}>
+        <Icon size={13} strokeWidth={1.8} aria-hidden="true" />
+      </span>
+    </span>
+  );
+};
 
 // LockIcon marks a closed or archived conversation: it takes no more messages,
 // or is hidden from the list.
@@ -129,13 +154,12 @@ export const TurnStateIcon: React.FC<{ state: TurnState }> = ({ state }) => {
 
 // One slot for a session's status marks, right after its name, the same in the
 // list card and the conversation header: the running dot (as today), the
-// latest turn's state, a shield for a session that runs in a copy of the
-// folder (Copy or Sandbox, each named as it is; Direct has none), and a lock
-// when it is archived or closed. Each has its own tooltip. Colour and size are
+// latest turn's state, and a lock when it is archived or closed. No mode: a
+// session works the way its agent does, so the mode shows once, on the
+// agent's card (ModeIcon). Each has its own tooltip. Colour and size are
 // the muted tokens.
 export const SessionStatus: React.FC<{
   running?: boolean;
-  mode?: WorkspaceMode;
   lock?: string | null;
   // The latest turn's state, when the service sends one. While the running
   // dot shows, "working" says nothing more and is left out.
@@ -145,19 +169,14 @@ export const SessionStatus: React.FC<{
   // a tone the dot carries the state, so the state icon is left out.
   tone?: Tone;
   word?: string;
-}> = ({ running, mode, lock, state, tone, word }) => {
+}> = ({ running, lock, state, tone, word }) => {
   const shown = state && !(running && (state === 'working' || tone)) ? state : undefined;
-  if (!running && (!mode || mode === 'direct') && !lock && !shown) return null;
+  if (!running && !lock && !shown) return null;
   const label = word ?? 'Running';
   return (
     <span className="s-icons">
       {running ? <i className={`live${tone ? ` ${tone}` : ''}`} role="img" title={label} aria-label={label} /> : null}
       {shown ? <TurnStateIcon state={shown} /> : null}
-      {mode && mode !== 'direct' ? (
-        <span className="s-ic s-sandbox" title={MODE_TIP[mode]} aria-label={mode === 'sandbox' ? 'Sandbox' : 'Copy'}>
-          <ShieldIcon />
-        </span>
-      ) : null}
       {lock ? (
         <span className="s-ic s-lock" title={lock} aria-label={lock}>
           <LockIcon />

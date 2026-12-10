@@ -499,7 +499,12 @@ export const SaveReset: React.FC<{
 
 // KindPill is the small grey pill naming what a row is: an agent's session or
 // a command. No vendor or model.
-export const KindPill: React.FC<{ kind: 'agent' | 'command' }> = ({ kind }) => <span className="chip kind-pill">{kind}</span>;
+// title is its hover, such as the session's agent's name.
+export const KindPill: React.FC<{ kind: 'agent' | 'command'; title?: string }> = ({ kind, title }) => (
+  <span className="chip kind-pill" title={title || undefined}>
+    {kind}
+  </span>
+);
 
 // FieldLabel is a form field's name, in both dialogs. A field the form
 // accepts empty says "(optional)" after its name, muted: drawn here only, so

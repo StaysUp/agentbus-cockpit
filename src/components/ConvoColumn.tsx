@@ -8,7 +8,7 @@ import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/f
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
-import { doingLook, kindOf, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
+import { doingLook, kindOf, nodeTitle, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
 import { sessionAgent } from '../data/sessionAgent';
 import { modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
@@ -1244,17 +1244,16 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const turnRunning = active > 0 || turnAtWork(lastState) || !!open;
   const why = !turnRunning && !resumable ? cannotContinue(session.turnsList) : null;
   const canSend = !!onSend && why === null;
-  // While the last turn runs, Send turns into Stop. Only a turn a run started
+  // While the last turn runs, Stop shows. Only a turn a run started
   // (it names its agent) can be stopped: the service refuses any other. A
   // turn whose reply is in and that only waits for its close keeps
   // "finishing…", unless a stop was already asked for.
   const lastStopping = !!lastTurn && turnAtWork(lastState) && !!stopping?.has(lastTurn.id);
-  // While the last turn runs, an empty box shows Stop; typing turns it into
-  // Queue, which sends the message to wait behind the running turn, or Send
-  // where the message goes to that turn as a note (steer, below).
+  // While the last turn runs, Stop shows beside Send. Send reads Queue when
+  // the message will wait behind the running turn, or Send where it goes to
+  // that turn as a note (steer, below).
   const busy = active > 0 || turnAtWork(lastState);
   const canStop = !!onStop && !!lastTurn?.agent && turnAtWork(lastState) && (lastStopping || !finishing);
-  const showStop = canStop && draft.trim() === '';
 
   const stop = async () => {
     if (!lastTurn || lastStopping) return;
@@ -1803,6 +1802,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               const look = doingLook(n);
               const stop = turnsBelow(n);
               const title = n.row.title || n.id;
+              // The kind pill names the session's agent on hover (Builder).
+              const agentName = kindOf(n.row) === 'agent' ? nodeTitle(n.row, agents).name : undefined;
               return (
                 <WaitRow
                   key={n.id}
@@ -1819,6 +1820,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                     )
                   }
                   titleText={title}
+                  kindTitle={agentName}
                   word={look.word}
                   // How long its work has run; a queued or waiting one has none.
                   time={turnAtWork(n.doing) ? since(n.sinceMs) : undefined}
@@ -1885,20 +1887,22 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             disabled={!canSend}
           />
           <div className="box-row">
-            {showStop ? (
+            {/* While the last turn can be stopped, Stop is its own button,
+                left of Send. Send stays where it is and never turns into
+                Stop, so a second click after a steer cannot stop the turn. */}
+            {canStop && (
               <button type="button" className="go stop" disabled={lastStopping} onClick={stop}>
                 {lastStopping ? 'Stopping…' : 'Stop'}
               </button>
-            ) : (
-              <button
-                type="submit"
-                className="go"
-                title={sendLabel === 'Queue' ? 'Runs after the running turn' : undefined}
-                disabled={!canSend || draft.trim() === ''}
-              >
-                {sendLabel}
-              </button>
             )}
+            <button
+              type="submit"
+              className="go"
+              title={sendLabel === 'Queue' ? 'Runs after the running turn' : undefined}
+              disabled={!canSend || draft.trim() === ''}
+            >
+              {sendLabel}
+            </button>
           </div>
         </form>
         {onSend && (why || noSteer) && (
@@ -1917,6 +1921,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 // every row, its slot held empty when there is nothing to stop.
 const WaitRow: React.FC<{
   kind: 'agent' | 'command';
+  // The kind pill's hover: the session's agent's name.
+  kindTitle?: string;
   tone: 'run' | 'warn' | 'bad' | 'dim';
   title: React.ReactNode;
   titleText: string;
@@ -1927,10 +1933,10 @@ const WaitRow: React.FC<{
   // "Stopping…" for work it no longer shows.
   stopKey?: string;
   data: Record<string, string>;
-}> = ({ kind, tone, title, titleText, word, time, onStop, stopKey, data }) => (
+}> = ({ kind, kindTitle, tone, title, titleText, word, time, onStop, stopKey, data }) => (
   <div className="wait-row" {...Object.fromEntries(Object.entries(data).map(([k, v]) => [`data-${k}`, v]))}>
     <i className={`live ${tone}`} role="img" title={word} aria-label={word} />
-    <KindPill kind={kind} />
+    <KindPill kind={kind} title={kindTitle} />
     <span className="wait-title" title={titleText}>
       {title}
     </span>

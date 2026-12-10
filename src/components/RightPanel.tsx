@@ -194,6 +194,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   loadChanges,
   loadTurnContext,
   loadSessionContext,
+  loadContext,
   panelOpen,
   tooBig,
   rev,
@@ -763,6 +764,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             turn={turn.id}
             loadTurn={loadTurnContext}
             loadSession={loadSessionContext}
+            loadContext={loadContext}
             // rev bumps when the turn's data changes (its end, among others),
             // so a settled turn is current without a Refresh.
             rev={rev}

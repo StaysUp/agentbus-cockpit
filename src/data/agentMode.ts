@@ -15,6 +15,9 @@ export const AGENT_MODE_API = {
   refused: 409,
 } as const;
 
+// Each mode's name on screen.
+export const MODE_WORD: Record<WorkspaceMode, string> = { direct: 'Direct', copy: 'Copy', sandbox: 'Sandbox' };
+
 // A new agent's mode. People make the first agents, the chiefs, and those
 // run Direct; contained agents are mostly made by other agents.
 export const DEFAULT_AGENT_MODE: WorkspaceMode = 'direct';

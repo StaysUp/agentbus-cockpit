@@ -97,6 +97,9 @@ code { font-size: .86em; }
 #c-reply .box-row { flex: none; margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; min-width: 0; max-width: 100%; }
 /* Stop and Stopping… keep one width, so a changing label moves nothing. */
 #c-reply .go.stop:disabled { opacity: .5; }
+/* Stop sits left of Send while a turn runs, quiet, so Send keeps its place and look. */
+#c-reply .go.stop { background: var(--panel); color: var(--ink); border: 1.5px solid var(--line3); }
+#c-reply .go.stop:not(:disabled):hover { background: var(--hover); color: var(--ink); border-color: var(--ink3); }
 /* The agent for the next message, beside Send: quiet text until hovered (mockup v4, round 17). */
 #c-reply .next-agent { max-width: 10rem; min-width: 0; height: 2rem; }
 #c-reply .next-agent:disabled { cursor: default; opacity: .6; }
@@ -1415,7 +1418,15 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 
 /* The Sessions list: the map button at the right edge of its header row,
    and a row's second line on one line. */
-#sessions .colhead .list-map { flex: none; width: 1.75rem; height: 1.75rem; color: var(--ink3); }
+/* The Sessions title stays whole: it never shrinks; + New keeps its place after it. */
+#sessions .colhead .colhead-title { flex: 1 0 auto; overflow: visible; text-overflow: clip; }
+#sessions .colhead .new-session { flex: none; }
+/* The agent filter's row, with the map at its right edge. */
+#sessions .list-bar { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+#sessions .list-bar .list-agent { flex: 1; min-width: 0; }
+#sessions .list-bar .list-map { flex: none; margin-left: auto; width: 1.75rem; height: 1.75rem; color: var(--ink3); }
+/* Waiting on and the map: the agent's name, then what it was asked, quiet. */
+.map .map-what { margin-left: 0.375rem; color: var(--ink3); font-weight: 400; }
 #sessions .s-m { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* The map: the whole tree of asks as an indented outline, one line a node. */
@@ -1473,3 +1484,9 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .reply-card .reply-more { margin: 0 0 0 3.875rem; color: var(--ink3); }
 .tb .reply-card .reply-body { font-size: 0.9375rem; line-height: 1.5; }
 .tb .reply-card .reply-body p { margin: 0 0 0.375rem; }
+
+/* An agent card's name takes the row up to its mode icon, cut with an
+   ellipsis only when it does not fit. It keeps the name's own type, the
+   selected card's too. */
+#agents .ag-t b > .ag-name, #agents .pick.on .ag-t b > .ag-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: inherit; font-weight: inherit; color: inherit; }
+#agents .ag-t b > .s-icons { flex: none; }
