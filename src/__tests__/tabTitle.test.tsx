@@ -166,3 +166,130 @@ describe('slow approval reads', () => {
     expect(document.title).toBe('(1) AgentBus');
   });
 });
+
+describe('review follow-ups: answers, unmount, new source, handoff gap, short turns', () => {
+  const ap = (id: string): HeldApproval => ({
+    id,
+    session: 's1',
+    turn: 't_1',
+    agent: 'claude',
+    commands: ['git push'],
+    rule: 'git push',
+    requested: '2026-11-16T00:00:00Z',
+  });
+  const click = async (container: HTMLElement, label: string) => {
+    const b = Array.from(container.querySelectorAll('button')).find((x) => x.textContent === label);
+    expect(b).toBeTruthy();
+    await act(async () => b!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+  };
+
+  it('an answer given while a poll is in flight still reads again, so the card leaves at once', async () => {
+    vi.useFakeTimers();
+    const pending: Array<(l: HeldApproval[]) => void> = [];
+    let calls = 0;
+    const ds: Partial<DataSource> = {
+      decideApproval: async () => {},
+      listApprovals: () => {
+        calls++;
+        if (calls === 1) return Promise.resolve([ap('a1')]);
+        return new Promise<HeldApproval[]>((res) => pending.push(res));
+      },
+    };
+    const { container } = await render(<ApprovalsPanel dataSource={ds as DataSource} />);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(container.textContent).toContain('git push');
+    // A poll is now out. The person answers while it is.
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
+    expect(calls).toBe(2);
+    await click(container, 'Allow once');
+    // The old poll comes back with the card still in it; one more read follows.
+    await act(async () => pending[0]([ap('a1')]));
+    expect(calls).toBe(3);
+    await act(async () => pending[1]([]));
+    expect(container.textContent).not.toContain('git push');
+  });
+
+  it('a read that comes back after the panel is gone is not shown or counted', async () => {
+    vi.useFakeTimers();
+    const pending: Array<(l: HeldApproval[]) => void> = [];
+    let calls = 0;
+    const ds: Partial<DataSource> = {
+      decideApproval: async () => {},
+      listApprovals: () => {
+        calls++;
+        if (calls === 1) return Promise.resolve([]);
+        return new Promise<HeldApproval[]>((res) => pending.push(res));
+      },
+    };
+    const r = await render(<ApprovalsPanel dataSource={ds as DataSource} />);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    setVisibility('hidden');
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
+    expect(pending.length).toBe(1);
+    r.unmount();
+    await act(async () => pending[0]([ap('late')]));
+    expect(document.title).toBe('AgentBus');
+  });
+
+  it('a new source starts a new baseline: what it already has waiting is not counted', async () => {
+    vi.useFakeTimers();
+    const a: Partial<DataSource> = { decideApproval: async () => {}, listApprovals: async () => [ap('a1')] };
+    const b: Partial<DataSource> = { decideApproval: async () => {}, listApprovals: async () => [ap('b1'), ap('b2')] };
+    const r = await render(<ApprovalsPanel dataSource={a as DataSource} />);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    setVisibility('hidden');
+    await act(async () => r.root.render(<ApprovalsPanel dataSource={b as DataSource} />));
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
+    expect(document.title).toBe('AgentBus');
+  });
+
+  describe('the session-list watch', () => {
+    const SAVED: SavedAgent[] = [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }];
+    const events = [
+      ev({ session: 'p', kind: 'run.started', hold: 'h1', agent: 'claude', agent_id: 'claude', folder: '/w' }),
+      ev({ session: 'p', kind: 'turn.started', turn: 'T1', text: 'hello', agent: 'claude', agent_id: 'claude', folder: '/w' }),
+    ];
+
+    it('counts a turn that ends between the stream going off and the first read', async () => {
+      vi.useFakeTimers();
+      const lr = liveReplay(events, { listAgents: async () => SAVED });
+      let state: 'working' | 'completed' = 'working';
+      const withState = <T,>(list: T): T => (Array.isArray(list) ? (list.map((r) => ({ ...r, state })) as T) : list);
+      const source: DataSource = {
+        ...lr.source,
+        getSessions: async () => withState(await lr.source.getSessions()),
+        // The stream's snapshot is what the app holds (allSessions).
+        subscribe: (cb, onSnapshot) => lr.source.subscribe!(cb, (list) => onSnapshot?.(withState(list))),
+      };
+      await render(<App dataSource={source} />);
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      setVisibility('hidden');
+      // The turn ends before the first read: the baseline is what the stream
+      // last showed (working), so this end is counted.
+      state = 'completed';
+      await act(async () => vi.advanceTimersByTimeAsync(STREAM_HIDDEN_MS + 100));
+      expect(lr.unsubscribed()).toBeGreaterThan(0);
+      expect(document.title).toBe('(1) AgentBus');
+    });
+
+    it('counts a short turn that began and ended between two reads', async () => {
+      vi.useFakeTimers();
+      const lr = liveReplay(events, { listAgents: async () => SAVED });
+      let more = 0;
+      const source: DataSource = {
+        ...lr.source,
+        getSessions: async () => (await lr.source.getSessions()).map((r) => ({ ...r, state: 'completed' as const, turns: r.turns + more })),
+      };
+      await render(<App dataSource={source} />);
+      await act(async () => vi.advanceTimersByTimeAsync(100));
+      setVisibility('hidden');
+      await act(async () => vi.advanceTimersByTimeAsync(STREAM_HIDDEN_MS + 100));
+      expect(document.title).toBe('AgentBus');
+      more = 1;
+      await act(async () => vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS + 100));
+      expect(document.title).toBe('(1) AgentBus');
+      await act(async () => vi.advanceTimersByTimeAsync(HIDDEN_POLL_MS * 2));
+      expect(document.title).toBe('(1) AgentBus');
+    });
+  });
+});
