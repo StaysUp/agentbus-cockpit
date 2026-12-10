@@ -38,8 +38,12 @@ describe('live status on screen', () => {
     await flush();
     await flush();
 
-    // The session card: the live line in place of cost and time, the cost on the title line.
-    expect(text(r, '#sessions .sess .s-live')).toBe('2 tools running · 1s');
+    // The session card: no status block under it (2026-12-09). The running
+    // dot carries the state; how long it has run is on its second line; the
+    // cost on the title line.
+    expect(q(r, '#sessions .s-status')).toBeNull();
+    expect(q(r, '#sessions .sess .s-icons .live')).not.toBeNull();
+    expect(text(r, '#sessions .sess .s-m')).toMatch(/ · 12s$/);
     expect(text(r, '#sessions .sess .s-cost')).toBe('$0.27');
     // The chat: the prompt, then one line where the reply will be. The words
     // the agent put beside its tools are not shown.
@@ -95,7 +99,7 @@ describe('live status on screen', () => {
     // The agent exits: the card is back to cost and time, nothing ticks.
     await pushUntil((e) => e.kind === 'run.ended');
     await flush();
-    expect(q(r, '#sessions .sess .s-live')).toBeNull();
+    expect(q(r, '#sessions .s-status')).toBeNull();
     expect(text(r, '#sessions .sess .s-m')).toMatch(/^\$0\.28 · /);
     expect(q(r, '#d-head .cost-live .plus')).toBeNull();
     r.unmount();
@@ -156,7 +160,7 @@ describe('live status on screen', () => {
     await flush();
     await flush();
     expect(q(r, '#convo .m-live')).toBeNull();
-    expect(q(r, '#sessions .s-live')).toBeNull();
+    expect(q(r, '#sessions .s-status')).toBeNull();
     expect(text(r, '#convo .tb .tb-state')).toBe('working');
     r.unmount();
   });

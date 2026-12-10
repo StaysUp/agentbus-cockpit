@@ -12,9 +12,9 @@ import { ConvoColumn } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { createEmptyUsage } from '../data/turns';
 import { SavedAgent, SessionDetail, Turn } from '../types';
+import { runningAsks, workTree } from '../data/tree';
 import { ApiTurn, QueueSource } from '../data/jobs';
 import { ev, liveReplay, render, rowSession, shownSession, flushTurns, until, untilAdvanced } from './helpers';
-import { askedLine, resetQueuedWaits } from '../data/askedWork';
 import { RUNNER_WAIT_MS } from '../data/liveStatus';
 
 const SAVED: SavedAgent[] = [
@@ -54,7 +54,6 @@ describe('asked work in the conversation', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
-    resetQueuedWaits();
   });
 
   it('a delivered result says who did the work; with no way to open a session, no link', async () => {
@@ -136,96 +135,6 @@ describe('asked work in the conversation', () => {
     r.unmount();
   });
 
-  it('asked work shows in Waiting on, above the message box: queued, then running, then gone', async () => {
-    const s = session([turn('T1', 1, { prompt: 'run codex on this', state: 'working' })]);
-    const props = { session: s, selectedTurn: null, onSelectTurn: () => {}, agents: SAVED, live: undefined };
-    const asked = (r: { container: HTMLElement }) => r.container.querySelector('.m-asked');
-    // Queued behind the asking turn, which still runs.
-    const queued = await render(<ConvoColumn {...props} asked={[{ id: 'c', agent: 'codex', by: 'T1', state: 'submitted' }]} />);
-    expect(asked(queued)!.textContent).toBe('Codex · submitted · starts when this turn ends');
-    // It is a row of the Waiting on list above the message box, not a line of the chat.
-    expect(asked(queued)!.closest('#c-reply .waiting-on .wait-row')).not.toBeNull();
-    expect(queued.container.querySelector('#c-msgs .m-asked')).toBeNull();
-    expect(queued.container.querySelector('#c-waiting')).toBeNull();
-    expect(asked(queued)!.querySelector('a, button')).toBeNull();
-    queued.unmount();
-    // Running, with its time.
-    const running = await render(
-      <ConvoColumn {...props} asked={[{ id: 'c', agent: 'codex', by: 'T1', state: 'working', sinceMs: Date.now() - 125_000 }]} />
-    );
-    expect(asked(running)!.textContent).toMatch(/^Codex · working 2m \d+s$/);
-    expect(asked(running)!.querySelector('.run-spin')).not.toBeNull();
-    running.unmount();
-    // Running, with a way to open sessions: the line links to the asked
-    // session. A queued one has nothing to show yet, so no link.
-    const opened: string[] = [];
-    const linked = await render(
-      <ConvoColumn {...props} onOpenSession={(id) => opened.push(id)} asked={[{ id: 'c', agent: 'codex', by: 'T1', state: 'working' }]} />
-    );
-    // No extra words: the running line is the link.
-    expect(asked(linked)!.textContent).toBe('Codex · working');
-    expect(asked(linked)!.querySelector('button.origin-link')!.textContent).toBe('working');
-    await act(async () => asked(linked)!.querySelector<HTMLButtonElement>('button.origin-link')!.click());
-    expect(opened).toEqual(['c']);
-    linked.unmount();
-    const queuedLinked = await render(
-      <ConvoColumn {...props} onOpenSession={() => {}} asked={[{ id: 'c', agent: 'codex', by: 'T1', state: 'submitted' }]} />
-    );
-    expect(asked(queuedLinked)!.querySelector('button')).toBeNull();
-    queuedLinked.unmount();
-    // Ended: nothing is asked for, the line is gone.
-    const ended = await render(<ConvoColumn {...props} asked={[]} />);
-    expect(asked(ended)).toBeNull();
-    ended.unmount();
-  });
-
-  it('says review only when the asking turn called review_turn', async () => {
-    const events = [
-      ev({ session: 'p', kind: 'turn.started', turn: 'T1', text: 'review it', agent: 'claude' }),
-      ev({ session: 'p', kind: 'tool.requested', turn: 'T1', tool_id: 'u1', tool_name: 'mcp__agentbus__review_turn', tool_input: { agent: 'codex' } }),
-      ev({ session: 'p', kind: 'tool.completed', turn: 'T1', tool_id: 'u1', tool_output: '{"session":"c","turn":"tc"}' }),
-      ev({ session: 'p', kind: 'tool.requested', turn: 'T1', tool_id: 'u2', tool_name: 'mcp__agentbus__ask_agent', tool_input: { agent: 'deepseek' } }),
-      ev({ session: 'p', kind: 'tool.completed', turn: 'T1', tool_id: 'u2', tool_output: '{"session":"d","turn":"td"}' }),
-    ];
-    const t1 = turn('T1', 1, { state: 'completed', detail: { events, modelCalls: [], toolCalls: [] } });
-    vi.useFakeTimers();
-    const r = await render(
-      <ConvoColumn
-        session={session([t1])}
-        selectedTurn={null}
-        onSelectTurn={() => {}}
-        agents={SAVED}
-        asked={[
-          { id: 'c', agent: 'codex', by: 'T1', state: 'submitted' },
-          { id: 'd', agent: 'deepseek', by: 'T1', state: 'working' },
-        ]}
-      />
-    );
-    const lines = () => Array.from(r.container.querySelectorAll('.m-asked')).map((x) => x.textContent);
-    // Just queued, behind nothing: it waits like a sent message.
-    expect(lines()).toEqual(['Codex · waiting to start the review', 'DeepSeek flash · working']);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(RUNNER_WAIT_MS - 1500);
-    });
-    expect(lines()[0]).toBe('Codex · waiting to start the review');
-    // The asking turn has ended, so no turn holds the queued one back: still
-    // queued a few seconds on, it names the runner.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(lines()).toEqual(['Codex · review submitted · waiting for a runner', 'DeepSeek flash · working']);
-    r.unmount();
-  });
-
-  it('the asked wait is timed on a steady clock, not the events clock', () => {
-    const w = { id: 'c', agent: 'codex', state: 'submitted' as const };
-    // The events' clock (now) jumps by hours: the line follows the wait alone.
-    expect(askedLine(w, 'Codex', false, false, 9e12, 1000)).toBe('Waiting for Codex');
-    expect(askedLine(w, 'Codex', false, false, 0, RUNNER_WAIT_MS)).toBe('Codex submitted · waiting for a runner');
-    // A running asking turn holds it back, whatever the wait.
-    expect(askedLine(w, 'Codex', true, true, 0, 0)).toBe('Codex review submitted · starts when this turn ends');
-  });
-
   it('the live source reads origin from GET /api/v0/turns, and leaves out a kind it does not know', async () => {
     const row = (id: string, seq: number, origin?: unknown) => ({
       id,
@@ -271,7 +180,6 @@ describe('asked work in the conversation', () => {
 describe('asked work across sessions', () => {
   afterEach(() => {
     vi.useRealTimers();
-    resetQueuedWaits();
   });
   const started = (session: string, turn: string, text: string, agent: string, origin?: unknown) => [
     ev({ session, kind: 'turn.started', turn, text, agent, agent_id: agent, folder: '/w', ...(origin ? { origin } : {}) }),
@@ -293,23 +201,23 @@ describe('asked work across sessions', () => {
     expect((await lr.source.getTurns('c')).turns[0].origin).toEqual({ kind: 'asked', session: 'p', turn: 'T1', turnKind: undefined, agent: undefined });
   });
 
-  it('the list shows only the person session; a finished asked child opens from its result', async () => {
+  it('the list shows the person session, not its asked child; a finished asked child opens from its result', async () => {
     const lr = liveReplay([...parent, ...child('c', 'C1')], { listAgents: async () => SAVED });
     const r = await render(<App dataSource={lr.source} />);
     // The person's session is shown, with its two delivered results as text.
     await until(() => shownSession(r.container) === 'p' && r.container.querySelectorAll('.m-origin').length === 2, 'the parent');
     const listed = () => Array.from(r.container.querySelectorAll('#sessions [data-session]')).map((x) => rowSession(x));
     expect(listed()).toContain('p');
+    // An asked session is not listed (2026-12-09): it opens from its asker.
     expect(listed()).not.toContain('c');
     // The finished child shows no waiting line; its result links to it.
-    expect(r.container.querySelector('.m-asked')).toBeNull();
+    expect(r.container.querySelector('.waiting-on')).toBeNull();
     const link = r.container.querySelector<HTMLButtonElement>('.m-origin .origin-link[data-session-link="c"]')!;
     expect(link).not.toBeNull();
     await act(async () => link.click());
     await until(() => shownSession(r.container) === 'c', 'the asked child open');
-    // It opens and stays open, and it is still off the list.
+    // It opens and stays open.
     expect(r.container.querySelector('.m-origin')!.textContent).toBe('Asked by another agent');
-    expect(listed()).not.toContain('c');
     await flushTurns();
     expect(shownSession(r.container)).toBe('c');
     // Its "Asked by another agent" leads back to the session that asked.
@@ -330,16 +238,16 @@ describe('asked work across sessions', () => {
     const lr = liveReplay([...runningParent, ...runningChild], { listAgents: async () => SAVED });
     const r = await render(<App dataSource={lr.source} />);
     await until(
-      () => shownSession(r.container) === 'p' && r.container.querySelector('.m-asked .origin-link')?.textContent === 'working',
+      () => shownSession(r.container) === 'p' && r.container.querySelector('.waiting-on .wait-row[data-session="c"] .wait-state')?.textContent === 'working' && !!r.container.querySelector('.waiting-on .wait-row[data-session="c"] .wait-title .origin-link'),
       'the asking session with a waiting line'
     );
     const listed = () => Array.from(r.container.querySelectorAll('#sessions [data-session]')).map((x) => rowSession(x));
-    expect(listed()).not.toContain('c'); // the asked child stays off the list
+    expect(listed()).not.toContain('c'); // an asked session is not listed
     expect(r.container.querySelector('#c-waiting')).toBeNull(); // no line above the conversation
     expect(r.container.querySelectorAll('.m-origin').length).toBe(0); // no result delivered yet
     // The child's run ends: the waiting line goes.
     lr.push(ev({ session: 'c', kind: 'run.ended', hold: 'h-c' }));
-    await until(() => r.container.querySelector('.m-asked') === null, 'the waiting line gone');
+    await until(() => r.container.querySelector('.waiting-on .wait-row') === null, 'the waiting line gone');
     r.unmount();
   });
 
@@ -352,11 +260,9 @@ describe('asked work across sessions', () => {
     ];
     const lr = liveReplay([...runningParent, ...runningChild], { listAgents: async () => SAVED });
     const r = await render(<App dataSource={lr.source} />);
-    await until(() => shownSession(r.container) === 'p' && !!r.container.querySelector('.m-asked .origin-link'), 'the running line');
-    await act(async () => r.container.querySelector<HTMLButtonElement>('.m-asked .origin-link')!.click());
+    await until(() => shownSession(r.container) === 'p' && !!r.container.querySelector('.waiting-on .wait-row[data-session="c"] .wait-title .origin-link'), 'the running line');
+    await act(async () => r.container.querySelector<HTMLButtonElement>('.waiting-on .wait-row[data-session="c"] .wait-title .origin-link')!.click());
     await until(() => shownSession(r.container) === 'c', 'the asked session open');
-    const listed = Array.from(r.container.querySelectorAll('#sessions [data-session]')).map((x) => rowSession(x));
-    expect(listed).not.toContain('c');
     r.unmount();
   });
 
@@ -372,16 +278,21 @@ describe('asked work across sessions', () => {
     const queue: QueueSource = { address: 'http://cockpit.test', pollMs: 10, listTurns: async () => rows, stop: async () => {} };
     const lr = liveReplay([...parentIdle, ...childRow], { listAgents: async () => SAVED });
     const r = await render(<App dataSource={lr.source} queue={queue} />);
-    const line = () => r.container.querySelector('.m-asked .asked-line')?.textContent ?? null;
+    const line = () => {
+      const row = r.container.querySelector('.waiting-on .wait-row[data-session="c"]');
+      if (!row) return null;
+      const time = row.querySelector('.wait-time')?.textContent;
+      return `${row.querySelector('.wait-state')!.textContent}${time ? ` ${time}` : ''}`;
+    };
     const dotted = () =>
       Array.from(r.container.querySelectorAll('#sessions [data-session]')).some((x) => rowSession(x) === 'p' && x.querySelector('.s-icons .live'));
-    // Just queued: it waits like a sent message, then names the runner.
-    await until(() => shownSession(r.container) === 'p' && line() === 'waiting to start', 'the waiting line');
+    // Just queued: submitted, however long it waits.
+    await until(() => shownSession(r.container) === 'p' && line() === 'submitted', 'the waiting line');
     expect(dotted()).toBe(true);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(RUNNER_WAIT_MS + 500);
     });
-    await untilAdvanced(() => line() === 'submitted · waiting for a runner', 'the queued line', queue.pollMs!);
+    await untilAdvanced(() => line() === 'submitted', 'the queued line', queue.pollMs!);
     expect(dotted()).toBe(true);
     // A runner starts it.
     rows = [{ ...rows[0], state: 'working', started: new Date(Date.now() - 3000).toISOString() }];
@@ -396,7 +307,7 @@ describe('asked work across sessions', () => {
 });
 
 
-describe('an asked-work line names the session and why it waits', () => {
+describe('an asked-work row names the session', () => {
   const at = (id: string, f: Partial<ApiTurn>): ApiTurn => ({ id, session: 'b1', agent: 'codex', agent_id: 'codex', folder: '/f', state: 'submitted', ...f }) as ApiTurn;
   const sessions = [
     { id: 'c1', title: 'coordinator' },
@@ -407,30 +318,14 @@ describe('an asked-work line names the session and why it waits', () => {
     at('tb3', { number: 3, state: 'submitted', asked: '2026-11-27T10:01:00Z', ahead: 1 }),
   ];
 
-  it('carries the asked session’s title and the turn it waits behind, from the turn’s own fields', async () => {
-    const { askedWork } = await import('../data/askedWork');
-    const ons = [{ id: 'on_1', event: 'turn.completed', turn: 'tb3', session: 'c1' }];
-    const [w] = askedWork(sessions, 'c1', (s) => turns.filter((t) => t.session === s), ons, (id) => turns.find((t) => t.id === id));
-    expect(w.title).toBe('Build the export button for the reports page and its tests');
-    expect(w.ahead).toBe(1);
-    expect(w.behind).toEqual({ turn: 'tb2', number: 2, state: 'working' });
-    expect(askedLine(w, 'Codex', false, false, Date.now())).toBe('Codex submitted · behind turn 2, working');
-    // Behind a turn the list does not have: how many, not which.
-    expect(askedLine({ ...w, behind: undefined, ahead: 2 }, 'Codex', true, false, Date.now())).toBe('Codex review submitted · behind 2 earlier turns');
-    // Nothing ahead: the wait for a runner, as before.
-    expect(askedLine({ ...w, behind: undefined, ahead: undefined }, 'Codex', false, false, Date.now(), RUNNER_WAIT_MS + 1)).toBe(
-      'Codex submitted · waiting for a runner'
-    );
-  });
-
   it('the line shows the title first, cut short, whole on hover', async () => {
     const s = { id: 'c1', title: 'coordinator', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage() } as unknown as SessionDetail;
-    const asked = [{ id: 'b1', agent: 'codex', state: 'submitted' as const, title: sessions[1]['title' as never] as unknown as string, ahead: 1, behind: { turn: 'tb2', number: 2, state: 'working' } }];
-    const r = await render(<ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} asked={asked} />);
-    const t = r.container.querySelector('.m-asked .asked-title')!;
+    const waits = runningAsks(workTree(sessions, (id) => turns.filter((t) => t.session === id).map((t) => ({ ...t, state: 'submitted' }) as ApiTurn)), 'c1');
+    const r = await render(<ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} waits={waits} />);
+    const t = r.container.querySelector('.waiting-on .wait-row .wait-title')!;
     expect(t.getAttribute('title')).toBe('Build the export button for the reports page and its tests');
     expect(t.textContent).toBe('Build the export button for the reports page…');
-    expect(r.container.querySelector('.m-asked')!.textContent).toContain('submitted · behind turn 2, working');
+    expect(r.container.querySelector('.waiting-on .wait-row .wait-state')!.textContent).toBe('submitted');
     r.unmount();
   });
 });
