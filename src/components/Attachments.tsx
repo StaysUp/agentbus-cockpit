@@ -10,6 +10,9 @@ export interface DraftAttachment {
   localId: string;
   file?: File;
   previewUrl: string;
+  // True when this draft created previewUrl via URL.createObjectURL (as opposed to
+  // borrowing a cached URL owned by the attachment cache).
+  ownsPreviewUrl?: boolean;
   name: string;
   size: number;
   mediaType: string;
