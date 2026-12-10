@@ -849,7 +849,7 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
 });
 
 describe('Discard', () => {
-  const guardedPreview = { ...preview, store: 'store_1', event: 'evt_preview_1', discard_if_match: true };
+  const guardedPreview = { ...preview, store: 'store_1', event: 'evt_preview_1', discard_preview: true };
 
   it('a sandbox session shows Discard beside Apply; it asks once in place, then drops the changes', async () => {
     const { queue, readOutcome } = actions();
@@ -940,6 +940,50 @@ describe('Discard', () => {
     expect(discard).toHaveBeenCalledTimes(1);
   });
 
+  it('requires a new workspace-wide confirmation after a rollback, even if the refreshed preview has the same event', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url.endsWith('/discard-preview')) {
+        return new Response(JSON.stringify({ error: 'no such API path' }), { status: 404 });
+      }
+      if (url.includes('/changes?')) {
+        const { discard_preview, ...legacyPreview } = guardedPreview;
+        return new Response(JSON.stringify(legacyPreview));
+      }
+      return new Response(JSON.stringify({ state: 'discarded' }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const src = new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 'tok' });
+      const discard = (event?: string) => src.discardWorkspace('ws_1', event);
+      const onRefresh = vi.fn();
+      const r = await render(<ApplyPanel preview={guardedPreview} discard={discard} onRefresh={onRefresh} />);
+      await click(button(r.container, 'Discard'));
+      await click(button(r.container.querySelector('.ap-confirm')!, 'Discard'));
+      expect(r.container.querySelector('.ap-confirm')).toBeNull();
+      expect(button(r.container, 'Discard')!.disabled).toBe(true);
+      expect(r.container.querySelector('[role="alert"]')?.textContent).toContain('no such API path');
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/api/v0/workspaces/ws_1/discard-preview']);
+
+      const refreshed = await src.getWorkspaceChanges('ws_1', true);
+      await act(async () => r.root.render(<ApplyPanel preview={refreshed} discard={discard} onRefresh={onRefresh} />));
+      expect(button(r.container, 'Discard')!.disabled).toBe(false);
+      expect(r.container.querySelector('.ap-confirm')).toBeNull();
+      await click(button(r.container, 'Discard'));
+      const confirm = r.container.querySelector('.ap-confirm')!;
+      expect(confirm.querySelector('.ap-confirm-q')!.textContent).toContain('Discard all unapplied work');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await click(button(confirm, 'Discard'));
+      expect(fetchMock.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+        '/api/v0/workspaces/ws_1/discard-preview',
+        '/api/v0/workspaces/ws_1/changes',
+        '/api/v0/workspaces/ws_1/discard',
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('cannot confirm an out of date preview or a supported preview with no event', async () => {
     const discard = vi.fn(async (): Promise<DiscardState> => ({}));
     const onRefresh = vi.fn();
@@ -1022,7 +1066,7 @@ describe('Discard', () => {
     try {
       const src = new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 'tok' });
       expect(await src.discardWorkspace('ws_1')).toEqual({ state: 'queued', event: 'ev_d' });
-      expect(new Headers(fetchMock.mock.calls[0][1]?.headers).has('If-Match')).toBe(false);
+      expect(fetchMock.mock.calls[0][1]?.body).toBeUndefined();
       expect((await src.getWorkspaceOutcome('ws_1', 'ev_d')).dropped_turns).toEqual(['T1', 'T2']);
       expect(calls).toEqual([
         'POST http://cockpit.test/api/v0/workspaces/ws_1/discard',
@@ -1033,21 +1077,24 @@ describe('Discard', () => {
     }
   });
 
-  it('sends a quoted preview event to the API and returns the 412 without retrying', async () => {
+  it.each([404, 405, 412])('posts the preview event to the guarded route and returns %i without retrying', async (status) => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
-      new Response(JSON.stringify({ error: 'the workspace changed; nothing was discarded' }), { status: 412 })
+      new Response(JSON.stringify({ error: 'guarded discard refused' }), { status })
     );
     vi.stubGlobal('fetch', fetchMock);
     try {
       const src = new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 'tok' });
       expect(await src.discardWorkspace('ws_1', 'evt_preview_1')).toEqual({
         state: 'stale',
-        error: 'the workspace changed; nothing was discarded',
+        error: 'guarded discard refused',
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const [url, init] = fetchMock.mock.calls[0];
-      expect(url).toBe('http://cockpit.test/api/v0/workspaces/ws_1/discard');
-      expect(new Headers(init?.headers).get('If-Match')).toBe('"evt_preview_1"');
+      expect(url).toBe('http://cockpit.test/api/v0/workspaces/ws_1/discard-preview');
+      expect(init?.method).toBe('POST');
+      expect(init?.redirect).toBe('error');
+      expect(new Headers(init?.headers).get('Content-Type')).toBe('application/json');
+      expect(JSON.parse(init?.body as string)).toEqual({ preview_event: 'evt_preview_1' });
     } finally {
       vi.unstubAllGlobals();
     }

@@ -1079,21 +1079,23 @@ export class LiveDataSource implements DataSource {
     return readOutcome(await res.json());
   }
 
-  // POST /api/v0/workspaces/<id>/discard: drops the workspace's unapplied
-  // changes. 202 queued with the event to follow; the outcome names the turns
-  // whose file changes went (dropped_turns). 409 when another action is in
-  // flight. If-Match guards a discard to the confirmed preview. A 412 leaves
-  // the copy alone and tells the caller to read the preview again.
+  // /discard-preview binds the reset to the confirmed preview. If that route
+  // is unavailable or rejects the preview, ask the caller to refresh. Only a
+  // workspace-wide confirmation may send /discard.
   async discardWorkspace(workspace: string, previewEvent?: string): Promise<DiscardState> {
-    const headers = this.headers();
-    if (previewEvent !== undefined) headers['If-Match'] = `"${previewEvent}"`;
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/discard`, {
+    const guarded = previewEvent !== undefined;
+    const route = guarded ? 'discard-preview' : 'discard';
+    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/${route}`, {
       method: 'POST',
-      headers,
+      ...(guarded ? {
+        headers: { ...this.headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preview_event: previewEvent }),
+        redirect: 'error',
+      } : { headers: this.headers() }),
     });
     if (res.ok) return res.json().catch(() => ({}));
     const error = await apiError(res);
-    if (res.status === 412 && previewEvent !== undefined) return { state: 'stale', error };
+    if (guarded && [404, 405, 412].includes(res.status)) return { state: 'stale', error };
     throw new Error(error);
   }
 

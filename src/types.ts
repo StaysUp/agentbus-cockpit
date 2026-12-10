@@ -555,10 +555,11 @@ export interface ApplyState {
   error?: string;
 }
 
-// POST /api/v0/workspaces/<id>/discard: 202 queued with the event to follow.
+// POST /api/v0/workspaces/<id>/discard-preview or /discard returns 202 with
+// the event to follow.
 // What it dropped (dropped_turns) is on the outcome, not here.
 export interface DiscardState {
-  // stale: the service refused the confirmed preview with 412, before queuing.
+  // stale: the confirmed preview was refused or the guarded route is unavailable.
   state?: string;
   event?: string;
   error?: string;
@@ -610,8 +611,8 @@ export interface ApplyPreview {
   event?: string;
   store?: string;
   next_before?: number | null;
-  // This service accepts the preview event as If-Match on Discard.
-  discard_if_match?: boolean;
+  // This service accepts this preview's event on /discard-preview.
+  discard_preview?: boolean;
   // Out of date: the session changed after this preview was taken, but a fresh
   // one could not run (the runner is offline). why says so.
   stale?: boolean;

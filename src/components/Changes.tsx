@@ -412,7 +412,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   const matchingDiscard = discardConfirmation !== null && preview !== null && !error && !preview.stale && (
     preview === discardConfirmation || (
       !!preview.event && preview.event === discardConfirmation.event && preview.store === discardConfirmation.store &&
-      preview.discard_if_match === discardConfirmation.discard_if_match
+      preview.discard_preview === discardConfirmation.discard_preview
     )
   );
   const confirming = discardConfirmation !== null && (matchingDiscard || discarding);
@@ -462,7 +462,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
 
   const doDiscard = async () => {
     if (!discard || !discardConfirmation || !matchingDiscard || !canDiscard || discardInFlight.current) return;
-    const event = discardConfirmation.discard_if_match === true ? discardConfirmation.event : undefined;
+    const event = discardConfirmation.discard_preview === true ? discardConfirmation.event : undefined;
     const at = Date.now();
     discardInFlight.current = true;
     setDiscarding(true);
@@ -627,7 +627,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   const canReview = reviewers.length > 0 && has && !tooBig;
   // A conflict in the person's folder does not block a reset of the copy.
   const canDiscard = !!discard && has && !pending && !discarding && !tooBig && !error && !preview?.stale &&
-    (preview?.discard_if_match !== true || !!preview.event) && preview?.event !== rejectedDiscardEvent;
+    (preview?.discard_preview !== true || (!!preview.event && preview.event !== rejectedDiscardEvent));
   // Update is offered when an apply would be refused because the folder changed
   // since the copy was made: it brings the folder in so the apply can go.
   // Merge stands in for Review while files still hold the merge's markers
@@ -808,7 +808,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
                   dismissDiscard();
                 }}
               >
-                {discardConfirmation.discard_if_match === true ? (
+                {discardConfirmation.discard_preview === true ? (
                   <span className="ap-confirm-q">Discard {files(discardConfirmation.count || discardConfirmation.files.length)}?</span>
                 ) : (
                   <span className="ap-confirm-q legacy">Discard all unapplied work, including turns that finish before it runs?</span>
