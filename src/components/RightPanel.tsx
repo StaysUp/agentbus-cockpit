@@ -654,7 +654,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                           type="button"
                           className="row-open"
                           aria-expanded={isOpen}
-                          aria-label={`${e.kind} at ${formatTime(e.time)}`}
+                          aria-label={`${e.kind}${e.tool_name ? ` ${e.tool_name}` : ''} at ${formatTime(e.time)}`}
                           onClick={(ev) => {
                             ev.stopPropagation();
                             toggleEventDetail(e.id);

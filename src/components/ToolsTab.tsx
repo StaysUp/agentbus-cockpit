@@ -102,9 +102,13 @@ const Card: React.FC<CardProps> = ({ card, grouped, now, running, isOpen, onTogg
   ) : (
     <span className="d dim">no result</span>
   );
+  // The header's spans are read as one run of text, so the button names its
+  // parts itself, with spaces between them.
+  const state = r ? r.text + took : open ? 'running' : 'no result';
+  const name = [card.label, card.target, state].filter(Boolean).join(' ');
   return (
     <div className={cls} data-tool={card.pair.requested.tool_name}>
-      <button type="button" className="tcard-h" aria-expanded={isOpen} onClick={() => onToggle(card.pair.requested.id, isOpen)}>
+      <button type="button" className="tcard-h" aria-label={name} aria-expanded={isOpen} onClick={() => onToggle(card.pair.requested.id, isOpen)}>
         <span className="k">{card.label}</span>
         <span className="t" title={card.target || undefined}>{card.target ? <code>{card.target}</code> : null}</span>
         {right}

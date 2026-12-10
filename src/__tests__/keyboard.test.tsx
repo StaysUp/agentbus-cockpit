@@ -54,6 +54,11 @@ describe('keyboard', () => {
     const r = await turnPanel('Tools');
     const head = expectKeyboardButton(r.container.querySelector('#d-body .tcard-h'));
     expect(head.getAttribute('aria-expanded')).toBe('false');
+    // Its name keeps the parts apart: the tool, what it ran on, and the result.
+    const name = head.getAttribute('aria-label')!;
+    expect(name.startsWith(`${head.querySelector('.k')!.textContent} `)).toBe(true);
+    expect(name).toContain(` ${head.querySelector('.t')!.textContent} `);
+    expect(name.endsWith(` ${head.querySelector('.d')!.textContent}`)).toBe(true);
     await click(head);
     expect(r.container.querySelectorAll('#d-body .tcard-open')).toHaveLength(1);
     expect(r.container.querySelector('#d-body .tcard-h')!.getAttribute('aria-expanded')).toBe('true');
@@ -66,6 +71,12 @@ describe('keyboard', () => {
     const r = await turnPanel('Events');
     const b = expectKeyboardButton(r.container.querySelector('#d-body tr.ev button'));
     expect(b.getAttribute('aria-expanded')).toBe('false');
+    // Two tools asked for in the same second get different names.
+    const names = Array.from(r.container.querySelectorAll('#d-body tr.ev button')).map((x) => x.getAttribute('aria-label'));
+    const asked = names.filter((n) => n!.startsWith('tool.requested'));
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toContain('Alpha');
+    expect(asked[1]).toContain('Beta');
     await click(b);
     expect(r.container.querySelectorAll('#d-body tr.ev-open')).toHaveLength(1);
     expect(r.container.querySelector('#d-body tr.ev button')!.getAttribute('aria-expanded')).toBe('true');
