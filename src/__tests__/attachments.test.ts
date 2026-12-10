@@ -39,6 +39,9 @@ describe('attachments helpers', () => {
     expect(validateImageFile({ type: 'image/gif', size: 128, name: 'a.gif' })).toBeNull();
     expect(validateImageFile({ type: 'image/webp', size: 128, name: 'a.webp' })).toBeNull();
     expect(validateImageFile({ type: '', size: 128, name: 'dropped.PNG' })).toBeNull();
+    expect(validateImageFile({ type: '', size: 128, name: 'x.constructor' })).toMatch(/Unsupported/);
+    expect(validateImageFile({ type: '', size: 128, name: 'x.toString' })).toMatch(/Unsupported/);
+    expect(validateImageFile({ type: '', size: 128, name: 'x.__proto__' })).toMatch(/Unsupported/);
 
     expect(validateImageFile({ type: 'image/svg+xml', size: 128, name: 'x.svg' })).toMatch(/Unsupported/);
     expect(validateImageFile({ type: 'application/pdf', size: 128, name: 'x.pdf' })).toMatch(/Unsupported/);
