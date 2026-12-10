@@ -127,6 +127,8 @@ code { font-size: .86em; }
 .grid td.t { font-family: var(--mono); font-size: var(--fs-xs); color: var(--ink3); white-space: nowrap; }
 .grid td.c { width: 1rem; color: var(--ink3); padding-right: 0; padding-top: 0.5rem; }
 .grid td.r { font-family: var(--mono); font-size: var(--fs-xs); color: var(--ink2); white-space: nowrap; }
+/* A long tool path or summary wraps, so the columns after it stay on screen. */
+#right .grid td.sm { overflow-wrap: anywhere; }
 .events tr.ev { cursor: pointer; }
 .events tr.tt td { font-weight: 600; }
 .events .ty { font-size: var(--fs-xs); color: var(--ink2); }
