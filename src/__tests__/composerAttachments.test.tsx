@@ -1137,4 +1137,123 @@ describe('ConvoColumn image attachments', () => {
     const refetchedUrl = col2.container.querySelector('.tb.pending .m-att-img')!.getAttribute('src')!;
     expect(revokedUrls).not.toContain(refetchedUrl);
   });
+
+  it('does not send a turn when App unmounts (disconnects) while an image upload is in flight', async () => {
+    let resolveUpload!: (att: Attachment) => void;
+    const uploadAttachment = vi.fn(
+      () =>
+        new Promise<Attachment>((resolve) => {
+          resolveUpload = resolve;
+        })
+    );
+    const sendMessage = vi.fn(async () => ({ session: 's1', turn: 'T2', state: 'submitted' as const }));
+    const { source } = liveReplay(
+      [
+        ev({ session: 's1', kind: 'turn.started', turn: 'T1', text: 'First', agent: 'claude' }),
+        ev({ session: 's1', kind: 'model.requested', turn: 'T1', exchange: 'ex1', model: 'claude-sonnet' }),
+        ev({ session: 's1', kind: 'model.responded', turn: 'T1', exchange: 'ex1', text: 'Ok', stop_reason: 'end_turn' }),
+        ev({ session: 's1', kind: 'turn.completed', turn: 'T1' }),
+      ],
+      {
+        takesAttachments: async () => true,
+        uploadAttachment,
+        fetchAttachment: vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })),
+        sendMessage,
+      } as Partial<DataSource>
+    );
+    const origSub = source.subscribe!;
+    source.subscribe = (onEv, onSnap, onState) =>
+      origSub(onEv, (list, cursor) => onSnap?.(list.map((s) => ({ ...s, resumable: true })), cursor), onState);
+
+    const r = await render(<App dataSource={source} />);
+    await until(() => r.container.querySelector('.att-add') !== null, 'attach enabled');
+
+    const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+    await pasteFiles(input, [pngFile('disconnect.png', 100)]);
+    await click(r.container.querySelector('#c-reply button.go'));
+    await flush();
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+
+    // Disconnect (unmount App) while the upload is still pending.
+    await act(async () => {
+      r.unmount();
+    });
+
+    // Late upload resolves after disconnect: must NOT call sendMessage on the retired service.
+    await act(async () => {
+      resolveUpload(makeAttachment({ id: 'att_late_disc', name: 'disconnect.png' }));
+      await Promise.resolve();
+    });
+    await flush();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps cleared background upload errors from reappearing after switching sessions', async () => {
+    let rejectUpload!: (err: Error) => void;
+    const uploadAttachment = vi.fn(
+      () =>
+        new Promise<Attachment>((_resolve, reject) => {
+          rejectUpload = reject;
+        })
+    );
+    const { source } = liveReplay(
+      [
+        ev({ session: 's1', kind: 'turn.started', turn: 'T1', text: 'One', agent: 'claude' }),
+        ev({ session: 's1', kind: 'model.requested', turn: 'T1', exchange: 'ex1', model: 'claude-sonnet' }),
+        ev({ session: 's1', kind: 'model.responded', turn: 'T1', exchange: 'ex1', text: 'Hi 1', stop_reason: 'end_turn' }),
+        ev({ session: 's1', kind: 'turn.completed', turn: 'T1' }),
+        ev({ session: 's2', kind: 'turn.started', turn: 'T2', text: 'Two', agent: 'claude' }),
+        ev({ session: 's2', kind: 'model.requested', turn: 'T2', exchange: 'ex2', model: 'claude-sonnet' }),
+        ev({ session: 's2', kind: 'model.responded', turn: 'T2', exchange: 'ex2', text: 'Hi 2', stop_reason: 'end_turn' }),
+        ev({ session: 's2', kind: 'turn.completed', turn: 'T2' }),
+      ],
+      {
+        takesAttachments: async () => true,
+        uploadAttachment,
+        fetchAttachment: vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })),
+        sendMessage: vi.fn(async () => ({ session: 's1', turn: 'T3', state: 'submitted' as const })),
+      } as Partial<DataSource>
+    );
+    const origSub = source.subscribe!;
+    source.subscribe = (onEv, onSnap, onState) =>
+      origSub(onEv, (list, cursor) => onSnap?.(list.map((s) => ({ ...s, resumable: true })), cursor), onState);
+
+    const r = await render(<App dataSource={source} />);
+    await until(() => r.container.querySelectorAll('#sessions .sess').length === 2, 'two sessions');
+    await until(() => r.container.querySelector('.att-add') !== null, 'attach enabled');
+
+    const firstId = r.container.querySelector('#convo')?.getAttribute('data-session');
+    await pasteFiles(r.container.querySelector('#input') as HTMLTextAreaElement, [pngFile('fail.png', 100)]);
+    await click(r.container.querySelector('#c-reply button.go'));
+    await flush();
+
+    // Switch away before the upload fails.
+    const otherRow = [...r.container.querySelectorAll('#sessions .sess')].find((el) => !el.classList.contains('on'))!;
+    await click(otherRow);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') !== firstId, 'switched away');
+
+    await act(async () => {
+      rejectUpload(new Error('storage full'));
+      await Promise.resolve();
+    });
+    await flush();
+
+    // Return to original session: error shows. Add another valid image to clear the old error.
+    const origRow = [...r.container.querySelectorAll('#sessions .sess')].find((el) => !el.classList.contains('on'))!;
+    await click(origRow);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') === firstId, 'returned');
+    expect(r.container.querySelector('.att-error')?.textContent).toContain('storage full');
+
+    await pasteFiles(r.container.querySelector('#input') as HTMLTextAreaElement, [pngFile('ok2.png', 100)]);
+    expect(r.container.querySelector('.att-error')).toBeNull();
+
+    // Switch away and back again: the cleared error must NOT reappear.
+    const otherRow2 = [...r.container.querySelectorAll('#sessions .sess')].find((el) => !el.classList.contains('on'))!;
+    await click(otherRow2);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') !== firstId, 'switched away 2');
+    const origRow2 = [...r.container.querySelectorAll('#sessions .sess')].find((el) => !el.classList.contains('on'))!;
+    await click(origRow2);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') === firstId, 'returned 2');
+    expect(r.container.querySelector('.att-error')).toBeNull();
+  });
 });

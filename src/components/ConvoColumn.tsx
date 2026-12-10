@@ -185,6 +185,9 @@ interface ConvoColumnProps {
   uploadError?: string | null;
   onUploadingChange?: (sessionId: string, uploading: boolean) => void;
   onClearUploadError?: (sessionId: string) => void;
+  // Returns false once the parent App connection has been disconnected/unmounted,
+  // so late upload completions do not issue turns against a retired service.
+  isSourceActive?: () => boolean;
   onBackgroundUploadSettled?: (
     sessionId: string,
     update: {
@@ -892,6 +895,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   uploadError,
   onUploadingChange,
   onClearUploadError,
+  isSourceActive,
   onBackgroundUploadSettled,
   agents,
   agentDot,
@@ -1457,6 +1461,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     if (!canAttach || uploadingRef.current || files.length === 0) return;
     const { accepted, error } = validateAttachmentList(draftAttachmentsRef.current.length, files);
     setAttachError(error);
+    onClearUploadError?.(session.id);
     if (accepted.length === 0) return;
     const added: DraftAttachment[] = accepted.map((file) => {
       const mediaType = inferImageType(file) ?? (file.type || 'image/png');
@@ -1625,16 +1630,19 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       const urls: Record<string, string> = {};
       try {
         for (let i = 0; i < updated.length; i++) {
+          if (isSourceActive && !isSourceActive()) break;
           const item = updated[i];
           let meta = item.uploaded;
           if (!meta) {
             if (!item.file) throw new Error('Image data is no longer available.');
             meta = await onUploadAttachment!(item.file, item.name);
             updated[i] = { ...item, uploaded: meta };
+            if (isSourceActive && !isSourceActive()) break;
             if (fetchAttachment) await primeAttachmentCache(fetchAttachment, meta.id, item.file);
           } else if (fetchAttachment && item.file && !readPrimedAttachmentUrl(fetchAttachment, meta.id)) {
             await primeAttachmentCache(fetchAttachment, meta.id, item.file);
           }
+          if (isSourceActive && !isSourceActive()) break;
           list.push(meta);
           if (fetchAttachment) {
             // Cache-backed thumbnails resolve by attachment ID when mounted (never store
@@ -1648,6 +1656,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       } catch (err) {
         for (const u of inFlightOwned) inFlightUploadUrlsRef.current.delete(u);
         uploadingRef.current = false;
+        if (isSourceActive && !isSourceActive()) {
+          for (const u of inFlightOwned) revokeBlobUrl(u);
+          return;
+        }
         onUploadingChange?.(session.id, false);
         const errMsg = (err as Error).message || 'Image upload failed.';
         const uploadedById = new Map(updated.flatMap((x) => (x.uploaded ? [[x.localId, x.uploaded] as const] : [])));
@@ -1671,11 +1683,17 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       }
       for (const u of inFlightOwned) inFlightUploadUrlsRef.current.delete(u);
       uploadingRef.current = false;
+      if (isSourceActive && !isSourceActive()) {
+        for (const u of inFlightOwned) revokeBlobUrl(u);
+        return;
+      }
       onUploadingChange?.(session.id, false);
       if (mountedRef.current) setUploading(false);
       uploaded = list;
       if (Object.keys(urls).length > 0) localUrls = urls;
     }
+
+    if (isSourceActive && !isSourceActive()) return;
 
     const p: Pending = {
       key: messageKey(),
@@ -1782,6 +1800,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       return;
     }
     setAttachError(null);
+    onClearUploadError?.(session.id);
     setPending((list) => list.filter((x) => x.key !== p.key));
     if (p.prompt !== '') setDraft((d) => (d.trim() === '' ? p.prompt : `${d}\n${p.prompt}`));
     restorePendingAttachments(p);
@@ -1838,6 +1857,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       else setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
         setAttachError(null);
+        onClearUploadError?.(session.id);
         const text = editText(p);
         if (text !== '') setDraft((d) => (d.trim() === '' ? text : `${d}\n${text}`));
         restorePendingAttachments(p);
