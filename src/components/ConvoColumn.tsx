@@ -178,6 +178,16 @@ interface ConvoColumnProps {
   // survive switching sessions and back. Absent: kept here and revoked on unmount.
   savedDraftAttachments?: DraftAttachment[];
   onDraftAttachmentsChange?: (sessionId: string, items: DraftAttachment[]) => void;
+  // Background upload state owned by the caller so switching away and back
+  // during an upload keeps Send locked and syncs the post-upload draft.
+  uploadingExternally?: boolean;
+  draftRev?: number;
+  uploadError?: string | null;
+  onUploadingChange?: (sessionId: string, uploading: boolean) => void;
+  onBackgroundUploadSettled?: (
+    sessionId: string,
+    result: { draft?: string; attachments: DraftAttachment[]; error: string | null }
+  ) => void;
   // The sessions this session asked (ask_agent, review_turn, run_command)
   // that are still under way (data/tree.ts runningAsks): one level only. Each
   // is one line in Waiting on, above the message box, gone when its work
@@ -874,6 +884,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onDraftChange,
   savedDraftAttachments,
   onDraftAttachmentsChange,
+  uploadingExternally,
+  draftRev,
+  uploadError,
+  onUploadingChange,
+  onBackgroundUploadSettled,
   agents,
   agentDot,
   defaultAgent,
@@ -1164,12 +1179,21 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onDraftAttachmentsChangeRef.current = onDraftAttachmentsChange;
   const keptPendingRef = useRef(keptPending !== undefined);
   keptPendingRef.current = keptPending !== undefined;
-  const [attachError, setAttachError] = useState<string | null>(null);
+  const [attachError, setAttachError] = useState<string | null>(() => uploadError ?? null);
   const [uploading, setUploading] = useState(false);
-  const uploadingRef = useRef(uploading);
-  uploadingRef.current = uploading;
+  const isUploading = uploading || !!uploadingExternally;
+  const uploadingRef = useRef(isUploading);
+  uploadingRef.current = isUploading;
   const mountedRef = useRef(true);
   const inFlightUploadUrlsRef = useRef<Set<string>>(new Set());
+  const prevDraftRevRef = useRef(draftRev);
+  useEffect(() => {
+    if (draftRev === prevDraftRevRef.current) return;
+    prevDraftRevRef.current = draftRev;
+    setDraft(savedDraft ?? '');
+    setDraftAttachments(savedDraftAttachments ?? []);
+    setAttachError(uploadError ?? null);
+  }, [draftRev, savedDraft, savedDraftAttachments, uploadError]);
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1413,7 +1437,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const busy = active > 0 || turnAtWork(lastState);
   const canStop = !!onStop && !!stopTarget?.agent;
   const hasContent = draft.trim() !== '' || draftAttachments.length > 0;
-  const canAttach = !!onUploadAttachment && canSend && !uploading;
+  const canAttach = !!onUploadAttachment && canSend && !isUploading;
 
   const addFiles = (files: File[]) => {
     if (!canAttach || uploadingRef.current || files.length === 0) return;
@@ -1452,6 +1476,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 
   const onInputPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     if (!canAttach) return;
+    const plain = typeof e.clipboardData?.getData === 'function' ? e.clipboardData.getData('text/plain') : '';
+    if (plain !== '') return;
     const files = extractFilesFromTransfer(e.clipboardData);
     if (files.length === 0) return;
     e.preventDefault();
@@ -1553,7 +1579,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     const line = bangLine(prompt);
     const snapshot = [...draftAttachments];
     const hasAtts = snapshot.length > 0;
-    if (!canSend || uploading || uploadingRef.current || (prompt.trim() === '' && !hasAtts)) return;
+    if (!canSend || isUploading || uploadingRef.current || (prompt.trim() === '' && !hasAtts)) return;
     if (line !== null && hasAtts) {
       setAttachError('Shell commands (!) do not accept image attachments.');
       return;
@@ -1572,6 +1598,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       if (!onUploadAttachment) return;
       uploadingRef.current = true;
       setUploading(true);
+      onUploadingChange?.(session.id, true);
       dragDepth.current = 0;
       setDragging(false);
       setAttachError(null);
@@ -1607,6 +1634,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       } catch (err) {
         for (const u of inFlightOwned) inFlightUploadUrlsRef.current.delete(u);
         uploadingRef.current = false;
+        onUploadingChange?.(session.id, false);
+        const errMsg = (err as Error).message || 'Image upload failed.';
         const uploadedById = new Map(updated.flatMap((x) => (x.uploaded ? [[x.localId, x.uploaded] as const] : [])));
         const mergeUploaded = (cur: DraftAttachment[]) =>
           cur.map((x) => {
@@ -1615,8 +1644,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           });
         if (mountedRef.current) {
           setDraftAttachments(mergeUploaded);
-          setAttachError((err as Error).message || 'Image upload failed.');
+          setAttachError(errMsg);
           setUploading(false);
+        } else if (onBackgroundUploadSettled) {
+          onBackgroundUploadSettled(session.id, { attachments: mergeUploaded(draftAttachmentsRef.current), error: errMsg });
         } else if (onDraftAttachmentsChangeRef.current) {
           onDraftAttachmentsChangeRef.current(session.id, mergeUploaded(draftAttachmentsRef.current));
         } else {
@@ -1626,6 +1657,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       }
       for (const u of inFlightOwned) inFlightUploadUrlsRef.current.delete(u);
       uploadingRef.current = false;
+      onUploadingChange?.(session.id, false);
       if (mountedRef.current) setUploading(false);
       uploaded = list;
       if (Object.keys(urls).length > 0) localUrls = urls;
@@ -1660,6 +1692,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       setDraft(stripPrompt);
       if (hasAtts) setDraftAttachments(stripSubmitted);
       setSentTick((n) => n + 1);
+    } else if (onBackgroundUploadSettled) {
+      onBackgroundUploadSettled(session.id, {
+        draft: stripPrompt(draftRef.current),
+        attachments: hasAtts ? stripSubmitted(draftAttachmentsRef.current) : draftAttachmentsRef.current,
+        error: null,
+      });
     } else {
       onDraftChangeRef.current?.(session.id, stripPrompt(draftRef.current));
       if (hasAtts) onDraftAttachmentsChangeRef.current?.(session.id, stripSubmitted(draftAttachmentsRef.current));
@@ -1942,7 +1980,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               Open {agentNameOf(p.modeAgent, agents)}
             </Button>
           )}
-          <Button kind="link" className="pend-back" disabled={uploading} onClick={() => takeBack(p)}>
+          <Button kind="link" className="pend-back" disabled={isUploading} onClick={() => takeBack(p)}>
             Edit
           </Button>
           <Button kind="link" className="pend-dismiss" onClick={() => dismiss(p)}>
@@ -1968,7 +2006,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           </span>
           {p.state === 'submitted' && p.turn && onCancelQueued && !p.byOthers && (
             <>
-              <Button kind="link" className="pend-edit" disabled={!!p.cancelling || !!p.promptLoading || uploading} onClick={() => withdraw(p, 'edit')}>
+              <Button kind="link" className="pend-edit" disabled={!!p.cancelling || !!p.promptLoading || isUploading} onClick={() => withdraw(p, 'edit')}>
                 {p.cancelling === 'edit' ? 'Editing…' : 'Edit'}
               </Button>
               <Button kind="link" className="pend-cancel" disabled={!!p.cancelling} onClick={() => withdraw(p, 'cancel')}>
@@ -2307,7 +2345,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         >
           <ComposerAttachments
             items={draftAttachments}
-            disabled={uploading}
+            disabled={isUploading}
             onRemove={removeDraftAttachment}
             onPreview={openLightbox}
           />
@@ -2325,7 +2363,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 e.currentTarget.form?.requestSubmit();
               }
             }}
-            disabled={!canSend || uploading}
+            disabled={!canSend || isUploading}
           />
           <div className="box-row">
             {onUploadAttachment && (
@@ -2345,7 +2383,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 <button
                   type="button"
                   className="icon-btn att-add"
-                  disabled={!canAttach || uploading}
+                  disabled={!canAttach || isUploading}
                   onClick={() => fileInputRef.current?.click()}
                   aria-label="Attach image"
                   title="Attach image (or paste / drop)"
@@ -2360,9 +2398,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               type="submit"
               className="go"
               title={sendLabel === 'Queue' ? 'Runs after the running turn' : undefined}
-              disabled={!canSend || !hasContent || uploading}
+              disabled={!canSend || !hasContent || isUploading}
             >
-              {uploading ? 'Uploading…' : sendLabel}
+              {isUploading ? 'Uploading…' : sendLabel}
             </button>
           </div>
         </form>

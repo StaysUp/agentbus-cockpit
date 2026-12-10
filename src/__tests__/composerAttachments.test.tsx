@@ -66,12 +66,13 @@ async function typeText(el: HTMLTextAreaElement, value: string) {
   });
 }
 
-async function pasteFiles(el: HTMLElement, files: File[]): Promise<Event> {
+async function pasteFiles(el: HTMLElement, files: File[], plainText = ''): Promise<Event> {
   const ev = new Event('paste', { bubbles: true, cancelable: true });
   Object.defineProperty(ev, 'clipboardData', {
     value: {
       items: files.map((f) => ({ kind: 'file', type: f.type, getAsFile: () => f })),
       files,
+      getData: (type: string) => (type === 'text/plain' ? plainText : ''),
     },
   });
   await act(async () => {
@@ -604,7 +605,7 @@ describe('ConvoColumn image attachments', () => {
     const uploadAttachment = vi.fn(async (_blob: Blob, name?: string) =>
       makeAttachment({ id: 'att_switched', name: name ?? 'kept.png' })
     );
-    const sendMessage = vi.fn(async () => ({ session: 's1', turn: 'T2', state: 'submitted' as const }));
+    const sendMessage = vi.fn(async (sid: string) => ({ session: sid, turn: 'T_new', state: 'submitted' as const }));
     const { source } = liveReplay(
       [
         ev({ session: 's1', kind: 'turn.started', turn: 'T1', text: 'First session', agent: 'claude' }),
@@ -923,5 +924,99 @@ describe('ConvoColumn image attachments', () => {
     expect(onCancelQueued).not.toHaveBeenCalled();
     expect(r.container.querySelectorAll('.att-chip')).toHaveLength(1);
     expect(r.container.querySelector('.att-error')?.textContent).toContain('Up to 8 images');
+  });
+
+  it('prevents duplicate sends and syncs composer state when switching away and back during an upload', async () => {
+    let resolveUpload!: (att: Attachment) => void;
+    const uploadAttachment = vi.fn(
+      () =>
+        new Promise<Attachment>((resolve) => {
+          resolveUpload = resolve;
+        })
+    );
+    const sendMessage = vi.fn(async (sid: string) => ({ session: sid, turn: 'T_new', state: 'submitted' as const }));
+    const { source } = liveReplay(
+      [
+        ev({ session: 's1', kind: 'turn.started', turn: 'T1', text: 'Session one', agent: 'claude' }),
+        ev({ session: 's1', kind: 'model.requested', turn: 'T1', exchange: 'ex1', model: 'claude-sonnet' }),
+        ev({ session: 's1', kind: 'model.responded', turn: 'T1', exchange: 'ex1', text: 'Hi 1', stop_reason: 'end_turn' }),
+        ev({ session: 's1', kind: 'turn.completed', turn: 'T1' }),
+        ev({ session: 's2', kind: 'turn.started', turn: 'T2', text: 'Session two', agent: 'claude' }),
+        ev({ session: 's2', kind: 'model.requested', turn: 'T2', exchange: 'ex2', model: 'claude-sonnet' }),
+        ev({ session: 's2', kind: 'model.responded', turn: 'T2', exchange: 'ex2', text: 'Hi 2', stop_reason: 'end_turn' }),
+        ev({ session: 's2', kind: 'turn.completed', turn: 'T2' }),
+      ],
+      {
+        takesAttachments: async () => true,
+        uploadAttachment,
+        fetchAttachment: vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })),
+        sendMessage,
+      } as Partial<DataSource>
+    );
+    const origSub = source.subscribe!;
+    source.subscribe = (onEv, onSnap, onState) =>
+      origSub(onEv, (list, cursor) => onSnap?.(list.map((s) => ({ ...s, resumable: true })), cursor), onState);
+
+    const r = await render(<App dataSource={source} />);
+    await until(() => r.container.querySelectorAll('#sessions .sess').length === 2, 'two sessions');
+    await until(() => r.container.querySelector('.att-add') !== null, 'attach enabled');
+
+    const firstId = r.container.querySelector('#convo')?.getAttribute('data-session');
+    const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+    await typeText(input, 'Hello img');
+    await pasteFiles(input, [pngFile('inflight.png', 200)]);
+    await click(r.container.querySelector('#c-reply button.go'));
+    await flush();
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+
+    // Switch away to the other session, then immediately return while upload is still running.
+    const otherRow = [...r.container.querySelectorAll('#sessions .sess')].find((el) => !el.classList.contains('on'))!;
+    await click(otherRow);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') !== firstId, 'switched away');
+
+    const origRow = [...r.container.querySelectorAll('#sessions .sess')].find((el) => !el.classList.contains('on'))!;
+    await click(origRow);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') === firstId, 'switched back');
+
+    // Returned session must still lock Send while its upload is in flight.
+    const goBack = r.container.querySelector('#c-reply button.go') as HTMLButtonElement;
+    expect(goBack.disabled).toBe(true);
+    expect(goBack.textContent).toBe('Uploading…');
+
+    // Clicking Send while still uploading must NOT trigger a second upload.
+    await click(goBack);
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+
+    // Once the background upload completes, the mounted composer must clear cleanly and send once.
+    await act(async () => {
+      resolveUpload(makeAttachment({ id: 'att_once', name: 'inflight.png' }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect((r.container.querySelector('#input') as HTMLTextAreaElement).value).toBe('');
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(0);
+    expect(r.container.querySelectorAll('.tb.pending')).toHaveLength(1);
+  });
+
+  it('lets default paste proceed when clipboard carries rich content with plain text and an image', async () => {
+    const upload = vi.fn(async () => makeAttachment());
+    const r = await render(
+      <ConvoColumn
+        session={baseSession()}
+        selectedTurn={null}
+        onSelectTurn={() => {}}
+        resumable
+        onSend={async () => undefined}
+        onUploadAttachment={upload}
+      />
+    );
+
+    const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+    const pasteEv = await pasteFiles(input, [pngFile('cells.png', 200)], 'A1\tB1');
+    expect(pasteEv.defaultPrevented).toBe(false);
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(0);
   });
 });

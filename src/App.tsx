@@ -1491,10 +1491,38 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   }, []);
   // Unsent image attachments paired with each session's text draft.
   const draftAttachmentsRef = useRef(new Map<string, DraftAttachment[]>());
+  const [uploadingSessions, setUploadingSessions] = useState<ReadonlySet<string>>(() => new Set());
+  const [draftRevs, setDraftRevs] = useState<Record<string, number>>({});
+  const [uploadErrors, setUploadErrors] = useState<Record<string, string | null>>({});
   const onDraftAttachmentsChange = useCallback((id: string, items: DraftAttachment[]) => {
     if (items.length === 0) draftAttachmentsRef.current.delete(id);
     else draftAttachmentsRef.current.set(id, items);
   }, []);
+  const onUploadingChange = useCallback((id: string, active: boolean) => {
+    setUploadingSessions((cur) => {
+      if (active === cur.has(id)) return cur;
+      const next = new Set(cur);
+      if (active) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+    if (active) {
+      setUploadErrors((cur) => (cur[id] ? { ...cur, [id]: null } : cur));
+    }
+  }, []);
+  const onBackgroundUploadSettled = useCallback(
+    (id: string, result: { draft?: string; attachments: DraftAttachment[]; error: string | null }) => {
+      if (result.draft !== undefined) {
+        if (result.draft === '') draftsRef.current.delete(id);
+        else draftsRef.current.set(id, result.draft);
+      }
+      if (result.attachments.length === 0) draftAttachmentsRef.current.delete(id);
+      else draftAttachmentsRef.current.set(id, result.attachments);
+      setUploadErrors((cur) => ({ ...cur, [id]: result.error }));
+      setDraftRevs((cur) => ({ ...cur, [id]: (cur[id] ?? 0) + 1 }));
+    },
+    []
+  );
   useEffect(() => {
     const map = draftAttachmentsRef.current;
     return () => {
@@ -2146,6 +2174,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           onDraftChange={onDraftChange}
           savedDraftAttachments={draftAttachmentsRef.current.get(sessionView.id)}
           onDraftAttachmentsChange={onDraftAttachmentsChange}
+          uploadingExternally={uploadingSessions.has(sessionView.id)}
+          draftRev={draftRevs[sessionView.id] ?? 0}
+          uploadError={uploadErrors[sessionView.id] ?? null}
+          onUploadingChange={onUploadingChange}
+          onBackgroundUploadSettled={onBackgroundUploadSettled}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
           pending={pendingBySession[pendingKey(sessionView.id)] ?? NO_PENDING}
