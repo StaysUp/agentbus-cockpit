@@ -3,16 +3,19 @@
 // not yet in the person's folder, the preview in the right panel with one
 // "Apply to my folder", and each turn's own read-only Changes tab.
 import { act } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, TURN_END_POLL_MS } from '../App';
-import { UPDATE_WAITING, ApplyPanel, groupByFolder, MERGE_REQUEST, REVIEW_REQUEST, TOO_BIG, TurnChangesTab, turnTooBig } from '../components/Changes';
+import { UPDATE_WAITING, ApplyPanel, FileChange, groupByFolder, MERGE_REQUEST, REVIEW_REQUEST, TOO_BIG, TurnChangesTab, turnTooBig } from '../components/Changes';
 import { LiveDataSource } from '../data/LiveDataSource';
-import { ApplyPreview, ApplyState, DiscardState, TurnChangesPage, TurnDiff, UpdateState } from '../types';
+import { ApplyPreview, ApplyState, DiscardState, Turn, TurnChangesPage, TurnDiff, UpdateState } from '../types';
 // getWorkspaceChanges/applyWorkspace/discardWorkspace act on the session's
 // workspace; these tests build sessions without a workspace field, so the
 // cockpit falls back to the session id ('c1') as the workspace.
-import { click, ev, flush, liveReplay, panelOpen, render } from './helpers';
+import { choose, click, ev, flush, liveReplay, panelOpen, render, untilAdvanced } from './helpers';
 import type { WorkspaceOutcome } from '../data/outcome';
+
+// A test that fakes the clock gets the real one back after it.
+afterEach(() => vi.useRealTimers());
 
 // The API's 202 reply (queued, with the event it names) and the outcome route
 // behind it: each action's result is what readOutcome gives for its event.
@@ -56,7 +59,7 @@ const nothing: ApplyPreview = { session: 'c1', isolated: true, unapplied: false,
 const diff: TurnDiff = {
   turn: 'T1',
   session: 'c1',
-  state: 'finished',
+  state: 'completed',
   files: { isolated: true, count: 1 },
   model_calls: { count: 1 },
   tools: { count: 1 },
@@ -395,6 +398,7 @@ describe('The apply preview', () => {
   });
 
   it('an apply still queued follows its own event on the outcome route until it ends', async () => {
+    vi.useFakeTimers();
     let ended = false;
     const readOutcome = vi.fn(async (_event: string): Promise<WorkspaceOutcome> => (ended ? { state: 'applied' } : { state: 'queued' }));
     const apply = vi.fn(async () => ({ state: 'queued', event: 'ev_9' }) as ApplyState);
@@ -403,11 +407,7 @@ describe('The apply preview', () => {
     await flush();
     expect(r.container.textContent).toContain('Applying…');
     ended = true;
-    for (let i = 0; i < 50 && !r.container.textContent!.includes('Applied.'); i++) {
-      await act(async () => {
-        await new Promise((done) => setTimeout(done, 10));
-      });
-    }
+    await untilAdvanced(() => r.container.textContent!.includes('Applied.'), 'Applied', 5);
     expect(readOutcome).toHaveBeenCalledWith('ev_9');
     expect(readOutcome.mock.calls.every((c) => c[0] === 'ev_9')).toBe(true);
     expect(r.container.textContent).toContain('Applied. Your folder matches this session.');
@@ -686,7 +686,7 @@ describe("A turn's Changes tab", () => {
       getTurns: async (id: string) => {
         const list = await lr.replay().getTurns(id);
         return settledRef.v
-          ? { ...list, seq: (list.seq ?? 0) + 1, turns: list.turns.map((t) => (t.id === 'T1' ? { ...t, state: 'finished' as const } : t)) }
+          ? { ...list, seq: (list.seq ?? 0) + 1, turns: list.turns.map((t) => (t.id === 'T1' ? { ...t, state: 'completed' as const } : t)) }
           : list;
       },
     };
@@ -701,7 +701,7 @@ describe("A turn's Changes tab", () => {
   const paths = (c: HTMLElement) => Array.from(c.querySelectorAll('.ch-path code')).map((e) => e.textContent);
 
   it('re-reads the Changes tab when the end poll sees the turn settle (no event says so)', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.useFakeTimers();
     try {
       let page: TurnChangesPage = { count: 0, changes: [], next_before: null };
       const settledRef = { v: false };
@@ -806,6 +806,7 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
   });
 
   it('an update waiting behind a turn says so from its outcome, then "Updated" from the outcome too', async () => {
+    vi.useFakeTimers();
     let ended = false;
     const update = vi.fn(async (): Promise<UpdateState> => ({ state: 'queued', event: 'ev_u' }));
     const readOutcome = vi.fn(async (_e: string): Promise<WorkspaceOutcome> => (ended ? { state: 'updated', kind: 'workspace.updated' } : { state: 'queued' }));
@@ -817,11 +818,7 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
     expect(r.container.textContent).toContain(UPDATE_WAITING);
     expect(onRefresh).not.toHaveBeenCalled();
     ended = true;
-    for (let i = 0; i < 50 && !r.container.textContent!.includes('Updated from your folder'); i++) {
-      await act(async () => {
-        await new Promise((done) => setTimeout(done, 10));
-      });
-    }
+    await untilAdvanced(() => r.container.textContent!.includes('Updated from your folder'), 'Updated', 5);
     expect(r.container.textContent).toContain('Updated from your folder');
     expect(r.container.textContent).not.toContain(UPDATE_WAITING);
     expect(readOutcome.mock.calls.every((c) => c[0] === 'ev_u')).toBe(true);
@@ -831,7 +828,14 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
 
   it('an action whose outcome never comes is said, not waited on for ever', async () => {
     const { followOutcome } = await import('../data/outcome');
-    const o = await followOutcome({ state: 'queued', event: 'ev_x' }, async () => ({ state: 'queued' }), { pollMs: 1, giveUpMs: 20 });
+    vi.useFakeTimers();
+    let o: WorkspaceOutcome | undefined;
+    const done = followOutcome({ state: 'queued', event: 'ev_x' }, async () => ({ state: 'queued' }), { pollMs: 1, giveUpMs: 20 }).then((x) => (o = x));
+    // One ms short of giveUpMs it still waits; at giveUpMs it says stalled.
+    await vi.advanceTimersByTimeAsync(19);
+    expect(o).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    await done;
     expect(o).toEqual({ state: 'stalled', event: 'ev_x' });
   });
 
@@ -1027,6 +1031,7 @@ describe('Update from my folder', () => {
   });
 
   it('a Merge still waiting its turn says so, from its outcome, and is not asked for twice', async () => {
+    vi.useFakeTimers();
     const { queue, readOutcome, results } = actions();
     const update = vi.fn(async (mode?: 'merge'): Promise<UpdateState> =>
       queue(mode === 'merge' ? { state: 'queued' } : { state: 'conflict', conflicts: ['a.txt'] })
@@ -1048,11 +1053,7 @@ describe('Update from my folder', () => {
     results.set('ev_2', { state: 'merged', unresolved: ['a.txt'] });
     const markers: ApplyPreview = { ...preview, conflicts: [{ path: 'a.txt', why: 'still holds conflict markers', markers: true }] };
     await act(async () => r.root.render(panel(markers)));
-    for (let i = 0; i < 50 && !button(r.container, 'Merge'); i++) {
-      await act(async () => {
-        await new Promise((done) => setTimeout(done, 10));
-      });
-    }
+    await untilAdvanced(() => !!button(r.container, 'Merge'), 'Merge', 5);
     expect(button(r.container, 'Merge')!.disabled).toBe(false);
     expect(r.container.textContent).not.toContain('Merging… it is waiting its turn.');
     r.unmount();
@@ -1151,6 +1152,134 @@ describe('Update from my folder', () => {
       'Please review all changes that have not been applied yet, across every unapplied turn. List any problems, most serious first.'
     );
     expect(REVIEW_REQUEST).not.toMatch(/turn \d/);
+  });
+
+  // Harness is compared, not vendor: a Claude Code agent can run an
+  // OpenRouter model, so the note names the harness.
+  // Codex is saved too, so the note says to pick it.
+  const SAME_HARNESS = 'Same harness as the author (Claude Code). Pick an agent from another vendor for an independent review.';
+  const sameHarnessReview = () => ({
+    options: [
+      { id: 'cl', name: 'Claude', harness: 'claude' },
+      { id: 'cx', name: 'Codex', harness: 'codex' },
+    ],
+    defaultAgent: 'cl',
+    authorHarnesses: ['claude'],
+    onReview: vi.fn(),
+    onMerge: vi.fn(),
+  });
+
+  it('a reviewer on the author\'s harness gets one note under the action bar; Review stays enabled', async () => {
+    const review = sameHarnessReview();
+    const r = await render(<ApplyPanel preview={preview} apply={vi.fn()} review={review} />);
+    // Its own line in the bar, under the button row: never inside the
+    // Review controls, so the buttons keep one line as before.
+    const bar = r.container.querySelector('.ap-actions')!;
+    const note = bar.querySelector('.ap-review-note')!;
+    expect(note.textContent).toBe(SAME_HARNESS);
+    expect(note.parentElement).toBe(bar);
+    expect(bar.lastElementChild).toBe(note);
+    expect(r.container.querySelector('.ap-review')!.textContent).not.toContain('Same harness');
+    const row = bar.querySelector(':scope > .ap-row')!;
+    expect(row.contains(button(r.container, 'Review')!)).toBe(true);
+    expect(row.contains(button(r.container, 'Apply')!)).toBe(true);
+    expect(button(r.container, 'Review')!.disabled).toBe(false);
+    await click(button(r.container, 'Review')!);
+    expect(review.onReview).toHaveBeenCalledWith('cl');
+    r.unmount();
+  });
+
+  it('no note for a reviewer on another harness, and none without an author harness', async () => {
+    const r = await render(<ApplyPanel preview={preview} apply={vi.fn()} review={{ ...sameHarnessReview(), defaultAgent: 'cx' }} />);
+    expect(r.container.textContent).not.toContain('Same harness as the author');
+    r.unmount();
+    const r2 = await render(<ApplyPanel preview={preview} apply={vi.fn()} review={{ ...sameHarnessReview(), authorHarnesses: [] }} />);
+    expect(r2.container.textContent).not.toContain('Same harness as the author');
+    r2.unmount();
+  });
+
+  it('the note follows the picker, not the default', async () => {
+    const r = await render(<ApplyPanel preview={preview} apply={vi.fn()} review={{ ...sameHarnessReview(), defaultAgent: 'cx' }} />);
+    expect(r.container.textContent).not.toContain('Same harness as the author');
+    await choose(r.container, 'reviewer', 'cl');
+    expect(r.container.textContent).toContain(SAME_HARNESS);
+    await choose(r.container, 'reviewer', 'cx');
+    expect(r.container.textContent).not.toContain('Same harness as the author');
+    r.unmount();
+  });
+
+  // The author is whoever wrote the turns being applied (the preview's
+  // turns), not the latest turn: Review asks in the same session, so after
+  // one review the latest turn is the reviewer's.
+  const SAVED = [
+    { id: 'ag_cl', name: 'Claude', harness: 'claude', access: 'subscription' as const },
+    { id: 'ag_cx', name: 'Codex', harness: 'codex', access: 'subscription' as const },
+  ];
+  const wrote = (id: string, n: number, agent: string, agentId: string): Turn => ({
+    id,
+    sessionId: 'c1',
+    turnNumber: n,
+    startedAt: `2026-11-18T00:0${n}:00Z`,
+    prompt: n === 1 ? 'edit a.txt' : REVIEW_REQUEST,
+    state: 'completed',
+    usage: null,
+    costUsd: null,
+    costComplete: true,
+    agent,
+    agentId,
+  });
+  async function openReview(turns: Turn[], applying: string[]) {
+    const { r } = await open({
+      getTurns: async () => ({ turns }),
+      listAgents: async () => SAVED,
+      sendMessage: vi.fn(),
+      getWorkspaceChanges: vi.fn(async () => ({ ...preview, turn: applying[applying.length - 1], turns: applying })),
+      applyWorkspace: vi.fn(),
+    });
+    await click(bar(r.container)!.querySelector('.ab-review'));
+    await flush();
+    return r;
+  }
+  const note = (c: HTMLElement) => c.querySelector('#right .ap-review-note')?.textContent ?? null;
+
+  it('a review turn after the author\'s turn: the note follows the turn being applied', async () => {
+    // T1 written by Claude Code, T2 the review request run by Codex, T1 the
+    // only turn not applied.
+    const r = await openReview([wrote('T1', 1, 'claude', 'ag_cl'), wrote('T2', 2, 'codex', 'ag_cx')], ['T1']);
+    const panel = r.container.querySelector('#right')!;
+    await choose(panel, 'reviewer', 'ag_cl');
+    expect(note(r.container)).toBe(SAME_HARNESS);
+    await choose(panel, 'reviewer', 'ag_cx');
+    expect(note(r.container)).toBeNull();
+    r.unmount();
+  });
+
+  it('two harnesses wrote the unapplied turns: a reviewer on either gets the note', async () => {
+    const r = await openReview([wrote('T1', 1, 'claude', 'ag_cl'), wrote('T2', 2, 'codex', 'ag_cx')], ['T1', 'T2']);
+    const panel = r.container.querySelector('#right')!;
+    // Every saved agent is on an author's harness: Add, not Pick.
+    await choose(panel, 'reviewer', 'ag_cl');
+    expect(note(r.container)).toBe('Same harness as the author (Claude Code). Add an agent from another vendor for an independent review.');
+    await choose(panel, 'reviewer', 'ag_cx');
+    expect(note(r.container)).toBe('Same harness as the author (Codex). Add an agent from another vendor for an independent review.');
+    r.unmount();
+  });
+
+  it('the note says Add when no saved agent is on another harness', async () => {
+    const onlyClaude = { ...sameHarnessReview(), options: [{ id: 'cl', name: 'Claude', harness: 'claude' }] };
+    const r = await render(<ApplyPanel preview={preview} apply={vi.fn()} review={onlyClaude} />);
+    expect(r.container.querySelector('.ap-review-note')!.textContent).toBe(
+      'Same harness as the author (Claude Code). Add an agent from another vendor for an independent review.'
+    );
+    r.unmount();
+  });
+
+  it('no note while Merge stands in for Review', async () => {
+    const markers: ApplyPreview = { ...preview, conflicts: [{ path: 'a.txt', why: 'still holds conflict markers', markers: true }] };
+    const r = await render(<ApplyPanel preview={markers} apply={vi.fn()} review={sameHarnessReview()} />);
+    expect(button(r.container, 'Merge')).not.toBeUndefined();
+    expect(r.container.textContent).not.toContain('Same harness as the author');
+    r.unmount();
   });
 
   it('no conflicts: the Update button is disabled', async () => {
@@ -1352,5 +1481,21 @@ describe('Review of several folders', () => {
     const r2 = await render(<ApplyPanel preview={nothing} apply={apply} readOutcome={readOutcome} />);
     expect(r2.container.querySelector('.tab-sum')!.textContent).toContain('Nothing to apply');
     r2.unmount();
+  });
+});
+
+describe('A file diff', () => {
+  // "---" and "+++" name the file only above its first hunk. In a hunk they
+  // are a removed line that starts "--" (an SQL comment, a YAML document's
+  // start) and an added line that starts "++" (TOML front matter's fence).
+  it('reads a line in a hunk that starts --- or +++ as removed or added, not as the file header', async () => {
+    const diff = '--- a/m.sql\n+++ b/m.sql\n@@ -1,2 +1,3 @@\n--- old comment\n+-- new comment\n++++\n SELECT 1;\n';
+    const r = await render(<FileChange file={{ path: 'm.sql', change: 'modified', diff }} open />);
+    const lines = (k: string) => Array.from(r.container.querySelectorAll(`.ch-diff .dl.${k}`)).map((l) => l.textContent);
+    expect(lines('meta')).toEqual(['--- a/m.sql', '+++ b/m.sql']);
+    expect(lines('del')).toEqual(['--- old comment']);
+    expect(lines('add')).toEqual(['+-- new comment', '++++']);
+    expect(r.container.querySelector('.ch-count')!.textContent).toBe('+2 −1');
+    r.unmount();
   });
 });

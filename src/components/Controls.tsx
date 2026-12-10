@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { DownIcon } from './Icons';
+import { DownIcon, FoldCloseIcon, FoldOpenIcon, PlusIcon } from './Icons';
 
 // The cockpit's own controls. Every select, checkbox, switch and segmented
 // choice in the cockpit is one of these, so they look and behave the same
@@ -427,6 +426,97 @@ export const FoldButton: React.FC<{ folded: boolean; name: string; onToggle: () 
     aria-label={folded ? `Show ${name}` : `Hide ${name}`}
     title={folded ? `Show ${name}` : `Hide ${name}`}
   >
-    {folded ? <PanelLeftOpen size={16} strokeWidth={1.8} aria-hidden="true" /> : <PanelLeftClose size={16} strokeWidth={1.8} aria-hidden="true" />}
+    {folded ? <FoldOpenIcon /> : <FoldCloseIcon />}
   </button>
+);
+
+// NewButton is the one "+ New" button beside each column or page header
+// wherever a screen creates something.
+export const NewButton: React.FC<{
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  className?: string;
+}> = ({ label, onClick, disabled, className }) => (
+  <Button kind="quiet" className={className} onClick={onClick} disabled={disabled} aria-label={label} title={label}>
+    <PlusIcon />
+    New
+  </Button>
+);
+
+// SaveReset is the one Save and Reset pair on every page that edits
+// something. Reset appears only while there are unsaved changes and restores
+// what is stored. Labels are always "Save" and "Reset".
+export const SaveReset: React.FC<{
+  dirty: boolean;
+  saving?: boolean;
+  canSave?: boolean;
+  onSave: () => void;
+  onReset: () => void;
+  small?: boolean;
+  hideCleanSave?: boolean;
+  saveClassName?: string;
+  resetClassName?: string;
+}> = ({
+  dirty,
+  saving = false,
+  canSave = true,
+  onSave,
+  onReset,
+  small,
+  hideCleanSave = false,
+  saveClassName,
+  resetClassName,
+}) => {
+  if (!dirty && hideCleanSave) return null;
+  return (
+    <span className="save-reset">
+      {dirty && (
+        <Button
+          kind="secondary"
+          small={small}
+          className={`pg-reset${resetClassName ? ` ${resetClassName}` : ''}`}
+          disabled={saving}
+          onClick={onReset}
+        >
+          Reset
+        </Button>
+      )}
+      {(dirty || !hideCleanSave) && (
+        <Button
+          kind="primary"
+          small={small}
+          className={`pg-save${saveClassName ? ` ${saveClassName}` : ''}`}
+          disabled={saving || !dirty || !canSave}
+          onClick={onSave}
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </Button>
+      )}
+    </span>
+  );
+};
+
+// KindPill is the small grey pill naming what a row is: an agent's session or
+// a command. No vendor or model.
+// title is its hover, such as the session's agent's name.
+export const KindPill: React.FC<{ kind: 'agent' | 'command'; title?: string }> = ({ kind, title }) => (
+  <span className="chip kind-pill" title={title || undefined}>
+    {kind}
+  </span>
+);
+
+// FieldLabel is a form field's name, in both dialogs. A field the form
+// accepts empty says "(optional)" after its name, muted: drawn here only, so
+// every optional field is marked one way. A required one carries no mark.
+export const FieldLabel: React.FC<{ name: string; optional?: boolean; id?: string }> = ({ name, optional, id }) => (
+  <span id={id}>
+    {name}
+    {optional && (
+      <>
+        {' '}
+        <span className="dim field-optional">(optional)</span>
+      </>
+    )}
+  </span>
 );

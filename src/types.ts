@@ -1,6 +1,8 @@
 import type { WorkspaceOutcome } from './data/outcome';
 import type { Compaction, Policy, SettingsInfo, Versioned } from './data/settings';
 import type { FolderInfo } from './data/folders';
+import type { TurnState } from './data/turnState';
+import type { MessageState, Sent } from './data/steer';
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
@@ -76,12 +78,12 @@ export interface ToolCallPair {
   completed?: CockpitEvent;
 }
 
-// A turn's state as GET /api/v0/turns gives it (CLIENT_API.md). A turn
-// started through POST /turns is queued until a runner starts it, running
-// until its agent exits, then finished on exit code 0, stopped when someone
-// stopped it, else failed. Any other turn is finished once it has a
-// turn.completed, else running.
-export type TurnState = 'queued' | 'running' | 'finished' | 'failed' | 'stopped';
+// A turn's state as GET /api/v0/turns gives it, with A2A's names
+// (data/turnState.ts). A turn started through POST /turns is submitted until
+// a runner starts it, working until its agent exits, then completed on exit
+// code 0, canceled when someone stopped it, else failed. Any other turn is
+// completed once it has a turn.completed, else working.
+export type { TurnState } from './data/turnState';
 
 // One row of the turn list: what GET /api/v0/turns says about a turn.
 export interface Turn {
@@ -167,6 +169,9 @@ export interface TurnOrigin {
   // result: the kind of the work's turn, turn or review, and the agent.
   turnKind?: string;
   agent?: string;
+  // result: the id of the message the delivered work answers (the ask), from
+  // origin.reply_to. Absent in records from before 0.6.14.
+  replyTo?: string;
 }
 
 // One answer of a turn: the whole text of a reply that ended it, and when.
@@ -207,6 +212,9 @@ export interface TurnList {
   store?: string;
   seq?: number;
   turns: Turn[];
+  // True when the session has older turns than these, not read yet:
+  // getOlderTurns reads the next page of them.
+  older?: boolean;
 }
 
 // How a session's turns run, its workspace's mode. direct: in the person's
@@ -262,9 +270,13 @@ export interface SessionSummary {
   archived?: boolean;
   // The origin of the session's first turn (GET /api/v0/sessions): kind asked
   // when an agent's turn asked for this session (ask_agent). Absent for a
-  // session the person started. The list shows only sessions without an asked
-  // origin; an asked session is reached from the ask inside its asking session.
+  // session the person started. The list shows every session; an asked one
+  // links back to the session that asked.
   origin?: TurnOrigin;
+  // The state of the session's latest turn, for display only (A2A names,
+  // data/turnState.ts; an older service's names are mapped when the row is
+  // read). Absent from a service that does not send it.
+  state?: TurnState;
 }
 
 // GET /api/v0/sessions: the rows and the cursor (store, seq) they were computed at.
@@ -324,8 +336,9 @@ export interface RunnerHarness {
   found: boolean;
   version?: string;
   signed_in?: boolean;
-  // yes, no or unknown: the CLI's own login on that machine, which a plan
-  // turn uses. reason says why it is unknown; since, when it took this value.
+  // yes, no, ineligible or unknown: the CLI's own login on that machine,
+  // which a plan turn uses. ineligible: logged in with an account the vendor
+  // says cannot use it (agy only). reason says why it is unknown; since, when it took this value.
   login?: string;
   since?: string;
   reason?: string;
@@ -401,10 +414,18 @@ export interface AgentFields {
   access: string;
   model?: string;
   key_env?: string;
+  // What the agent is for, at most 500 bytes (0.6.14). Absent when none was
+  // given. On PUT, absent keeps the stored one and "" clears it.
+  description?: string;
+  // Where its sessions run: direct, copy or sandbox (0.6.15, data/agentMode.ts).
+  // Always sent: POST /api/v0/agents requires it.
+  mode: WorkspaceMode;
 }
 
 // A saved agent, from GET /api/v0/agents. A turn names it by id.
-export interface SavedAgent extends AgentFields {
+export interface SavedAgent extends Omit<AgentFields, 'mode'> {
+  // Absent on an agent saved before modes.
+  mode?: WorkspaceMode;
   id: string;
   created?: string;
   updated?: string;
@@ -438,6 +459,10 @@ export interface RunRequest {
   // The session's name, set on POST /api/v0/sessions. Absent leaves the first
   // message as its title.
   title?: string;
+  // The agent the chat was started with, set on POST /api/v0/sessions as the
+  // session's own agent, where the service takes it. The first turn may name
+  // another (shell, for a "!" line). Absent sends none.
+  sessionAgent?: string;
   prompt: string;
   model?: string;
   idempotency_key?: string;
@@ -630,13 +655,17 @@ export interface Started {
   session: string;
   // The turn's id: there from the answer on, even while it waits.
   turn: string;
-  // running, or queued: it waits behind the session's earlier turns (ahead
-  // says how many), or for a runner.
-  state: 'running' | 'queued';
+  // working, or submitted: it waits behind the session's earlier turns (ahead
+  // says how many), or for a runner. Mapped by data/turnState.ts.
+  state: TurnState;
   ahead?: number;
   // The idempotency key had made this turn already.
   existing?: boolean;
   base_url?: string;
+  // Steer (data/steer.ts): the message id, and what steer did with it. When
+  // sent.pending, the message was offered to the running turn and turn is the
+  // id it takes only if it has to run.
+  sent?: Sent;
 }
 
 // Where a queued message's turn stands (GET /api/v0/turns/<id>): ended, and
@@ -697,6 +726,10 @@ export interface ContextWindow {
   compaction_pct?: number; // rounded percent of the window
   compaction_source?: string; // 'vendor' | 'default'
   compaction_is_default: boolean;
+  // AgentBus's own history budget the turn ran under, as it recorded it at
+  // its start. Absent for a turn that recorded none: never today's setting.
+  history_budget?: number; // share (0..1)
+  history_budget_pct?: number; // rounded percent of the window
 }
 
 // One turn's context: its size, cache split and what its largest prompt holds.
@@ -906,8 +939,13 @@ export interface DataSource {
   // The sessions with the cursor they were taken at. A source without it is
   // read through getSessions, and its lists always replace the shown one.
   getSessionList?(): Promise<SessionList>;
-  // Every turn of one session, oldest first, without their events.
+  // One session's turns, oldest first, without their events. A source that
+  // pages gives the newest page and every older page read so far, and says
+  // whether older turns are left (older); one that does not gives them all.
   getTurns(sessionId: string): Promise<TurnList>;
+  // Reads the next older page of a session's turns, and gives the turns read
+  // so far with it, as getTurns does. Only a source that pages has it.
+  getOlderTurns?(sessionId: string): Promise<TurnList>;
   // One turn's events, paired. null when the turn has no events.
   getTurn(sessionId: string, turnId: string): Promise<TurnDetail | null>;
   // The whole prompt and reply of one turn, read from the single turn (GET
@@ -951,6 +989,15 @@ export interface DataSource {
   decideApproval?(id: string, decision: ApprovalDecision): Promise<void>;
   // GET /api/v0/version: which build the service is. Read once.
   getVersion?(): Promise<VersionInfo>;
+  // GET /api/v0/openapi.json: whether the service steers a message to a
+  // running turn (data/steer.ts). Read once, beside the version.
+  steers?(): Promise<boolean>;
+  // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts),
+  // from the same OpenAPI description. App reads it once, beside steers.
+  takesSessionAgent?(): Promise<boolean>;
+  // GET /api/v0/sessions/{id}/messages/{message}: where a message stands
+  // (data/steer.ts). null for an answer the cockpit cannot read.
+  getMessage?(session: string, message: string): Promise<MessageState | null>;
   listAgents?(): Promise<SavedAgent[]>;
   // Where a queued message's turn stands, by the session and turn
   // POST /api/v0/turns answered with.
@@ -1006,6 +1053,12 @@ export interface DataSource {
   // createWorkspace already made, so the folder is never re-checked there.
   createWorkspace?(req: SessionSetup): Promise<string>;
   startInWorkspace?(workspace: string, req: RunRequest): Promise<Started>;
+  // A service that picks the workspace from the agent's mode (0.6.15,
+  // data/sessionStart.ts): the session from the agent and folder, then its
+  // first turn. opensOwnWorkspace says, from the OpenAPI description, whether
+  // the service does.
+  startSession?(req: RunRequest): Promise<Started>;
+  opensOwnWorkspace?(): Promise<boolean>;
   // agent names a saved agent: the turn runs on it, in the session's folder.
   sendMessage?(
     sessionId: string,

@@ -281,7 +281,7 @@ describe('the session panel', () => {
     expect(cells(0)[0]).toBe('1');
     expect(cells(0)[1]).toBe('read the two files');
     expect(cells(0)[3]).toBe('≥$0.35');
-    expect(cells(0)[4]).toBe('finished');
+    expect(cells(0)[4]).toBe('completed');
     expect(cells(1)[3]).toBe('$0.50');
 
     // A row goes to that turn.
@@ -313,7 +313,7 @@ describe('the turn panel', () => {
       if (lines[0]) expect(a.q('#d-body')!.firstElementChild).toBe(lines[0]);
       sums.push(lines[0]?.textContent ?? null);
     }
-    expect(sums[0]).toBe('finished · 2 model calls · 2 tool calls');
+    expect(sums[0]).toBe('completed · 2 model calls · 2 tool calls');
     expect(sums[1]).toBe('4 words');
     expect(sums[2]).toBe('10 events');
     expect(sums[3]).toMatch(/^2 calls · claude-sonnet-5 · ≥?\$\d/);
@@ -348,13 +348,33 @@ describe('the model call panel', () => {
     a.r.unmount();
   });
 
+  it.each([[0, '0ms'], [undefined, '—']])(
+    'shows latency %s as %s in both the model call list and detail',
+    async (latency, expected) => {
+      const record = events().map((e) => e.seq === 4 ? { ...e, latency_ms: latency } : e);
+      const a = await app(new ReplayDataSource(jsonl(record)));
+      await click(a.qa('#d-tabs .tab').find((t) => t.textContent!.startsWith('Model calls')));
+      const table = a.q('#d-body table')!;
+      const column = Array.from(table.querySelectorAll('th')).findIndex((th) => th.textContent === 'Latency');
+      expect(table.querySelectorAll('tbody tr.ev')[0].querySelectorAll('td')[column].textContent).toBe(expected);
+
+      await a.call(0);
+      const metric = a.qa('#d-head .strip > div').find((d) => d.querySelector('span')?.textContent === 'Latency');
+      expect(metric?.querySelector('b')?.textContent).toBe(expected);
+      a.r.unmount();
+    },
+  );
+
   it('shows the call strip and the Reply, Sent and Context tabs', async () => {
     const a = await app();
     await a.call(0);
     const strip = a.q('#d-head .strip')!.textContent!;
     expect(strip).toContain('$0.25');
-    expect(strip).toContain('1,200 in / 40 out');
-    expect(strip).toContain('Cache900 read / 300 write');
+    // Token counts use the app's own toLocaleString, so digits and grouping
+    // follow the machine's locale (١٬٢٠٠ under ar-EG, 1.200 under de-DE).
+    const n = (v: number) => v.toLocaleString();
+    expect(strip).toContain(`${n(1_200)} in / ${n(40)} out`);
+    expect(strip).toContain(`Cache${n(900)} read / ${n(300)} write`);
     expect(strip).toContain('2.1s');
     expect(strip).toContain('Stoptool_use');
     expect(a.tabs()).toEqual(['Request', 'Reply', 'Context']);
@@ -449,8 +469,8 @@ describe('selection edge cases', () => {
       getHarnesses: async () => [{ name: 'claude', found: true }],
       listAgents: async () => [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }],
       createWorkspace: async () => 'ws_fresh',
-      startInWorkspace: async () => ({ session: 'fresh', turn: 'Tfresh', state: 'running' as const }),
-      sendMessage: async () => ({ session: 'fresh', turn: 'Tfresh', state: 'running' as const }),
+      startInWorkspace: async () => ({ session: 'fresh', turn: 'Tfresh', state: 'working' as const }),
+      sendMessage: async () => ({ session: 'fresh', turn: 'Tfresh', state: 'working' as const }),
       subscribe: (_cb, onSnapshot) => {
         snapshot = onSnapshot ?? null;
         replay.getSessions().then((l) => onSnapshot?.(l));

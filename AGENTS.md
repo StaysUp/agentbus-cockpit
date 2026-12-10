@@ -60,6 +60,27 @@ with no console errors. Open it in a browser and look before saying it works.
   commit message.
 - **The look:** dense and plain. Show data rather than sentences. Use colour only for status.
 - **Error text comes from the API.** When a request fails, show the API's own words.
+- **Settings holds only what you set.** Nothing live and nothing read-only. What you watch, such
+  as machines and the queue, is its own page.
+- **One description per thing.** The Settings list shows only each tab's name. A tab has no lead
+  line. Each setting gets one plain line.
+- **A right panel on every Settings tab.** Every tab has the same "How it applies" column: what
+  the tab is about and how its settings apply. It does not repeat the rows' own lines.
+- **Real headings.** Where a tab holds two or more groups, each group's title uses the column
+  title's type, so it reads louder than the rows under it. A tab with one group has no heading.
+- **Every Settings row has one shape.** Its name, its one line, the control, then its unit after
+  the box (never in the name). No default marker anywhere: an empty number box may show the
+  default as its placeholder, without the word. An empty list shows "none". A tab never names or
+  links to another tab.
+- **One Save and Reset.** Every page that edits something uses the shared `SaveReset` from
+  `Controls.tsx`. The labels are exactly "Save" and "Reset". Reset shows only while there are
+  unsaved changes, and puts back what is stored.
+- **"+ New" beside the header.** Wherever a page or column creates something, the shared
+  `NewButton` sits beside its header and reads "+ New". No "+ App" or "+ Agent".
+- **One icon per action.** Every icon comes from `Icons.tsx`, one per action, used the same way
+  on every page. No inline SVG and no direct icon-library import in a screen.
+- **Settings are live.** Whatever a `settings.changed` event names, the cockpit reads again from
+  the API. A page with unsaved edits keeps them and says the stored value changed.
 - **Tests live in `src/__tests__/`** and run under Vitest with jsdom.
 
 ## Changes and review
