@@ -231,6 +231,26 @@ describe('review follow-ups: answers, unmount, new source, handoff gap, short tu
     expect(document.title).toBe('AgentBus');
   });
 
+  it('an answer that lands after the panel is gone starts no read', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    let decide: () => void = () => {};
+    const ds: Partial<DataSource> = {
+      decideApproval: () => new Promise<void>((res) => (decide = res)),
+      listApprovals: async () => {
+        calls++;
+        return [ap('a1')];
+      },
+    };
+    const r = await render(<ApprovalsPanel dataSource={ds as DataSource} />);
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    await click(r.container, 'Allow once');
+    const before = calls;
+    r.unmount();
+    await act(async () => decide());
+    expect(calls).toBe(before);
+  });
+
   it('a new source starts a new baseline: what it already has waiting is not counted', async () => {
     vi.useFakeTimers();
     const a: Partial<DataSource> = { decideApproval: async () => {}, listApprovals: async () => [ap('a1')] };
