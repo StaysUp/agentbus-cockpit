@@ -1,4 +1,8 @@
 import { readOutcome, WorkspaceOutcome } from './outcome';
+import { messageOf, MessageState, sentOf, STEER_API, takesSteer } from './steer';
+import { sessionAgentBody, takesSessionAgent } from './sessionAgent';
+import { takesAgentMode } from './agentMode';
+import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
 import {
   QueuedTurn,
   ConnectView,
@@ -48,6 +52,7 @@ import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
+import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
 
 export interface LiveDataSourceConfig {
   baseUrl?: string; // defaults to http://127.0.0.1:8787
@@ -105,9 +110,10 @@ interface KeptTurns {
   next: number | null;
 }
 
-// A page's rows without the turns still queued.
+// A page's rows without the turns still submitted, each state under its A2A
+// name.
 function started(rows: ApiTurn[] | undefined): ApiTurn[] {
-  return (rows ?? []).filter((t) => t.state !== 'queued');
+  return (rows ?? []).map(withTurnState).filter((t) => t.state !== 'submitted');
 }
 
 function turnRow(t: ApiTurn, n: number): Turn {
@@ -136,7 +142,7 @@ function turnRow(t: ApiTurn, n: number): Turn {
     error: turnError((t as { error?: unknown }).error),
     exitCode: typeof t.exit_code === 'number' ? t.exit_code : undefined,
     outputBytes: typeof t.output_bytes === 'number' ? t.output_bytes : undefined,
-    stopped: t.stopped === true || t.state === 'stopped' || undefined,
+    stopped: t.stopped === true || t.state === 'canceled' || undefined,
     discarded: t.discarded === true || undefined,
     outcome: t.outcome,
     usage: t.usage ?? null,
@@ -232,6 +238,8 @@ export class LiveDataSource implements DataSource {
             ...s,
             title: s.title || s.id,
             archived: isClosed((s as { archived?: unknown }).archived) || undefined,
+            // The latest turn's state, for display only, under its A2A name.
+            state: turnState(s.state),
           });
         }
         if (data.next_before === null || data.next_before === undefined) break;
@@ -447,12 +455,13 @@ export class LiveDataSource implements DataSource {
     const params = new URLSearchParams({ session });
     const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
-    const t = ((await res.json()) as { turn?: ApiTurn }).turn;
-    if (!t) return { ended: false, failed: false };
-    const ended = t.state === 'finished' || t.state === 'failed' || t.state === 'stopped';
+    const raw = ((await res.json()) as { turn?: ApiTurn }).turn;
+    if (!raw) return { ended: false, failed: false };
+    const t = withTurnState(raw);
+    const ended = turnOver(t.state);
     const started = !!t.started_seq;
-    const failed = ended && !started && t.state !== 'finished';
-    const why = t.error || (t.state === 'stopped' ? 'stopped before it started' : `the turn ${t.state}`);
+    const failed = ended && !started && t.state !== 'completed';
+    const why = t.error || (t.state === 'canceled' ? 'stopped before it started' : `the turn ${stateWordOf(t.state)}`);
     return { ended, failed, why: failed ? why : undefined };
   }
 
@@ -813,25 +822,33 @@ export class LiveDataSource implements DataSource {
     const typed = 'folder' in wsBody || 'folders' in wsBody;
     const key = req.idempotency_key || (typed ? newKey() : undefined);
     if (key) wsBody.idempotency_key = key;
+    const ws = await this.postChecked<{ workspace: string }>('/api/v0/workspaces', wsBody, req.onChecking);
+    return ws.workspace;
+  }
 
+  // A POST that names a folder its machine may check first. While it checks,
+  // the service answers 202; the same POST, with the same idempotency_key, is
+  // sent again every folderCheckPollMs until it answers anything else, which
+  // is returned (2xx) or thrown in the service's words. onChecking is called
+  // once, on the first 202.
+  private async postChecked<T>(path: string, body: Record<string, unknown>, onChecking?: () => void): Promise<T> {
     const deadline = Date.now() + this.folderCheckTimeoutMs;
     let told = false;
     for (;;) {
-      const res = await fetch(`${this.baseUrl}/api/v0/workspaces`, {
+      const res = await fetch(`${this.baseUrl}${path}`, {
         method: 'POST',
         headers: { ...this.headers(), 'Content-Type': 'application/json' },
-        body: JSON.stringify(wsBody),
+        body: JSON.stringify(body),
       });
       if (res.status !== 202) {
         if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-        const ws = (await res.json()) as { workspace: string };
-        return ws.workspace;
+        return (await res.json()) as T;
       }
       // 202: the machine is still checking the folder.
       await res.body?.cancel().catch(() => undefined);
       if (!told) {
         told = true;
-        req.onChecking?.();
+        onChecking?.();
       }
       if (Date.now() + this.folderCheckPollMs > deadline)
         throw new Error('the machine did not check the folder in time; send it again');
@@ -849,6 +866,7 @@ export class LiveDataSource implements DataSource {
   async startInWorkspace(workspace: string, req: RunRequest): Promise<Started> {
     const key = req.idempotency_key;
     const sBody: Record<string, unknown> = { workspace };
+    Object.assign(sBody, sessionAgentBody(req.sessionAgent));
     if (req.title) sBody.title = req.title;
     if (key) sBody.idempotency_key = key;
     const session = await this.send<{ session: string }>('POST', '/api/v0/sessions', sBody);
@@ -857,6 +875,28 @@ export class LiveDataSource implements DataSource {
     if (req.model) tBody.model = req.model;
     if (key) tBody.idempotency_key = key;
     return this.post('/api/v0/turns', tBody);
+  }
+
+  // A new session on a service that picks its workspace from the agent's
+  // mode (data/sessionStart.ts): POST /api/v0/sessions with the agent and the
+  // folder, no workspace, then its first turn. A typed folder is checked by
+  // its machine there (202 until done), so it always carries a key. One
+  // idempotency_key covers the session and the turn, so a retry reuses them.
+  async startSession(req: RunRequest): Promise<Started> {
+    const sBody = sessionStartBody(req);
+    if (req.title) sBody.title = req.title;
+    const key = req.idempotency_key || (req.folder ? newKey() : undefined);
+    if (key) sBody.idempotency_key = key;
+    const session = await this.postChecked<{ session: string }>('/api/v0/sessions', sBody, req.onChecking);
+    const tBody: Record<string, unknown> = { session: session.session, agent: req.agent, prompt: req.prompt };
+    if (req.model) tBody.model = req.model;
+    if (key) tBody.idempotency_key = key;
+    return this.post('/api/v0/turns', tBody);
+  }
+
+  // Whether POST /api/v0/sessions picks the workspace (data/sessionStart.ts).
+  async opensOwnWorkspace(): Promise<boolean> {
+    return opensOwnWorkspace(await this.describe());
   }
 
   // POST /api/v0/turns with session: the next turn of a session, in its own
@@ -872,7 +912,15 @@ export class LiveDataSource implements DataSource {
     if (req.model) body.model = req.model;
     if (req.agent) body.agent = req.agent;
     if (req.idempotency_key) body.idempotency_key = req.idempotency_key;
-    return this.post('/api/v0/turns', body);
+    const started = await this.post('/api/v0/turns', body);
+    return { ...started, sent: sentOf(started) };
+  }
+
+  // GET /api/v0/sessions/{id}/messages/{message}: where a message stands.
+  async getMessage(session: string, message: string): Promise<MessageState | null> {
+    const res = await fetch(`${this.baseUrl}${STEER_API.messagePath(session, message)}`, { headers: this.headers() });
+    if (!res.ok) throw new Error(await apiError(res));
+    return messageOf(await res.json());
   }
 
   // POST /api/v0/turns/<id>/stop: 202 when the service stops the turn (a
@@ -1148,6 +1196,36 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
   }
 
+  // GET /api/v0/openapi.json, read once for every question asked of it.
+  private openapi?: Promise<unknown>;
+  private describe(): Promise<unknown> {
+    if (!this.openapi) {
+      this.openapi = (async () => {
+        const res = await fetch(`${this.baseUrl}/api/v0/openapi.json`, { headers: this.headers() });
+        if (!res.ok) throw new Error(await apiError(res));
+        return res.json();
+      })();
+      // A failed read is tried again next time.
+      this.openapi.catch(() => (this.openapi = undefined));
+    }
+    return this.openapi;
+  }
+
+  // Whether the service steers (data/steer.ts).
+  async steers(): Promise<boolean> {
+    return takesSteer(await this.describe());
+  }
+
+  // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts).
+  async takesSessionAgent(): Promise<boolean> {
+    return takesSessionAgent(await this.describe());
+  }
+
+  // Whether agents keep a mode (data/agentMode.ts).
+  async takesAgentMode(): Promise<boolean> {
+    return takesAgentMode(await this.describe());
+  }
+
   async getVersion(): Promise<VersionInfo> {
     const res = await fetch(`${this.baseUrl}/api/v0/version`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
@@ -1155,7 +1233,7 @@ export class LiveDataSource implements DataSource {
   }
 
   private async post(path: string, body: unknown): Promise<Started> {
-    return this.send('POST', path, body);
+    return withTurnState(await this.send<Started>('POST', path, body));
   }
 
   private async send<T>(method: string, path: string, body: unknown): Promise<T> {
