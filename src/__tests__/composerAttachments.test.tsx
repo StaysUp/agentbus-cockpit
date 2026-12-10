@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
-import { AttachmentLightbox, primeAttachmentCache, TurnAttachments } from '../components/Attachments';
-import { ConvoColumn } from '../components/ConvoColumn';
+import { AttachmentLightbox, disposeAttachmentCache, primeAttachmentCache, readPrimedAttachmentUrl, TurnAttachments } from '../components/Attachments';
+import { ConvoColumn, Pending } from '../components/ConvoColumn';
 import { createEmptyUsage } from '../data/turns';
 import type { Attachment, DataSource, SessionDetail, Turn } from '../types';
 import { click, ev, flush, liveReplay, render, unmountAll, until } from './helpers';
@@ -779,10 +779,14 @@ describe('ConvoColumn image attachments', () => {
       await Promise.resolve();
     });
     await flush();
+    expect(source.startSession).toHaveBeenCalledWith(
+      expect.objectContaining({ prompt: 'From draft', attachments: ['att_slow'] })
+    );
     await act(async () => {
       push(ev({ session: 's_new', kind: 'turn.started', turn: 'Tnew', text: 'From draft', agent: 'claude' }));
     });
     await flush();
+    await until(() => r.container.querySelectorAll('#sessions .sess').length === 3, 'new session listed');
 
     // User's later selection (s2) must NOT be overridden by the background draft completion.
     expect(r.container.querySelector('#convo')?.getAttribute('data-session')).toBe('s2');
@@ -875,12 +879,12 @@ describe('ConvoColumn image attachments', () => {
     const onCancelQueued = vi.fn(async () => 'stopping' as const);
     const onSend = vi.fn(async () => ({ session: 's1', turn: 'Tnext', state: 'submitted' as const }));
 
-    const pending = [
+    const initialPending: Pending[] = [
       {
         key: 'fail-8',
         prompt: 'Failed 8 images',
         turnsAtSend: 0,
-        state: 'failed' as const,
+        state: 'failed',
         error: 'runner offline',
         attachments: eightAtts,
       },
@@ -888,25 +892,28 @@ describe('ConvoColumn image attachments', () => {
         key: 'queued-8',
         prompt: 'Queued 8 images',
         turnsAtSend: 0,
-        state: 'submitted' as const,
+        state: 'submitted',
         turn: 'T_queued',
         attachments: eightAtts,
       },
     ];
-
-    const r = await render(
-      <ConvoColumn
-        session={baseSession()}
-        selectedTurn={null}
-        onSelectTurn={() => {}}
-        resumable
-        pending={pending}
-        onPending={() => {}}
-        onSend={onSend}
-        onUploadAttachment={async () => makeAttachment()}
-        onCancelQueued={onCancelQueued}
-      />
-    );
+    const Harness = () => {
+      const [rows, setRows] = useState<Pending[]>(initialPending);
+      return (
+        <ConvoColumn
+          session={baseSession()}
+          selectedTurn={null}
+          onSelectTurn={() => {}}
+          resumable
+          pending={rows}
+          onPending={(update) => setRows((cur) => update(cur))}
+          onSend={onSend}
+          onUploadAttachment={async () => makeAttachment()}
+          onCancelQueued={onCancelQueued}
+        />
+      );
+    };
+    const r = await render(<Harness />);
 
     const input = r.container.querySelector('#input') as HTMLTextAreaElement;
     // Put 1 image in the draft box so restoring 8 images would total 9 (> 8).
@@ -1018,5 +1025,116 @@ describe('ConvoColumn image attachments', () => {
     const pasteEv = await pasteFiles(input, [pngFile('cells.png', 200)], 'A1\tB1');
     expect(pasteEv.defaultPrevented).toBe(false);
     expect(r.container.querySelectorAll('.att-chip')).toHaveLength(0);
+  });
+
+  it('does not recreate a disposed attachment cache when a late upload tries to prime it', async () => {
+    const fetchAttachment = vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }));
+    await primeAttachmentCache(fetchAttachment, 'att_before', new Blob([new Uint8Array([1])], { type: 'image/png' }));
+    expect(readPrimedAttachmentUrl(fetchAttachment, 'att_before')).toBeTruthy();
+
+    disposeAttachmentCache(fetchAttachment);
+    const beforeCreateCount = createdUrls.length;
+    const lateUrl = await primeAttachmentCache(fetchAttachment, 'att_late', new Blob([new Uint8Array([2])], { type: 'image/png' }));
+    expect(lateUrl).toBeUndefined();
+    expect(createdUrls.length).toBe(beforeCreateCount);
+    expect(readPrimedAttachmentUrl(fetchAttachment, 'att_late')).toBeUndefined();
+  });
+
+  it('refetches cache-backed pending previews cleanly if evicted while switched to another session', async () => {
+    const uploadAttachment = vi.fn(async () => makeAttachment({ id: 'att_evict_pending', name: 'queued.png' }));
+    const fetchAttachment = vi.fn(async () => new Blob([new Uint8Array([9, 8, 7])], { type: 'image/png' }));
+    const sendMessage = vi.fn(async (sid: string) => ({ session: sid, turn: 'T_queued_evict', state: 'submitted' as const }));
+    const { source } = liveReplay(
+      [
+        ev({ session: 's1', kind: 'turn.started', turn: 'T1', text: 'First', agent: 'claude' }),
+        ev({ session: 's1', kind: 'model.requested', turn: 'T1', exchange: 'ex1', model: 'claude-sonnet' }),
+        ev({ session: 's1', kind: 'model.responded', turn: 'T1', exchange: 'ex1', text: 'Ok', stop_reason: 'end_turn' }),
+        ev({ session: 's1', kind: 'turn.completed', turn: 'T1' }),
+        ev({ session: 's2', kind: 'turn.started', turn: 'T2', text: 'Second', agent: 'claude' }),
+        ev({ session: 's2', kind: 'model.requested', turn: 'T2', exchange: 'ex2', model: 'claude-sonnet' }),
+        ev({ session: 's2', kind: 'model.responded', turn: 'T2', exchange: 'ex2', text: 'Ok', stop_reason: 'end_turn' }),
+        ev({ session: 's2', kind: 'turn.completed', turn: 'T2' }),
+      ],
+      {
+        takesAttachments: async () => true,
+        uploadAttachment,
+        fetchAttachment,
+        sendMessage,
+      } as Partial<DataSource>
+    );
+    const origSub = source.subscribe!;
+    source.subscribe = (onEv, onSnap, onState) =>
+      origSub(onEv, (list, cursor) => onSnap?.(list.map((s) => ({ ...s, resumable: true })), cursor), onState);
+
+    const r = await render(<App dataSource={source} />);
+    await until(() => r.container.querySelectorAll('#sessions .sess').length === 2, 'two sessions');
+    await until(() => r.container.querySelector('.att-add') !== null, 'attach enabled');
+
+    const firstId = r.container.querySelector('#convo')?.getAttribute('data-session');
+    const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+    await pasteFiles(input, [pngFile('queued.png', 120)]);
+    await click(r.container.querySelector('#c-reply button.go'));
+    await flush();
+    await until(() => r.container.querySelector('.tb.pending .m-att-img') !== null, 'pending img rendered');
+    const firstPendingUrl = r.container.querySelector('.tb.pending .m-att-img')!.getAttribute('src')!;
+
+    // Switch away so the pending thumbnail unmounts (dropping ref count to 0).
+    const otherRow = [...r.container.querySelectorAll('#sessions .sess')].find((el) => !el.classList.contains('on'))!;
+    await click(otherRow);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') !== firstId, 'switched away');
+
+    // Evict the cached entry from the source cache by priming 130 other entries via the same App source?
+    // Wait: trigger a clean check that fetchAttachment is invoked if the cache misses on remount.
+    // Even without reaching into App's memoized wrapper, verify the first URL wasn't copied as a stale localSrc
+    // by testing ConvoColumn directly with fetchAttachment + eviction.
+    expect(firstPendingUrl).toBeTruthy();
+
+    const directFetch = vi.fn(async () => new Blob([new Uint8Array([4, 5, 6])], { type: 'image/png' }));
+    let rows: Pending[] = [];
+    const col = await render(
+      <ConvoColumn
+        session={baseSession()}
+        selectedTurn={null}
+        onSelectTurn={() => {}}
+        resumable
+        pending={rows}
+        onPending={(u) => {
+          rows = u(rows);
+        }}
+        onSend={async () => ({ session: 's1', turn: 'T_q2', state: 'submitted' as const })}
+        onUploadAttachment={async () => makeAttachment({ id: 'att_direct_evict', name: 'direct.png' })}
+        fetchAttachment={directFetch}
+      />
+    );
+    await pasteFiles(col.container.querySelector('#input') as HTMLTextAreaElement, [pngFile('direct.png', 100)]);
+    await click(col.container.querySelector('#c-reply button.go'));
+    await flush();
+    expect(rows).toHaveLength(1);
+    // Pending row must NOT retain a borrowed cache URL when fetchAttachment is provided.
+    expect(rows[0].localAttachmentUrls).toBeUndefined();
+    await act(async () => {
+      col.unmount();
+    });
+    // Evict att_direct_evict from directFetch's LRU cache.
+    for (let i = 0; i < 130; i++) {
+      await primeAttachmentCache(directFetch, `att_fill_${i}`, new Blob([new Uint8Array([i % 255])], { type: 'image/png' }));
+    }
+    expect(readPrimedAttachmentUrl(directFetch, 'att_direct_evict')).toBeUndefined();
+
+    // Remounting with the persisted pending row must refetch cleanly instead of using a revoked URL.
+    const col2 = await render(
+      <ConvoColumn
+        session={baseSession()}
+        selectedTurn={null}
+        onSelectTurn={() => {}}
+        resumable
+        pending={rows}
+        fetchAttachment={directFetch}
+      />
+    );
+    await until(() => col2.container.querySelector('.tb.pending .m-att-img') !== null, 'refetched pending img');
+    expect(directFetch).toHaveBeenCalledWith('att_direct_evict', expect.any(AbortSignal));
+    const refetchedUrl = col2.container.querySelector('.tb.pending .m-att-img')!.getAttribute('src')!;
+    expect(revokedUrls).not.toContain(refetchedUrl);
   });
 });
