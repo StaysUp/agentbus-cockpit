@@ -234,9 +234,14 @@ export async function primeAttachmentCache(
   if (existing) {
     if (!existing.width) {
       const dims = await decodeImageUrl(existing.url);
-      if (!cache.disposed && !retiredSources.has(fn) && cache.entries.get(id)?.url === existing.url) {
+      if (cache.disposed || retiredSources.has(fn)) return undefined;
+      const current = cache.entries.get(id);
+      if (!current) return undefined;
+      if (current.url === existing.url) {
         setCachedImage(cache, id, { url: existing.url, ...dims });
+        return existing.url;
       }
+      return current.url;
     }
     return existing.url;
   }

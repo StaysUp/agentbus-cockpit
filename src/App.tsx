@@ -1511,6 +1511,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       setUploadErrors((cur) => (cur[id] ? { ...cur, [id]: null } : cur));
     }
   }, []);
+  const appMountedRef = useRef(true);
+  useEffect(() => {
+    appMountedRef.current = true;
+    return () => {
+      appMountedRef.current = false;
+    };
+  }, []);
+  const isSourceActive = useCallback(() => appMountedRef.current, []);
   const onClearUploadError = useCallback((id: string) => {
     setUploadErrors((cur) => (cur[id] ? { ...cur, [id]: null } : cur));
   }, []);
@@ -2183,6 +2191,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           focusOnOpen
           onSend={sendDraft}
           onReserveSend={nextSend}
+          isSourceActive={isSourceActive}
           onUploadAttachment={uploadAttachment}
           fetchAttachment={fetchAttachment}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
@@ -2226,6 +2235,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           uploadError={uploadErrors[sessionView.id] ?? null}
           onUploadingChange={onUploadingChange}
           onClearUploadError={onClearUploadError}
+          isSourceActive={isSourceActive}
           onBackgroundUploadSettled={onBackgroundUploadSettled}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
