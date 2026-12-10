@@ -98,6 +98,12 @@ function cacheFor(fn: FetchAttachmentFn): SourceCache {
   return cache;
 }
 
+function peekCachedImage(fn: FetchAttachmentFn, id: string): CachedImage | undefined {
+  const cache = sourceCaches.get(fn);
+  if (!cache || cache.disposed) return undefined;
+  return cache.entries.get(id);
+}
+
 function getCachedImage(fn: FetchAttachmentFn, id: string): CachedImage | undefined {
   const cache = sourceCaches.get(fn);
   if (!cache || cache.disposed) return undefined;
@@ -313,7 +319,7 @@ interface AttachmentThumbProps {
 }
 
 const AttachmentThumb: React.FC<AttachmentThumbProps> = ({ attachment, localSrc, fetchAttachment, onOpen }) => {
-  const cachedInit = fetchAttachment ? getCachedImage(fetchAttachment, attachment.id) : undefined;
+  const cachedInit = fetchAttachment ? peekCachedImage(fetchAttachment, attachment.id) : undefined;
   const initialImg: CachedImage | null = localSrc
     ? { url: localSrc, width: cachedInit?.width ?? 0, height: cachedInit?.height ?? 0 }
     : cachedInit ?? null;
@@ -396,7 +402,7 @@ const AttachmentThumb: React.FC<AttachmentThumbProps> = ({ attachment, localSrc,
 
   if (fetchAttachment && !failed) {
     return (
-      <span className="m-att-loading" role="status" aria-label={`Loading ${attachment.name}`} title={attachment.name}>
+      <span className="m-att-loading" role="img" aria-label={`Loading ${attachment.name}`} title={attachment.name}>
         <ImageIcon />
       </span>
     );
@@ -422,8 +428,8 @@ export const TurnAttachments: React.FC<{
   if (attachments.length === 0) return null;
   return (
     <div className="m-atts" role="list" aria-label="Attached images">
-      {attachments.map((att) => (
-        <div key={att.id} className="m-att" role="listitem">
+      {attachments.map((att, idx) => (
+        <div key={`${att.id}-${idx}`} className="m-att" role="listitem">
           <AttachmentThumb
             attachment={att}
             localSrc={localUrls?.[att.id]}
