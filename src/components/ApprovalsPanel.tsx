@@ -84,8 +84,11 @@ export const ApprovalsPanel: React.FC<{
   if (shown.length === 0) return null;
 
   const answer = async (id: string, decision: ApprovalDecision) => {
+    const mine = gen.current;
     await dataSource.decideApproval!(id, decision);
-    reload(true);
+    // An answer that lands after the panel left, or the source changed, starts
+    // no read.
+    if (mine === gen.current) reload(true);
   };
 
   return (
