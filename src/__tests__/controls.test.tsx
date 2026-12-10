@@ -79,6 +79,37 @@ describe('Select', () => {
     expect(outer).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps focus on the trigger and exposes the active option in its popup', async () => {
+    const r = await render(<Picker />);
+    const sel = selectIn(r.container, 'x')!;
+    const activeOption = () => document.getElementById(sel.getAttribute('aria-activedescendant') ?? '');
+
+    await key(sel, 'ArrowDown');
+    const popup = menu()!;
+    const alphaId = activeOption()!.id;
+    expect(document.getElementById(sel.getAttribute('aria-controls')!)).toBe(popup);
+    expect(activeOption()).toBe(popup.querySelector('[data-value="a"]'));
+    expect(document.activeElement).toBe(sel);
+
+    await key(sel, 'ArrowDown');
+    const gamma = popup.querySelector('[data-value="c"]');
+    expect(activeOption()).toBe(gamma);
+    expect(gamma?.getAttribute('tabindex')).toBe('-1');
+    await key(sel, 'ArrowUp');
+    expect(activeOption()?.id).toBe(alphaId);
+    await key(sel, 'g');
+    expect(activeOption()).toBe(gamma);
+    expect(document.activeElement).toBe(sel);
+
+    await key(sel, 'Escape');
+    expect(sel.hasAttribute('aria-controls')).toBe(false);
+    expect(sel.hasAttribute('aria-activedescendant')).toBe(false);
+    expect(document.activeElement).toBe(sel);
+    await key(sel, 'ArrowDown');
+    expect(menu()!.id).toBe(popup.id);
+    expect(activeOption()?.id).toBe(alphaId);
+  });
+
   it('a letter moves to the next option it starts, past a disabled one, and wraps', async () => {
     const r = await render(
       <Select

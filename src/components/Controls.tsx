@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DownIcon, FoldCloseIcon, FoldOpenIcon, PlusIcon } from './Icons';
 
@@ -18,9 +18,12 @@ export interface Option {
   group?: string;
 }
 
+const optionId = (menuId: string, value: string) => `${menuId}-option-${encodeURIComponent(value)}`;
+
 // The menu, drawn over everything at the trigger's place, so a dialog that
 // scrolls never cuts it off. It opens upward when there is no room below.
 const Menu: React.FC<{
+  id?: string;
   anchor: HTMLElement;
   label: string;
   options: Option[];
@@ -30,7 +33,7 @@ const Menu: React.FC<{
   onPick: (v: string) => void;
   menuRef: React.RefObject<HTMLDivElement | null>;
   align?: 'left' | 'right';
-}> = ({ anchor, label, options, value, active, setActive, onPick, menuRef, align }) => {
+}> = ({ id, anchor, label, options, value, active, setActive, onPick, menuRef, align }) => {
   const [pos, setPos] = useState<React.CSSProperties>({ visibility: 'hidden' });
   useLayoutEffect(() => {
     const place = () => {
@@ -59,7 +62,7 @@ const Menu: React.FC<{
   }, [anchor, align, menuRef]);
   let group: string | undefined;
   return createPortal(
-    <div className="menu ctl-menu" role="listbox" aria-label={label} ref={menuRef} style={pos}>
+    <div id={id} className="menu ctl-menu" role="listbox" aria-label={label} ref={menuRef} style={pos}>
       {options.map((o, i) => {
         const head = o.group && o.group !== group ? o.group : undefined;
         group = o.group;
@@ -67,8 +70,10 @@ const Menu: React.FC<{
           <React.Fragment key={o.value}>
             {head && <div className="menu-g">{head}</div>}
             <button
+              id={id ? optionId(id, o.value) : undefined}
               type="button"
               role="option"
+              tabIndex={id ? -1 : undefined}
               className={`menu-i${i === active ? ' act' : ''}`}
               aria-selected={o.value === value}
               data-value={o.value}
@@ -109,6 +114,8 @@ export const Select: React.FC<{
   const [active, setActive] = useState(-1);
   const btn = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const shown = open && !disabled;
   const chosen = options.find((o) => o.value === value);
   const usable = (i: number) => i >= 0 && i < options.length && !options[i].disabled;
 
@@ -182,19 +189,22 @@ export const Select: React.FC<{
         name={name}
         value={value}
         aria-label={label}
-        aria-expanded={open}
+        aria-expanded={shown}
+        aria-controls={shown ? menuId : undefined}
+        aria-activedescendant={shown && usable(active) ? optionId(menuId, options[active].value) : undefined}
         aria-haspopup="listbox"
         title={title}
         disabled={disabled}
-        className={`ctl-select ${variant}${open ? ' open' : ''}${chosen ? '' : ' empty'}${className ? ` ${className}` : ''}`}
+        className={`ctl-select ${variant}${shown ? ' open' : ''}${chosen ? '' : ' empty'}${className ? ` ${className}` : ''}`}
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={onKey}
       >
         {variant !== 'icon' && <span className="cs-v">{chosen ? chosen.label : (placeholder ?? '')}</span>}
         <DownIcon />
       </button>
-      {open && btn.current && (
+      {shown && btn.current && (
         <Menu
+          id={menuId}
           anchor={btn.current}
           label={label}
           options={options}

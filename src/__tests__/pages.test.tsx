@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AgentsColumn } from '../components/AgentsColumn';
 import { NewSessionDialog } from '../components/NewSessionDialog';
-import { useRunners } from '../components/RunnersList';
+import { RUNNERS_POLL_MS, useRunners } from '../components/RunnersList';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { pageOf, tabOf } from '../page';
 import { ApiTurn } from '../data/jobs';
@@ -45,6 +45,7 @@ async function click(el: Element | null | undefined): Promise<void> {
 afterEach(() => {
   document.body.innerHTML = '';
   window.history.replaceState(null, '', '/');
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -109,6 +110,56 @@ describe('the machines on the Machines tab', () => {
     await flush();
     expect(bad.container.querySelector('.form-error')!.textContent).toBe('the token is not valid');
     bad.unmount();
+  });
+
+  it('coalesces overlapping refreshes and keeps the original polling schedule', async () => {
+    vi.useFakeTimers();
+    const respond: Array<(list: RunnerInfo[]) => void> = [];
+    const load = vi.fn(() => new Promise<RunnerInfo[]>((resolve) => respond.push(resolve)));
+    let result: ReturnType<typeof useRunners>;
+    const Probe = () => {
+      result = useRunners(load);
+      return null;
+    };
+    const r = await render(<Probe />);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+      result.reload?.();
+      result.reload?.();
+      result.reload?.();
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await act(async () => respond[0](runners.slice(0, 1)));
+    expect(result!.runners).toEqual(runners.slice(0, 1));
+    expect(load).toHaveBeenCalledTimes(2);
+
+    await act(async () => vi.advanceTimersByTimeAsync(RUNNERS_POLL_MS - 10_000));
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(async () => respond[1](runners));
+    expect(result!.runners).toEqual(runners);
+    expect(load).toHaveBeenCalledTimes(3);
+    r.unmount();
+  });
+
+  it('ignores a read from a previous source and waits for it before reading the replacement', async () => {
+    let respond!: (list: RunnerInfo[]) => void;
+    const old = vi.fn(() => new Promise<RunnerInfo[]>((resolve) => { respond = resolve; }));
+    const replacement = vi.fn(async () => runners.slice(2));
+    let result: ReturnType<typeof useRunners>;
+    const Probe = ({ load }: { load: () => Promise<RunnerInfo[]> }) => {
+      result = useRunners(load);
+      return null;
+    };
+    const r = await render(<Probe load={old} />);
+    await act(async () => r.root.render(<Probe load={replacement} />));
+    expect(replacement).not.toHaveBeenCalled();
+    await act(async () => respond(runners));
+    expect(replacement).toHaveBeenCalledTimes(1);
+    expect(result!.runners).toEqual(runners.slice(2));
+    r.unmount();
   });
 });
 

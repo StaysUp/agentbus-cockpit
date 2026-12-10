@@ -768,7 +768,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // The runners, with the machines waiting for approval; read often while
   // the Machines page lists them.
   const runners = useRunners(loadRunners, page === 'machines' ? RUNNERS_PAGE_POLL_MS : undefined);
-  const refreshRunners = loadRunners ? runners.reload : undefined;
+  const refreshRunners = runners.reload;
   // Settings keeps the stream: a settings.changed on it reads the tab again.
   // The map keeps it too: its nodes come and go with the sessions.
   const streamOn = tabShown && (!pageShown || page === 'settings' || page === 'map');
