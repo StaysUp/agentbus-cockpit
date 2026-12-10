@@ -936,7 +936,9 @@ export class LiveDataSource implements DataSource {
       body: file,
     });
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-    return res.json();
+    const parsed = readAttachments([await res.json()])?.[0];
+    if (!parsed) throw new Error('Invalid attachment response from service.');
+    return parsed;
   }
 
   // GET /api/v0/attachments/{id}: fetch image bytes using Authorization header.

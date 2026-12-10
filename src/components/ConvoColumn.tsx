@@ -1171,8 +1171,16 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const [localPending, setLocalPending] = useState<Pending[]>([]);
   const pending = keptPending ?? localPending;
   const setPending = onPending ?? setLocalPending;
+  const refreshBorrowedPreviews = (items: DraftAttachment[] | undefined): DraftAttachment[] =>
+    (items ?? []).map((item) => {
+      if (item.ownsPreviewUrl || !item.uploaded) return item;
+      const fresh = readPrimedAttachmentUrl(fetchAttachment, item.uploaded.id) ?? '';
+      return fresh === item.previewUrl ? item : { ...item, previewUrl: fresh };
+    });
   const [sendError, setSendError] = useState<string | null>(null);
-  const [draftAttachments, setDraftAttachments] = useState<DraftAttachment[]>(() => savedDraftAttachments ?? []);
+  const [draftAttachments, setDraftAttachments] = useState<DraftAttachment[]>(() =>
+    refreshBorrowedPreviews(savedDraftAttachments)
+  );
   const draftAttachmentsRef = useRef<DraftAttachment[]>(draftAttachments);
   draftAttachmentsRef.current = draftAttachments;
   const onDraftAttachmentsChangeRef = useRef(onDraftAttachmentsChange);
@@ -1191,7 +1199,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     if (draftRev === prevDraftRevRef.current) return;
     prevDraftRevRef.current = draftRev;
     setDraft(savedDraft ?? '');
-    setDraftAttachments(savedDraftAttachments ?? []);
+    setDraftAttachments(refreshBorrowedPreviews(savedDraftAttachments));
     setAttachError(uploadError ?? null);
   }, [draftRev, savedDraft, savedDraftAttachments, uploadError]);
   const [dragging, setDragging] = useState(false);
@@ -1458,13 +1466,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const removeDraftAttachment = (localId: string) => {
     if (uploadingRef.current) return;
     setAttachError(null);
-    setDraftAttachments((cur) => {
-      const target = cur.find((x) => x.localId === localId);
-      if (target?.ownsPreviewUrl && target.previewUrl) {
-        revokeBlobUrl(target.previewUrl);
-      }
-      return cur.filter((x) => x.localId !== localId);
-    });
+    const target = draftAttachmentsRef.current.find((x) => x.localId === localId);
+    setDraftAttachments((cur) => cur.filter((x) => x.localId !== localId));
+    if (target?.ownsPreviewUrl && target.previewUrl) {
+      revokeBlobUrl(target.previewUrl);
+    }
   };
 
   const transferHasFiles = (dt: DataTransfer | null | undefined): boolean => {
@@ -1584,6 +1590,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       setAttachError('Shell commands (!) do not accept image attachments.');
       return;
     }
+    if (hasAtts && !onUploadAttachment) {
+      setAttachError('This service does not accept image attachments.');
+      return;
+    }
 
     // Reserve send ordering synchronously before any async upload so a session
     // switch during upload invalidates this submission's auto-selection.
@@ -1595,7 +1605,6 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     const fallbackForPending: string[] = [];
     const submittedIds = new Set(snapshot.map((x) => x.localId));
     if (hasAtts) {
-      if (!onUploadAttachment) return;
       uploadingRef.current = true;
       setUploading(true);
       onUploadingChange?.(session.id, true);
@@ -1614,7 +1623,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           let meta = item.uploaded;
           if (!meta) {
             if (!item.file) throw new Error('Image data is no longer available.');
-            meta = await onUploadAttachment(item.file, item.name);
+            meta = await onUploadAttachment!(item.file, item.name);
             updated[i] = { ...item, uploaded: meta };
             if (fetchAttachment) await primeAttachmentCache(fetchAttachment, meta.id, item.file);
           }
@@ -1625,10 +1634,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             if (item.ownsPreviewUrl && item.previewUrl && item.previewUrl !== cached) {
               releaseAfterSubmit.push(item.previewUrl);
             }
-          } else if (item.previewUrl) {
+          } else if (item.ownsPreviewUrl && item.previewUrl) {
             await decodeImageUrl(item.previewUrl);
             urls[meta.id] = item.previewUrl;
-            if (item.ownsPreviewUrl) fallbackForPending.push(item.previewUrl);
+            fallbackForPending.push(item.previewUrl);
           }
         }
       } catch (err) {
@@ -2355,15 +2364,18 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             rows={1}
             placeholder={`Message ${nextName || agentName || 'the agent'}…`}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              if (!isUploading) setDraft(e.target.value);
+            }}
             onPaste={onInputPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
+                if (!isUploading) e.currentTarget.form?.requestSubmit();
               }
             }}
-            disabled={!canSend || isUploading}
+            readOnly={isUploading}
+            disabled={!canSend}
           />
           <div className="box-row">
             {onUploadAttachment && (
