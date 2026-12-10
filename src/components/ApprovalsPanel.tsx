@@ -21,34 +21,62 @@ export const ApprovalsPanel: React.FC<{
   // in the tab title. The first read only fills it.
   const seen = useRef<Set<string> | null>(null);
   // One read at a time: a slow read is not overtaken by the next poll, so
-  // answers arrive in order and an old one cannot clear what was counted.
+  // answers arrive in order and an old one cannot clear what was counted. An
+  // answer asks for one more read after the one in flight, so the card it
+  // answered leaves at once.
   const reading = useRef(false);
+  const again = useRef(false);
+  // Which source and mount a read belongs to: a read that comes back after the
+  // panel left (or the source changed) is dropped, not shown or counted.
+  const gen = useRef(0);
 
-  const reload = useCallback(async () => {
-    if (!dataSource.listApprovals) return;
-    if (reading.current) return;
-    reading.current = true;
-    try {
-      const got = await dataSource.listApprovals();
-      if (got) {
-        if (seen.current) {
-          for (const a of got) if (!seen.current.has(a.id)) noteAttention();
-        }
-        seen.current = new Set(got.map((a) => a.id));
-        setApprovals(got);
+  const reload = useCallback(
+    async (afterAnswer = false) => {
+      if (!dataSource.listApprovals) return;
+      if (reading.current) {
+        if (afterAnswer) again.current = true;
+        return;
       }
-    } catch {
-      // Keep the last list; the next poll retries.
-    } finally {
-      reading.current = false;
-    }
-  }, [dataSource]);
+      reading.current = true;
+      const mine = gen.current;
+      try {
+        const got = await dataSource.listApprovals();
+        if (mine !== gen.current) return;
+        if (got) {
+          if (seen.current) {
+            for (const a of got) if (!seen.current.has(a.id)) noteAttention();
+          }
+          seen.current = new Set(got.map((a) => a.id));
+          setApprovals(got);
+        }
+      } catch {
+        // Keep the last list; the next poll retries.
+      } finally {
+        if (mine === gen.current) {
+          reading.current = false;
+          if (again.current) {
+            again.current = false;
+            reload();
+          }
+        }
+      }
+    },
+    [dataSource]
+  );
 
   useEffect(() => {
     if (!list) return;
+    // A new source starts a new baseline: its waiting commands are not new.
+    seen.current = null;
+    gen.current++;
+    reading.current = false;
+    again.current = false;
     reload();
-    const id = setInterval(reload, POLL_MS);
-    return () => clearInterval(id);
+    const id = setInterval(() => reload(), POLL_MS);
+    return () => {
+      clearInterval(id);
+      gen.current++;
+    };
   }, [list, reload]);
 
   if (!list || !decideFn) return null;
@@ -57,7 +85,7 @@ export const ApprovalsPanel: React.FC<{
 
   const answer = async (id: string, decision: ApprovalDecision) => {
     await dataSource.decideApproval!(id, decision);
-    reload();
+    reload(true);
   };
 
   return (
