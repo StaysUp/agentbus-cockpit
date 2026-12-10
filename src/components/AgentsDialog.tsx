@@ -11,7 +11,7 @@ import { ineligibleWords, ownSignIn, usesOwnLogin } from "./SignInDot";
 
 // The "+ Agent" form, and the same form to edit a saved agent: Name (filled
 // from harness and model until the person types one) and Description first,
-// then Where it runs (its mode, on a service that keeps one: data/agentMode.ts),
+// then Mode (data/agentMode.ts; Direct for a new agent),
 // then Harness, then Access (only what that harness offers), then Model (what
 // that harness and access offer; any id for OpenRouter). Only what works is offered: a
 // harness or an access the service marks not available is left out. The agents themselves
@@ -37,9 +37,6 @@ interface AgentsDialogProps {
   // The models a harness's access can use now (GET /api/v0/harnesses/<h>/
   // models), offered beside the harness's own. Absent: only those.
   loadModels?: (harness: string, access: string, refresh?: boolean) => Promise<ModelList>;
-  // The service keeps an agent's mode (data/agentMode.ts): the form shows
-  // Where it runs and saves it as mode.
-  takesMode?: boolean;
 }
 
 // What a harness, an access and a model are called on screen.
@@ -69,7 +66,7 @@ interface FormState {
   named: boolean;
   // What the agent is for, in a few words. Optional.
   description: string;
-  // Where it runs: Direct, Copy or Sandbox. Copy for a new agent.
+  // Where it runs: Direct, Copy or Sandbox. Direct for a new agent.
   mode: WorkspaceMode;
 }
 
@@ -124,7 +121,8 @@ function formOf(a: SavedAgent): FormState {
     name: a.name,
     named: true,
     description: a.description ?? "",
-    mode: agentMode(a) ?? DEFAULT_AGENT_MODE,
+    // An agent saved before modes opens on Copy, as it always has.
+    mode: agentMode(a) ?? "copy",
   };
 }
 
@@ -167,7 +165,6 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   machines,
   stale,
   loadModels,
-  takesMode,
 }) => {
   const [harnesses, setHarnesses] = useState<Harness[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -256,18 +253,18 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     });
 
   const fields = (f: FormState): AgentFields => {
+    // Mode is always sent: POST /api/v0/agents requires it.
     const out: AgentFields = {
       name: f.name.trim(),
       harness: f.harness,
       access: f.access,
+      mode: f.mode,
     };
     if (f.model.trim()) out.model = f.model.trim();
     // On an edit an empty description is sent, so it clears a stored one;
     // a new agent sends one only when given.
     const description = f.description.trim();
     if (description || editing) out.description = description;
-    // Only to a service that keeps it: an older one refuses the field.
-    if (takesMode) out.mode = f.mode;
     // An agent saved before keys were pasted in Settings keeps the variable
     // it names; the form has no field for one.
     if (f.access === "openrouter" && f.keyEnv.trim())
@@ -357,23 +354,21 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   autoComplete="off"
                 />
               </label>
-              {takesMode && (
-                <div className="nd-field">
-                  <FieldLabel name="Mode" />
-                  <Seg
-                    label="Mode"
-                    dataKey="mode"
-                    value={form.mode}
-                    options={[
-                      { value: "direct", label: "Direct" },
-                      { value: "copy", label: "Copy" },
-                      { value: "sandbox", label: "Sandbox" },
-                    ]}
-                    onChange={(v) => update({ mode: v as WorkspaceMode })}
-                  />
-                  <span className="nd-note">{MODE_NOTE[form.mode]}</span>
-                </div>
-              )}
+              <div className="nd-field">
+                <FieldLabel name="Mode" />
+                <Seg
+                  label="Mode"
+                  dataKey="mode"
+                  value={form.mode}
+                  options={[
+                    { value: "direct", label: "Direct" },
+                    { value: "copy", label: "Copy" },
+                    { value: "sandbox", label: "Sandbox" },
+                  ]}
+                  onChange={(v) => update({ mode: v as WorkspaceMode })}
+                />
+                <span className="nd-note">{MODE_NOTE[form.mode]}</span>
+              </div>
               <div className="nd-field">
                 <FieldLabel name="Harness" />
                 <Seg
@@ -523,11 +518,12 @@ const OwnSignInCard: React.FC<{
   // reports the tool's sign-in: it has no status command the runner reads,
   // so the cockpit can't check it.
   const checking = !ok && own.no.length === 0 && !ineligible && own.checking.length > 0;
-  const state = ok ? "signed in" : own.no.length > 0 ? "not signed in" : checking ? "checking" : "can't check";
-  const on = ok ? own.yes : own.no;
+  const offline = !ok && own.no.length === 0 && !ineligible && !checking && own.unknown.length === 0 && own.offline.length > 0;
+  const state = ok ? "signed in" : own.no.length > 0 ? "not signed in" : checking ? "checking" : offline ? "machine offline" : "can't check";
+  const on = ok ? own.yes : own.no.length > 0 ? own.no : offline ? own.offline : [];
   // Advice only once a machine has said the tool is not signed in, or not
   // eligible: before that nothing is known to be wrong.
-  const advise = own.no.length > 0 || ineligible;
+  const advise = own.no.length > 0 || ineligible || offline;
   return (
     <div className="connect-step own-signin" data-harness={harness} data-phase={ok ? "signed-in" : checking ? "checking" : "not-signed-in"}>
       <CardHead
@@ -538,7 +534,9 @@ const OwnSignInCard: React.FC<{
       />
       {!ok && advise && (
         <span className="nd-note">
-          Sign in to {name}{ineligible ? " with an eligible account" : ""} on the machine that runs the turn{keysOffered ? ", or pick a key under Access" : ""}.
+          {offline
+            ? `Bring ${own.offline.join(", ")} online, or sign in to ${name} on another machine${keysOffered ? ", or pick a key under Access" : ""}.`
+            : `Sign in to ${name}${ineligible ? " with an eligible account" : ""} on the machine that runs the turn${keysOffered ? ", or pick a key under Access" : ""}.`}
         </span>
       )}
     </div>

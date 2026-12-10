@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { noteAttention } from './utils/tabAttention';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
-import { agentNameOf, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
+import { agentNameOf, authorHarnesses, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
 import { SettingsPage } from './components/SettingsPage';
@@ -111,7 +111,7 @@ const draftKey = (id: number) => `draft-${id}`;
 // One yes-or-no the service's OpenAPI description answers (steer, the
 // session's agent, the agent's mode), read once per data source. A read that
 // fails, or a source that cannot ask, says no.
-function useServiceSays(source: DataSource, ask: 'steers' | 'takesSessionAgent' | 'takesAgentMode' | 'opensOwnWorkspace'): boolean {
+function useServiceSays(source: DataSource, ask: 'steers' | 'takesSessionAgent' | 'opensOwnWorkspace'): boolean {
   const [yes, setYes] = useState(false);
   useEffect(() => {
     if (!source[ask]) return;
@@ -1272,10 +1272,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // the service is. A read that fails says it does not.
   const steers = useServiceSays(dataSource, 'steers');
   // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts),
-  // and whether agents keep a mode (data/agentMode.ts), from the same
-  // description. An older service refuses either field.
+  // from the same description. An older service refuses the field.
   const takesAgent = useServiceSays(dataSource, 'takesSessionAgent');
-  const takesMode = useServiceSays(dataSource, 'takesAgentMode');
   // Whether POST /api/v0/sessions picks the workspace from the agent's mode
   // (data/sessionStart.ts); an older service needs one made first.
   const ownWorkspace = useServiceSays(dataSource, 'opensOwnWorkspace') && !!dataSource.startSession;
@@ -1890,7 +1888,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       updateAgent={(id, f) => dataSource.updateAgent!(id, f)}
       subscriptions={keysApi}
       loadModels={dataSource.getModels ? loadModels : undefined}
-      takesMode={takesMode}
       edit={agentsDialog.edit}
       stale={agentsDialog.stale}
       machines={runners.runners ?? undefined}
@@ -2160,8 +2157,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           review={
             sendMessage && reviewOptions.length > 0
               ? {
-                  options: reviewOptions.map((a) => ({ id: a.id, name: a.name })),
+                  options: reviewOptions.map((a) => ({ id: a.id, name: a.name, harness: a.harness })),
                   defaultAgent: defaultReviewer,
+                  // The preview's turns; an older service names only the
+                  // latest unapplied turn. Neither: no note.
+                  authorHarnesses: authorHarnesses(
+                    turns,
+                    shownPreview?.p?.turns ?? (shownPreview?.p?.turn ? [shownPreview.p.turn] : []),
+                    savedAgents
+                  ),
                   onReview: reviewTurn,
                   onMerge: mergeTurn,
                 }

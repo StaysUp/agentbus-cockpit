@@ -1787,6 +1787,7 @@ describe('Agents', () => {
     expect(formLabels(r)).toEqual([
       'Name',
       'Description (optional)',
+      'Mode',
       'Harness',
       'Access',
       'Model (optional)',
@@ -1827,7 +1828,7 @@ describe('Agents', () => {
     expect((form().querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Codex');
     await submitForm(form());
     const post = svc.reqs.find((q) => q.path === '/api/v0/agents' && q.method === 'POST');
-    expect(post?.body).toEqual({ name: 'Codex', harness: 'codex', access: 'subscription' });
+    expect(post?.body).toEqual({ name: 'Codex', harness: 'codex', access: 'subscription', mode: 'direct' });
     r.unmount();
   });
 
@@ -1853,6 +1854,7 @@ describe('Agents', () => {
       harness: 'claude',
       access: 'openrouter',
       model: 'qwen/qwen3-coder:free',
+      mode: 'direct',
     });
     // The form closes, and the new agent is a row of the Agents column, with
     // no session yet.
@@ -2002,7 +2004,7 @@ describe('Agents', () => {
     await submitForm(form());
     const put = svc.reqs.find((q) => q.method === 'PUT');
     expect(put?.path).toBe('/api/v0/agents/claude');
-    expect(put?.body).toEqual({ name: 'Claude Code', harness: 'claude', access: 'subscription', model: 'opus', description: '' });
+    expect(put?.body).toEqual({ name: 'Claude Code', harness: 'claude', access: 'subscription', model: 'opus', description: '', mode: 'copy' });
     expect(r.container.querySelector('.agent-form')).toBeNull();
 
     await click(r.container.querySelector('#agents [data-agent="codex"]'));
@@ -2347,6 +2349,42 @@ describe('The sessions list and rename', () => {
     expect(r.container.querySelector('#sessions .sess[data-session="s2"] .s-tt')?.textContent).toBe('Login fix');
     // The rename selects nothing: s1 stays on screen.
     expect(shownSession(r.container)).toBe('s1');
+    r.unmount();
+  });
+
+  it.each([
+    { pencil: '#sessions .s-rename', isComposing: true, keyCode: 0 },
+    { pencil: '#c-head .c-rename', isComposing: true, keyCode: 0 },
+    { pencil: '#sessions .s-rename', isComposing: false, keyCode: 229 },
+    { pencil: '#c-head .c-rename', isComposing: false, keyCode: 229 },
+  ])('Enter confirming an IME candidate keeps the name editor open ($pencil, isComposing=$isComposing, keyCode=$keyCode)', async ({ pencil, isComposing, keyCode }) => {
+    const svc = fakeService({ sessions: [row('s1', { title: 'first words' })], events: { s1: oneTurn('s1', 'one') } });
+    const r = await mount(svc);
+    await click(r.container.querySelector(pencil));
+    const box = r.container.querySelector('.title-edit input') as HTMLInputElement;
+    await setValue(box, '日本語');
+    const confirm = new KeyboardEvent('keydown', { key: 'Enter', isComposing, keyCode, bubbles: true, cancelable: true });
+    await act(async () => {
+      // Safari can end composition before delivering the confirming Enter.
+      if (!isComposing) box.dispatchEvent(new CompositionEvent('compositionend', { data: '日本語', bubbles: true }));
+      box.dispatchEvent(confirm);
+    });
+    await settle();
+    expect(svc.reqs.filter((q) => q.method === 'PATCH')).toEqual([]);
+    expect(r.container.querySelector('.title-edit input')).toBe(box);
+    expect(box.disabled).toBe(false);
+    expect(confirm.defaultPrevented).toBe(false);
+
+    await act(async () => {
+      if (isComposing) box.dispatchEvent(new CompositionEvent('compositionend', { data: '日本語', bubbles: true }));
+    });
+    // A separate, ordinary Enter saves the completed name.
+    await act(async () => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    expect(svc.reqs.filter((q) => q.method === 'PATCH').map((q) => q.body)).toEqual([{ title: '日本語' }]);
+    expect(r.container.querySelector('.title-edit')).toBeNull();
     r.unmount();
   });
 
