@@ -2,7 +2,9 @@ import { readOutcome, WorkspaceOutcome } from './outcome';
 import { messageOf, MessageState, sentOf, STEER_API, takesSteer } from './steer';
 import { sessionAgentBody, takesSessionAgent } from './sessionAgent';
 import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
+import { ATTACHMENT_API, readAttachments, takesAttachments } from './attachments';
 import {
+  Attachment,
   QueuedTurn,
   ConnectView,
   SubscriptionList,
@@ -129,6 +131,7 @@ function turnRow(t: ApiTurn, n: number): Turn {
     // The list carries facts only. The whole prompt and reply come from the
     // single turn (getTurnText), loaded for each turn the cockpit shows.
     prompt: '',
+    attachments: readAttachments(t.attachments),
     reply: undefined,
     model: t.model || undefined,
     modelCalls: typeof t.model_calls === 'number' ? t.model_calls : undefined,
@@ -480,6 +483,7 @@ export class LiveDataSource implements DataSource {
       reply: t?.reply || undefined,
       replies: replies.length ? replies : undefined,
       output: typeof t?.output === 'string' && t.output !== '' ? t.output : undefined,
+      attachments: readAttachments(t?.attachments),
     };
   }
 
@@ -872,6 +876,7 @@ export class LiveDataSource implements DataSource {
     const session = await this.send<{ session: string }>('POST', '/api/v0/sessions', sBody);
 
     const tBody: Record<string, unknown> = { session: session.session, agent: req.agent, prompt: req.prompt };
+    if (req.attachments?.length) tBody.attachments = req.attachments;
     if (req.model) tBody.model = req.model;
     if (key) tBody.idempotency_key = key;
     return this.post('/api/v0/turns', tBody);
@@ -889,6 +894,7 @@ export class LiveDataSource implements DataSource {
     if (key) sBody.idempotency_key = key;
     const session = await this.postChecked<{ session: string }>('/api/v0/sessions', sBody, req.onChecking);
     const tBody: Record<string, unknown> = { session: session.session, agent: req.agent, prompt: req.prompt };
+    if (req.attachments?.length) tBody.attachments = req.attachments;
     if (req.model) tBody.model = req.model;
     if (key) tBody.idempotency_key = key;
     return this.post('/api/v0/turns', tBody);
@@ -906,14 +912,41 @@ export class LiveDataSource implements DataSource {
   // session cannot be continued from here.
   async sendMessage(
     sessionId: string,
-    req: { prompt: string; model?: string; agent?: string; idempotency_key?: string }
+    req: { prompt: string; attachments?: string[]; model?: string; agent?: string; idempotency_key?: string }
   ): Promise<Started> {
     const body: Record<string, unknown> = { session: sessionId, prompt: req.prompt };
+    if (req.attachments?.length) body.attachments = req.attachments;
     if (req.model) body.model = req.model;
     if (req.agent) body.agent = req.agent;
     if (req.idempotency_key) body.idempotency_key = req.idempotency_key;
     const started = await this.post('/api/v0/turns', body);
     return { ...started, sent: sentOf(started) };
+  }
+
+  // POST /api/v0/attachments: upload raw image bytes and return attachment metadata.
+  async uploadAttachment(file: Blob, name?: string): Promise<Attachment> {
+    const params = name ? `?${new URLSearchParams({ name })}` : '';
+    const headers: Record<string, string> = {
+      ...this.headers(),
+      'Content-Type': file.type || 'application/octet-stream',
+    };
+    const res = await fetch(`${this.baseUrl}${ATTACHMENT_API.uploadPath}${params}`, {
+      method: 'POST',
+      headers,
+      body: file,
+    });
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    return res.json();
+  }
+
+  // GET /api/v0/attachments/{id}: fetch image bytes using Authorization header.
+  async fetchAttachment(id: string, signal?: AbortSignal): Promise<Blob> {
+    const res = await fetch(`${this.baseUrl}${ATTACHMENT_API.itemPath(id)}`, {
+      headers: this.headers('image/*'),
+      signal,
+    });
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    return res.blob();
   }
 
   // GET /api/v0/sessions/{id}/messages/{message}: where a message stands.
@@ -1232,6 +1265,11 @@ export class LiveDataSource implements DataSource {
   // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts).
   async takesSessionAgent(): Promise<boolean> {
     return takesSessionAgent(await this.describe());
+  }
+
+  // Whether the service supports image attachments (data/attachments.ts).
+  async takesAttachments(): Promise<boolean> {
+    return takesAttachments(await this.describe());
   }
 
   async getVersion(): Promise<VersionInfo> {

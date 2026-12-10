@@ -4,6 +4,14 @@ import type { FolderInfo } from './data/folders';
 import type { FolderListing } from './data/folderBrowse';
 import type { TurnState } from './data/turnState';
 import type { MessageState, Sent } from './data/steer';
+export interface Attachment {
+  id: string;
+  sha256: string;
+  media_type: string;
+  name: string;
+  size: number;
+}
+
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
@@ -39,6 +47,8 @@ export interface CockpitEvent {
   // On model.responded: the call's price in USD, and whether it is exact.
   cost_usd?: number;
   cost_complete?: boolean;
+  // On turn.started: image attachments sent with the turn.
+  attachments?: Attachment[];
   [key: string]: unknown;
 }
 
@@ -101,6 +111,8 @@ export interface Turn {
   // turn, or from the recorded events for a file; empty until it is loaded.
   prompt: string;
   promptTruncated?: boolean;
+  // Image attachments sent with this turn, from the turn list, single turn or record.
+  attachments?: Attachment[];
   // The reply to the turn's last model call, loaded from the single turn or
   // the record; and the model that call asked for and how many calls the
   // turn made (facts the list carries). Undefined when not loaded. A loaded
@@ -189,6 +201,7 @@ export interface TurnText {
   replies?: Answer[];
   // A turn of the shell agent, once it ended: the end of what its line wrote.
   output?: string;
+  attachments?: Attachment[];
 }
 
 // One turn's events, and what the cockpit reads from them.
@@ -199,6 +212,7 @@ export interface TurnDetail {
   // The whole prompt from the turn's turn.started, cleaned and raw.
   prompt?: string;
   rawPrompt?: string;
+  attachments?: Attachment[];
   // The text of the last call's reply.
   agentResponse?: string;
   // Every answer the turn gave, oldest first: one per turn.completed, the text
@@ -325,6 +339,8 @@ export interface Harness {
   // with whether it can. Read for the Agents tab of Settings; the cockpit names
   // no vendor of its own. Absent from a service that does not say.
   always_off?: AlwaysOff[];
+  // True when a turn on this harness accepts image attachments.
+  images?: boolean;
 }
 
 // One thing a harness always has turned off (GET /api/v0/harnesses,
@@ -465,6 +481,7 @@ export interface RunRequest {
   // another (shell, for a "!" line). Absent sends none.
   sessionAgent?: string;
   prompt: string;
+  attachments?: string[];
   model?: string;
   idempotency_key?: string;
   // Called once when the machine starts checking a typed folder (the
@@ -1002,6 +1019,13 @@ export interface DataSource {
   // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts),
   // from the same OpenAPI description. App reads it once, beside steers.
   takesSessionAgent?(): Promise<boolean>;
+  // Whether the service supports image attachments (data/attachments.ts), from
+  // the same OpenAPI description.
+  takesAttachments?(): Promise<boolean>;
+  // POST /api/v0/attachments: store raw image bytes and get its attachment metadata.
+  uploadAttachment?(file: Blob, name?: string): Promise<Attachment>;
+  // GET /api/v0/attachments/{id}: fetch the image bytes with the bearer header.
+  fetchAttachment?(id: string, signal?: AbortSignal): Promise<Blob>;
   // GET /api/v0/sessions/{id}/messages/{message}: where a message stands
   // (data/steer.ts). null for an answer the cockpit cannot read.
   getMessage?(session: string, message: string): Promise<MessageState | null>;
@@ -1069,7 +1093,7 @@ export interface DataSource {
   // agent names a saved agent: the turn runs on it, in the session's folder.
   sendMessage?(
     sessionId: string,
-    req: { prompt: string; model?: string; agent?: string; idempotency_key?: string }
+    req: { prompt: string; attachments?: string[]; model?: string; agent?: string; idempotency_key?: string }
   ): Promise<Started>;
   // A source that keeps a record has this: the session's "!" command events
   // from before AgentBus 0.5, oldest first, each as a ShellRun in the state
