@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
-import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnDetail, TurnOrigin, Answer, WorkspaceMode } from '../types';
+import { Attachment, CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnDetail, TurnOrigin, Answer, WorkspaceMode } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
 import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
@@ -13,7 +13,23 @@ import { sessionAgent } from '../data/sessionAgent';
 import { modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
 import { TitleEdit } from './TitleEdit';
-import { ArrowDownIcon, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
+import { ArrowDownIcon, ImageIcon, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
+import {
+  AttachmentLightbox,
+  ComposerAttachments,
+  DraftAttachment,
+  FetchAttachmentFn,
+  LightboxImage,
+  primeAttachmentCache,
+  readPrimedAttachmentUrl,
+  TurnAttachments,
+} from './Attachments';
+import {
+  ALLOWED_IMAGE_TYPES,
+  extractFilesFromTransfer,
+  inferImageType,
+  validateAttachmentList,
+} from '../data/attachments';
 import { CommandLine } from './CommandLine';
 import { ApiCommand } from '../data/jobs';
 import { ShellEntry } from './ShellEntry';
@@ -52,7 +68,12 @@ interface ConvoColumnProps {
   // name none and run on it. key is the
   // message's idempotency_key, which its turn carries. A message sent while
   // a turn runs is queued behind it: the answer says queued.
-  onSend?: (prompt: string, agent: string | undefined, key: string) => Promise<Started | undefined | void>;
+  onSend?: (prompt: string, agent: string | undefined, key: string, attachments?: string[]) => Promise<Started | undefined | void>;
+  // Uploads an image attachment (POST /api/v0/attachments) before sending a turn.
+  // Absent on older services or read-only sources.
+  onUploadAttachment?: (file: Blob, name?: string) => Promise<Attachment>;
+  // Fetches persisted attachment bytes (GET /api/v0/attachments/{id}) with auth.
+  fetchAttachment?: FetchAttachmentFn;
   // Opens a saved agent's dialog: the link on a send its mode refused.
   onOpenAgent?: (agent: SavedAgent) => void;
   // The service steers (data/steer.ts): a message to the agent of the running
@@ -415,6 +436,10 @@ export interface Pending {
   cancelling?: 'cancel' | 'edit';
   // Why a Cancel or Edit did not take, in plain words or the API's.
   cancelError?: string;
+  // Image attachments sent with this message.
+  attachments?: Attachment[];
+  // Local object URLs for optimistic thumbnails when fetchAttachment is absent.
+  localAttachmentUrls?: Record<string, string>;
 }
 
 // An asked session's title is cut to this many characters on its line; the
@@ -469,6 +494,7 @@ export interface QueuedRow {
   agent?: string;
   ahead?: number;
   prompt?: string;
+  attachments?: Attachment[];
   // Asked by AgentBus (a delivered result) or another agent, not the person:
   // it shows in the queue, and the person may not edit or cancel it.
   byOthers?: boolean;
@@ -543,6 +569,9 @@ interface TurnBlockProps {
   onStopTurn?: () => Promise<void>;
   // For a delivered answer: the ask it answers, when the cockpit has it.
   replyAsk?: string;
+  // Authenticated attachment fetch and lightbox trigger, given when the turn has images.
+  fetchAttachment?: FetchAttachmentFn;
+  onOpenAttachment?: (img: LightboxImage) => void;
   // Tells the column which element shows the turn, for the scroll.
   register: (turn: string, el: HTMLDivElement | null) => void;
 }
@@ -566,6 +595,8 @@ const TurnBlock = React.memo(function TurnBlock({
   onStopAsked,
   onStopTurn,
   replyAsk,
+  fetchAttachment,
+  onOpenAttachment,
   register,
 }: TurnBlockProps) {
   const detail = turn.detail;
@@ -667,6 +698,13 @@ const TurnBlock = React.memo(function TurnBlock({
             <OriginLine turn={turn} agents={agents} onOpenSession={onOpenSession} />
             <div className={`m-user${turn.origin ? ' from-agent' : ''}`}>
               <div className={`bubble${turn.origin?.kind === 'result' ? ' delivered' : ''}`}>
+                {turn.attachments && turn.attachments.length > 0 && (
+                  <TurnAttachments
+                    attachments={turn.attachments}
+                    fetchAttachment={fetchAttachment}
+                    onOpen={onOpenAttachment}
+                  />
+                )}
                 {turn.prompt}
                 {turn.promptTruncated ? '…' : ''}
               </div>
@@ -795,6 +833,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   resumable,
   open,
   onSend,
+  onUploadAttachment,
+  fetchAttachment,
   onOpenAgent,
   steers,
   getMessage,
@@ -1094,6 +1134,25 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const pending = keptPending ?? localPending;
   const setPending = onPending ?? setLocalPending;
   const [sendError, setSendError] = useState<string | null>(null);
+  const [draftAttachments, setDraftAttachments] = useState<DraftAttachment[]>([]);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
+  const openLightbox = useCallback((img: LightboxImage) => setLightbox(img), []);
+  // Track Object URLs created for draft previews so they are revoked on remove or unmount.
+  const draftUrlsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const urls = draftUrlsRef.current;
+    return () => {
+      for (const u of urls) {
+        if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(u);
+      }
+      urls.clear();
+    };
+  }, []);
   // The record's queued turns, as pending rows. The browser's own message for
   // a turn shows at once and is the same row as the record's turn: it keeps
   // its place and takes the record's place in line. Cancel and Edit state of
@@ -1117,6 +1176,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       ahead: q.ahead,
       turn: q.id,
       agent: q.agent,
+      attachments: q.attachments,
       fromRecord: true,
       byOthers: q.byOthers,
       cancelling: recordUi[q.id]?.cancelling,
@@ -1267,6 +1327,81 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // it goes to that turn as a note (steer, below).
   const busy = active > 0 || turnAtWork(lastState);
   const canStop = !!onStop && !!stopTarget?.agent;
+  const hasContent = draft.trim() !== '' || draftAttachments.length > 0;
+  const canAttach = !!onUploadAttachment && canSend;
+
+  const addFiles = (files: File[]) => {
+    if (!canAttach || files.length === 0) return;
+    const { accepted, error } = validateAttachmentList(draftAttachments.length, files);
+    setAttachError(error);
+    if (accepted.length === 0) return;
+    const added: DraftAttachment[] = accepted.map((file) => {
+      const mediaType = inferImageType(file) ?? (file.type || 'image/png');
+      const ext = mediaType.split('/')[1] || 'png';
+      const name = file.name && file.name.trim() !== '' ? file.name : `pasted-image.${ext === 'jpeg' ? 'jpg' : ext}`;
+      const previewUrl =
+        typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : '';
+      if (previewUrl) draftUrlsRef.current.add(previewUrl);
+      return { localId: messageKey(), file, previewUrl, name, size: file.size, mediaType };
+    });
+    setDraftAttachments((cur) => [...cur, ...added]);
+  };
+
+  const removeDraftAttachment = (localId: string) => {
+    setAttachError(null);
+    setDraftAttachments((cur) => {
+      const target = cur.find((x) => x.localId === localId);
+      if (target?.previewUrl && draftUrlsRef.current.has(target.previewUrl)) {
+        if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(target.previewUrl);
+        draftUrlsRef.current.delete(target.previewUrl);
+      }
+      return cur.filter((x) => x.localId !== localId);
+    });
+  };
+
+  const transferHasFiles = (dt: DataTransfer | null | undefined): boolean => {
+    if (!dt) return false;
+    if (dt.files && dt.files.length > 0) return true;
+    if (dt.types && Array.from(dt.types).includes('Files')) return true;
+    return false;
+  };
+
+  const onInputPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!canAttach) return;
+    const files = extractFilesFromTransfer(e.clipboardData);
+    if (files.length === 0) return;
+    e.preventDefault();
+    addFiles(files);
+  };
+
+  const onBoxDragEnter = (e: React.DragEvent<HTMLFormElement>) => {
+    if (!canAttach || !transferHasFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepth.current += 1;
+    setDragging(true);
+  };
+
+  const onBoxDragOver = (e: React.DragEvent<HTMLFormElement>) => {
+    if (!canAttach || !transferHasFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const onBoxDragLeave = () => {
+    if (!canAttach) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragging(false);
+  };
+
+  const onBoxDrop = (e: React.DragEvent<HTMLFormElement>) => {
+    if (!canAttach) return;
+    dragDepth.current = 0;
+    setDragging(false);
+    const files = extractFilesFromTransfer(e.dataTransfer);
+    if (files.length === 0) return;
+    e.preventDefault();
+    addFiles(files);
+  };
 
   const stop = async () => {
     if (!stopTarget || lastStopping) return;
@@ -1310,6 +1445,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     agent: ownAgent,
     command: bangLine(draft) !== null,
     text: draft,
+    hasAttachments: draftAttachments.length > 0,
   });
   const sendLabel = busy && !steer.steer ? 'Queue' : 'Send';
   const noSteer = draft.trim() !== '' ? steer.why : undefined;
@@ -1332,21 +1468,70 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     e.preventDefault();
     const prompt = draft;
     const line = bangLine(prompt);
-    if (!canSend || prompt.trim() === '') return;
+    const hasAtts = draftAttachments.length > 0;
+    if (!canSend || uploading || (prompt.trim() === '' && !hasAtts)) return;
+    if (line !== null && hasAtts) {
+      setAttachError('Shell commands (!) do not accept image attachments.');
+      return;
+    }
+
+    let uploaded: Attachment[] | undefined;
+    let localUrls: Record<string, string> | undefined;
+    if (hasAtts) {
+      if (!onUploadAttachment) return;
+      setUploading(true);
+      setAttachError(null);
+      setSendError(null);
+      const updated = [...draftAttachments];
+      const list: Attachment[] = [];
+      const urls: Record<string, string> = {};
+      try {
+        for (let i = 0; i < updated.length; i++) {
+          const item = updated[i];
+          let meta = item.uploaded;
+          if (!meta) {
+            if (!item.file) throw new Error('Image data is no longer available.');
+            meta = await onUploadAttachment(item.file, item.name);
+            updated[i] = { ...item, uploaded: meta };
+            if (fetchAttachment) primeAttachmentCache(fetchAttachment, meta.id, item.file);
+          }
+          list.push(meta);
+          const cached = readPrimedAttachmentUrl(fetchAttachment, meta.id);
+          if (cached) urls[meta.id] = cached;
+          else if (item.previewUrl) urls[meta.id] = item.previewUrl;
+        }
+      } catch (err) {
+        setDraftAttachments(updated);
+        setAttachError((err as Error).message || 'Image upload failed.');
+        setUploading(false);
+        return;
+      }
+      setUploading(false);
+      uploaded = list;
+      if (Object.keys(urls).length > 0) localUrls = urls;
+    }
+
     const p: Pending = {
       key: messageKey(),
       prompt,
       turnsAtSend: turnCount,
       state: 'sending',
       agent: line !== null ? SHELL_HARNESS : firstMessageAgent,
+      ...(uploaded ? { attachments: uploaded } : {}),
+      ...(localUrls ? { localAttachmentUrls: localUrls } : {}),
     };
     setPending((list) => [...list, p]);
     setSendError(null);
+    setAttachError(null);
     setDraft('');
+    if (hasAtts) setDraftAttachments([]);
     setSentTick((n) => n + 1);
     const set = (patch: Partial<Pending>) => setPending((list) => list.map((x) => (x.key === p.key ? { ...x, ...patch } : x)));
     try {
-      const started = await onSend!(line ?? p.prompt, p.agent, p.key);
+      const attIds = uploaded && uploaded.length > 0 ? uploaded.map((a) => a.id) : undefined;
+      const started = attIds
+        ? await onSend!(line ?? p.prompt, p.agent, p.key, attIds)
+        : await onSend!(line ?? p.prompt, p.agent, p.key);
       const sent = started ? started.sent : undefined;
       if (started && sent?.pending) set({ state: 'pending', turn: started.turn, message: sent.message, steer: sent.steer });
       else if (started && started.state === 'submitted') set({ state: 'submitted', ahead: started.ahead, turn: started.turn, queuedAt: steadyNow(), message: sent?.message, steer: sent?.steer });
@@ -1359,13 +1544,33 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       });
     }
   };
+  const restorePendingAttachments = (p: Pending) => {
+    if (!onUploadAttachment || !p.attachments || p.attachments.length === 0) return;
+    setDraftAttachments((cur) => {
+      const existingIds = new Set(cur.map((x) => x.uploaded?.id).filter(Boolean));
+      const restored: DraftAttachment[] = [];
+      for (const att of p.attachments!) {
+        if (existingIds.has(att.id)) continue;
+        restored.push({
+          localId: messageKey(),
+          previewUrl: p.localAttachmentUrls?.[att.id] ?? readPrimedAttachmentUrl(fetchAttachment, att.id) ?? '',
+          name: att.name,
+          size: att.size,
+          mediaType: att.media_type,
+          uploaded: att,
+        });
+      }
+      return restored.length > 0 ? [...cur, ...restored] : cur;
+    });
+  };
   // A refused message leaves the screen when it is dismissed.
   const dismiss = (p: Pending) => setPending((list) => list.filter((x) => x.key !== p.key));
   // Back to the box: the failed message leaves the list, its text goes
   // after whatever is typed there.
   const takeBack = (p: Pending) => {
     setPending((list) => list.filter((x) => x.key !== p.key));
-    setDraft((d) => (d.trim() === '' ? p.prompt : `${d}\n${p.prompt}`));
+    if (p.prompt !== '') setDraft((d) => (d.trim() === '' ? p.prompt : `${d}\n${p.prompt}`));
+    restorePendingAttachments(p);
     inputRef.current?.focus();
   };
 
@@ -1392,7 +1597,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       else setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
         const text = editText(p);
-        setDraft((d) => (d.trim() === '' ? text : `${d}\n${text}`));
+        if (text !== '') setDraft((d) => (d.trim() === '' ? text : `${d}\n${text}`));
+        restorePendingAttachments(p);
         inputRef.current?.focus();
       }
     } catch (err) {
@@ -1518,7 +1724,17 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       data-key={p.key}
     >
       <div className="m-user">
-        <div className="bubble prog">{p.prompt || (p.fromRecord ? '…' : '')}</div>
+        <div className="bubble prog">
+          {p.attachments && p.attachments.length > 0 && (
+            <TurnAttachments
+              attachments={p.attachments}
+              localUrls={p.localAttachmentUrls}
+              fetchAttachment={fetchAttachment}
+              onOpen={openLightbox}
+            />
+          )}
+          {p.prompt || (p.fromRecord && !(p.attachments && p.attachments.length > 0) ? '…' : '')}
+        </div>
       </div>
       {p.state === 'delivered' && p.deliveredTo ? (
         <DeliveredFoot into={p.deliveredTo} turns={session.turnsList} onOpen={openTurn} />
@@ -1773,6 +1989,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   onStopAsked={onStopAsked ? stopAsked : undefined}
                   onStopTurn={canStop && turn.id === stopTarget?.id ? stopLast : undefined}
                   replyAsk={facts?.ask}
+                  fetchAttachment={turn.attachments && turn.attachments.length > 0 ? fetchAttachment : undefined}
+                  onOpenAttachment={openLightbox}
                   register={registerTurn}
                 />
                 {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
@@ -1885,7 +2103,20 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             </Button>
           </div>
         )}
-        <form className="box" onSubmit={send}>
+        <form
+          className={`box${dragging ? ' drop-over' : ''}`}
+          onSubmit={send}
+          onDragEnter={onBoxDragEnter}
+          onDragOver={onBoxDragOver}
+          onDragLeave={onBoxDragLeave}
+          onDrop={onBoxDrop}
+        >
+          <ComposerAttachments
+            items={draftAttachments}
+            disabled={uploading}
+            onRemove={removeDraftAttachment}
+            onPreview={openLightbox}
+          />
           <textarea
             id="input"
             ref={inputRef}
@@ -1893,27 +2124,59 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             placeholder={`Message ${nextName || agentName || 'the agent'}…`}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onPaste={onInputPaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
               }
             }}
-            disabled={!canSend}
+            disabled={!canSend || uploading}
           />
           <div className="box-row">
+            {onUploadAttachment && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={ALLOWED_IMAGE_TYPES.join(',')}
+                  multiple
+                  hidden
+                  onChange={(e) => {
+                    const list = e.target.files ? Array.from(e.target.files) : [];
+                    e.target.value = '';
+                    addFiles(list);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="icon-btn att-add"
+                  disabled={!canAttach || uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Attach image"
+                  title="Attach image (or paste / drop)"
+                >
+                  <ImageIcon />
+                </button>
+              </>
+            )}
             {/* The box holds only Send (or Queue). Stop is on the running
                 turn's status line. */}
             <button
               type="submit"
               className="go"
               title={sendLabel === 'Queue' ? 'Runs after the running turn' : undefined}
-              disabled={!canSend || draft.trim() === ''}
+              disabled={!canSend || !hasContent || uploading}
             >
-              {sendLabel}
+              {uploading ? 'Uploading…' : sendLabel}
             </button>
           </div>
         </form>
+        {attachError && (
+          <Notice kind="error" className="att-error">
+            {attachError}
+          </Notice>
+        )}
         {onSend && (why || noSteer) && (
           <div className="reply-foot">
             <span className="reply-why">{why ?? noSteer}</span>
@@ -1921,6 +2184,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         )}
         {sendError && <Notice kind="error">{sendError}</Notice>}
       </div>
+      {lightbox && <AttachmentLightbox image={lightbox} onClose={() => setLightbox(null)} />}
     </main>
   );
 };

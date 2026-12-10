@@ -46,6 +46,7 @@ import { startsWithoutWorkspace } from './data/sessionStart';
 import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail } from './data/turns';
 import {
   ApplyPreview,
+  Attachment,
   CockpitEvent,
   DataSource,
   EventSelection,
@@ -111,7 +112,10 @@ const draftKey = (id: number) => `draft-${id}`;
 // One yes-or-no the service's OpenAPI description answers (steer, the
 // session's agent, the agent's mode), read once per data source. A read that
 // fails, or a source that cannot ask, says no.
-function useServiceSays(source: DataSource, ask: 'steers' | 'takesSessionAgent' | 'opensOwnWorkspace'): boolean {
+function useServiceSays(
+  source: DataSource,
+  ask: 'steers' | 'takesSessionAgent' | 'opensOwnWorkspace' | 'takesAttachments'
+): boolean {
   const [yes, setYes] = useState(false);
   useEffect(() => {
     if (!source[ask]) return;
@@ -443,7 +447,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // The shown session's queued turns, from the turn list already read every
   // POLL_MS (queued ones come first): whoever asked for them. The list carries
   // no prompt, so each turn's text is read once, as any turn's text is.
-  const [queuedTexts, setQueuedTexts] = useState<Record<string, string>>({});
+  const [queuedTexts, setQueuedTexts] = useState<Record<string, { prompt: string; attachments?: Attachment[] }>>({});
   const queuedAsked = (queueView && shownId ? queueView.ofSession(shownId) : []).filter((t) => t.state === 'submitted');
   const queuedIds = queuedAsked.map((t) => t.id).join(',');
   const queuedRead = useRef<Set<string>>(new Set());
@@ -456,13 +460,21 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       if (queuedRead.current.has(id)) continue;
       queuedRead.current.add(id);
       dataSource.getTurnText(shownId, id).then(
-        (t) => setQueuedTexts((m) => ({ ...m, [id]: t.prompt })),
+        (t) => setQueuedTexts((m) => ({ ...m, [id]: { prompt: t.prompt, attachments: t.attachments } })),
         () => queuedRead.current.delete(id)
       );
     }
   }, [dataSource, shownId, queuedIds, queueView]);
   const queuedRows: QueuedRow[] | undefined = queueView
-    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, prompt: queuedTexts[t.id], byOthers: !!t.origin }))
+    ? queuedAsked.map((t) => ({
+        id: t.id,
+        key: t.idempotency_key,
+        agent: t.agent_id ?? t.agent,
+        ahead: t.ahead,
+        prompt: queuedTexts[t.id]?.prompt,
+        attachments: queuedTexts[t.id]?.attachments,
+        byOthers: !!t.origin,
+      }))
     : undefined;
   const loading = allSessions === null;
   // A session's title, from the sessions the cockpit holds (GET /sessions).
@@ -1277,6 +1289,17 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // Whether POST /api/v0/sessions picks the workspace from the agent's mode
   // (data/sessionStart.ts); an older service needs one made first.
   const ownWorkspace = useServiceSays(dataSource, 'opensOwnWorkspace') && !!dataSource.startSession;
+  // Whether the service accepts image attachments (POST /api/v0/attachments).
+  const takesAtt = useServiceSays(dataSource, 'takesAttachments');
+  const canAttach = !!dataSource.uploadAttachment && (takesAtt || !dataSource.takesAttachments);
+  const uploadAttachment = useMemo(
+    () => (canAttach ? (file: Blob, name?: string) => dataSource.uploadAttachment!(file, name) : undefined),
+    [dataSource, canAttach]
+  );
+  const fetchAttachment = useMemo(
+    () => (dataSource.fetchAttachment ? (id: string, signal?: AbortSignal) => dataSource.fetchAttachment!(id, signal) : undefined),
+    [dataSource]
+  );
   const [version, setVersion] = useState<VersionInfo | null>(null);
   useEffect(() => {
     if (!dataSource.getVersion) return;
@@ -1340,13 +1363,24 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // The draft's first message, once sent. A message sent after it goes to
   // the session that one opens, never to a second new session.
   const draftRun = useRef<{ id: number; started: Promise<Started> } | null>(null);
-  const sendInDraft = async (d: Draft, prompt: string, agent: string | undefined, key: string): Promise<Started> => {
+  const sendInDraft = async (
+    d: Draft,
+    prompt: string,
+    agent: string | undefined,
+    key: string,
+    attachments?: string[]
+  ): Promise<Started> => {
     const gen = nextSend();
     const id = d.id;
     const first = draftRun.current?.id === id ? draftRun.current.started : null;
     if (first && dataSource.sendMessage) {
       const { session } = await first;
-      const next = await dataSource.sendMessage(session, { prompt, agent, idempotency_key: key });
+      const next = await dataSource.sendMessage(session, {
+        prompt,
+        ...(attachments && attachments.length > 0 ? { attachments } : {}),
+        agent,
+        idempotency_key: key,
+      });
       refreshQueue?.();
       return next;
     }
@@ -1354,7 +1388,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     // first message is a "!" line that runs on shell.
     const run = launchDraft(
       d.workspace,
-      { ...d.req, agent: agent ?? d.req.agent, sessionAgent: takesAgent || !d.workspace ? d.req.agent : undefined, prompt, idempotency_key: key },
+      {
+        ...d.req,
+        agent: agent ?? d.req.agent,
+        sessionAgent: takesAgent || !d.workspace ? d.req.agent : undefined,
+        prompt,
+        ...(attachments && attachments.length > 0 ? { attachments } : {}),
+        idempotency_key: key,
+      },
       d.title,
       gen
     );
@@ -1377,7 +1418,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setDraft((cur) => (cur && cur.id === id ? { ...cur, session: started.session } : cur));
     return started;
   };
-  const sendDraft = draft ? (prompt: string, agent: string | undefined, key: string) => sendInDraft(draft, prompt, agent, key) : undefined;
+  const sendDraft = draft
+    ? (prompt: string, agent: string | undefined, key: string, attachments?: string[]) =>
+        sendInDraft(draft, prompt, agent, key, attachments)
+    : undefined;
   // The draft's session is on screen: the draft is done.
   useEffect(() => {
     if (draft?.session && shown?.session.id === draft.session) setDraft(null);
@@ -1467,11 +1511,16 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // session's running turn: it never waits for that turn to end. key matches
   // the queued message to the turn that runs it.
   const sendMessage = dataSource.sendMessage
-    ? async (prompt: string, agent: string | undefined, key: string): Promise<Started | undefined> => {
+    ? async (prompt: string, agent: string | undefined, key: string, attachments?: string[]): Promise<Started | undefined> => {
         if (shownId === null) return undefined;
         const gen = nextSend();
         const from = shownId;
-        const started = await dataSource.sendMessage!(from, { prompt, agent, idempotency_key: key });
+        const started = await dataSource.sendMessage!(from, {
+          prompt,
+          ...(attachments && attachments.length > 0 ? { attachments } : {}),
+          agent,
+          idempotency_key: key,
+        });
         refreshQueue?.();
         awaitTurn(gen, started, from);
         return started;
@@ -1657,6 +1706,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         answers: text?.replies ?? detail?.answers ?? t.answers,
         // A "!" line's output: text too, so from the single turn.
         output: text?.output ?? t.output,
+        attachments: text?.attachments ?? detail?.attachments ?? t.attachments,
       };
       const turn = detail ? { ...row, detail } : row;
       now.set(t.id, { row: t, text, detail, turn });
@@ -2028,6 +2078,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           resumable
           focusOnOpen
           onSend={sendDraft}
+          onUploadAttachment={uploadAttachment}
+          fetchAttachment={fetchAttachment}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
           onCancelQueued={cancelQueued}
@@ -2051,6 +2103,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           archived={sessionView.archived}
           open={sessionView.open}
           onSend={sendMessage}
+          onUploadAttachment={uploadAttachment}
+          fetchAttachment={fetchAttachment}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
           steers={steers}
           getMessage={getMessage}
@@ -2227,6 +2281,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         // stream that was down could have missed its end — so fold in both.
         rev={selectedTurn ? (turnRev[selectedTurn.id] ?? 0) + reloadKey : 0}
         tabs={panelTabs}
+        fetchAttachment={fetchAttachment}
       />
       )}
       </div>

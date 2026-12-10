@@ -97,7 +97,11 @@ export const ComposerAttachments: React.FC<{
           <button
             type="button"
             className="att-thumb-btn"
-            onClick={() => onPreview({ src: item.previewUrl, name: item.name, size: item.size, mediaType: item.mediaType })}
+            disabled={!item.previewUrl}
+            onClick={() =>
+              item.previewUrl &&
+              onPreview({ src: item.previewUrl, name: item.name, size: item.size, mediaType: item.mediaType })
+            }
             aria-label={`Preview ${item.name}`}
             title={item.name}
           >
