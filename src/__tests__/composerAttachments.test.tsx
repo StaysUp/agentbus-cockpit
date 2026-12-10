@@ -599,4 +599,109 @@ describe('ConvoColumn image attachments', () => {
     });
     expect(revokedUrls).toContain(url);
   });
+
+  it('preserves draft attachments alongside text when switching sessions and back', async () => {
+    const uploadAttachment = vi.fn(async (_blob: Blob, name?: string) =>
+      makeAttachment({ id: 'att_switched', name: name ?? 'kept.png' })
+    );
+    const sendMessage = vi.fn(async () => ({ session: 's1', turn: 'T2', state: 'submitted' as const }));
+    const { source } = liveReplay(
+      [
+        ev({ session: 's1', kind: 'turn.started', turn: 'T1', text: 'First session', agent: 'claude' }),
+        ev({ session: 's1', kind: 'model.requested', turn: 'T1', exchange: 'ex1', model: 'claude-sonnet' }),
+        ev({ session: 's1', kind: 'model.responded', turn: 'T1', exchange: 'ex1', text: 'Hi 1', stop_reason: 'end_turn' }),
+        ev({ session: 's1', kind: 'turn.completed', turn: 'T1' }),
+        ev({ session: 's2', kind: 'turn.started', turn: 'T2', text: 'Second session', agent: 'claude' }),
+        ev({ session: 's2', kind: 'model.requested', turn: 'T2', exchange: 'ex2', model: 'claude-sonnet' }),
+        ev({ session: 's2', kind: 'model.responded', turn: 'T2', exchange: 'ex2', text: 'Hi 2', stop_reason: 'end_turn' }),
+        ev({ session: 's2', kind: 'turn.completed', turn: 'T2' }),
+      ],
+      {
+        takesAttachments: async () => true,
+        uploadAttachment,
+        fetchAttachment: vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })),
+        sendMessage,
+      } as Partial<DataSource>
+    );
+    const origSub = source.subscribe!;
+    source.subscribe = (onEv, onSnap, onState) =>
+      origSub(onEv, (list, cursor) => onSnap?.(list.map((s) => ({ ...s, resumable: true })), cursor), onState);
+
+    const r = await render(<App dataSource={source} />);
+    await until(() => r.container.querySelectorAll('#sessions .sess').length === 2, 'two sessions listed');
+    await until(() => r.container.querySelector('.att-add') !== null, 'attach enabled');
+
+    const firstSessionId = r.container.querySelector('#convo')?.getAttribute('data-session');
+    expect(firstSessionId).toBeTruthy();
+
+    // Draft text + image in the first session.
+    const input1 = r.container.querySelector('#input') as HTMLTextAreaElement;
+    await typeText(input1, 'Draft with image');
+    await pasteFiles(input1, [pngFile('keep-me.png', 256)]);
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(1);
+    const draftPreviewUrl = r.container.querySelector('.att-chip img')!.getAttribute('src')!;
+
+    // Switch to the other session.
+    const rows = [...r.container.querySelectorAll('#sessions .sess')];
+    const otherRow = rows.find((el) => !el.classList.contains('on'))!;
+    await click(otherRow);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') !== firstSessionId, 'switched away');
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(0);
+    // Retained draft preview URL must NOT have been revoked when switching away.
+    expect(revokedUrls).not.toContain(draftPreviewUrl);
+
+    // Switch back to the original session.
+    const origRow = [...r.container.querySelectorAll('#sessions .sess')].find((el) => !el.classList.contains('on'))!;
+    await click(origRow);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') === firstSessionId, 'switched back');
+
+    const restoredInput = r.container.querySelector('#input') as HTMLTextAreaElement;
+    expect(restoredInput.value).toBe('Draft with image');
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(1);
+    expect(r.container.querySelector('.att-name')?.textContent).toBe('keep-me.png');
+    expect(r.container.querySelector('.att-chip img')?.getAttribute('src')).toBe(draftPreviewUrl);
+
+    // Sending the restored draft uploads and sends the preserved image.
+    await click(r.container.querySelector('#c-reply button.go'));
+    await flush();
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+    expect(sendMessage).toHaveBeenCalledWith(
+      firstSessionId,
+      expect.objectContaining({ prompt: 'Draft with image', attachments: ['att_switched'] })
+    );
+  });
+
+  it('releases original draft preview URL immediately after submitting when fetchAttachment primes a cache URL', async () => {
+    const upload = vi.fn(async () => makeAttachment({ id: 'att_rel', name: 'rel.png' }));
+    const onSend = vi.fn(async () => ({ session: 's1', turn: 'T2', state: 'submitted' as const }));
+    const fetchAttachment = vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }));
+
+    const r = await render(
+      <ConvoColumn
+        session={baseSession()}
+        selectedTurn={null}
+        onSelectTurn={() => {}}
+        resumable
+        onSend={onSend}
+        onUploadAttachment={upload}
+        fetchAttachment={fetchAttachment}
+      />
+    );
+
+    const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+    await pasteFiles(input, [pngFile('rel.png', 200)]);
+    const draftUrl = r.container.querySelector('.att-chip img')!.getAttribute('src')!;
+    expect(revokedUrls).not.toContain(draftUrl);
+
+    await click(r.container.querySelector('#c-reply button.go'));
+    await flush();
+
+    // Original draft preview URL must be revoked right after submission (without waiting for unmount),
+    // while the pending bubble renders the primed cache URL.
+    expect(revokedUrls).toContain(draftUrl);
+    const pendingImgUrl = r.container.querySelector('.tb.pending .m-att-img')?.getAttribute('src');
+    expect(pendingImgUrl).toBeTruthy();
+    expect(pendingImgUrl).not.toBe(draftUrl);
+    expect(revokedUrls).not.toContain(pendingImgUrl);
+  });
 });

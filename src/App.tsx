@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { noteAttention } from './utils/tabAttention';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
-import { disposeAttachmentCache } from './components/Attachments';
+import { disposeAttachmentCache, DraftAttachment, revokeBlobUrl } from './components/Attachments';
 import { agentNameOf, authorHarnesses, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
@@ -1488,6 +1488,23 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     if (text === '') draftsRef.current.delete(id);
     else draftsRef.current.set(id, text);
   }, []);
+  // Unsent image attachments paired with each session's text draft.
+  const draftAttachmentsRef = useRef(new Map<string, DraftAttachment[]>());
+  const onDraftAttachmentsChange = useCallback((id: string, items: DraftAttachment[]) => {
+    if (items.length === 0) draftAttachmentsRef.current.delete(id);
+    else draftAttachmentsRef.current.set(id, items);
+  }, []);
+  useEffect(() => {
+    const map = draftAttachmentsRef.current;
+    return () => {
+      for (const items of map.values()) {
+        for (const item of items) {
+          if (item.ownsPreviewUrl && item.previewUrl) revokeBlobUrl(item.previewUrl);
+        }
+      }
+      map.clear();
+    };
+  }, []);
   const shownSessionId = shownId;
   const onPending = useCallback(
     (update: PendingUpdate) => {
@@ -2118,6 +2135,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           onPrefillTaken={() => setPrefill(null)}
           savedDraft={draftsRef.current.get(sessionView.id)}
           onDraftChange={onDraftChange}
+          savedDraftAttachments={draftAttachmentsRef.current.get(sessionView.id)}
+          onDraftAttachmentsChange={onDraftAttachmentsChange}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
           pending={pendingBySession[pendingKey(sessionView.id)] ?? NO_PENDING}

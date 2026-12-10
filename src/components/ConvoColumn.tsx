@@ -23,6 +23,7 @@ import {
   LightboxImage,
   primeAttachmentCache,
   readPrimedAttachmentUrl,
+  revokeBlobUrl,
   TurnAttachments,
 } from './Attachments';
 import {
@@ -163,6 +164,10 @@ interface ConvoColumnProps {
   // onDraftChange hands back each change. Absent: kept here only.
   savedDraft?: string;
   onDraftChange?: (sessionId: string, text: string) => void;
+  // Unsent image attachments paired with this session's text draft so they
+  // survive switching sessions and back. Absent: kept here and revoked on unmount.
+  savedDraftAttachments?: DraftAttachment[];
+  onDraftAttachmentsChange?: (sessionId: string, items: DraftAttachment[]) => void;
   // The sessions this session asked (ask_agent, review_turn, run_command)
   // that are still under way (data/tree.ts runningAsks): one level only. Each
   // is one line in Waiting on, above the message box, gone when its work
@@ -856,6 +861,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onPrefillTaken,
   savedDraft,
   onDraftChange,
+  savedDraftAttachments,
+  onDraftAttachmentsChange,
   agents,
   agentDot,
   defaultAgent,
@@ -1135,7 +1142,13 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const pending = keptPending ?? localPending;
   const setPending = onPending ?? setLocalPending;
   const [sendError, setSendError] = useState<string | null>(null);
-  const [draftAttachments, setDraftAttachments] = useState<DraftAttachment[]>([]);
+  const [draftAttachments, setDraftAttachments] = useState<DraftAttachment[]>(() => savedDraftAttachments ?? []);
+  const draftAttachmentsRef = useRef<DraftAttachment[]>(draftAttachments);
+  draftAttachmentsRef.current = draftAttachments;
+  const onDraftAttachmentsChangeRef = useRef(onDraftAttachmentsChange);
+  onDraftAttachmentsChangeRef.current = onDraftAttachmentsChange;
+  const keptPendingRef = useRef(keptPending !== undefined);
+  keptPendingRef.current = keptPending !== undefined;
   const [attachError, setAttachError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -1143,15 +1156,48 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
   const openLightbox = useCallback((img: LightboxImage) => setLightbox(img), []);
-  // Track Object URLs created for draft previews so they are revoked on remove or unmount.
-  const draftUrlsRef = useRef<Set<string>>(new Set());
+  // Sync unsent attachment drafts to the caller so switching sessions preserves them.
   useEffect(() => {
-    const urls = draftUrlsRef.current;
-    return () => {
-      for (const u of urls) {
-        if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(u);
+    onDraftAttachmentsChangeRef.current?.(session.id, draftAttachments);
+  }, [draftAttachments, session.id]);
+  // Track fallback draft preview URLs still referenced by pending rows when fetchAttachment
+  // is absent, so they stay valid until those pending rows disappear or are restored.
+  const fallbackUrlsRef = useRef<Map<string, string[]>>(new Map());
+  useEffect(() => {
+    const map = fallbackUrlsRef.current;
+    if (map.size === 0) return;
+    const activeKeys = new Set(pending.map((p) => p.key));
+    const stillUsed = new Set<string>();
+    for (const item of draftAttachmentsRef.current) {
+      if (item.previewUrl) stillUsed.add(item.previewUrl);
+    }
+    for (const [key, urls] of map) {
+      if (activeKeys.has(key)) {
+        for (const u of urls) stillUsed.add(u);
       }
-      urls.clear();
+    }
+    for (const [key, urls] of [...map.entries()]) {
+      if (activeKeys.has(key)) continue;
+      map.delete(key);
+      for (const u of urls) {
+        if (!stillUsed.has(u)) revokeBlobUrl(u);
+      }
+    }
+  }, [pending]);
+  useEffect(() => {
+    return () => {
+      // Only revoke retained draft preview URLs when this column owns them (not persisted by parent).
+      if (!onDraftAttachmentsChangeRef.current) {
+        for (const item of draftAttachmentsRef.current) {
+          if (item.ownsPreviewUrl && item.previewUrl) revokeBlobUrl(item.previewUrl);
+        }
+      }
+      if (!keptPendingRef.current) {
+        for (const urls of fallbackUrlsRef.current.values()) {
+          for (const u of urls) revokeBlobUrl(u);
+        }
+        fallbackUrlsRef.current.clear();
+      }
     };
   }, []);
   // The record's queued turns, as pending rows. The browser's own message for
@@ -1357,8 +1403,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       const name = file.name && file.name.trim() !== '' ? file.name : `pasted-image.${ext === 'jpeg' ? 'jpg' : ext}`;
       const previewUrl =
         typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : '';
-      if (previewUrl) draftUrlsRef.current.add(previewUrl);
-      return { localId: messageKey(), file, previewUrl, name, size: file.size, mediaType };
+      return { localId: messageKey(), file, previewUrl, ownsPreviewUrl: previewUrl !== '', name, size: file.size, mediaType };
     });
     setDraftAttachments((cur) => [...cur, ...added]);
   };
@@ -1367,9 +1412,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     setAttachError(null);
     setDraftAttachments((cur) => {
       const target = cur.find((x) => x.localId === localId);
-      if (target?.previewUrl && draftUrlsRef.current.has(target.previewUrl)) {
-        if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(target.previewUrl);
-        draftUrlsRef.current.delete(target.previewUrl);
+      if (target?.ownsPreviewUrl && target.previewUrl) {
+        revokeBlobUrl(target.previewUrl);
       }
       return cur.filter((x) => x.localId !== localId);
     });
@@ -1493,6 +1537,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 
     let uploaded: Attachment[] | undefined;
     let localUrls: Record<string, string> | undefined;
+    const releaseAfterSubmit: string[] = [];
+    const fallbackForPending: string[] = [];
     if (hasAtts) {
       if (!onUploadAttachment) return;
       setUploading(true);
@@ -1513,10 +1559,15 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           }
           list.push(meta);
           const cached = readPrimedAttachmentUrl(fetchAttachment, meta.id);
-          if (cached) urls[meta.id] = cached;
-          else if (item.previewUrl) {
+          if (cached) {
+            urls[meta.id] = cached;
+            if (item.ownsPreviewUrl && item.previewUrl && item.previewUrl !== cached) {
+              releaseAfterSubmit.push(item.previewUrl);
+            }
+          } else if (item.previewUrl) {
             await decodeImageUrl(item.previewUrl);
             urls[meta.id] = item.previewUrl;
+            if (item.ownsPreviewUrl) fallbackForPending.push(item.previewUrl);
           }
         }
       } catch (err) {
@@ -1539,11 +1590,13 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       ...(uploaded ? { attachments: uploaded } : {}),
       ...(localUrls ? { localAttachmentUrls: localUrls } : {}),
     };
+    if (fallbackForPending.length > 0) fallbackUrlsRef.current.set(p.key, fallbackForPending);
     setPending((list) => [...list, p]);
     setSendError(null);
     setAttachError(null);
     setDraft('');
     if (hasAtts) setDraftAttachments([]);
+    for (const url of releaseAfterSubmit) revokeBlobUrl(url);
     setSentTick((n) => n + 1);
     const set = (patch: Partial<Pending>) => setPending((list) => list.map((x) => (x.key === p.key ? { ...x, ...patch } : x)));
     try {
@@ -1565,14 +1618,19 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   };
   const restorePendingAttachments = (p: Pending) => {
     if (!onUploadAttachment || !p.attachments || p.attachments.length === 0) return;
+    const ownedFallback = new Set(fallbackUrlsRef.current.get(p.key) ?? []);
+    fallbackUrlsRef.current.delete(p.key);
     setDraftAttachments((cur) => {
       const existingIds = new Set(cur.map((x) => x.uploaded?.id).filter(Boolean));
       const restored: DraftAttachment[] = [];
       for (const att of p.attachments!) {
         if (existingIds.has(att.id)) continue;
+        existingIds.add(att.id);
+        const previewUrl = p.localAttachmentUrls?.[att.id] ?? readPrimedAttachmentUrl(fetchAttachment, att.id) ?? '';
         restored.push({
           localId: messageKey(),
-          previewUrl: p.localAttachmentUrls?.[att.id] ?? readPrimedAttachmentUrl(fetchAttachment, att.id) ?? '',
+          previewUrl,
+          ownsPreviewUrl: ownedFallback.has(previewUrl),
           name: att.name,
           size: att.size,
           mediaType: att.media_type,
