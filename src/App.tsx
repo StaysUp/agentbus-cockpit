@@ -28,7 +28,7 @@ import { SessionsColumn } from './components/SessionsColumn';
 import { FolderInfo, FoldersContext, recentFromSessions, rememberFolder, rememberMachine } from './data/folders';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
-import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
+import { addLiveEvent, LiveTurns, mergeLive, noteEventTime, resetClock } from './data/liveStatus';
 import { workspaceTasks } from './data/workspaceTasks';
 import { keepRows, turnTotal } from './data/turnRows';
 import { runningAsks, startedByPerson, workTree } from './data/tree';
@@ -267,6 +267,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const [dataSource] = useState<DataSource>(
     () => propDataSource || new ReplayDataSource(rawSessionsJsonl)
   );
+  // The events clock learns this source's skew from its events. A new App
+  // mount is a new source (Cockpit keys App on the connection), so the
+  // previous service's offset must not survive it: B's events start their
+  // own clock. Inside one source, the smallest skew still wins. useNow's
+  // readers re-learn the reading on their next render, so no refresh is
+  // needed here.
+  useEffect(() => {
+    resetClock();
+  }, [dataSource]);
   // The turn list, read again every few seconds while the service keeps a queue.
   const queueView = useQueue(queue);
   // The commands agents handed to AgentBus, found through their ons.
