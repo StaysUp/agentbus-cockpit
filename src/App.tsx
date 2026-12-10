@@ -976,7 +976,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // otherwise a slow reply from a session left behind would take the
   // selection from the turn started where the person is now.
   const sendGenRef = useRef(0);
-  const nextSend = () => ++sendGenRef.current;
+  const nextSend = useCallback(() => ++sendGenRef.current, []);
   // from is the session a send was made in; a start has none, and also waits
   // for its new session to be listed. Both waits are set together, or not at
   // all, so a late start reply never pulls the person away.
@@ -1373,9 +1373,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     prompt: string,
     agent: string | undefined,
     key: string,
-    attachments?: string[]
+    attachments?: string[],
+    reservedGen?: number
   ): Promise<Started> => {
-    const gen = nextSend();
+    const gen = reservedGen ?? nextSend();
     const id = d.id;
     const first = draftRun.current?.id === id ? draftRun.current.started : null;
     if (first && dataSource.sendMessage) {
@@ -1424,8 +1425,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     return started;
   };
   const sendDraft = draft
-    ? (prompt: string, agent: string | undefined, key: string, attachments?: string[]) =>
-        sendInDraft(draft, prompt, agent, key, attachments)
+    ? (prompt: string, agent: string | undefined, key: string, attachments?: string[], sendGen?: number) =>
+        sendInDraft(draft, prompt, agent, key, attachments, sendGen)
     : undefined;
   // The draft's session is on screen: the draft is done.
   useEffect(() => {
@@ -1533,9 +1534,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // session's running turn: it never waits for that turn to end. key matches
   // the queued message to the turn that runs it.
   const sendMessage = dataSource.sendMessage
-    ? async (prompt: string, agent: string | undefined, key: string, attachments?: string[]): Promise<Started | undefined> => {
+    ? async (
+        prompt: string,
+        agent: string | undefined,
+        key: string,
+        attachments?: string[],
+        reservedGen?: number
+      ): Promise<Started | undefined> => {
         if (shownId === null) return undefined;
-        const gen = nextSend();
+        const gen = reservedGen ?? nextSend();
         const from = shownId;
         const started = await dataSource.sendMessage!(from, {
           prompt,
@@ -2100,6 +2107,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           resumable
           focusOnOpen
           onSend={sendDraft}
+          onReserveSend={nextSend}
           onUploadAttachment={uploadAttachment}
           fetchAttachment={fetchAttachment}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
@@ -2125,6 +2133,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           archived={sessionView.archived}
           open={sessionView.open}
           onSend={sendMessage}
+          onReserveSend={nextSend}
           onUploadAttachment={uploadAttachment}
           fetchAttachment={fetchAttachment}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
