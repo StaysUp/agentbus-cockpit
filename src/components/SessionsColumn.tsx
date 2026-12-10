@@ -1,32 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import { Button, FoldButton, NewButton, Select } from './Controls';
-import { statusLabel, statusOf, statusTone } from '../data/threadStatus';
 import { SESSION, Sessions, SESSIONS } from '../words';
-import { liveStatus, LiveTurns } from '../data/liveStatus';
-import { sessionAgents } from '../data/turns';
+import { formatElapsed, liveStatus, LiveTurns } from '../data/liveStatus';
 import { modeOf, SavedAgent, SessionSummary } from '../types';
 import { useNow } from '../utils/useNow';
 import { formatAgo, formatCost, formatTokens } from '../utils/format';
 import { Cost } from './Cost';
-import { CopyButton, MenuIcon, PencilIcon, SessionStatus } from './Icons';
-import { LiveLine } from './LiveLine';
+import { CopyButton, MapIcon, MenuIcon, PencilIcon, SessionStatus } from './Icons';
+import { doingLook, endedState, TreeNode } from '../data/tree';
 import { TitleEdit } from './TitleEdit';
 
 interface SessionsColumnProps {
+  // Only the sessions the person started (data/tree.ts startedByPerson).
   sessions: SessionSummary[];
-  // The sessions with something under way: their own turn queued or running,
-  // or work they asked another agent for. Their row shows the running dot.
-  active?: Set<string>;
   selectedSessionId: string | null;
   onSelectSession: (sessionId: string) => void;
+  // A session's place in the tree of asks (data/tree.ts): whether work is
+  // under way there and what, for the running dot and its colour, and how its
+  // latest turn ended. A row shows no count of its asks: those are in Waiting
+  // on and on the map.
+  nodeOf?: (id: string) => TreeNode | undefined;
+  // Opens the map, the whole tree on its own page.
+  onMap?: () => void;
   // Given only when the source can start sessions.
   onNewSession?: () => void;
   // True when the service has no sessions at all.
   empty?: boolean;
   // No agent is saved yet, on a service that keeps them: New waits for one.
   noAgentYet?: boolean;
-  // The latest turn of each session with its events, from the stream. A
-  // card whose turn runs shows its live status in place of cost and time.
+  // The latest turn of each session with its events, from the stream: how
+  // long a running turn has run.
   live?: LiveTurns;
   // Given when the source can name sessions: a new title for one. Rejects
   // with the API's words.
@@ -55,9 +58,10 @@ const ALL_AGENTS = '';
 export const SessionsColumn: React.FC<SessionsColumnProps> = ({
   noAgentYet,
   sessions,
-  active,
   selectedSessionId,
   onSelectSession,
+  nodeOf,
+  onMap,
   onNewSession,
   empty,
   live,
@@ -107,6 +111,12 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         {onNewSession && (
           <NewButton className="new-session" label={`New ${SESSION}`} onClick={onNewSession} />
         )}
+        {/* The map, at the right edge of the header row. */}
+        {onMap && (
+          <button type="button" className="icon-btn list-map" aria-label="Map" title="Map: every session and what it asked" onClick={onMap}>
+            <MapIcon />
+          </button>
+        )}
       </header>
       <div className="colbody">
         {onListAgent && (
@@ -140,37 +150,25 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
           const isSelected = selectedSessionId === s.id;
           const ago = formatAgo(s.last, now);
           const status = statuses.get(s.id);
-          // One quiet line: the cost (tokens when no cost is known) and when it
-          // was last active.
+          // Its place in the tree: whether work is under way and what (the
+          // dot's colour). The tree, which reads the turn list, wins over a
+          // row that has not caught up; the row counts only without a node.
+          const node = nodeOf?.(s.id);
+          const look = node?.live ? doingLook(node) : undefined;
+          const running = node ? node.live : !!s.open || !!status;
+          // Nothing under way: how its latest turn ended, from the tree (the
+          // turn list wins over a row that has not caught up), as on the map.
+          const shownState = node && !node.live && (node.ended ?? s.state) ? endedState(node) : s.state;
+          // Two short lines: the title with its status marks, then the cost
+          // (tokens when no cost is known) and how long its turn has run or
+          // when it was last active.
           const metaTitle = `${s.turns} ${s.turns === 1 ? 'turn' : 'turns'}${s.last ? ` · last active ${new Date(s.last).toLocaleString()}` : ''}`;
-          const meta = status ? (
-            <span className="s-m s-live" title={metaTitle}>
-              <LiveLine status={status} />
-            </span>
-          ) : (
+          const meta = (
             <span className="s-m" title={metaTitle}>
               {formatCost(s.cost_usd) ? <Cost usd={s.cost_usd} complete={s.cost_complete} /> : `${formatTokens(s.usage)} tokens`}
-              {ago ? ` · ${ago}` : ''}
+              {status ? ` · ${formatElapsed(liveNow - status.startedMs)}` : ago ? ` · ${ago}` : ''}
             </span>
           );
-          // The agents that took part, from the session's first and latest turns.
-          const who = sessionAgents(s, agents);
-          // The thread's status, when the service sends one, follows the agent.
-          const st = statusOf(s);
-          const ran =
-            who.length > 0 || st ? (
-              <span className="s-ag">
-                {who.join(', ')}
-                {st && (
-                  <>
-                    {who.length > 0 && <span className="sep"> · </span>}
-                    <span className={`thread-status ${statusTone(st)}`} data-status={st}>
-                      {statusLabel(st, s.unanswered)}
-                    </span>
-                  </>
-                )}
-              </span>
-            ) : null;
           const isEditing = editing === s.id && !!onRename;
           // While its turn runs, the cost moves to the title line (as in the sketch).
           // The selected card's name starts a rename when clicked.
@@ -179,9 +177,12 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
               flows right after the last word when the name wraps to two lines. */}
           const statusIcons = (
             <SessionStatus
-              running={!!s.open || !!active?.has(s.id)}
+              running={running}
+              tone={look?.cls}
+              word={look?.word}
               mode={modeOf(s)}
               lock={s.archived ? 'Archived' : null}
+              state={shownState}
             />
           );
           const title = (
@@ -225,7 +226,6 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
               <div key={s.id} className="sess-row">
                 <div className={`sess pick${isSelected ? ' on' : ''}`} data-session={s.id}>
                   {title}
-                  {ran}
                   {meta}
                   {isSelected && (
                     <span className="s-id">
@@ -242,7 +242,6 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
             <div key={s.id} className="sess-row">
               <button className="sess pick" data-session={s.id} onClick={() => onSelectSession(s.id)}>
                 {title}
-                {ran}
                 {meta}
               </button>
               {pencil}

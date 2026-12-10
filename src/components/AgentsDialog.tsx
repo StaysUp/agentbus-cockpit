@@ -1,19 +1,20 @@
 import React, { useEffect, useState } from "react";
-import { Button, Combo, Seg, Select } from "./Controls";
+import { Button, Combo, FieldLabel, Seg, Select } from "./Controls";
 import { Dialog, DialogActions } from "./Dialog";
 import { Loading, Notice } from "./Notice";
-import { harnessName, PRODUCT } from "../words";
-import { AccessOption, AgentFields, Harness, ModelList, RunnerInfo, SavedAgent } from "../types";
+import { accessLabel, harnessName, MODE_NOTE, PRODUCT } from "../words";
+import { agentMode, DEFAULT_AGENT_MODE } from "../data/agentMode";
+import { AccessOption, AgentFields, Harness, ModelList, RunnerInfo, SavedAgent, WorkspaceMode } from "../types";
 import { CardHead } from "./ConnectStep";
 import { APIKey, KeysApi, OpenRouterKey, vendorKeys } from "./OpenRouterKey";
 import { ineligibleWords, ownSignIn, usesOwnLogin } from "./SignInDot";
 
-// The "+ Agent" form, and the same form to edit a saved agent: Harness,
-// then Access (only what that harness offers), then Model (what that harness
-// and access offer; any id for OpenRouter), then Name (filled from harness
-// and model until the person types one). Only what works is offered: a
-// harness or an access the service marks not available is left out. An
-// agent says nothing about where it runs. The agents themselves
+// The "+ Agent" form, and the same form to edit a saved agent: Name (filled
+// from harness and model until the person types one) and Description first,
+// then Where it runs (its mode, on a service that keeps one: data/agentMode.ts),
+// then Harness, then Access (only what that harness offers), then Model (what
+// that harness and access offer; any id for OpenRouter). Only what works is offered: a
+// harness or an access the service marks not available is left out. The agents themselves
 // are listed in the left column (AgentsColumn), which edits and removes them.
 
 interface AgentsDialogProps {
@@ -36,23 +37,21 @@ interface AgentsDialogProps {
   // The models a harness's access can use now (GET /api/v0/harnesses/<h>/
   // models), offered beside the harness's own. Absent: only those.
   loadModels?: (harness: string, access: string, refresh?: boolean) => Promise<ModelList>;
+  // The service keeps an agent's mode (data/agentMode.ts): the form shows
+  // Where it runs and saves it as mode.
+  takesMode?: boolean;
 }
 
 // What a harness, an access and a model are called on screen.
-// An access the cockpit does not name (a provider, such as xai) shows as the
-// API gives it; a missing one shows as nothing.
+// An access is named by accessLabel, the same for every harness; one the
+// cockpit does not name (a provider, such as xai) shows as the API gives it;
+// a missing one shows as nothing.
 export const accessText = (a: { access?: string; key_env?: string }): string =>
   !a.access
     ? ""
-    : a.access === "subscription"
-    ? "subscription"
-    : a.access === "openrouter"
-      ? a.key_env && a.key_env !== "OPENROUTER_API_KEY"
-        ? `OpenRouter · ${a.key_env}`
-        : "OpenRouter"
-      : a.access === "api"
-        ? "API key"
-        : a.access;
+    : a.access === "openrouter" && a.key_env && a.key_env !== "OPENROUTER_API_KEY"
+      ? `${accessLabel(a.access)} · ${a.key_env}`
+      : accessLabel(a.access);
 
 export function agentLine(a: SavedAgent, harnesses?: Harness[]): string {
   const h = harnesses?.find((x) => x.name === a.harness);
@@ -68,6 +67,10 @@ interface FormState {
   name: string;
   // The person typed a name: it no longer follows harness and model.
   named: boolean;
+  // What the agent is for, in a few words. Optional.
+  description: string;
+  // Where it runs: Direct, Copy or Sandbox. Copy for a new agent.
+  mode: WorkspaceMode;
 }
 
 // holdsModel is whether an agent can be made on a harness: some access
@@ -105,6 +108,8 @@ function freshForm(harnesses: Harness[]): FormState {
     keyEnv: "",
     name: "",
     named: false,
+    description: "",
+    mode: DEFAULT_AGENT_MODE,
   };
   f.name = autoName(f, harnesses);
   return f;
@@ -118,6 +123,8 @@ function formOf(a: SavedAgent): FormState {
     keyEnv: a.key_env ?? "",
     name: a.name,
     named: true,
+    description: a.description ?? "",
+    mode: agentMode(a) ?? DEFAULT_AGENT_MODE,
   };
 }
 
@@ -160,6 +167,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   machines,
   stale,
   loadModels,
+  takesMode,
 }) => {
   const [harnesses, setHarnesses] = useState<Harness[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -254,6 +262,12 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       access: f.access,
     };
     if (f.model.trim()) out.model = f.model.trim();
+    // On an edit an empty description is sent, so it clears a stored one;
+    // a new agent sends one only when given.
+    const description = f.description.trim();
+    if (description || editing) out.description = description;
+    // Only to a service that keeps it: an older one refuses the field.
+    if (takesMode) out.mode = f.mode;
     // An agent saved before keys were pasted in Settings keeps the variable
     // it names; the form has no field for one.
     if (f.access === "openrouter" && f.keyEnv.trim())
@@ -317,8 +331,51 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
             {/* While a save is in flight nothing in the form changes: the
                 answer closes the form with what was sent. */}
             <fieldset className="ad-set" disabled={busy}>
+              <label>
+                <FieldLabel name="Name" />
+                <input
+                  name="name"
+                  type="text"
+                  value={form.name}
+                  onChange={(e) =>
+                    update({ name: e.target.value, named: true })
+                  }
+                  placeholder="A short name"
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+              </label>
+              <label>
+                <FieldLabel name="Description" optional />
+                <input
+                  name="description"
+                  type="text"
+                  value={form.description}
+                  onChange={(e) => update({ description: e.target.value })}
+                  maxLength={500}
+                  placeholder="What it is for, in a few words"
+                  autoComplete="off"
+                />
+              </label>
+              {takesMode && (
+                <div className="nd-field">
+                  <FieldLabel name="Mode" />
+                  <Seg
+                    label="Mode"
+                    dataKey="mode"
+                    value={form.mode}
+                    options={[
+                      { value: "direct", label: "Direct" },
+                      { value: "copy", label: "Copy" },
+                      { value: "sandbox", label: "Sandbox" },
+                    ]}
+                    onChange={(v) => update({ mode: v as WorkspaceMode })}
+                  />
+                  <span className="nd-note">{MODE_NOTE[form.mode]}</span>
+                </div>
+              )}
               <div className="nd-field">
-                <span>Harness</span>
+                <FieldLabel name="Harness" />
                 <Seg
                   label="Harness"
                   dataKey="harness"
@@ -333,14 +390,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     }))}
                   onChange={(v) => update({ harness: v })}
                 />
-                <span className="nd-note">
-                  {harness && !harness.found
-                    ? `Not installed where ${PRODUCT} runs.`
-                    : "The agent's loop and tools."}
-                </span>
+                {harness && !harness.found && <span className="nd-note">Not installed where {PRODUCT} runs.</span>}
               </div>
               <div className="nd-field">
-                <span>Access</span>
+                <FieldLabel name="Access" />
                 <Seg
                   label="Access"
                   dataKey="access"
@@ -349,8 +402,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     .filter((x) => !x.disabled || x.kind === form.access)
                     .map((x) => ({
                       value: x.kind,
-                      // Settings says whose API key; here the choice is only "API key".
-                      label: x.kind === "api" ? "API key" : x.label,
+                      // One label per access kind, the same for every harness.
+                      label: accessLabel(x.kind, x.label),
                       disabled: !!x.disabled,
                     }))}
                   onChange={(v) => update({ access: v })}
@@ -376,7 +429,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                 <APIKey key={access.key_name} api={subscriptions} name={access.key_name} onChange={() => readModels(true)} />
               )}
               <label>
-                <span>Model</span>
+                <FieldLabel name="Model" optional />
                 {access?.any_model ? (
                   <Combo
                     name="model"
@@ -388,7 +441,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                         ? "an OpenRouter model id"
                         : access.kind !== "api" && access.key_name
                           ? "a model id"
-                          : `empty: ${hName}'s default`
+                          : `${hName}'s default`
                     }
                     suggestions={offered}
                     labels={modelLabels}
@@ -421,8 +474,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                               `No list of ${hName}'s models yet.`
                           : listed?.error
                           ? listed.error
-                          : listed
-                            ? `${listed.models.length} ${listed.models.length === 1 ? "model" : "models"}${listed.fetched_at ? ` · updated ${when(listed.fetched_at)}` : ""}`
+                          : listed?.fetched_at
+                            ? `List updated ${when(listed.fetched_at)}`
                             : ""}{" "}
                     {listed && listed.source !== "fixed" && (
                       <Button kind="secondary" small className="ad-models-refresh" onClick={() => readModels(true)} disabled={modelsBusy}>
@@ -431,29 +484,6 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     )}
                   </span>
                 )}
-                <span className="nd-note">
-                  {access?.kind !== "openrouter" && access?.any_model ? (
-                    <>Empty uses {hName}&apos;s default.</>
-                  ) : (
-                    <>
-                      What {hName} offers here
-                      {access?.any_model ? ", or any OpenRouter model id" : ""}.
-                    </>
-                  )}
-                </span>
-              </label>
-              <label>
-                <span>Name</span>
-                <input
-                  name="name"
-                  type="text"
-                  value={form.name}
-                  onChange={(e) =>
-                    update({ name: e.target.value, named: true })
-                  }
-                  spellCheck={false}
-                  autoComplete="off"
-                />
               </label>
               {stale && !busy && (
                 <Notice kind="warn" className="ad-stale" role="status">

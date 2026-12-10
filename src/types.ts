@@ -1,6 +1,8 @@
 import type { WorkspaceOutcome } from './data/outcome';
 import type { Compaction, Policy, SettingsInfo, Versioned } from './data/settings';
 import type { FolderInfo } from './data/folders';
+import type { TurnState } from './data/turnState';
+import type { MessageState, Sent } from './data/steer';
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
@@ -76,12 +78,12 @@ export interface ToolCallPair {
   completed?: CockpitEvent;
 }
 
-// A turn's state as GET /api/v0/turns gives it (CLIENT_API.md). A turn
-// started through POST /turns is queued until a runner starts it, running
-// until its agent exits, then finished on exit code 0, stopped when someone
-// stopped it, else failed. Any other turn is finished once it has a
-// turn.completed, else running.
-export type TurnState = 'queued' | 'running' | 'finished' | 'failed' | 'stopped';
+// A turn's state as GET /api/v0/turns gives it, with A2A's names
+// (data/turnState.ts). A turn started through POST /turns is submitted until
+// a runner starts it, working until its agent exits, then completed on exit
+// code 0, canceled when someone stopped it, else failed. Any other turn is
+// completed once it has a turn.completed, else working.
+export type { TurnState } from './data/turnState';
 
 // One row of the turn list: what GET /api/v0/turns says about a turn.
 export interface Turn {
@@ -271,14 +273,10 @@ export interface SessionSummary {
   // session the person started. The list shows every session; an asked one
   // links back to the session that asked.
   origin?: TurnOrigin;
-  // The thread's status, the status of its latest ask (0.6.14): one of the
-  // words in data/threadStatus.ts. Absent from an older service.
-  status?: string;
-  // The seq of the change that set status. Absent with status.
-  status_seq?: number;
-  // The cockpit's own: the latest session.status_changed said AgentBus set
-  // input-required because the session settled unanswered.
-  unanswered?: boolean;
+  // The state of the session's latest turn, for display only (A2A names,
+  // data/turnState.ts; an older service's names are mapped when the row is
+  // read). Absent from a service that does not send it.
+  state?: TurnState;
 }
 
 // GET /api/v0/sessions: the rows and the cursor (store, seq) they were computed at.
@@ -416,6 +414,12 @@ export interface AgentFields {
   access: string;
   model?: string;
   key_env?: string;
+  // What the agent is for, at most 500 bytes (0.6.14). Absent when none was
+  // given. On PUT, absent keeps the stored one and "" clears it.
+  description?: string;
+  // Where its sessions run: direct, copy or sandbox (0.6.15, data/agentMode.ts).
+  // Sent only to a service that keeps it.
+  mode?: WorkspaceMode;
 }
 
 // A saved agent, from GET /api/v0/agents. A turn names it by id.
@@ -453,6 +457,10 @@ export interface RunRequest {
   // The session's name, set on POST /api/v0/sessions. Absent leaves the first
   // message as its title.
   title?: string;
+  // The agent the chat was started with, set on POST /api/v0/sessions as the
+  // session's own agent, where the service takes it. The first turn may name
+  // another (shell, for a "!" line). Absent sends none.
+  sessionAgent?: string;
   prompt: string;
   model?: string;
   idempotency_key?: string;
@@ -645,13 +653,17 @@ export interface Started {
   session: string;
   // The turn's id: there from the answer on, even while it waits.
   turn: string;
-  // running, or queued: it waits behind the session's earlier turns (ahead
-  // says how many), or for a runner.
-  state: 'running' | 'queued';
+  // working, or submitted: it waits behind the session's earlier turns (ahead
+  // says how many), or for a runner. Mapped by data/turnState.ts.
+  state: TurnState;
   ahead?: number;
   // The idempotency key had made this turn already.
   existing?: boolean;
   base_url?: string;
+  // Steer (data/steer.ts): the message id, and what steer did with it. When
+  // sent.pending, the message was offered to the running turn and turn is the
+  // id it takes only if it has to run.
+  sent?: Sent;
 }
 
 // Where a queued message's turn stands (GET /api/v0/turns/<id>): ended, and
@@ -975,6 +987,17 @@ export interface DataSource {
   decideApproval?(id: string, decision: ApprovalDecision): Promise<void>;
   // GET /api/v0/version: which build the service is. Read once.
   getVersion?(): Promise<VersionInfo>;
+  // GET /api/v0/openapi.json: whether the service steers a message to a
+  // running turn (data/steer.ts). Read once, beside the version.
+  steers?(): Promise<boolean>;
+  // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts),
+  // from the same OpenAPI description. App reads it once, beside steers.
+  takesSessionAgent?(): Promise<boolean>;
+  // Whether agents keep a mode (data/agentMode.ts), from the same description.
+  takesAgentMode?(): Promise<boolean>;
+  // GET /api/v0/sessions/{id}/messages/{message}: where a message stands
+  // (data/steer.ts). null for an answer the cockpit cannot read.
+  getMessage?(session: string, message: string): Promise<MessageState | null>;
   listAgents?(): Promise<SavedAgent[]>;
   // Where a queued message's turn stands, by the session and turn
   // POST /api/v0/turns answered with.
@@ -1030,6 +1053,12 @@ export interface DataSource {
   // createWorkspace already made, so the folder is never re-checked there.
   createWorkspace?(req: SessionSetup): Promise<string>;
   startInWorkspace?(workspace: string, req: RunRequest): Promise<Started>;
+  // A service that picks the workspace from the agent's mode (0.6.15,
+  // data/sessionStart.ts): the session from the agent and folder, then its
+  // first turn. opensOwnWorkspace says, from the OpenAPI description, whether
+  // the service does.
+  startSession?(req: RunRequest): Promise<Started>;
+  opensOwnWorkspace?(): Promise<boolean>;
   // agent names a saved agent: the turn runs on it, in the session's folder.
   sendMessage?(
     sessionId: string,
