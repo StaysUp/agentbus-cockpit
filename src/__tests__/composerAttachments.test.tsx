@@ -704,4 +704,224 @@ describe('ConvoColumn image attachments', () => {
     expect(pendingImgUrl).not.toBe(draftUrl);
     expect(revokedUrls).not.toContain(pendingImgUrl);
   });
+
+  it('does not override a later session selection when a new-session image upload finishes in the background', async () => {
+    let resolveUpload!: (att: Attachment) => void;
+    const uploadAttachment = vi.fn(
+      () =>
+        new Promise<Attachment>((resolve) => {
+          resolveUpload = resolve;
+        })
+    );
+    const { source, push } = liveReplay(
+      [
+        ev({ session: 's1', kind: 'turn.started', turn: 'T1', text: 'Existing 1', agent: 'claude' }),
+        ev({ session: 's1', kind: 'model.requested', turn: 'T1', exchange: 'ex1', model: 'claude-sonnet' }),
+        ev({ session: 's1', kind: 'model.responded', turn: 'T1', exchange: 'ex1', text: 'Reply 1', stop_reason: 'end_turn' }),
+        ev({ session: 's1', kind: 'turn.completed', turn: 'T1' }),
+        ev({ session: 's2', kind: 'turn.started', turn: 'T2', text: 'Existing 2', agent: 'claude' }),
+        ev({ session: 's2', kind: 'model.requested', turn: 'T2', exchange: 'ex2', model: 'claude-sonnet' }),
+        ev({ session: 's2', kind: 'model.responded', turn: 'T2', exchange: 'ex2', text: 'Reply 2', stop_reason: 'end_turn' }),
+        ev({ session: 's2', kind: 'turn.completed', turn: 'T2' }),
+      ],
+      {
+        takesAttachments: async () => true,
+        opensOwnWorkspace: async () => true,
+        listAgents: async () => [{ id: 'a1', name: 'Claude', harness: 'claude', access: 'subscription' }],
+        getHarnesses: async () => [{ name: 'claude', found: true, path: '/usr/bin/claude' }],
+        createWorkspace: async () => 'ws_new',
+        startInWorkspace: vi.fn(async () => ({ session: 's_new', turn: 'Tnew', state: 'submitted' as const })),
+        startSession: vi.fn(async () => ({ session: 's_new', turn: 'Tnew', state: 'submitted' as const })),
+        uploadAttachment,
+        fetchAttachment: vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })),
+      } as Partial<DataSource>
+    );
+    const origSub = source.subscribe!;
+    source.subscribe = (onEv, onSnap, onState) =>
+      origSub(onEv, (list, cursor) => onSnap?.(list.map((s) => ({ ...s, resumable: true })), cursor), onState);
+
+    const r = await render(<App dataSource={source} />);
+    await until(() => r.container.querySelectorAll('#sessions .sess').length === 2, 'two sessions');
+    await until(() => r.container.querySelector('#sessions .new-session') !== null, 'new session button');
+
+    // Open New Session dialog and create a draft session.
+    await click(r.container.querySelector('#sessions .new-session'));
+    await until(() => r.container.querySelector('.modal-back') !== null, 'new session dialog');
+    await until(() => r.container.querySelector('.modal-back input[type="text"]') !== null, 'folder input');
+    const folderInput = r.container.querySelector('.modal-back input[type="text"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(folderInput, '/tmp/proj');
+      folderInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const form = r.container.querySelector('.modal-back form') as HTMLFormElement;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await until(() => (r.container.querySelector('#convo')?.getAttribute('data-session') ?? '').startsWith('draft-'), 'draft open');
+
+    // Attach an image and start uploading.
+    const draftInput = r.container.querySelector('#input') as HTMLTextAreaElement;
+    await pasteFiles(draftInput, [pngFile('slow.png', 200)]);
+    await typeText(draftInput, 'From draft');
+    await click(r.container.querySelector('#c-reply button.go'));
+    await flush();
+    expect(uploadAttachment).toHaveBeenCalledTimes(1);
+
+    // While upload is still in flight, user selects session s2.
+    const targetRow = [...r.container.querySelectorAll('#sessions .sess')].find((el) => el.textContent?.includes('Existing 2'))!;
+    await click(targetRow);
+    await until(() => r.container.querySelector('#convo')?.getAttribute('data-session') === 's2', 's2 selected');
+
+    // Now the draft upload completes and the new session streams in.
+    await act(async () => {
+      resolveUpload(makeAttachment({ id: 'att_slow', name: 'slow.png' }));
+      await Promise.resolve();
+    });
+    await flush();
+    await act(async () => {
+      push(ev({ session: 's_new', kind: 'turn.started', turn: 'Tnew', text: 'From draft', agent: 'claude' }));
+    });
+    await flush();
+
+    // User's later selection (s2) must NOT be overridden by the background draft completion.
+    expect(r.container.querySelector('#convo')?.getAttribute('data-session')).toBe('s2');
+  });
+
+  it('blocks drop/edit mutations during upload and preserves input restored by an in-flight queued edit', async () => {
+    let resolveUpload!: (att: Attachment) => void;
+    const upload = vi.fn(
+      () =>
+        new Promise<Attachment>((resolve) => {
+          resolveUpload = resolve;
+        })
+    );
+    let resolveCancel!: (r: 'stopping' | 'not-running') => void;
+    const onCancelQueued = vi.fn(
+      () =>
+        new Promise<'stopping' | 'not-running'>((resolve) => {
+          resolveCancel = resolve;
+        })
+    );
+    const onSend = vi.fn(async () => ({ session: 's1', turn: 'T3', state: 'submitted' as const }));
+    const queuedPending = [
+      {
+        key: 'q-1',
+        prompt: 'Queued prompt',
+        turnsAtSend: 0,
+        state: 'submitted' as const,
+        turn: 'T2',
+        attachments: [makeAttachment({ id: 'att_q', name: 'queued.png' })],
+      },
+    ];
+
+    const r = await render(
+      <ConvoColumn
+        session={baseSession()}
+        selectedTurn={null}
+        onSelectTurn={() => {}}
+        resumable
+        pending={queuedPending}
+        onPending={() => {}}
+        onSend={onSend}
+        onUploadAttachment={upload}
+        onCancelQueued={onCancelQueued}
+      />
+    );
+
+    const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+    const box = r.container.querySelector('#c-reply .box') as HTMLFormElement;
+    await pasteFiles(input, [pngFile('a.png', 120)]);
+    await typeText(input, 'Message A');
+
+    // Start an async queued-message Edit, then submit Message A before cancel resolves.
+    await click(r.container.querySelector('.pend-edit'));
+    expect(onCancelQueued).toHaveBeenCalledWith('T2');
+
+    await click(r.container.querySelector('#c-reply button.go'));
+    await flush();
+    expect(upload).toHaveBeenCalledTimes(1);
+
+    // Dropping another file while upload is active is ignored (does not mutate or vanish).
+    await dropFiles(box, [pngFile('dropped-during-upload.png', 120)]);
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(1);
+
+    // Now the earlier queued-edit cancellation resolves while upload is still in flight,
+    // restoring the queued prompt and image into the box.
+    await act(async () => {
+      resolveCancel('stopping');
+      await Promise.resolve();
+    });
+    await flush();
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(2);
+
+    // Now upload of A finishes: ONLY A should be cleared; the restored queued prompt & image must survive!
+    await act(async () => {
+      resolveUpload(makeAttachment({ id: 'att_a', name: 'a.png' }));
+      await Promise.resolve();
+    });
+    await flush();
+
+    expect(onSend).toHaveBeenCalledWith('Message A', undefined, expect.any(String), ['att_a']);
+    expect(input.value).toBe('Queued prompt');
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(1);
+    expect(r.container.querySelector('.att-name')?.textContent).toBe('queued.png');
+  });
+
+  it('enforces the 8-image limit when editing a failed or queued message without dropping or cancelling it', async () => {
+    const eightAtts = Array.from({ length: 8 }, (_, i) =>
+      makeAttachment({ id: `att_full_${i}`, name: `img-${i}.png` })
+    );
+    const onCancelQueued = vi.fn(async () => 'stopping' as const);
+    const onSend = vi.fn(async () => ({ session: 's1', turn: 'Tnext', state: 'submitted' as const }));
+
+    const pending = [
+      {
+        key: 'fail-8',
+        prompt: 'Failed 8 images',
+        turnsAtSend: 0,
+        state: 'failed' as const,
+        error: 'runner offline',
+        attachments: eightAtts,
+      },
+      {
+        key: 'queued-8',
+        prompt: 'Queued 8 images',
+        turnsAtSend: 0,
+        state: 'submitted' as const,
+        turn: 'T_queued',
+        attachments: eightAtts,
+      },
+    ];
+
+    const r = await render(
+      <ConvoColumn
+        session={baseSession()}
+        selectedTurn={null}
+        onSelectTurn={() => {}}
+        resumable
+        pending={pending}
+        onPending={() => {}}
+        onSend={onSend}
+        onUploadAttachment={async () => makeAttachment()}
+        onCancelQueued={onCancelQueued}
+      />
+    );
+
+    const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+    // Put 1 image in the draft box so restoring 8 images would total 9 (> 8).
+    await pasteFiles(input, [pngFile('existing.png', 100)]);
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(1);
+
+    // 1. Clicking Edit on the failed 8-image message must keep it failed and show an error.
+    await click(r.container.querySelector('.tb.pending.failed .pend-back'));
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(1);
+    expect(r.container.querySelector('.tb.pending.failed')).not.toBeNull();
+    expect(r.container.querySelector('.att-error')?.textContent).toContain('Up to 8 images');
+
+    // 2. Clicking Edit on the queued 8-image message must NOT cancel it on the backend.
+    await click(r.container.querySelector('.tb.pending.queued .pend-edit'));
+    expect(onCancelQueued).not.toHaveBeenCalled();
+    expect(r.container.querySelectorAll('.att-chip')).toHaveLength(1);
+    expect(r.container.querySelector('.att-error')?.textContent).toContain('Up to 8 images');
+  });
 });
