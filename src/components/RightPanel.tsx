@@ -822,9 +822,11 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
 
         {tab === 'prompt' && (
           <div>
-            <textarea className="prompt prompt-box" readOnly rows={6} value={detail.prompt ?? turn.prompt} />
+            {((detail.prompt ?? turn.prompt) !== '' || !(turn.attachments && turn.attachments.length > 0)) && (
+              <textarea className="prompt prompt-box" readOnly rows={6} value={detail.prompt ?? turn.prompt} />
+            )}
             {turn.attachments && turn.attachments.length > 0 && (
-              <div className="prompt-atts">
+              <div className={`prompt-atts${(detail.prompt ?? turn.prompt) === '' ? ' first' : ''}`}>
                 <div className="sub-h">Attached images</div>
                 <TurnAttachments
                   attachments={turn.attachments}

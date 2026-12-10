@@ -1529,7 +1529,7 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .m-atts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem; max-width: 100%; }
 .m-atts:last-child { margin-bottom: 0; }
 .m-att { flex: 0 1 auto; min-width: 0; max-width: 100%; }
-.m-att-btn { display: block; padding: 0; border: 1px solid var(--line2); border-radius: 0.5rem; overflow: hidden; background: var(--panel); cursor: zoom-in; max-width: 100%; line-height: 0; }
+.m-att-btn { display: inline-flex; align-items: center; justify-content: center; width: fit-content; padding: 0; border: 1px solid var(--line2); border-radius: 0.5rem; overflow: hidden; background: var(--panel); cursor: zoom-in; max-width: 100%; line-height: 0; }
 .m-att-btn:hover { border-color: var(--ink3); }
 .m-att-img { display: block; max-width: 14rem; max-height: 11rem; width: auto; height: auto; object-fit: cover; }
 .m-att-loading { display: inline-grid; place-items: center; width: 4.5rem; height: 4.5rem; border-radius: 0.5rem; background: var(--panel); border: 1px solid var(--line); color: var(--ink3); }
@@ -1537,6 +1537,7 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .m-att-fallback-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .m-att-fallback-size { flex: none; font-size: var(--fs-xs); color: var(--ink3); font-variant-numeric: tabular-nums; }
 .prompt-atts { margin-top: 0.75rem; }
+.prompt-atts.first { margin-top: 0; }
 
 /* Full-size image lightbox dialog. */
 .new-dialog.att-lightbox { width: min(52rem, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); }

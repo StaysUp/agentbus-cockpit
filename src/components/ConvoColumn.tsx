@@ -17,6 +17,7 @@ import { ArrowDownIcon, ImageIcon, MODE_TIP, PencilIcon, SessionStatus } from '.
 import {
   AttachmentLightbox,
   ComposerAttachments,
+  decodeImageUrl,
   DraftAttachment,
   FetchAttachmentFn,
   LightboxImage,
@@ -1162,9 +1163,24 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // hold only the newest pages, so its length is not the count. A message
   // keeps the count it was sent at (turnsAtSend).
   const turnCount = turnTotal(session.turnsList);
+  // Drop any optimistic message whose own turn is already in turnsList during
+  // render (not only after useEffect), so both bubbles never appear on the same
+  // frame during the queued -> running transition.
+  const listedKeys = new Set(session.turnsList.map((t) => t.key).filter(Boolean));
+  const listedIds = new Set(session.turnsList.map((t) => t.id));
+  const keepPending = (p: Pending): boolean =>
+    p.state === 'delivered'
+      ? true
+      : p.turn && listedIds.has(p.turn)
+        ? false
+        : keyed
+          ? !listedKeys.has(p.key)
+          : p.state === 'failed' || p.state === 'pending' || turnCount <= p.turnsAtSend;
+  const visiblePending = pending.filter(keepPending);
+
   const recordRows: Pending[] = [];
-  const ownTurn = new Set(pending.flatMap((p) => (p.turn ? [p.turn] : [])));
-  const ownKey = new Set(pending.map((p) => p.key));
+  const ownTurn = new Set(visiblePending.flatMap((p) => (p.turn ? [p.turn] : [])));
+  const ownKey = new Set(visiblePending.map((p) => p.key));
   for (const q of queuedTurns ?? []) {
     if (ownTurn.has(q.id) || (q.key && ownKey.has(q.key)) || session.turnsList.some((t) => t.id === q.id) || recordUi[q.id]?.gone) continue;
     recordRows.push({
@@ -1199,7 +1215,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     return p.state === 'submitted' && p.turn && aheadOf.has(p.turn) ? { ...p, ahead: aheadOf.get(p.turn) } : p;
   };
   const ownByTurn = new Map<string, Pending>();
-  for (const p of pending) {
+  for (const p of visiblePending) {
     const m = asOwn(p);
     if (m.turn && aheadOf.has(m.turn)) ownByTurn.set(m.turn, m);
     else if (p.state !== 'failed' || !p.turn) {
@@ -1217,7 +1233,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       queueOrder.push(row);
     }
   }
-  const shownPending = [...queueOrder, ...pending.map(asOwn).filter((p) => ![...ownByTurn.values()].some((o) => o.key === p.key))];
+  const shownPending = [...queueOrder, ...visiblePending.map(asOwn).filter((p) => ![...ownByTurn.values()].some((o) => o.key === p.key))];
 
   // A pending copy goes once its turn is listed: the turn that carries its
   // key, or, from a source that keeps no keys, any turn newer than the send.
@@ -1493,12 +1509,15 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             if (!item.file) throw new Error('Image data is no longer available.');
             meta = await onUploadAttachment(item.file, item.name);
             updated[i] = { ...item, uploaded: meta };
-            if (fetchAttachment) primeAttachmentCache(fetchAttachment, meta.id, item.file);
+            if (fetchAttachment) await primeAttachmentCache(fetchAttachment, meta.id, item.file);
           }
           list.push(meta);
           const cached = readPrimedAttachmentUrl(fetchAttachment, meta.id);
           if (cached) urls[meta.id] = cached;
-          else if (item.previewUrl) urls[meta.id] = item.previewUrl;
+          else if (item.previewUrl) {
+            await decodeImageUrl(item.previewUrl);
+            urls[meta.id] = item.previewUrl;
+          }
         }
       } catch (err) {
         setDraftAttachments(updated);

@@ -24,13 +24,19 @@ export interface LightboxImage {
   mediaType?: string;
 }
 
-// Per-source LRU cache of Object URLs for fetched attachment bytes. Keyed on the
+interface CachedImage {
+  url: string;
+  width: number;
+  height: number;
+}
+
+// Per-source LRU cache of decoded Object URLs for fetched attachment bytes. Keyed on the
 // fetchAttachment callback so switching sources or running isolated tests keeps
 // caches separate and revokes evicted URLs cleanly.
 const MAX_CACHED_URLS = 128;
-const urlCache = new WeakMap<FetchAttachmentFn, Map<string, string>>();
+const urlCache = new WeakMap<FetchAttachmentFn, Map<string, CachedImage>>();
 
-function cacheFor(fn: FetchAttachmentFn): Map<string, string> {
+function cacheFor(fn: FetchAttachmentFn): Map<string, CachedImage> {
   let map = urlCache.get(fn);
   if (!map) {
     map = new Map();
@@ -39,7 +45,7 @@ function cacheFor(fn: FetchAttachmentFn): Map<string, string> {
   return map;
 }
 
-function getCachedUrl(fn: FetchAttachmentFn, id: string): string | undefined {
+function getCachedImage(fn: FetchAttachmentFn, id: string): CachedImage | undefined {
   const map = urlCache.get(fn);
   if (!map) return undefined;
   const hit = map.get(id);
@@ -51,35 +57,60 @@ function getCachedUrl(fn: FetchAttachmentFn, id: string): string | undefined {
   return hit;
 }
 
-function setCachedUrl(fn: FetchAttachmentFn, id: string, url: string): void {
+function setCachedImage(fn: FetchAttachmentFn, id: string, entry: CachedImage): void {
   const map = cacheFor(fn);
   const existing = map.get(id);
-  if (existing && existing !== url) {
-    URL.revokeObjectURL(existing);
+  if (existing && existing.url !== entry.url) {
+    URL.revokeObjectURL(existing.url);
   }
   map.delete(id);
-  map.set(id, url);
+  map.set(id, entry);
   while (map.size > MAX_CACHED_URLS) {
-    const oldest = map.entries().next().value as [string, string] | undefined;
+    const oldest = map.entries().next().value as [string, CachedImage] | undefined;
     if (!oldest) break;
     map.delete(oldest[0]);
-    URL.revokeObjectURL(oldest[1]);
+    URL.revokeObjectURL(oldest[1].url);
   }
 }
 
-// Pre-populate the cache with the local blob right after upload so pending and
-// persisted turns render the image immediately with no placeholder flash.
-export function primeAttachmentCache(fn: FetchAttachmentFn | undefined, id: string, blob: Blob): string | undefined {
+// Pre-decode an Object URL in real browsers before swapping it into an <img> so
+// the thumbnail never mounts at 0x0 for one frame while decoding. In jsdom (where
+// Image.prototype.decode is absent) this resolves immediately.
+export function decodeImageUrl(url: string): Promise<{ width: number; height: number }> {
+  if (!url || typeof Image === 'undefined') return Promise.resolve({ width: 0, height: 0 });
+  const img = new Image();
+  if (typeof img.decode !== 'function') return Promise.resolve({ width: 0, height: 0 });
+  img.src = url;
+  return img.decode().then(
+    () => ({ width: img.naturalWidth, height: img.naturalHeight }),
+    () => ({ width: img.naturalWidth, height: img.naturalHeight })
+  );
+}
+
+// Pre-populate the cache with the local blob right after upload and wait for
+// decode so pending and persisted turns paint the full thumbnail on frame 0.
+export async function primeAttachmentCache(
+  fn: FetchAttachmentFn | undefined,
+  id: string,
+  blob: Blob
+): Promise<string | undefined> {
   if (!fn || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return undefined;
-  const existing = getCachedUrl(fn, id);
-  if (existing) return existing;
+  const existing = getCachedImage(fn, id);
+  if (existing) {
+    if (!existing.width) {
+      const dims = await decodeImageUrl(existing.url);
+      setCachedImage(fn, id, { url: existing.url, ...dims });
+    }
+    return existing.url;
+  }
   const url = URL.createObjectURL(blob);
-  setCachedUrl(fn, id, url);
+  const dims = await decodeImageUrl(url);
+  setCachedImage(fn, id, { url, ...dims });
   return url;
 }
 
 export function readPrimedAttachmentUrl(fn: FetchAttachmentFn | undefined, id: string): string | undefined {
-  return fn ? getCachedUrl(fn, id) : undefined;
+  return fn ? getCachedImage(fn, id)?.url : undefined;
 }
 
 // Compact thumbnail strip inside the message box above the textarea.
@@ -143,37 +174,47 @@ interface AttachmentThumbProps {
 }
 
 const AttachmentThumb: React.FC<AttachmentThumbProps> = ({ attachment, localSrc, fetchAttachment, onOpen }) => {
-  const initialSrc = localSrc || (fetchAttachment ? getCachedUrl(fetchAttachment, attachment.id) : undefined) || null;
-  const [src, setSrc] = useState<string | null>(initialSrc);
+  const cachedInit = fetchAttachment ? getCachedImage(fetchAttachment, attachment.id) : undefined;
+  const initialImg: CachedImage | null = localSrc
+    ? { url: localSrc, width: cachedInit?.width ?? 0, height: cachedInit?.height ?? 0 }
+    : cachedInit ?? null;
+  const [img, setImg] = useState<CachedImage | null>(initialImg);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (localSrc) {
-      setSrc(localSrc);
+      const hit = fetchAttachment ? getCachedImage(fetchAttachment, attachment.id) : undefined;
+      setImg({ url: localSrc, width: hit?.width ?? 0, height: hit?.height ?? 0 });
       setFailed(false);
       return;
     }
     if (!fetchAttachment) {
-      setSrc(null);
+      setImg(null);
       setFailed(false);
       return;
     }
-    const cached = getCachedUrl(fetchAttachment, attachment.id);
+    const cached = getCachedImage(fetchAttachment, attachment.id);
     if (cached) {
-      setSrc(cached);
+      setImg(cached);
       setFailed(false);
       return;
     }
     let active = true;
     const ctl = new AbortController();
-    setSrc(null);
+    setImg(null);
     setFailed(false);
     fetchAttachment(attachment.id, ctl.signal)
-      .then((blob) => {
+      .then(async (blob) => {
         if (!active) return;
         const url = URL.createObjectURL(blob);
-        setCachedUrl(fetchAttachment, attachment.id, url);
-        setSrc(url);
+        const dims = await decodeImageUrl(url);
+        if (!active) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        const entry: CachedImage = { url, ...dims };
+        setCachedImage(fetchAttachment, attachment.id, entry);
+        setImg(entry);
       })
       .catch(() => {
         if (!active || ctl.signal.aborted) return;
@@ -185,7 +226,7 @@ const AttachmentThumb: React.FC<AttachmentThumbProps> = ({ attachment, localSrc,
     };
   }, [attachment.id, fetchAttachment, localSrc]);
 
-  if (src) {
+  if (img) {
     return (
       <button
         type="button"
@@ -194,10 +235,17 @@ const AttachmentThumb: React.FC<AttachmentThumbProps> = ({ attachment, localSrc,
         aria-label={`View image ${attachment.name}`}
         onClick={(e) => {
           e.stopPropagation();
-          onOpen?.({ src, name: attachment.name, size: attachment.size, mediaType: attachment.media_type });
+          onOpen?.({ src: img.url, name: attachment.name, size: attachment.size, mediaType: attachment.media_type });
         }}
       >
-        <img className="m-att-img" src={src} alt={attachment.name} loading="lazy" />
+        <img
+          className="m-att-img"
+          src={img.url}
+          width={img.width || undefined}
+          height={img.height || undefined}
+          alt={attachment.name}
+          decoding="sync"
+        />
       </button>
     );
   }
