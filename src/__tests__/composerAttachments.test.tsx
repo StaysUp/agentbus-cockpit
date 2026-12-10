@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { AttachmentLightbox, primeAttachmentCache, TurnAttachments } from '../components/Attachments';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { createEmptyUsage } from '../data/turns';
 import type { Attachment, DataSource, SessionDetail, Turn } from '../types';
@@ -506,5 +507,96 @@ describe('ConvoColumn image attachments', () => {
     await click(promptTab);
     await until(() => r.container.querySelector('.prompt-atts .m-att-img') !== null, 'Prompt tab image rendered');
     expect(r.container.querySelector('textarea.prompt-box')).toBeNull();
+  });
+
+  it('deduplicates concurrent attachment fetches and keeps lightbox URLs unrevoked', async () => {
+    const att = makeAttachment({ id: 'att_shared', name: 'shared.png' });
+    const resolvers: Array<(blob: Blob) => void> = [];
+    const fetchAttachment = vi.fn(
+      () =>
+        new Promise<Blob>((resolve) => {
+          resolvers.push(resolve);
+        })
+    );
+    let opened: { src: string; name: string } | null = null;
+    const r = await render(
+      <div>
+        <TurnAttachments attachments={[att]} fetchAttachment={fetchAttachment} onOpen={(img) => { opened = img; }} />
+        <TurnAttachments attachments={[att]} fetchAttachment={fetchAttachment} />
+      </div>
+    );
+
+    expect(fetchAttachment).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      for (const resolve of resolvers) resolve(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }));
+      await Promise.resolve();
+    });
+    await until(() => r.container.querySelectorAll('.m-att-img').length === 2, 'both thumbnails rendered');
+
+    const srcs = [...r.container.querySelectorAll('.m-att-img')].map((img) => img.getAttribute('src'));
+    expect(srcs[0]).toBeTruthy();
+    expect(srcs[0]).toBe(srcs[1]);
+    expect(revokedUrls).not.toContain(srcs[0]);
+
+    await click(r.container.querySelector('.m-att-btn'));
+    expect(opened).not.toBeNull();
+    expect(revokedUrls).not.toContain(opened!.src);
+  });
+
+  it('keeps active thumbnail and lightbox blob URLs alive across LRU eviction until consumers unmount', async () => {
+    const firstAtt = makeAttachment({ id: 'att_evict_0', name: 'keep.png' });
+    const fetchAttachment = vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' }));
+    const r = await render(<TurnAttachments attachments={[firstAtt]} fetchAttachment={fetchAttachment} />);
+    await until(() => r.container.querySelector('.m-att-img') !== null, 'first thumb rendered');
+    const keptUrl = r.container.querySelector('.m-att-img')!.getAttribute('src')!;
+
+    // Also open a lightbox on the same URL.
+    const lb = await render(<AttachmentLightbox image={{ src: keptUrl, name: 'keep.png' }} onClose={() => {}} />);
+
+    // Fill the cache beyond 128 entries so att_evict_0 is evicted from the LRU map.
+    for (let i = 1; i <= 130; i++) {
+      await primeAttachmentCache(fetchAttachment, `att_evict_${i}`, new Blob([new Uint8Array([i % 255])], { type: 'image/png' }));
+    }
+
+    // Still mounted in thumbnail + lightbox: must NOT be revoked yet.
+    expect(revokedUrls).not.toContain(keptUrl);
+
+    // Unmount thumbnail only: lightbox still holds it.
+    await act(async () => {
+      r.unmount();
+    });
+    expect(revokedUrls).not.toContain(keptUrl);
+
+    // Close lightbox: last consumer gone, now it must be revoked.
+    await act(async () => {
+      lb.unmount();
+    });
+    expect(revokedUrls).toContain(keptUrl);
+  });
+
+  it('disposes cached attachment blob URLs when App unmounts on disconnect', async () => {
+    const att = makeAttachment({ id: 'att_disc', name: 'disc.png', size: 256 });
+    const { source } = liveReplay(
+      [
+        ev({ kind: 'turn.started', turn: 'T1', text: 'See image', agent: 'claude', attachments: [att] }),
+        ev({ kind: 'model.requested', turn: 'T1', exchange: 'ex1', model: 'claude-sonnet' }),
+        ev({ kind: 'model.responded', turn: 'T1', exchange: 'ex1', text: 'Done.', stop_reason: 'end_turn' }),
+        ev({ kind: 'turn.completed', turn: 'T1' }),
+      ],
+      {
+        fetchAttachment: vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })),
+        getTurnText: async () => ({ prompt: 'See image', reply: 'Done.', attachments: [att] }),
+      } as Partial<DataSource>
+    );
+
+    const r = await render(<App dataSource={source} />);
+    await until(() => r.container.querySelector('.m-att-img') !== null, 'attachment loaded');
+    const url = r.container.querySelector('.m-att-img')!.getAttribute('src')!;
+    expect(revokedUrls).not.toContain(url);
+
+    await act(async () => {
+      r.unmount();
+    });
+    expect(revokedUrls).toContain(url);
   });
 });
