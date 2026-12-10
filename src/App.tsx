@@ -1901,6 +1901,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         {agentsColumn()}
         <MapPage
           tree={tree}
+          agents={savedAgents}
           archived={showArchived}
           // A node opens its session in the cockpit, as a card click does.
           onOpen={(id) => {

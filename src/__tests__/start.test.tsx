@@ -700,24 +700,19 @@ describe('Where it runs follows the agent', () => {
 });
 
 describe('The mode mark', () => {
-  it('a Sandbox session carries the Sandbox shield, a Copy session the Copy shield, a Direct one none', async () => {
+  it('is on the agent, not the session: no session row carries a mode mark, whatever its mode', async () => {
     const svc = fakeService({
       sessions: [
         row('box', { sandbox: true, mode: 'sandbox' }),
         row('copy', { sandbox: true, mode: 'copy', last: '2026-11-05T09:02:00Z' }),
-        row('old', { sandbox: true, last: '2026-11-05T09:03:00Z' }),
         row('plain', { sandbox: false, mode: 'direct', last: '2026-11-05T09:01:00Z' }),
       ],
-      events: { box: oneTurn('box', 'hi'), copy: oneTurn('copy', 'hi'), old: oneTurn('old', 'hi'), plain: oneTurn('plain', 'hi') },
+      events: { box: oneTurn('box', 'hi'), copy: oneTurn('copy', 'hi'), plain: oneTurn('plain', 'hi') },
       agents: AGENTS,
     });
     const r = await mount(svc);
-    const rowOf = (id: string) => Array.from(r.container.querySelectorAll('#sessions .sess')).find((b) => rowSession(b) === id)!;
-    expect(rowOf('box').querySelector('.s-sandbox')!.getAttribute('aria-label')).toBe('Sandbox');
-    expect(rowOf('copy').querySelector('.s-sandbox')!.getAttribute('aria-label')).toBe('Copy');
-    // A service from before modes names no mode: sandbox true is a copy.
-    expect(rowOf('old').querySelector('.s-sandbox')!.getAttribute('aria-label')).toBe('Copy');
-    expect(rowOf('plain').querySelector('.s-sandbox')).toBeNull();
+    expect(r.container.querySelectorAll('#sessions .sess').length).toBe(3);
+    expect(r.container.querySelector('#sessions .sess .s-sandbox, #sessions .sess .mode-ic')).toBeNull();
     r.unmount();
   });
 });

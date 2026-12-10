@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Button, FoldButton, NewButton, Select } from './Controls';
 import { SESSION, Sessions, SESSIONS } from '../words';
 import { formatElapsed, liveStatus, LiveTurns } from '../data/liveStatus';
-import { modeOf, SavedAgent, SessionSummary } from '../types';
+import { SavedAgent, SessionSummary } from '../types';
 import { useNow } from '../utils/useNow';
 import { formatAgo, formatCost, formatTokens } from '../utils/format';
 import { Cost } from './Cost';
@@ -111,25 +111,30 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         {onNewSession && (
           <NewButton className="new-session" label={`New ${SESSION}`} onClick={onNewSession} />
         )}
-        {/* The map, at the right edge of the header row. */}
-        {onMap && (
-          <button type="button" className="icon-btn list-map" aria-label="Map" title="Map: every session and what it asked" onClick={onMap}>
-            <MapIcon />
-          </button>
-        )}
       </header>
       <div className="colbody">
-        {onListAgent && (
-          <Select
-            name="list_agent"
-            className="list-agent"
-            variant="quiet"
-            label="Agent"
-            title={`Show one agent's ${SESSIONS}`}
-            value={listAgent ?? ALL_AGENTS}
-            options={[{ value: ALL_AGENTS, label: 'All agents' }, ...(agents ?? []).map((a) => ({ value: a.id, label: a.name }))]}
-            onChange={(v) => onListAgent(v === ALL_AGENTS ? null : v)}
-          />
+        {/* The agent filter, and the map at the right edge of its row. The
+            header keeps only the title and + New, so the title is never cut. */}
+        {(onListAgent || onMap) && (
+          <div className="list-bar">
+            {onListAgent && (
+              <Select
+                name="list_agent"
+                className="list-agent"
+                variant="quiet"
+                label="Agent"
+                title={`Show one agent's ${SESSIONS}`}
+                value={listAgent ?? ALL_AGENTS}
+                options={[{ value: ALL_AGENTS, label: 'All agents' }, ...(agents ?? []).map((a) => ({ value: a.id, label: a.name }))]}
+                onChange={(v) => onListAgent(v === ALL_AGENTS ? null : v)}
+              />
+            )}
+            {onMap && (
+              <button type="button" className="icon-btn list-map" aria-label="Map" title="Map: every session and what it asked" onClick={onMap}>
+                <MapIcon />
+              </button>
+            )}
+          </div>
         )}
         {/* The line names the New button only when it is there. With no agent
             saved it is not: the first step is an agent. */}
@@ -172,15 +177,14 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
           const isEditing = editing === s.id && !!onRename;
           // While its turn runs, the cost moves to the title line (as in the sketch).
           // The selected card's name starts a rename when clicked.
-          {/* One slot of status marks after the name: running dot, Sandbox
-              shield, archived lock. It goes inside the title span so it
+          {/* One slot of status marks after the name: running dot, state,
+              archived lock. The mode is the agent's, shown on its card. It goes inside the title span so it
               flows right after the last word when the name wraps to two lines. */}
           const statusIcons = (
             <SessionStatus
               running={running}
               tone={look?.cls}
               word={look?.word}
-              mode={modeOf(s)}
               lock={s.archived ? 'Archived' : null}
               state={shownState}
             />

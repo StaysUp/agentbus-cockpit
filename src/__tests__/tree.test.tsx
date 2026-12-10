@@ -120,16 +120,19 @@ describe('the Sessions list', () => {
     expect(r.container.querySelector('#sessions .live')).toBeNull();
   });
 
-  it('the map button sits at the right edge of the header row and opens the map', async () => {
+  it('the map button sits at the right edge of the All agents row, not the header, and opens the map', async () => {
     const onMap = vi.fn();
     const r = await render(
-      <SessionsColumn sessions={[SESSIONS[0]]} selectedSessionId={null} onSelectSession={() => {}} onListAgent={() => {}} agents={[]} onMap={onMap} />
+      <SessionsColumn sessions={[SESSIONS[0]]} selectedSessionId={null} onSelectSession={() => {}} onListAgent={() => {}} agents={[]} onMap={onMap} onNewSession={() => {}} />
     );
     const head = r.container.querySelector('#sessions > header.colhead')!;
-    expect(head.lastElementChild!.classList.contains('list-map')).toBe(true);
-    // The agent filter keeps the row below to itself.
-    expect(r.container.querySelector('#sessions .colbody .list-map')).toBeNull();
-    await click(head.querySelector('.list-map'));
+    // The header holds the title and + New only.
+    expect(head.querySelector('.list-map')).toBeNull();
+    expect(head.lastElementChild!.classList.contains('new-session')).toBe(true);
+    const bar = r.container.querySelector('#sessions .colbody > .list-bar')!;
+    expect(bar.firstElementChild!.textContent).toContain('All agents');
+    expect(bar.lastElementChild!.classList.contains('list-map')).toBe(true);
+    await click(bar.querySelector('.list-map'));
     expect(onMap).toHaveBeenCalled();
   });
 });
@@ -243,8 +246,7 @@ describe('a session whose newest turn failed', () => {
   it('shows red on the map', async () => {
     window.history.replaceState(null, '', '/map');
     const r = await render(<MapPage tree={t} onOpen={() => {}} onClose={() => {}} />);
-    // p is idle, so it folds at the top; f is finished, so p's fold opens it.
-    await click(r.container.querySelector('.map > .map-level > .map-fold .map-more'));
+    // p is a root, so it shows; f is finished, so p's fold opens it.
     await click(r.container.querySelector('.map-node[data-session="p"] > .map-level > .map-fold .map-more'));
     const line = r.container.querySelector('.map-node[data-session="f"] > .map-line')!;
     expect(line.getAttribute('data-look')).toBe('bad');
@@ -311,24 +313,22 @@ describe('the map', () => {
     expect(r.container.querySelector('.map-node[data-session="b1"] .map-node[data-session="n"]')).not.toBeNull();
   });
 
-  it('has one view, one fold rule at every level: idle roots fold to the bottom, running roots show open', async () => {
+  it('has one view: every root shows, idle or not; below the roots one fold rule at every level', async () => {
     // done and idle are roots with nothing running; done has a finished ask.
     const rows = [...SESSIONS, row('done', { state: 'completed' }), row('d1', { ...asked('done'), state: 'completed' }), row('idle', { state: 'completed' })];
     const t = workTree(rows, turnsOf);
     window.history.replaceState(null, '', '/map');
     const r = await render(<MapPage tree={t} onOpen={() => {}} onClose={() => {}} />);
     const top = () => [...r.container.querySelectorAll('.map > .map-level > li')].map((n) => n.getAttribute('data-session') ?? n.className);
-    // The running root is open at the top; the idle ones are one count, last.
-    expect(top()).toEqual(['p', 'map-fold']);
-    expect(r.container.querySelector('.map-node[data-session="g"]')).not.toBeNull();
-    const more = r.container.querySelector('.map > .map-level > .map-fold .map-more')!;
-    expect(more.textContent).toBe('2 finished');
-    await click(more);
-    expect(top()).toEqual(['p', 'done', 'idle', 'map-fold']);
-    // An idle root's own finished asks stay folded until their count opens.
+    // Every root is its own line, in the list's order; no count at the top.
+    expect(top()).toEqual(['p', 'done', 'idle']);
+    // A root's finished asks fold to one count that opens on a click.
     expect(r.container.querySelector('.map-node[data-session="d1"]')).toBeNull();
-    await click(r.container.querySelector('.map-node[data-session="done"] > .map-level > .map-fold .map-more'));
+    const fold = () => r.container.querySelector<HTMLButtonElement>('.map-node[data-session="done"] > .map-level > .map-fold .map-more')!;
+    expect(fold().textContent).toBe('1 finished');
+    await click(fold());
     expect(r.container.querySelector('.map-node[data-session="d1"]')).not.toBeNull();
+    expect(fold().textContent).toBe('Fold finished');
     // No view filter.
     expect(r.container.querySelector('[data-part]')).toBeNull();
     r.unmount();
