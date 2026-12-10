@@ -51,6 +51,7 @@ interface SourceCache {
 }
 
 const sourceCaches = new WeakMap<FetchAttachmentFn, SourceCache>();
+const retiredSources = new WeakSet<FetchAttachmentFn>();
 const urlRefs = new Map<string, number>();
 const pendingRevoke = new Set<string>();
 
@@ -135,10 +136,17 @@ function setCachedImage(cache: SourceCache, id: string, entry: CachedImage): voi
   }
 }
 
+// Mark a source active (re-enables after StrictMode cleanup/remount in dev).
+export function activateAttachmentCache(fn: FetchAttachmentFn | undefined): void {
+  if (!fn) return;
+  retiredSources.delete(fn);
+}
+
 // Retire a source's cache (e.g. on disconnect): abort in-flight reads and revoke
 // idle blob URLs immediately while letting any still-mounted consumer finish cleanly.
 export function disposeAttachmentCache(fn: FetchAttachmentFn | undefined): void {
   if (!fn) return;
+  retiredSources.add(fn);
   const cache = sourceCaches.get(fn);
   if (!cache) return;
   cache.disposed = true;
@@ -218,13 +226,15 @@ export async function primeAttachmentCache(
   id: string,
   blob: Blob
 ): Promise<string | undefined> {
-  if (!fn || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return undefined;
+  if (!fn || retiredSources.has(fn) || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return undefined;
+  }
   const cache = cacheFor(fn);
   const existing = getCachedImage(fn, id);
   if (existing) {
     if (!existing.width) {
       const dims = await decodeImageUrl(existing.url);
-      if (!cache.disposed && cache.entries.get(id)?.url === existing.url) {
+      if (!cache.disposed && !retiredSources.has(fn) && cache.entries.get(id)?.url === existing.url) {
         setCachedImage(cache, id, { url: existing.url, ...dims });
       }
     }
@@ -232,7 +242,7 @@ export async function primeAttachmentCache(
   }
   const url = URL.createObjectURL(blob);
   const dims = await decodeImageUrl(url);
-  if (cache.disposed) {
+  if (cache.disposed || retiredSources.has(fn)) {
     revokeBlobUrl(url);
     return undefined;
   }
