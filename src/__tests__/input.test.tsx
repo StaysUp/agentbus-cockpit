@@ -7,7 +7,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { DataSource, SavedAgent } from '../types';
-import { ev, flush, liveReplay, render } from './helpers';
+import { ev, flush, liveReplay, render, until } from './helpers';
 
 const SAVED: SavedAgent[] = [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }];
 
@@ -25,17 +25,10 @@ function source(): DataSource {
     getSessions: async () => (await base.getSessions()).map((s) => ({ ...s, resumable: true })),
     subscribe: (cb, snap) => base.subscribe!(cb, (list, c) => snap?.(list.map((s) => ({ ...s, resumable: true })), c)),
     listAgents: async () => SAVED,
-    sendMessage: async (id: string) => ({ session: id, turn: 'T2', state: 'running' as const }),
+    sendMessage: async (id: string) => ({ session: id, turn: 'T2', state: 'working' as const }),
   };
 }
 
-async function waitFor(check: () => boolean) {
-  for (let i = 0; i < 100 && !check(); i++) {
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 10));
-    });
-  }
-}
 
 async function type(el: HTMLTextAreaElement, value: string) {
   await act(async () => {
@@ -60,7 +53,7 @@ describe('the message box', () => {
       },
     });
     const r = await render(<App dataSource={source()} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null);
+    await until(() => r.container.querySelector('#c-reply .go') !== null, 'the box');
     const input = r.container.querySelector('#input') as HTMLTextAreaElement;
     expect(input.rows).toBe(1);
     expect(input.style.height).toBe('20px');
@@ -71,14 +64,15 @@ describe('the message box', () => {
     r.unmount();
   });
 
-  it('puts the agent picker and Send in one row after the text, in that order', async () => {
+  it('puts Send in a row after the text, with no agent picker: a session keeps its one agent', async () => {
     const r = await render(<App dataSource={source()} />);
-    await waitFor(() => r.container.querySelector('#c-reply .next-agent') !== null);
+    await until(() => r.container.querySelector('#c-reply .go') !== null, 'the box');
     const form = r.container.querySelector('#c-reply form')!;
     const row = form.querySelector(':scope > .box-row')!;
     expect(row).not.toBeNull();
     expect(row.previousElementSibling!.id).toBe('input');
-    expect(row.querySelector('.next-agent-at')!.nextElementSibling!.className).toBe('go');
+    expect(row.querySelector('.next-agent, .next-agent-at, [name="next_agent"]')).toBeNull();
+    expect(row.querySelector('.go')).not.toBeNull();
     r.unmount();
   });
 });

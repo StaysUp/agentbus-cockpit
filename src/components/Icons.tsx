@@ -1,5 +1,7 @@
 import React from 'react';
 import { WorkspaceMode } from '../types';
+import { stateTone, stateWord, TurnState } from '../data/turnState';
+import type { Tone } from '../data/tree';
 import {
   ArrowDown,
   Check,
@@ -7,6 +9,12 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
+  CircleCheck,
+  CircleDashed,
+  CircleDot,
+  CirclePause,
+  CircleStop,
+  CircleX,
   Copy,
   FileDiff,
   LayoutGrid,
@@ -14,6 +22,7 @@ import {
   Menu,
   MessageSquare,
   Monitor,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -64,6 +73,9 @@ export const LockIcon: React.FC = () => <Lock size={14} strokeWidth={1.8} aria-h
 // UnappliedIcon marks a workspace with changes not applied to the folder yet.
 export const UnappliedIcon: React.FC = () => <FileDiff size={13} strokeWidth={1.8} aria-hidden="true" />;
 
+// MapIcon opens the map: the whole tree of asks, on its own page.
+export const MapIcon: React.FC = () => <Network size={14} strokeWidth={1.8} aria-hidden="true" />;
+
 // Navigation icons for the left column's foot nav.
 export const CockpitNavIcon = Monitor;
 export const AppsNavIcon = LayoutGrid;
@@ -94,20 +106,53 @@ export const MODE_TIP: Record<'copy' | 'sandbox', string> = {
   sandbox: 'Sandbox: runs in a copy of the folder, under your permission rules; apply its changes when ready',
 };
 
+// A turn's state as one small icon, with A2A's names. The word is only its
+// tooltip and label, so the mark stays quiet.
+const STATE_ICON: Record<TurnState, React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: 'true' }>> = {
+  submitted: CircleDashed,
+  working: CircleDot,
+  'waiting-for-approval': CirclePause,
+  completed: CircleCheck,
+  failed: CircleX,
+  canceled: CircleStop,
+};
+
+export const TurnStateIcon: React.FC<{ state: TurnState }> = ({ state }) => {
+  const Icon = STATE_ICON[state];
+  const word = stateWord(state);
+  return (
+    <span className={`s-ic turn-state ${stateTone(state)}`} data-state={state} title={word} aria-label={word}>
+      <Icon size={13} strokeWidth={1.8} aria-hidden="true" />
+    </span>
+  );
+};
+
 // One slot for a session's status marks, right after its name, the same in the
-// list card and the conversation header: the running dot (as today), a shield
-// for a session that runs in a copy of the folder (Copy or Sandbox, each named
-// as it is; Direct has none), and a lock when it is archived or closed. Each
-// has its own tooltip. Colour and size are the muted tokens.
-export const SessionStatus: React.FC<{ running?: boolean; mode?: WorkspaceMode; lock?: string | null }> = ({
-  running,
-  mode,
-  lock,
-}) => {
-  if (!running && (!mode || mode === 'direct') && !lock) return null;
+// list card and the conversation header: the running dot (as today), the
+// latest turn's state, a shield for a session that runs in a copy of the
+// folder (Copy or Sandbox, each named as it is; Direct has none), and a lock
+// when it is archived or closed. Each has its own tooltip. Colour and size are
+// the muted tokens.
+export const SessionStatus: React.FC<{
+  running?: boolean;
+  mode?: WorkspaceMode;
+  lock?: string | null;
+  // The latest turn's state, when the service sends one. While the running
+  // dot shows, "working" says nothing more and is left out.
+  state?: TurnState;
+  // What is under way, for the running dot (data/tree.ts doingLook): its
+  // colour (toneOf: green working, amber held for you, grey the rest) and its tooltip. With
+  // a tone the dot carries the state, so the state icon is left out.
+  tone?: Tone;
+  word?: string;
+}> = ({ running, mode, lock, state, tone, word }) => {
+  const shown = state && !(running && (state === 'working' || tone)) ? state : undefined;
+  if (!running && (!mode || mode === 'direct') && !lock && !shown) return null;
+  const label = word ?? 'Running';
   return (
     <span className="s-icons">
-      {running ? <i className="live" title="Running" aria-label="Running" /> : null}
+      {running ? <i className={`live${tone ? ` ${tone}` : ''}`} role="img" title={label} aria-label={label} /> : null}
+      {shown ? <TurnStateIcon state={shown} /> : null}
       {mode && mode !== 'direct' ? (
         <span className="s-ic s-sandbox" title={MODE_TIP[mode]} aria-label={mode === 'sandbox' ? 'Sandbox' : 'Copy'}>
           <ShieldIcon />

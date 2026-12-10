@@ -1,6 +1,7 @@
 import { CommandsTable } from './CommandLine';
 import { commandEnded } from '../data/commands';
 import { ApiCommand, ApiTurn } from '../data/jobs';
+import { turnAtWork } from '../data/turnState';
 import type { WorkspaceOutcome } from '../data/outcome';
 import React, { useEffect, useState } from 'react';
 import { CloseState, PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
@@ -10,7 +11,7 @@ import { RunnersState } from './RunnersList';
 import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { Notice } from './Notice';
-import { loginOf } from './SignInDot';
+import { cantCheck, ineligibleWords, loginOf } from './SignInDot';
 import { useWorkspaces, WorkspacesApi, WorkspacesTable } from './Workspaces';
 import { FolderInfo } from '../data/folders';
 import { harnessName, LOADING, STATE } from '../words';
@@ -495,9 +496,9 @@ const RunnerDetail: React.FC<{
                 <tr key={h.name} className={h.found ? '' : 'off'} data-harness={h.name}>
                   <td>{harnessName(h.name)}</td>
                   <td className="t">{h.found ? h.version || '—' : <span className="dim">not installed</span>}</td>
-                  <td className={login === 'yes' ? 'ok' : login === 'no' ? 'bad' : 'dim'}>
-                    {h.found || h.login ? login : '—'}
-                    {login === 'unknown' && h.reason && h.reason !== 'not_installed' && <span className="dim"> · {reasonWords(h.reason)}</span>}
+                  <td className={login === 'yes' ? 'ok' : login === 'no' || login === 'ineligible' ? 'bad' : 'dim'}>
+                    {!(h.found || h.login) ? '—' : login === 'ineligible' ? ineligibleWords(h.name) : cantCheck(h) ? "can't check" : login}
+                    {login === 'unknown' && !cantCheck(h) && h.reason && h.reason !== 'not_installed' && <span className="dim"> · {reasonWords(h.reason)}</span>}
                   </td>
                   <td className="t">{h.since ? formatAgo(h.since) || 'now' : '—'}</td>
                 </tr>
@@ -561,7 +562,7 @@ const RunnerDetail: React.FC<{
               <tr>
                 <th>Folder</th>
                 <th>Method</th>
-                <th>Since</th>
+                <th>Last used</th>
               </tr>
             </thead>
             <tbody>
@@ -569,11 +570,17 @@ const RunnerDetail: React.FC<{
                 <tr key={f.ref} data-folder={f.ref}>
                   <td title={f.ref}>{f.name}</td>
                   <td>
-                    {f.method || <span className="dim">not reported</span>}
-                    {f.fallback && <span className="dim"> · else {f.fallback}</span>}
-                    {f.reason && <span className="dim"> · {reasonWords(f.reason)}</span>}
+                    {f.missing ? (
+                      <span className="dim">folder missing</span>
+                    ) : (
+                      <>
+                        {f.method || <span className="dim">not reported</span>}
+                        {f.fallback && <span className="dim"> · else {f.fallback}</span>}
+                        {f.reason && <span className="dim"> · {reasonWords(f.reason)}</span>}
+                      </>
+                    )}
                   </td>
-                  <td className="t">{f.since ? formatAgo(f.since) || 'now' : '—'}</td>
+                  <td className="t">{f.used ? formatAgo(f.used) || 'now' : '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -615,8 +622,8 @@ const RunnerDetail: React.FC<{
 // groups, each under its heading.
 const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined } }> = ({ queue }) => {
   if (!queue) return <p className="empty rn-queue-all">This service keeps no queue.</p>;
-  const waiting = queue.turns.filter((t) => t.state === 'queued');
-  const running = queue.turns.filter((t) => t.state === 'running');
+  const waiting = queue.turns.filter((t) => t.state === 'submitted');
+  const running = queue.turns.filter((t) => turnAtWork(t.state));
   // A queue view is built from GET /turns, which carries facts only. It names
   // a turn by its session (its title from GET /sessions where the cockpit has
   // it, else the id) and its agent, never the turn's prompt or reply.
