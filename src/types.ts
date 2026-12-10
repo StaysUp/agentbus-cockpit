@@ -558,6 +558,7 @@ export interface ApplyState {
 // POST /api/v0/workspaces/<id>/discard: 202 queued with the event to follow.
 // What it dropped (dropped_turns) is on the outcome, not here.
 export interface DiscardState {
+  // stale: the service refused the confirmed preview with 412, before queuing.
   state?: string;
   event?: string;
   error?: string;
@@ -609,6 +610,8 @@ export interface ApplyPreview {
   event?: string;
   store?: string;
   next_before?: number | null;
+  // This service accepts the preview event as If-Match on Discard.
+  discard_if_match?: boolean;
   // Out of date: the session changed after this preview was taken, but a fresh
   // one could not run (the runner is offline). why says so.
   stale?: boolean;
@@ -1097,10 +1100,10 @@ export interface DataSource {
   // workspace's unapplied changes to the person's folder, up to `turn` when
   // given (POST /api/v0/workspaces/{id}/apply); it resolves on 200, 202 and 409
   // (a refusal names each file). discardWorkspace drops them instead (POST
-  // /api/v0/workspaces/{id}/discard). Any other failure rejects with the API's
-  // words.
+  // /api/v0/workspaces/{id}/discard). A confirmed preview event guards the
+  // discard, and a 412 resolves as stale. Other failures reject with the API's words.
   applyWorkspace?(workspace: string, turn?: string): Promise<ApplyState>;
-  discardWorkspace?(workspace: string): Promise<DiscardState>;
+  discardWorkspace?(workspace: string, previewEvent?: string): Promise<DiscardState>;
   // updateWorkspace merges the person's folder as it is now into the copy, so a
   // later apply writes only the session's work (POST
   // /api/v0/workspaces/{id}/update): the calm way forward when an apply is

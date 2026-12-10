@@ -2170,7 +2170,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           discard={
             // Discard drops a sandbox copy's changes; a direct session has none.
             sessionView?.sandbox && sessionView?.workspace && dataSource.discardWorkspace
-              ? () => dataSource.discardWorkspace!(sessionView.workspace!)
+              ? (previewEvent?: string) => dataSource.discardWorkspace!(sessionView.workspace!, previewEvent)
               : undefined
           }
           onDiscarded={(dropped) => {

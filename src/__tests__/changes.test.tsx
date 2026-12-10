@@ -849,11 +849,13 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
 });
 
 describe('Discard', () => {
+  const guardedPreview = { ...preview, store: 'store_1', event: 'evt_preview_1', discard_if_match: true };
+
   it('a sandbox session shows Discard beside Apply; it asks once in place, then drops the changes', async () => {
     const { queue, readOutcome } = actions();
     const discard = vi.fn(async (): Promise<DiscardState> => queue({ state: 'discarded', dropped_turns: ['T1'] }));
     const onDiscarded = vi.fn();
-    const r = await render(<ApplyPanel preview={preview} apply={vi.fn()} discard={discard} readOutcome={readOutcome} onDiscarded={onDiscarded} />);
+    const r = await render(<ApplyPanel preview={guardedPreview} apply={vi.fn()} discard={discard} readOutcome={readOutcome} onDiscarded={onDiscarded} />);
     // Both actions on the right; the question is not shown yet.
     expect(button(r.container, 'Discard')).not.toBeUndefined();
     expect(button(r.container, 'Apply')).not.toBeUndefined();
@@ -863,13 +865,105 @@ describe('Discard', () => {
     const confirm = r.container.querySelector('.ap-confirm')!;
     expect(confirm.querySelector('.ap-confirm-q')!.textContent).toBe('Discard 2 files?');
     expect(r.container.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(button(confirm, 'Cancel'));
     expect(discard).not.toHaveBeenCalled();
     // Confirming drops the changes and reports the dropped turns, read from
     // the outcome of this discard's event (the 202 carries none).
-    await click(button(confirm, 'Discard'));
+    const confirmButton = button(confirm, 'Discard')!;
+    await act(async () => {
+      confirmButton.click();
+      confirmButton.click();
+    });
     await flush();
     expect(discard).toHaveBeenCalledTimes(1);
+    expect(discard).toHaveBeenCalledWith('evt_preview_1');
     expect(onDiscarded).toHaveBeenCalledWith(['T1']);
+  });
+
+  it('closes confirmation when the preview changes even if the file count is the same', async () => {
+    const discard = vi.fn(async (): Promise<DiscardState> => ({}));
+    const r = await render(<ApplyPanel preview={guardedPreview} discard={discard} />);
+    await click(button(r.container, 'Discard'));
+    expect(r.container.querySelector('.ap-confirm')).not.toBeNull();
+    const replacement = { ...guardedPreview, event: 'evt_preview_2', turn: 'T2', turns: ['T1', 'T2'] };
+    await act(async () => r.root.render(<ApplyPanel preview={replacement} discard={discard} />));
+    expect(r.container.querySelector('.ap-confirm')).toBeNull();
+    expect(r.container.querySelector('[role="status"]')?.textContent).toContain('Review the latest changes');
+    expect(discard).not.toHaveBeenCalled();
+    await click(button(r.container, 'Discard'));
+    await click(button(r.container.querySelector('.ap-confirm')!, 'Discard'));
+    expect(discard).toHaveBeenCalledExactlyOnceWith('evt_preview_2');
+  });
+
+  it('does not retarget a discard already in flight when the preview changes', async () => {
+    let finishDiscard: (result: DiscardState) => void = () => {};
+    const discard = vi.fn(() => new Promise<DiscardState>((resolve) => { finishDiscard = resolve; }));
+    const onRefresh = vi.fn();
+    const r = await render(<ApplyPanel preview={guardedPreview} discard={discard} onRefresh={onRefresh} />);
+    await click(button(r.container, 'Discard'));
+    await click(button(r.container.querySelector('.ap-confirm')!, 'Discard'));
+    const replacement = { ...guardedPreview, event: 'evt_preview_2' };
+    await act(async () => r.root.render(<ApplyPanel preview={replacement} discard={discard} onRefresh={onRefresh} />));
+    const pending = button(r.container, 'Discarding…')!;
+    expect(pending.disabled).toBe(true);
+    await click(pending);
+    await act(async () => finishDiscard({ state: 'stale' }));
+    expect(discard).toHaveBeenCalledExactlyOnceWith('evt_preview_1');
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(r.container.querySelector('.ap-confirm')).toBeNull();
+  });
+
+  it('requests a refresh on a rejected preview, without polling or retrying the discard', async () => {
+    const discard = vi.fn(async (): Promise<DiscardState> => ({ state: 'stale', error: 'the workspace changed; nothing was discarded' }));
+    const onRefresh = vi.fn();
+    const onDiscarded = vi.fn();
+    const readOutcome = vi.fn();
+    const r = await render(
+      <ApplyPanel preview={guardedPreview} discard={discard} readOutcome={readOutcome} onDiscarded={onDiscarded} onRefresh={onRefresh} />
+    );
+    await click(button(r.container, 'Discard'));
+    await click(button(r.container.querySelector('.ap-confirm')!, 'Discard'));
+    expect(r.container.querySelector('.ap-confirm')).toBeNull();
+    expect(button(r.container, 'Discard')!.disabled).toBe(true);
+    expect(r.container.querySelector('[role="alert"]')?.textContent).toContain('the workspace changed; nothing was discarded');
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(readOutcome).not.toHaveBeenCalled();
+    expect(onDiscarded).not.toHaveBeenCalled();
+    expect(discard).toHaveBeenCalledExactlyOnceWith('evt_preview_1');
+    await act(async () => r.root.render(<ApplyPanel preview={{ ...guardedPreview }} discard={discard} onRefresh={onRefresh} />));
+    expect(button(r.container, 'Discard')!.disabled).toBe(true);
+    await click(button(r.container, 'Discard'));
+    expect(discard).toHaveBeenCalledTimes(1);
+    const replacement = { ...guardedPreview, event: 'evt_preview_2' };
+    await act(async () => r.root.render(<ApplyPanel preview={replacement} discard={discard} onRefresh={onRefresh} />));
+    expect(button(r.container, 'Discard')!.disabled).toBe(false);
+    expect(discard).toHaveBeenCalledTimes(1);
+  });
+
+  it('cannot confirm an out of date preview or a supported preview with no event', async () => {
+    const discard = vi.fn(async (): Promise<DiscardState> => ({}));
+    const onRefresh = vi.fn();
+    const r = await render(<ApplyPanel preview={guardedPreview} discard={discard} onRefresh={onRefresh} />);
+    await click(button(r.container, 'Discard'));
+    const stale = { ...guardedPreview, stale: true };
+    await act(async () => r.root.render(<ApplyPanel preview={stale} discard={discard} onRefresh={onRefresh} />));
+    expect(r.container.querySelector('.ap-confirm')).toBeNull();
+    expect(button(r.container, 'Discard')!.disabled).toBe(true);
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    const withoutEvent = { ...guardedPreview, event: undefined };
+    await act(async () => r.root.render(<ApplyPanel preview={withoutEvent} discard={discard} onRefresh={onRefresh} />));
+    expect(button(r.container, 'Discard')!.disabled).toBe(true);
+    expect(discard).not.toHaveBeenCalled();
+  });
+
+  it('names the full scope before discarding on an older service', async () => {
+    const discard = vi.fn(async (): Promise<DiscardState> => ({}));
+    const r = await render(<ApplyPanel preview={{ ...preview, event: 'evt_legacy_preview' }} discard={discard} />);
+    await click(button(r.container, 'Discard'));
+    const confirm = r.container.querySelector('.ap-confirm')!;
+    expect(confirm.querySelector('.ap-confirm-q')!.textContent).toContain('including turns that finish before it runs');
+    await click(button(confirm, 'Discard'));
+    expect(discard).toHaveBeenCalledExactlyOnceWith(undefined);
   });
 
   it('Cancel leaves the changes and asks nothing of the source', async () => {
@@ -879,9 +973,22 @@ describe('Discard', () => {
     expect(r.container.querySelector('.ap-confirm')).not.toBeNull();
     await click(button(r.container, 'Cancel'));
     expect(r.container.querySelector('.ap-confirm')).toBeNull();
+    expect(document.activeElement).toBe(button(r.container, 'Discard'));
     expect(button(r.container, 'Apply')).not.toBeUndefined();
     expect(discard).not.toHaveBeenCalled();
     r.unmount();
+  });
+
+  it('Escape closes only the confirmation and returns focus to Discard', async () => {
+    const discard = vi.fn(async (): Promise<DiscardState> => ({}));
+    const r = await render(<ApplyPanel preview={guardedPreview} discard={discard} />);
+    await click(button(r.container, 'Discard'));
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await act(async () => { document.activeElement!.dispatchEvent(escape); });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(r.container.querySelector('.ap-confirm')).toBeNull();
+    expect(document.activeElement).toBe(button(r.container, 'Discard'));
+    expect(discard).not.toHaveBeenCalled();
   });
 
   it('no Discard for a session the panel was given no discard for (a direct session)', async () => {
@@ -915,11 +1022,32 @@ describe('Discard', () => {
     try {
       const src = new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 'tok' });
       expect(await src.discardWorkspace('ws_1')).toEqual({ state: 'queued', event: 'ev_d' });
+      expect(new Headers(fetchMock.mock.calls[0][1]?.headers).has('If-Match')).toBe(false);
       expect((await src.getWorkspaceOutcome('ws_1', 'ev_d')).dropped_turns).toEqual(['T1', 'T2']);
       expect(calls).toEqual([
         'POST http://cockpit.test/api/v0/workspaces/ws_1/discard',
         'GET http://cockpit.test/api/v0/workspaces/ws_1/outcome?event=ev_d',
       ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('sends a quoted preview event to the API and returns the 412 without retrying', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      new Response(JSON.stringify({ error: 'the workspace changed; nothing was discarded' }), { status: 412 })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const src = new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 'tok' });
+      expect(await src.discardWorkspace('ws_1', 'evt_preview_1')).toEqual({
+        state: 'stale',
+        error: 'the workspace changed; nothing was discarded',
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('http://cockpit.test/api/v0/workspaces/ws_1/discard');
+      expect(new Headers(init?.headers).get('If-Match')).toBe('"evt_preview_1"');
     } finally {
       vi.unstubAllGlobals();
     }

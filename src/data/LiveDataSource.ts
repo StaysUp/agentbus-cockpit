@@ -1082,14 +1082,19 @@ export class LiveDataSource implements DataSource {
   // POST /api/v0/workspaces/<id>/discard: drops the workspace's unapplied
   // changes. 202 queued with the event to follow; the outcome names the turns
   // whose file changes went (dropped_turns). 409 when another action is in
-  // flight. The conversation stays.
-  async discardWorkspace(workspace: string): Promise<DiscardState> {
+  // flight. If-Match guards a discard to the confirmed preview. A 412 leaves
+  // the copy alone and tells the caller to read the preview again.
+  async discardWorkspace(workspace: string, previewEvent?: string): Promise<DiscardState> {
+    const headers = this.headers();
+    if (previewEvent !== undefined) headers['If-Match'] = `"${previewEvent}"`;
     const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/discard`, {
       method: 'POST',
-      headers: this.headers(),
+      headers,
     });
     if (res.ok) return res.json().catch(() => ({}));
-    throw new Error(await apiError(res));
+    const error = await apiError(res);
+    if (res.status === 412 && previewEvent !== undefined) return { state: 'stale', error };
+    throw new Error(error);
   }
 
   // POST /api/v0/workspaces/<id>/update: merges the person's folder as it is
