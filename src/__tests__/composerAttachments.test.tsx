@@ -440,4 +440,71 @@ describe('ConvoColumn image attachments', () => {
       expect.objectContaining({ prompt: 'Follow up', attachments: ['att_new'] })
     );
   });
+
+  it('drops the pending bubble synchronously on the render where its turn enters turnsList', async () => {
+    const att = makeAttachment({ id: 'att_sync', name: 'sync.png' });
+    const pending = [
+      {
+        key: 'msg-sync',
+        prompt: 'Check spacing',
+        turnsAtSend: 0,
+        state: 'submitted' as const,
+        turn: 'T1',
+        attachments: [att],
+      },
+    ];
+    const r = await render(
+      <ConvoColumn
+        session={baseSession([])}
+        selectedTurn={null}
+        onSelectTurn={() => {}}
+        pending={pending}
+        keyed
+      />
+    );
+    expect(r.container.querySelectorAll('.tb.pending')).toHaveLength(1);
+    expect(r.container.querySelectorAll('.tb.pick')).toHaveLength(0);
+
+    // Rerender with T1 present while the parent still passes the unpruned pending array:
+    // no duplicate bubble should render even before useEffect clears pending.
+    const arrived = makeTurn({ id: 'T1', key: 'msg-sync', prompt: 'Check spacing', attachments: [att] });
+    await act(async () => {
+      r.root.render(
+        <ConvoColumn
+          session={baseSession([arrived])}
+          selectedTurn={null}
+          onSelectTurn={() => {}}
+          pending={pending}
+          keyed
+        />
+      );
+    });
+    expect(r.container.querySelectorAll('.tb.pick')).toHaveLength(1);
+    expect(r.container.querySelectorAll('.tb.pending')).toHaveLength(0);
+  });
+
+  it('omits the empty prompt textarea in RightPanel Prompt tab for image-only turns', async () => {
+    const att = makeAttachment({ id: 'att_only', name: 'chart.png', size: 512 });
+    const { source } = liveReplay(
+      [
+        ev({ kind: 'turn.started', turn: 'T1', text: '', agent: 'claude', attachments: [att] }),
+        ev({ kind: 'model.requested', turn: 'T1', exchange: 'ex1', model: 'claude-sonnet' }),
+        ev({ kind: 'model.responded', turn: 'T1', exchange: 'ex1', text: 'Chart reviewed.', stop_reason: 'end_turn' }),
+        ev({ kind: 'turn.completed', turn: 'T1' }),
+      ],
+      {
+        fetchAttachment: vi.fn(async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })),
+        getTurnText: async () => ({ prompt: '', reply: 'Chart reviewed.', attachments: [att] }),
+      } as Partial<DataSource>
+    );
+
+    const r = await render(<App dataSource={source} />);
+    await until(() => r.container.querySelector('.m-att-img') !== null, 'image-only turn rendered');
+    await click(r.container.querySelector('.tb.pick'));
+    await flush();
+    const promptTab = Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((t) => t.textContent === 'Prompt');
+    await click(promptTab);
+    await until(() => r.container.querySelector('.prompt-atts .m-att-img') !== null, 'Prompt tab image rendered');
+    expect(r.container.querySelector('textarea.prompt-box')).toBeNull();
+  });
 });
