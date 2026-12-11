@@ -179,8 +179,8 @@ npm test
 # Run tests in Docker dev container
 docker run --rm -v $(pwd):/app -w /app agentbus-cockpit:dev npm test
 
-# Run tests via Docker Compose
-docker compose run --rm agentbus-cockpit npm test
+# Run tests via Docker Compose dev file
+docker compose -f docker-compose.dev.yml run --rm agentbus-cockpit npm test
 ```
 
 ## License
