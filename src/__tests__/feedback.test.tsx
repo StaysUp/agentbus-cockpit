@@ -203,6 +203,19 @@ describe('Feedback box', () => {
     expect(seen).toBe(true);
   });
 
+  it('Escape gives focus back to the Feedback link, past the field that took it', async () => {
+    await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} version="0.5.4" />);
+    const link = [...document.querySelectorAll('.side-links .side-link')].find((x) => x.textContent === 'Feedback') as HTMLElement;
+    link.focus();
+    await click(link);
+    expect(document.activeElement).toBe(document.querySelector('[aria-label="Feedback"] textarea'));
+    await act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[aria-label="Feedback"]')).toBeNull();
+    expect(document.activeElement).toBe(link);
+  });
+
   it('Cancel closes it without sending', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
