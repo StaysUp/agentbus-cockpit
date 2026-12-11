@@ -71,6 +71,9 @@ button for it, so people using the cockpit never land there.
 
 ## Running with Docker & Docker Compose
 
+> [!NOTE]
+> Pass `--build` when running Docker Compose commands (or run `docker build -f docker/Dockerfile ...` first) on initial setup or after modifying Dockerfiles / dependency files (`package.json`) to ensure images are updated.
+
 ### 1. Standalone Cockpit Container
 
 - **Production container** (Nginx serving built SPA):
