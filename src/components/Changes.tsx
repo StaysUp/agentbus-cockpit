@@ -154,6 +154,16 @@ export const MERGE_REQUEST = "My folder changed while you worked. Bring it into 
 export const REVIEW_REQUEST =
   'Please review all changes that have not been applied yet, across every unapplied turn. List any problems, most serious first.';
 
+// What Review puts in the box for the reviewer picked beside it. Every turn
+// of a session runs on the session's agent (0.6.14), so a reviewer that is
+// another agent is named, with its id, and the session's agent asks it
+// (review_turn takes a saved agent's id). The session's own agent, or no
+// pick, gets the plain request.
+export function reviewRequest(reviewer: { id: string; name: string } | undefined, sessionAgentId: string): string {
+  if (!reviewer || reviewer.id === sessionAgentId) return REVIEW_REQUEST;
+  return `Please ask ${reviewer.name} (saved agent ${reviewer.id}) to review all changes that have not been applied yet, across every unapplied turn. List any problems it finds, most serious first.`;
+}
+
 const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
 
 // The turn panel's Changes tab: what this one turn changed, read-only. The
@@ -299,10 +309,10 @@ interface ApplyPanelProps {
   onClose?: () => void;
   pollMs?: number;
   // When set, a Review button beside Apply. It fills the message box with a
-  // plain request to a reviewer -- an agent of a different vendor by default,
-  // chosen from options -- and switches the picker beside Send to it; the
-  // person presses Send. A shortcut, not a separate action: nothing is sent
-  // here. options are the agents to offer, defaultAgent the one shown first.
+  // review request: a reviewer that is not the session's agent is named in it,
+  // with its id, for the session's agent to ask (review_turn); the person
+  // presses Send. A shortcut, not a separate action: nothing is sent here.
+  // options are the agents to offer, defaultAgent the one shown first.
   // authorHarnesses are the harnesses of the agents that wrote the changes
   // being applied: a reviewer on any of them gets a note under the action bar
   // (the button stays enabled).

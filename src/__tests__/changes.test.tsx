@@ -5,7 +5,7 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, TURN_END_POLL_MS } from '../App';
-import { UPDATE_WAITING, ApplyPanel, FileChange, groupByFolder, MERGE_REQUEST, REVIEW_REQUEST, TOO_BIG, TurnChangesTab, turnTooBig } from '../components/Changes';
+import { UPDATE_WAITING, ApplyPanel, FileChange, groupByFolder, MERGE_REQUEST, REVIEW_REQUEST, reviewRequest, TOO_BIG, TurnChangesTab, turnTooBig } from '../components/Changes';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { ApplyPreview, ApplyState, DiscardState, Turn, TurnChangesPage, TurnDiff, UpdateState } from '../types';
 // getWorkspaceChanges/applyWorkspace/discardWorkspace act on the session's
@@ -1273,6 +1273,74 @@ describe('Update from my folder', () => {
     expect(r.container.querySelector('.ap-review-note')!.textContent).toBe(
       'Same harness as the author (Claude Code). Add an agent from another vendor for an independent review.'
     );
+    r.unmount();
+  });
+
+  // #55: a session has one agent (0.6.14), so the turn Review fills always
+  // runs on it. A reviewer picked beside Review that is not the session's
+  // agent is named in the request, so the session's agent asks it
+  // (review_turn) rather than reviewing its own work.
+  it('the review request names a reviewer that is not the session\'s agent', () => {
+    expect(reviewRequest({ id: 'ag_cx', name: 'Codex' }, 'ag_cl')).toBe(
+      'Please ask Codex (saved agent ag_cx) to review all changes that have not been applied yet, across every unapplied turn. List any problems it finds, most serious first.'
+    );
+    expect(reviewRequest({ id: 'ag_cl', name: 'Claude' }, 'ag_cl')).toBe(REVIEW_REQUEST);
+    expect(reviewRequest(undefined, 'ag_cl')).toBe(REVIEW_REQUEST);
+  });
+
+  const textarea = (c: HTMLElement) => c.querySelector('#c-reply textarea') as HTMLTextAreaElement;
+  async function pressReview(pick: string) {
+    const sendMessage = vi.fn(async (id: string) => ({ session: id, turn: 'T2', state: 'working' as const }));
+    // open(), with the session resumable so Send sends.
+    const lr = liveReplay(finished, {
+      getTurns: async () => ({ turns: [wrote('T1', 1, 'claude', 'ag_cl')] }),
+      listAgents: async () => SAVED,
+      sendMessage,
+      getWorkspaceChanges: vi.fn(async () => preview),
+      applyWorkspace: vi.fn(),
+    });
+    const resumable = <T extends { id: string }>(list: T[]) => withWorkspace(list).map((s) => ({ ...s, resumable: true }));
+    const r = await render(
+      <App
+        dataSource={{
+          ...lr.source,
+          getSessions: async () => resumable(await lr.source.getSessions!()),
+          subscribe: (cb, snap, st) => lr.source.subscribe!(cb, (sessions, c) => snap?.(resumable(sessions), c), st),
+        }}
+      />
+    );
+    await flush();
+    await flush();
+    await click(bar(r.container)!.querySelector('.ab-review'));
+    await flush();
+    const panel = r.container.querySelector('#right')!;
+    await choose(panel, 'reviewer', pick);
+    await click(button(panel, 'Review')!);
+    await flush();
+    return { r, sendMessage };
+  }
+
+  it('Review with Codex picked in a Claude session: the box asks Claude to have Codex review, and Send sends that', async () => {
+    const { r, sendMessage } = await pressReview('ag_cx');
+    const asked =
+      'Please ask Codex (saved agent ag_cx) to review all changes that have not been applied yet, across every unapplied turn. List any problems it finds, most serious first.';
+    expect(textarea(r.container).value).toBe(asked);
+    await act(async () => {
+      r.container.querySelector('#c-reply form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    const [session, req] = sendMessage.mock.calls[0] as unknown as [string, { prompt: string; agent?: string }];
+    expect(session).toBe('c1');
+    expect(req.prompt).toBe(asked);
+    // The turn runs on the session's agent: the message names none.
+    expect(req.agent).toBeUndefined();
+    r.unmount();
+  });
+
+  it('Review with the session\'s own agent picked: the plain request', async () => {
+    const { r } = await pressReview('ag_cl');
+    expect(textarea(r.container).value).toBe(REVIEW_REQUEST);
     r.unmount();
   });
 

@@ -23,7 +23,7 @@ import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
 import { KeysApi } from './components/OpenRouterKey';
 import { SignInDot, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
-import { ApplyPanel, MERGE_REQUEST, REVIEW_REQUEST, refusedTooBig } from './components/Changes';
+import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './components/Changes';
 import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
@@ -1732,12 +1732,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     (a, b) => Number(a.harness === authorHarness) - Number(b.harness === authorHarness)
   );
   const defaultReviewer = reviewOptions.find((a) => a.harness !== authorHarness)?.id ?? reviewOptions[0]?.id ?? '';
-  // Fills the message box with a plain review request for everything not yet
-  // applied (the set Apply writes, across turns), and switches the picker beside
-  // Send to the reviewer. The person presses Send; nothing is sent here.
+  // Fills the message box with a review request for everything not yet
+  // applied (the set Apply writes, across turns). The message runs on the
+  // session's agent, so a reviewer that is another agent is named in it for
+  // the session's agent to ask (#55). The person presses Send; nothing is
+  // sent here.
   const reviewTurn = (agentId: string) => {
     if (!previewSession) return;
-    setPrefill({ session: previewSession, text: REVIEW_REQUEST, agent: agentId });
+    const reviewer = savedAgents?.find((a) => a.id === agentId);
+    setPrefill({ session: previewSession, text: reviewRequest(reviewer, author.id) });
   };
   // Fills the message box with the goal-only merge request (Merge put both
   // sides in the files; the agent finds them), and switches the picker beside
