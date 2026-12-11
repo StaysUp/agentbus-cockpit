@@ -4,7 +4,7 @@
 // own row and never overlap, whatever Send's label says. Its styles are
 // checked in inputCss.test.ts.
 import { act } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { DataSource, SavedAgent } from '../types';
 import { ev, flush, liveReplay, render, until } from './helpers';
@@ -43,6 +43,30 @@ afterEach(() => {
 });
 
 describe('the message box', () => {
+  it('keeps the draft when Enter confirms an IME candidate after composition ends', async () => {
+    const dataSource = source();
+    const send = vi.spyOn(dataSource, 'sendMessage');
+    const r = await render(<App dataSource={dataSource} />);
+    await until(() => r.container.querySelector('#input:enabled') !== null, 'the message box');
+    const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+    await type(input, '日本語');
+    const confirm = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true });
+    await act(async () => {
+      input.dispatchEvent(new CompositionEvent('compositionend', { data: '日本語', bubbles: true }));
+      input.dispatchEvent(confirm);
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(confirm.defaultPrevented).toBe(false);
+    expect(input.value).toBe('日本語');
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('s1', expect.objectContaining({ prompt: '日本語' }));
+    r.unmount();
+  });
+
   it('starts one line high and takes the height of its text, wrapped lines included', async () => {
     // jsdom lays nothing out: the text's height is given, 20px a line.
     Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {

@@ -1879,7 +1879,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              // Safari can deliver the IME's confirming Enter after composition ends.
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                 e.preventDefault();
                 e.currentTarget.form?.requestSubmit();
               }
