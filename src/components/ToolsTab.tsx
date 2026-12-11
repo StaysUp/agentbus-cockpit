@@ -1,7 +1,7 @@
 import React from 'react';
 import { formatElapsed, ToolCard, ToolGroup, toolGroups } from '../data/liveStatus';
 import { CockpitEvent, ModelCallPair, TurnDetail } from '../types';
-import { formatCost } from '../utils/format';
+import { formatCost, formatDuration } from '../utils/format';
 
 // An Edit shows at most this many diff lines, a Write this many of its new
 // file, a script this many of its lines; the rest is counted.
@@ -66,7 +66,8 @@ const CallLine: React.FC<{ group: ToolGroup; pair?: ModelCallPair }> = ({ group,
   if (res?.usage?.output_tokens) facts.push(`${res.usage.output_tokens} out`);
   const c = formatCost(res?.cost_usd as number | undefined, res?.cost_complete === true);
   if (c) facts.push(c);
-  if (res?.latency_ms) facts.push(`${(res.latency_ms / 1000).toFixed(1)}s`);
+  const took = formatDuration(res?.latency_ms);
+  if (took) facts.push(took);
   const said = typeof res?.text === 'string' ? res.text.trim() : '';
   return (
     <>
