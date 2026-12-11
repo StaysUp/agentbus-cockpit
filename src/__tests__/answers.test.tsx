@@ -2,9 +2,10 @@
 // A turn can answer more than once: Claude Code resumes after its own
 // background command ends, so one turn has several turn.completed. The turn
 // shows every answer in order, not only the last.
+import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConvoColumn } from '../components/ConvoColumn';
-import { buildTurns, createEmptyUsage, turnDetail } from '../data/turns';
+import { buildTurns, createEmptyUsage, summarizeSession, turnDetail } from '../data/turns';
 import { CockpitEvent, SessionDetail } from '../types';
 import { render, unmountAll } from './helpers';
 
@@ -36,6 +37,42 @@ describe('a turn that answered twice', () => {
 
   it('a turn that answered once has one answer', () => {
     expect(turnDetail(events().slice(0, 4)).answers).toHaveLength(1);
+  });
+
+  it('keeps the first answer above the next live call, then shows both answers once', async () => {
+    const run = [
+      ev('run.started', '2026-11-26T14:49:59Z'),
+      ...events(),
+      ev('run.ended', '2026-11-26T15:00:57Z', { exit_code: 0 }),
+    ];
+    function conversation(seen: CockpitEvent[], fetchedReply?: string) {
+      const turnsList = buildTurns('s', seen);
+      if (fetchedReply !== undefined) turnsList[0] = { ...turnsList[0], reply: fetchedReply };
+      const session = { ...summarizeSession('s', seen, turnsList), turnsList };
+      return <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} live={{ turn: 'T1', events: seen }} />;
+    }
+    const r = await render(conversation(run.slice(0, 6)));
+    const entries = [...r.container.querySelectorAll('.tb .m-agent, .tb .m-live')];
+    expect(entries).toHaveLength(2);
+    expect(entries[0].querySelector('table')).not.toBeNull();
+    expect(entries[1].textContent).toContain('waiting on the model · call 2');
+
+    // Events can get ahead of the single-turn API. Its first reply still
+    // appears once while the read of the second reply is in flight.
+    await act(async () => r.root.render(conversation(run.slice(0, 7), run[3].text as string)));
+    expect(r.container.querySelectorAll('.tb .m-agent')).toHaveLength(1);
+    expect(r.container.querySelector('.tb .m-agent table')).not.toBeNull();
+
+    // The second reply arrives just before its turn.completed. Both answers
+    // stay visible then and when the run ends.
+    for (const seen of [run.slice(0, 7), run]) {
+      await act(async () => r.root.render(conversation(seen)));
+      const answers = [...r.container.querySelectorAll('.tb .m-agent')];
+      expect(answers).toHaveLength(2);
+      expect(answers[0].querySelector('table')).not.toBeNull();
+      expect(answers[1].textContent).toBe('The build finished.');
+      expect(r.container.querySelector('.tb .m-live')).toBeNull();
+    }
   });
 
   it('shows the first answer above the last in the conversation', async () => {

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
-import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnDetail, TurnOrigin, Answer, WorkspaceMode } from '../types';
+import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnOrigin, WorkspaceMode } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
 import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
@@ -506,13 +506,6 @@ export function cannotContinue(turns: Turn[]): string {
   return `This ${SESSION} cannot take another message. Start a new one.`;
 }
 
-// A turn's answers before its last: shown above the last, which is turn.reply.
-// From the turn's own answers (the single turn's replies), else its events.
-function earlierAnswers(turn: Turn, detail: TurnDetail | undefined): Answer[] {
-  const all = turn.answers ?? detail?.answers ?? [];
-  return all.length > 1 ? all.slice(0, -1) : [];
-}
-
 // The props of one turn in the conversation. Each is a plain value or one
 // that keeps its identity while the person types, so TurnBlock renders a
 // turn again only when something about that turn changed.
@@ -581,6 +574,14 @@ const TurnBlock = React.memo(function TurnBlock({
   const showLive =
     live && turnAtWork(turn.state) && !(status && !status.running && answer) && !(status?.state === 'finishing' && answer);
   const replyIn = live && turnAtWork(turn.state) && !showLive;
+  // The stream can have the next reply before the single-turn read catches
+  // up. Keep the last recorded answer above the live step until that answer
+  // is itself shown below. Event text can be shorter than the full reply.
+  const answers = turn.answers ?? detail?.answers ?? [];
+  const lastAnswer = answers.at(-1)?.text;
+  const replyRecorded = lastAnswer === answer || (answers === detail?.answers && lastAnswer === detail.agentResponse);
+  const showingLastAnswer = !showLive && answer && (!turnAtWork(turn.state) || replyRecorded);
+  const earlierAnswers = showingLastAnswer ? answers.slice(0, -1) : answers;
   // The turn header's facts: the agent that ran the turn, the model
   // that made it (once, see turnHeadFacts), then its calls. A line
   // breaks between facts and between the parts of the agent's name,
@@ -676,23 +677,7 @@ const TurnBlock = React.memo(function TurnBlock({
           </div>
         ))}
 
-        {showLive && (
-          <div className="m-live">
-            {status ? (
-              <LiveLine status={status} />
-            ) : (
-              <span className="live-line run">
-                <i className="spin run-spin" aria-hidden />
-                <span className="live-text">{STATE.working}</span>
-              </span>
-            )}
-          </div>
-        )}
-
-        {/* A turn that answered more than once (the agent resumed after
-            its own background command) shows each earlier answer, in
-            order, with when it came; turn.reply is the last one. */}
-        {earlierAnswers(turn, detail).map((a, i) => (
+        {earlierAnswers.map((a, i) => (
           <React.Fragment key={i}>
             <div className="m-agent md-reply earlier">
               <Markdown text={a.text} files={files} />
@@ -706,6 +691,19 @@ const TurnBlock = React.memo(function TurnBlock({
             </div>
           </React.Fragment>
         ))}
+
+        {showLive && (
+          <div className="m-live">
+            {status ? (
+              <LiveLine status={status} />
+            ) : (
+              <span className="live-line run">
+                <i className="spin run-spin" aria-hidden />
+                <span className="live-text">{STATE.working}</span>
+              </span>
+            )}
+          </div>
+        )}
 
         {answer && !showLive && (
           <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
