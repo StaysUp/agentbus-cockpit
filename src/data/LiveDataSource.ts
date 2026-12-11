@@ -1,4 +1,7 @@
 import { readOutcome, WorkspaceOutcome } from './outcome';
+import { messageOf, MessageState, sentOf, STEER_API, takesSteer } from './steer';
+import { sessionAgentBody, takesSessionAgent } from './sessionAgent';
+import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
 import {
   QueuedTurn,
   ConnectView,
@@ -48,6 +51,7 @@ import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
+import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
 
 export interface LiveDataSourceConfig {
   baseUrl?: string; // defaults to http://127.0.0.1:8787
@@ -84,6 +88,33 @@ export function isClosed(v: unknown): boolean {
 
 // A listed turn as the screens read it. n is its place, oldest first; the
 // turn's own number is used when the service gives it.
+// How many turns one read of a session's turns asks for: opening a session
+// reads this many, and each scroll to the top of what is shown, this many more.
+export const TURN_PAGE = 50;
+
+// One page of GET /api/v0/turns.
+interface TurnPage {
+  store: string;
+  seq: number;
+  turns?: ApiTurn[];
+  next_before?: number | null;
+}
+
+// The rows of a session's turns read so far, newest first, with the newest
+// page's cursor, and the before of the next older page (null: none is left).
+interface KeptTurns {
+  store: string;
+  seq: number;
+  rows: ApiTurn[];
+  next: number | null;
+}
+
+// A page's rows without the turns still submitted, each state under its A2A
+// name.
+function started(rows: ApiTurn[] | undefined): ApiTurn[] {
+  return (rows ?? []).map(withTurnState).filter((t) => t.state !== 'submitted');
+}
+
 function turnRow(t: ApiTurn, n: number): Turn {
   const startMs = new Date(t.started ?? '').getTime();
   const endMs = t.ended ? new Date(t.ended).getTime() : NaN;
@@ -110,7 +141,7 @@ function turnRow(t: ApiTurn, n: number): Turn {
     error: turnError((t as { error?: unknown }).error),
     exitCode: typeof t.exit_code === 'number' ? t.exit_code : undefined,
     outputBytes: typeof t.output_bytes === 'number' ? t.output_bytes : undefined,
-    stopped: t.stopped === true || t.state === 'stopped' || undefined,
+    stopped: t.stopped === true || t.state === 'canceled' || undefined,
     discarded: t.discarded === true || undefined,
     outcome: t.outcome,
     usage: t.usage ?? null,
@@ -134,6 +165,9 @@ export function connectView(data: Partial<ConnectView>): ConnectView {
   };
 }
 
+// How often a folder the machine is still checking is asked about again.
+export const FOLDER_CHECK_POLL_MS = 500;
+
 // Uses the client API, as its OpenAPI description (/api/v0/openapi.json) says.
 export class LiveDataSource implements DataSource {
   private baseUrl: string;
@@ -150,7 +184,7 @@ export class LiveDataSource implements DataSource {
     this.retryBaseMs = config.retryBaseMs ?? 1000;
     this.retryMaxMs = config.retryMaxMs ?? 30000;
     this.idleMs = config.idleMs ?? 45000;
-    this.folderCheckPollMs = config.folderCheckPollMs ?? 500;
+    this.folderCheckPollMs = config.folderCheckPollMs ?? FOLDER_CHECK_POLL_MS;
     this.folderCheckTimeoutMs = config.folderCheckTimeoutMs ?? 30000;
   }
 
@@ -203,6 +237,8 @@ export class LiveDataSource implements DataSource {
             ...s,
             title: s.title || s.id,
             archived: isClosed((s as { archived?: unknown }).archived) || undefined,
+            // The latest turn's state, for display only, under its A2A name.
+            state: turnState(s.state),
           });
         }
         if (data.next_before === null || data.next_before === undefined) break;
@@ -227,58 +263,109 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/turns?session=<id>: one session's turns, newest first, a page
   // at a time. The first page starts with the turns still queued: they are
   // left out here, since the conversation shows a queued message as its own
-  // pending copy until its turn starts. The turns are numbered from the oldest.
+  // pending copy until its turn starts.
   //
-  // The older pages are read once per session (every page, before =
-  // next_before until it is null), and kept. A read after that asks for the
-  // first page only: every running or new turn is on it, and a turn that left
-  // it had ended long before. The kept rows fill in the rest; a row on the
-  // first page replaces its kept copy. The list's cursor is the first page's.
-  // A page from another store means the store changed: everything is read
-  // again, once.
-  private olderRows = new Map<string, { store: string; rows: ApiTurn[] }>();
+  // Opening a session reads its newest page only (TURN_PAGE turns), so a long
+  // session opens as fast as a short one. getOlderTurns reads one older page
+  // at a time (before = the last page's next_before), as the person scrolls
+  // up. Every row read is kept per session. A read after that asks for the
+  // newest page only: every running or new turn is on it, and a turn that
+  // left it had ended long before. The kept rows fill in the rest; a row on
+  // the newest page replaces its kept copy. The list's cursor is the newest
+  // page's.
+  //
+  // The kept rows are dropped, and the list starts over from the newest page,
+  // when that page does not reach them (more than a page of turns started
+  // since) or comes from another store. A service whose rows carry no number
+  // is read whole, every page, as before paging: the cockpit could not
+  // number a part of the list.
+  private kept = new Map<string, KeptTurns>();
+
+  private async turnPage(sessionId: string, before: number | null): Promise<TurnPage> {
+    const params = new URLSearchParams({ session: sessionId, limit: String(TURN_PAGE) });
+    if (before !== null) params.set('before', String(before));
+    const res = await fetch(`${this.baseUrl}/api/v0/turns?${params}`, { headers: this.headers() });
+    if (!res.ok) throw new Error(`Failed to fetch turns: ${await apiError(res)}`);
+    return res.json() as Promise<TurnPage>;
+  }
+
+  private turnList(sessionId: string, k: KeptTurns): TurnList {
+    this.kept.set(sessionId, k);
+    const rows = [...k.rows].reverse().map((t, i) => turnRow(t, i + 1));
+    return { store: k.store, seq: k.seq, turns: rows, older: k.next !== null };
+  }
 
   async getTurns(sessionId: string): Promise<TurnList> {
-    const page = async (before: number | null) => {
-      const params = new URLSearchParams({ session: sessionId });
-      if (before !== null) params.set('before', String(before));
-      const res = await fetch(`${this.baseUrl}/api/v0/turns?${params}`, { headers: this.headers() });
-      if (!res.ok) throw new Error(`Failed to fetch turns: ${await apiError(res)}`);
-      return res.json() as Promise<{ store: string; seq: number; turns?: ApiTurn[]; next_before?: number | null }>;
-    };
-    const list = (store: string, seq: number, rows: ApiTurn[]): TurnList => {
-      const started = rows.filter((t) => t.state !== 'queued');
-      this.olderRows.set(sessionId, { store, rows: started });
-      return { store, seq, turns: [...started].reverse().map((t, i) => turnRow(t, i + 1)) };
-    };
     for (let attempt = 0; attempt < 2; attempt++) {
-      const first = await page(null);
-      const rows: ApiTurn[] = [...(first.turns || [])];
-      const kept = this.olderRows.get(sessionId);
-      const more = first.next_before !== null && first.next_before !== undefined;
-      if (!more) return list(first.store, first.seq, rows);
-      if (kept && kept.store === first.store) {
-        const onFirst = new Set(rows.map((t) => t.id));
-        return list(first.store, first.seq, [...rows, ...kept.rows.filter((t) => !onFirst.has(t.id))]);
-      }
-      let before: number | null = first.next_before!;
+      const first = await this.turnPage(sessionId, null);
+      // Two reads can be in flight at once. One that answers after a newer
+      // one of the same store is older than what is kept: what is kept stands.
+      const held = this.kept.get(sessionId);
+      if (held && held.store === first.store && held.seq > first.seq) return this.turnList(sessionId, held);
+      const rows = started(first.turns);
+      let next = first.next_before ?? null;
+      const base = { store: first.store, seq: first.seq };
+      // A newest page of queued turns only: read on until a turn that started,
+      // so the running turn is in the list.
       let restart = false;
-      while (before !== null && before !== undefined) {
-        const data = await page(before);
+      while (rows.length === 0 && next !== null) {
+        const data = await this.turnPage(sessionId, next);
         if (data.store !== first.store) {
           restart = true;
           break;
         }
-        rows.push(...(data.turns || []));
+        rows.push(...started(data.turns));
+        next = data.next_before ?? null;
+      }
+      if (restart) {
+        this.kept.delete(sessionId);
+        continue;
+      }
+      if (next === null) return this.turnList(sessionId, { ...base, rows, next: null });
+      const kept = this.kept.get(sessionId);
+      const onFirst = new Set(rows.map((t) => t.id));
+      if (kept && kept.store === first.store && kept.rows.some((t) => onFirst.has(t.id))) {
+        return this.turnList(sessionId, { ...base, rows: [...rows, ...kept.rows.filter((t) => !onFirst.has(t.id))], next: kept.next });
+      }
+      if (rows.every((t) => typeof t.number === 'number' && t.number > 0)) return this.turnList(sessionId, { ...base, rows, next });
+      // No numbers: read every page, so the turns can be counted.
+      let before: number | null = next;
+      while (before !== null) {
+        const data = await this.turnPage(sessionId, before);
+        if (data.store !== first.store) {
+          restart = true;
+          break;
+        }
+        rows.push(...started(data.turns));
         before = data.next_before ?? null;
       }
       if (restart) {
-        this.olderRows.delete(sessionId);
+        this.kept.delete(sessionId);
         continue;
       }
-      return list(first.store, first.seq, rows);
+      return this.turnList(sessionId, { ...base, rows, next: null });
     }
     throw new Error(`Store changed while reading the turns of ${sessionId}; try again`);
+  }
+
+  async getOlderTurns(sessionId: string): Promise<TurnList> {
+    const kept = this.kept.get(sessionId);
+    if (!kept) return this.getTurns(sessionId);
+    if (kept.next === null) return this.turnList(sessionId, kept);
+    const data = await this.turnPage(sessionId, kept.next);
+    if (data.store !== kept.store) {
+      // The store changed: what is kept belongs to the old one.
+      this.kept.delete(sessionId);
+      throw new Error(`Store changed while reading the turns of ${sessionId}; try again`);
+    }
+    // A read of the newest page may have changed what is kept meanwhile. The
+    // page joins what is kept now only if that still ends where the page
+    // starts; otherwise what is kept now is the answer.
+    const now = this.kept.get(sessionId) ?? kept;
+    if (now.store !== kept.store || now.next !== kept.next) return this.turnList(sessionId, now);
+    const have = new Set(now.rows.map((t) => t.id));
+    const rows = [...now.rows, ...started(data.turns).filter((t) => !have.has(t.id))];
+    return this.turnList(sessionId, { ...now, rows, next: data.next_before ?? null });
   }
 
   // GET /api/v0/sessions/<id>/events?turn=<turn>: one turn's events, paged
@@ -367,12 +454,13 @@ export class LiveDataSource implements DataSource {
     const params = new URLSearchParams({ session });
     const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
-    const t = ((await res.json()) as { turn?: ApiTurn }).turn;
-    if (!t) return { ended: false, failed: false };
-    const ended = t.state === 'finished' || t.state === 'failed' || t.state === 'stopped';
+    const raw = ((await res.json()) as { turn?: ApiTurn }).turn;
+    if (!raw) return { ended: false, failed: false };
+    const t = withTurnState(raw);
+    const ended = turnOver(t.state);
     const started = !!t.started_seq;
-    const failed = ended && !started && t.state !== 'finished';
-    const why = t.error || (t.state === 'stopped' ? 'stopped before it started' : `the turn ${t.state}`);
+    const failed = ended && !started && t.state !== 'completed';
+    const why = t.error || (t.state === 'canceled' ? 'stopped before it started' : `the turn ${stateWordOf(t.state)}`);
     return { ended, failed, why: failed ? why : undefined };
   }
 
@@ -587,7 +675,9 @@ export class LiveDataSource implements DataSource {
     // Never '*' in its place: that would overwrite a change made elsewhere.
     const tag = res.headers.get('ETag');
     if (!tag) throw new Error('agentbus sent no ETag (an older AgentBus, or a proxy that drops it)');
-    return { value: await res.json(), etag: tag };
+    const v = Number(res.headers.get('Settings-Version') ?? '');
+    const version = res.headers.has('Settings-Version') && Number.isSafeInteger(v) ? v : undefined;
+    return { value: await res.json(), etag: tag, ...(version === undefined ? {} : { version }) };
   }
 
   async getSettings(): Promise<Versioned<SettingsInfo>> {
@@ -608,7 +698,7 @@ export class LiveDataSource implements DataSource {
 
   async getInstructions(): Promise<Versioned<string>> {
     const r = await this.versioned<{ text: string }>('GET', '/api/v0/settings/instructions');
-    return { value: r.value.text ?? '', etag: r.etag };
+    return { ...r, value: r.value.text ?? '' };
   }
 
   // GET and PUT /api/v0/settings/compaction: the compaction points and the
@@ -624,7 +714,7 @@ export class LiveDataSource implements DataSource {
 
   async putInstructions(text: string, etag: string): Promise<Versioned<string>> {
     const r = await this.versioned<{ text: string }>('PUT', '/api/v0/settings/instructions', etag, { text });
-    return { value: r.value.text ?? text, etag: r.etag };
+    return { ...r, value: r.value.text ?? text };
   }
 
 
@@ -731,25 +821,33 @@ export class LiveDataSource implements DataSource {
     const typed = 'folder' in wsBody || 'folders' in wsBody;
     const key = req.idempotency_key || (typed ? newKey() : undefined);
     if (key) wsBody.idempotency_key = key;
+    const ws = await this.postChecked<{ workspace: string }>('/api/v0/workspaces', wsBody, req.onChecking);
+    return ws.workspace;
+  }
 
+  // A POST that names a folder its machine may check first. While it checks,
+  // the service answers 202; the same POST, with the same idempotency_key, is
+  // sent again every folderCheckPollMs until it answers anything else, which
+  // is returned (2xx) or thrown in the service's words. onChecking is called
+  // once, on the first 202.
+  private async postChecked<T>(path: string, body: Record<string, unknown>, onChecking?: () => void): Promise<T> {
     const deadline = Date.now() + this.folderCheckTimeoutMs;
     let told = false;
     for (;;) {
-      const res = await fetch(`${this.baseUrl}/api/v0/workspaces`, {
+      const res = await fetch(`${this.baseUrl}${path}`, {
         method: 'POST',
         headers: { ...this.headers(), 'Content-Type': 'application/json' },
-        body: JSON.stringify(wsBody),
+        body: JSON.stringify(body),
       });
       if (res.status !== 202) {
         if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-        const ws = (await res.json()) as { workspace: string };
-        return ws.workspace;
+        return (await res.json()) as T;
       }
       // 202: the machine is still checking the folder.
       await res.body?.cancel().catch(() => undefined);
       if (!told) {
         told = true;
-        req.onChecking?.();
+        onChecking?.();
       }
       if (Date.now() + this.folderCheckPollMs > deadline)
         throw new Error('the machine did not check the folder in time; send it again');
@@ -767,6 +865,7 @@ export class LiveDataSource implements DataSource {
   async startInWorkspace(workspace: string, req: RunRequest): Promise<Started> {
     const key = req.idempotency_key;
     const sBody: Record<string, unknown> = { workspace };
+    Object.assign(sBody, sessionAgentBody(req.sessionAgent));
     if (req.title) sBody.title = req.title;
     if (key) sBody.idempotency_key = key;
     const session = await this.send<{ session: string }>('POST', '/api/v0/sessions', sBody);
@@ -775,6 +874,28 @@ export class LiveDataSource implements DataSource {
     if (req.model) tBody.model = req.model;
     if (key) tBody.idempotency_key = key;
     return this.post('/api/v0/turns', tBody);
+  }
+
+  // A new session on a service that picks its workspace from the agent's
+  // mode (data/sessionStart.ts): POST /api/v0/sessions with the agent and the
+  // folder, no workspace, then its first turn. A typed folder is checked by
+  // its machine there (202 until done), so it always carries a key. One
+  // idempotency_key covers the session and the turn, so a retry reuses them.
+  async startSession(req: RunRequest): Promise<Started> {
+    const sBody = sessionStartBody(req);
+    if (req.title) sBody.title = req.title;
+    const key = req.idempotency_key || (req.folder ? newKey() : undefined);
+    if (key) sBody.idempotency_key = key;
+    const session = await this.postChecked<{ session: string }>('/api/v0/sessions', sBody, req.onChecking);
+    const tBody: Record<string, unknown> = { session: session.session, agent: req.agent, prompt: req.prompt };
+    if (req.model) tBody.model = req.model;
+    if (key) tBody.idempotency_key = key;
+    return this.post('/api/v0/turns', tBody);
+  }
+
+  // Whether POST /api/v0/sessions picks the workspace (data/sessionStart.ts).
+  async opensOwnWorkspace(): Promise<boolean> {
+    return opensOwnWorkspace(await this.describe());
   }
 
   // POST /api/v0/turns with session: the next turn of a session, in its own
@@ -790,7 +911,15 @@ export class LiveDataSource implements DataSource {
     if (req.model) body.model = req.model;
     if (req.agent) body.agent = req.agent;
     if (req.idempotency_key) body.idempotency_key = req.idempotency_key;
-    return this.post('/api/v0/turns', body);
+    const started = await this.post('/api/v0/turns', body);
+    return { ...started, sent: sentOf(started) };
+  }
+
+  // GET /api/v0/sessions/{id}/messages/{message}: where a message stands.
+  async getMessage(session: string, message: string): Promise<MessageState | null> {
+    const res = await fetch(`${this.baseUrl}${STEER_API.messagePath(session, message)}`, { headers: this.headers() });
+    if (!res.ok) throw new Error(await apiError(res));
+    return messageOf(await res.json());
   }
 
   // POST /api/v0/turns/<id>/stop: 202 when the service stops the turn (a
@@ -1066,6 +1195,31 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
   }
 
+  // GET /api/v0/openapi.json, read once for every question asked of it.
+  private openapi?: Promise<unknown>;
+  private describe(): Promise<unknown> {
+    if (!this.openapi) {
+      this.openapi = (async () => {
+        const res = await fetch(`${this.baseUrl}/api/v0/openapi.json`, { headers: this.headers() });
+        if (!res.ok) throw new Error(await apiError(res));
+        return res.json();
+      })();
+      // A failed read is tried again next time.
+      this.openapi.catch(() => (this.openapi = undefined));
+    }
+    return this.openapi;
+  }
+
+  // Whether the service steers (data/steer.ts).
+  async steers(): Promise<boolean> {
+    return takesSteer(await this.describe());
+  }
+
+  // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts).
+  async takesSessionAgent(): Promise<boolean> {
+    return takesSessionAgent(await this.describe());
+  }
+
   async getVersion(): Promise<VersionInfo> {
     const res = await fetch(`${this.baseUrl}/api/v0/version`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
@@ -1073,7 +1227,7 @@ export class LiveDataSource implements DataSource {
   }
 
   private async post(path: string, body: unknown): Promise<Started> {
-    return this.send('POST', path, body);
+    return withTurnState(await this.send<Started>('POST', path, body));
   }
 
   private async send<T>(method: string, path: string, body: unknown): Promise<T> {

@@ -1,4 +1,4 @@
-import { CallContext, ContextPiece } from '../types';
+import { CallContext, Composition, ContextPiece } from '../types';
 
 // How the Context tab lays out one call's request. Pieces come in the
 // request's own order, which for Claude Code puts the messages before the
@@ -187,16 +187,320 @@ export function layoutContext(ctx: CallContext, opts: LayoutOptions = {}): Conte
 export interface Sum {
   count: number;
   size: number;
-  // The service's estimate summed; null when no piece had one.
+  // The service's estimate summed (with image blocks estimated by pixels when
+  // json is loaded); null when no piece had one.
   approxTokens: number | null;
 }
 
-export function sum(pieces: ContextPiece[]): Sum {
+export const FALLBACK_IMAGE_TOKENS = 1600;
+const CLAUDE_MAX_IMAGE_EDGE = 2000;
+
+export interface ImageSize {
+  width: number;
+  height: number;
+}
+
+export interface ImageEstimate {
+  tokens: number;
+  raw?: ImageSize;
+  resized?: ImageSize;
+  mediaType?: string;
+  payloadBytes: number;
+  blockBytes: number;
+}
+
+function decodeBase64(b64: string, maxBytes?: number): Uint8Array | null {
+  const clean = b64.replace(/\s+/g, '');
+  if (!clean) return null;
+  const charLimit = maxBytes !== undefined ? Math.min(clean.length, Math.ceil(maxBytes / 3) * 4) : clean.length;
+  // atob requires a multiple of 4 unless padded; trim trailing partial group when slicing a prefix.
+  const sliceLen = maxBytes !== undefined && charLimit < clean.length ? charLimit - (charLimit % 4) : charLimit;
+  if (sliceLen <= 0) return null;
+  try {
+    const bin = atob(clean.slice(0, sliceLen));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+function u16be(b: Uint8Array, i: number): number {
+  return (b[i] << 8) | b[i + 1];
+}
+
+function u16le(b: Uint8Array, i: number): number {
+  return b[i] | (b[i + 1] << 8);
+}
+
+function u32be(b: Uint8Array, i: number): number {
+  return ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
+}
+
+function jpegDimensions(b: Uint8Array): ImageSize | null {
+  let i = 2;
+  while (i + 1 < b.length) {
+    if (b[i] !== 0xff) break;
+    while (i < b.length && b[i] === 0xff) i++;
+    if (i >= b.length) break;
+    const marker = b[i++];
+    if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue;
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+      if (i + 6 >= b.length) break;
+      const height = u16be(b, i + 3);
+      const width = u16be(b, i + 5);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (i + 1 >= b.length) break;
+    const len = u16be(b, i);
+    if (len < 2) break;
+    i += len;
+  }
+  return null;
+}
+
+// Reads pixel dimensions from a base64-encoded PNG, GIF, WebP, or JPEG image
+// (or a data: URL). Returns null when the format or header cannot be read.
+export function imageDimensions(input: string): ImageSize | null {
+  const data = input.replace(/^data:[^;,]+(?:;[^,]*)?;base64,/i, '');
+  const head = decodeBase64(data, 64);
+  if (!head || head.length < 10) return null;
+
+  // PNG: 8-byte signature + IHDR chunk (width at 16, height at 20).
+  if (
+    head.length >= 24 &&
+    head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47 &&
+    head[12] === 0x49 && head[13] === 0x48 && head[14] === 0x44 && head[15] === 0x52
+  ) {
+    const width = u32be(head, 16);
+    const height = u32be(head, 20);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  // GIF87a / GIF89a: width at 6, height at 8 (little-endian).
+  if (
+    head[0] === 0x47 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x38 &&
+    (head[4] === 0x37 || head[4] === 0x39) && head[5] === 0x61
+  ) {
+    const width = u16le(head, 6);
+    const height = u16le(head, 8);
+    return width > 0 && height > 0 ? { width, height } : null;
+  }
+
+  // WebP: RIFF....WEBP + VP8 / VP8L / VP8X chunk.
+  if (
+    head.length >= 25 &&
+    head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46 &&
+    head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50
+  ) {
+    const tag = String.fromCharCode(head[12], head[13], head[14], head[15]);
+    if (tag === 'VP8 ' && head.length >= 30 && head[23] === 0x9d && head[24] === 0x01 && head[25] === 0x2a) {
+      const width = u16le(head, 26) & 0x3fff;
+      const height = u16le(head, 28) & 0x3fff;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (tag === 'VP8L' && head[20] === 0x2f) {
+      const bits = head[21] | (head[22] << 8) | (head[23] << 16) | (head[24] << 24);
+      const width = (bits & 0x3fff) + 1;
+      const height = ((bits >> 14) & 0x3fff) + 1;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (tag === 'VP8X' && head.length >= 30) {
+      const width = (head[24] | (head[25] << 8) | (head[26] << 16)) + 1;
+      const height = (head[27] | (head[28] << 8) | (head[29] << 16)) + 1;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+  }
+
+  // JPEG: SOI (FF D8); SOF may appear after EXIF/APP segments, so decode full data.
+  if (head[0] === 0xff && head[1] === 0xd8) {
+    const full = decodeBase64(data);
+    if (full) return jpegDimensions(full);
+  }
+  return null;
+}
+
+// Scales dimensions down preserving aspect ratio so the long edge fits within maxEdge.
+export function resizedDimensions(width: number, height: number, maxEdge = CLAUDE_MAX_IMAGE_EDGE): ImageSize {
+  const longest = Math.max(width, height);
+  if (longest <= maxEdge) return { width, height };
+  const scale = maxEdge / longest;
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+function openaiImageEstimate(width: number, height: number, detail?: string): { tokens: number; resized: ImageSize } {
+  if (detail === 'low') return { tokens: 85, resized: { width, height } };
+  const fit = resizedDimensions(width, height, 2048);
+  const shortest = Math.min(fit.width, fit.height);
+  const scale = shortest > 768 ? 768 / shortest : 1;
+  const w = Math.max(1, Math.round(fit.width * scale));
+  const h = Math.max(1, Math.round(fit.height * scale));
+  const tiles = Math.ceil(w / 512) * Math.ceil(h / 512);
+  return { tokens: 85 + 170 * tiles, resized: { width: w, height: h } };
+}
+
+function posInt(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v) : undefined;
+}
+
+function dataUrlInfo(url: string): { mediaType?: string; data: string } | null {
+  const m = /^data:([^;,]+)?(?:;[^,]*)?;base64,([\s\S]+)$/i.exec(url);
+  if (!m) return null;
+  return { mediaType: m[1], data: m[2] };
+}
+
+// Reads an Anthropic `image` or OpenAI `input_image` / `image_url` block and
+// estimates its token cost from pixel dimensions (after model resizing),
+// falling back to a bounded constant when dimensions are unavailable.
+export function imageBlockEstimate(block: unknown, vendor?: string): ImageEstimate | null {
+  const b = rec(block);
+  if (!b) return null;
+  const type = str(b.type);
+  if (type !== 'image' && type !== 'input_image' && type !== 'image_url') return null;
+
+  let mediaType: string | undefined;
+  let data: string | undefined;
+  let detail = str(b.detail);
+  const src = rec(b.source);
+
+  if (type === 'image') {
+    mediaType = str(src?.media_type);
+    if (str(src?.type) === 'base64' && typeof src?.data === 'string') data = src.data;
+    else if (typeof src?.url === 'string') {
+      const parsed = dataUrlInfo(src.url);
+      if (parsed) {
+        mediaType = mediaType ?? parsed.mediaType;
+        data = parsed.data;
+      }
+    }
+  } else {
+    const imgObj = rec(b.image_url);
+    const url = typeof b.image_url === 'string' ? b.image_url : str(imgObj?.url);
+    detail = detail ?? str(imgObj?.detail);
+    if (url) {
+      const parsed = dataUrlInfo(url);
+      if (parsed) {
+        mediaType = parsed.mediaType;
+        data = parsed.data;
+      }
+    }
+  }
+
+  const explicitW = posInt(b.width) ?? posInt(src?.width);
+  const explicitH = posInt(b.height) ?? posInt(src?.height);
+  const raw = explicitW && explicitH ? { width: explicitW, height: explicitH } : data ? imageDimensions(data) ?? undefined : undefined;
+  const payloadBytes = data ? data.length : 0;
+  let blockBytes = 0;
+  try {
+    blockBytes = JSON.stringify(b).length;
+  } catch {
+    blockBytes = payloadBytes;
+  }
+
+  const useOpenAI = vendor === 'openai' || (vendor !== 'anthropic' && (type === 'input_image' || type === 'image_url'));
+  if (raw) {
+    if (useOpenAI) {
+      const est = openaiImageEstimate(raw.width, raw.height, detail);
+      return { tokens: est.tokens, raw, resized: est.resized, mediaType, payloadBytes, blockBytes };
+    }
+    const resized = resizedDimensions(raw.width, raw.height);
+    const tokens = Math.max(1, Math.round((resized.width * resized.height) / 750));
+    return { tokens, raw, resized, mediaType, payloadBytes, blockBytes };
+  }
+
+  const fallback = useOpenAI && detail === 'low' ? 85 : FALLBACK_IMAGE_TOKENS;
+  return { tokens: fallback, mediaType, payloadBytes, blockBytes };
+}
+
+function collectImages(v: unknown, out: ImageEstimate[], vendor?: string): void {
+  if (Array.isArray(v)) {
+    for (const item of v) collectImages(item, out, vendor);
+    return;
+  }
+  const o = rec(v);
+  if (!o) return;
+  const est = imageBlockEstimate(o, vendor);
+  if (est) {
+    out.push(est);
+    return;
+  }
+  // Only walk message and tool-result/output content containers; never scan
+  // tool_use arguments or tool schemas as image blocks.
+  const type = str(o.type);
+  if (type === 'tool_use' || type === 'function_call' || type === 'custom_tool_call') return;
+  if (o.content !== undefined) collectImages(o.content, out, vendor);
+  if (o.output !== undefined) collectImages(o.output, out, vendor);
+}
+
+export function findImages(json: unknown, vendor?: string): ImageEstimate[] {
+  if (json === undefined || json === null) return [];
+  const out: ImageEstimate[] = [];
+  collectImages(json, out, vendor);
+  return out;
+}
+
+// Estimated tokens for one piece: keeps the server's approx_tokens unchanged
+// for text-only pieces, and replaces base64 image byte inflation with pixel
+// estimates when json contains image blocks.
+export function pieceApproxTokens(piece: ContextPiece, vendor?: string): number | undefined {
+  if (typeof piece.approx_tokens !== 'number') return undefined;
+  if (piece.json === undefined || (piece.kind !== 'message' && piece.kind !== 'input_item')) return piece.approx_tokens;
+  const images = findImages(piece.json, vendor);
+  if (images.length === 0) return piece.approx_tokens;
+  const imgBlockBytes = images.reduce((n, im) => n + im.blockBytes, 0);
+  const nonImgBytes = Math.max(0, piece.size - imgBlockBytes);
+  const imgTokens = images.reduce((n, im) => n + im.tokens, 0);
+  return Math.round(nonImgBytes / 2.66) + imgTokens;
+}
+
+// Adjusts a server-computed Composition when any piece in its call carried
+// images whose approx_tokens came from base64 byte size rather than pixels.
+export function adjustMadeOf(made: Composition, call: CallContext): Composition {
+  const deltas = new Map<string, number>();
+  let totalDelta = 0;
+  for (const pc of call.pieces) {
+    if (pc.json === undefined) continue;
+    const images = findImages(pc.json, call.vendor);
+    if (images.length === 0) continue;
+    const rawTok = typeof pc.approx_tokens === 'number' ? pc.approx_tokens : Math.round(pc.size / 2.66);
+    const fixedTok = pieceApproxTokens(pc, call.vendor);
+    if (fixedTok === undefined || rawTok === fixedTok) continue;
+    // Only adjust when the server's piece estimate looks byte-based (~size / 2.66).
+    if (rawTok < Math.round(pc.size / 2.66) * 0.85) continue;
+    const delta = rawTok - fixedTok;
+    const key = `${pc.kind}\n${pc.label}`;
+    deltas.set(key, (deltas.get(key) ?? 0) + delta);
+    totalDelta += delta;
+  }
+  if (Array.from(deltas.values()).every((d) => d === 0)) return made;
+  const parts = made.parts
+    .map((part) => {
+      let sub = 0;
+      for (const [k, d] of deltas) {
+        const [kind, label] = k.split('\n');
+        if (kind === part.kind && (!part.label || part.label === label)) {
+          sub += d;
+          deltas.delete(k);
+        }
+      }
+      return sub !== 0 ? { ...part, approx_tokens: Math.max(0, part.approx_tokens - sub) } : part;
+    })
+    .sort((a, b) => b.approx_tokens - a.approx_tokens);
+  return { ...made, approx_tokens: Math.max(0, made.approx_tokens - totalDelta), parts };
+}
+
+export function sum(pieces: ContextPiece[], vendor?: string): Sum {
   let size = 0;
   let tok: number | null = null;
   for (const p of pieces) {
     size += p.size;
-    if (typeof p.approx_tokens === 'number') tok = (tok ?? 0) + p.approx_tokens;
+    const pt = pieceApproxTokens(p, vendor);
+    if (typeof pt === 'number') tok = (tok ?? 0) + pt;
   }
   return { count: pieces.length, size, approxTokens: tok };
 }
@@ -229,13 +533,32 @@ function pretty(v: unknown): string {
   }
 }
 
+function imageSummary(est: ImageEstimate): { text: string; note: string } {
+  const dims = est.raw
+    ? est.resized && (est.resized.width !== est.raw.width || est.resized.height !== est.raw.height)
+      ? `${est.raw.width}×${est.raw.height} (resized to ${est.resized.width}×${est.resized.height})`
+      : `${est.raw.width}×${est.raw.height}`
+    : 'unknown size';
+  const shortDims = est.resized ? `${est.resized.width}×${est.resized.height}` : est.raw ? `${est.raw.width}×${est.raw.height}` : undefined;
+  const parts = [est.mediaType ?? 'image', dims, est.payloadBytes > 0 ? `${est.payloadBytes.toLocaleString()} bytes` : undefined].filter(Boolean);
+  const tokNote = `≈${est.tokens.toLocaleString()} tok`;
+  return {
+    text: `${parts.join(' · ')} (${tokNote})`,
+    note: shortDims ? `${shortDims} · ${tokNote}` : tokNote,
+  };
+}
+
+function blockPartText(b: unknown): string {
+  const o = rec(b);
+  if (o && str(o.text) !== undefined) return o.text as string;
+  const img = imageBlockEstimate(b);
+  if (img) return `[${imageSummary(img).text}]`;
+  return pretty(b);
+}
+
 function toolResultText(content: unknown): string {
   if (typeof content === 'string') return content;
-  if (Array.isArray(content)) {
-    return content
-      .map((b) => (b && typeof b === 'object' && str((b as { text?: unknown }).text) !== undefined ? (b as { text: string }).text : pretty(b)))
-      .join('\n\n');
-  }
+  if (Array.isArray(content)) return content.map(blockPartText).join('\n\n');
   return pretty(content);
 }
 
@@ -244,9 +567,7 @@ const REMINDER = /^\s*<system-reminder>/;
 function partsText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return pretty(content);
-  return content
-    .map((b) => (typeof rec(b)?.text === 'string' ? (rec(b)!.text as string) : pretty(b)))
-    .join('\n\n');
+  return content.map(blockPartText).join('\n\n');
 }
 
 // A Responses API item (codex), or the list of them in a reply, as blocks.
@@ -263,7 +584,14 @@ function itemBlocks(json: unknown): Block[] {
     const parts = Array.isArray(it.content) ? it.content : [it.content];
     return parts.map((raw): Block => {
       const t = typeof raw === 'string' ? raw : rec(raw) && typeof rec(raw)!.text === 'string' ? (rec(raw)!.text as string) : undefined;
-      if (t === undefined) return { type: str(rec(raw)?.type) ?? 'json', claudeCode: ctx, harness: ctx ? 'Codex' : undefined, text: pretty(raw) };
+      if (t === undefined) {
+        const img = imageBlockEstimate(raw, 'openai');
+        if (img) {
+          const s = imageSummary(img);
+          return { type: str(rec(raw)?.type) ?? 'image', claudeCode: ctx, harness: ctx ? 'Codex' : undefined, text: s.text, note: s.note };
+        }
+        return { type: str(rec(raw)?.type) ?? 'json', claudeCode: ctx, harness: ctx ? 'Codex' : undefined, text: pretty(raw) };
+      }
       return { type: note ? 'AgentBus note' : 'text', claudeCode: ctx, harness: ctx ? 'Codex' : undefined, text: t };
     });
   }
@@ -312,6 +640,11 @@ export function blocksOf(json: unknown, role: string): Block[] {
     if (type === 'tool_result') return { type, claudeCode: false, text: toolResultText(b.content) };
     if (type === 'thinking' && typeof b.thinking === 'string' && b.thinking !== '') {
       return { type, claudeCode: false, text: b.thinking };
+    }
+    const img = imageBlockEstimate(b);
+    if (img) {
+      const s = imageSummary(img);
+      return { type, claudeCode: sys, text: s.text, note: s.note };
     }
     return { type, claudeCode: sys, text: pretty(b) };
   });

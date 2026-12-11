@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { SavedAgent, SubscriptionList } from '../types';
+import { RunnerInfo, SavedAgent, SubscriptionList } from '../types';
 import { ColumnFoot } from './ColumnFoot';
-import { PlusIcon } from './Icons';
 import { PlanUsage, usageOf } from './PlanUsage';
 import { SignInDot, signInOf } from './SignInDot';
-import { Button, FoldButton } from './Controls';
+import { Button, FoldButton, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
+import { ModeIcon } from './Icons';
+import { agentMode, MODE_WORD } from '../data/agentMode';
 
 interface AgentsColumnProps {
   agents: SavedAgent[];
@@ -35,6 +36,9 @@ interface AgentsColumnProps {
   // the first read, null when the service keeps none. onOpenSignIn opens
   // the Settings tab where the agent's key or login is.
   subscriptions?: SubscriptionList | null;
+  // The machines and what each reports of its CLIs' own sign-ins, for the
+  // dot of an agent on a plan.
+  machines?: RunnerInfo[] | null;
   onOpenSignIn?: (agent: SavedAgent) => void;
 }
 
@@ -58,6 +62,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
   onSettings,
   version,
   subscriptions,
+  machines,
   onOpenSignIn,
 }) => {
   // The agent whose Remove asks first, as every remove does; its answer and
@@ -70,12 +75,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
       <header className="colhead">
         <FoldButton folded={folded} name="agents" onToggle={() => setFolded((f) => !f)} />
         <div className="colhead-title">Agents</div>
-        {onAddAgent && (
-          <Button kind="quiet" className="add-agent" onClick={onAddAgent} aria-label="Add agent" title="Add agent">
-            <PlusIcon />
-            New
-          </Button>
-        )}
+        {onAddAgent && <NewButton className="add-agent" label="Add agent" onClick={onAddAgent} />}
       </header>
       <div className="colbody">
         {agents.length === 0 && (
@@ -87,10 +87,13 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
             <>
               <span className={`mark ${a.harness}`}>
                 {agentMark(a)}
-                <SignInDot signIn={signInOf(a, subscriptions)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />
+                <SignInDot signIn={signInOf(a, subscriptions, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />
               </span>
               <span className="ag-t">
-                <b>{a.name}</b>
+                <b>
+                  <span className="ag-name">{a.name}</span>
+                  {agentMode(a) && <ModeIcon mode={agentMode(a)!} label={MODE_WORD[agentMode(a)!]} title={modeTitle(a)} />}
+                </b>
                 <span className="q-l">{savedLine(a)}</span>
                 <PlanUsage usage={usageOf(a, subscriptions)} />
               </span>
@@ -171,4 +174,16 @@ function agentMark(a: SavedAgent): string {
 function savedLine(a: SavedAgent): string {
   const access = a.access === 'subscription' ? 'subscription' : a.access === 'openrouter' ? 'OpenRouter' : a.access;
   return a.model ? `${access} · ${a.model}` : access;
+}
+
+// The hover of an agent's mode icon: the mode and its role, such as
+// "Copy · Builds features"; the mode alone when it has no role.
+export function modeTitle(a: SavedAgent): string {
+  const mode = agentMode(a);
+  return [mode && MODE_WORD[mode], roleLine(a)].filter(Boolean).join(' · ');
+}
+
+// A saved agent's role: its description on one line.
+export function roleLine(a: SavedAgent): string {
+  return (a.description ?? '').replace(/\s+/g, ' ').trim();
 }

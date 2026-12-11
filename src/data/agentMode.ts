@@ -1,0 +1,40 @@
+// An agent's mode (0.6.15, DESIGN_authority item 2): Direct, Copy or Sandbox,
+// saved on the agent. A turn is refused (409) when its session's workspace
+// gives more room than the agent's mode allows.
+//
+// Every API name this uses is in AGENT_MODE_API, so a rename is one edit
+// here. Every other file reads an agent's mode through the functions below.
+import { SavedAgent, WorkspaceMode } from '../types';
+
+export const AGENT_MODE_API = {
+  // POST /api/v0/agents and PUT /api/v0/agents/{id}: the field. POST
+  // requires it (400 without it).
+  field: 'mode',
+  // The status a turn start is refused with when the session's mode gives
+  // more room than its agent's.
+  refused: 409,
+} as const;
+
+// Each mode's name on screen.
+export const MODE_WORD: Record<WorkspaceMode, string> = { direct: 'Direct', copy: 'Copy', sandbox: 'Sandbox' };
+
+// A new agent's mode. People make the first agents, the chiefs, and those
+// run Direct; contained agents are mostly made by other agents.
+export const DEFAULT_AGENT_MODE: WorkspaceMode = 'direct';
+
+// The mode a saved agent names, if it names one.
+export function agentMode(a: SavedAgent | undefined): WorkspaceMode | undefined {
+  const m = (a as Record<string, unknown> | undefined)?.[AGENT_MODE_API.field];
+  return m === 'direct' || m === 'copy' || m === 'sandbox' ? m : undefined;
+}
+
+// How much room each mode gives: Direct the most, Sandbox the least.
+const ROOM: Record<WorkspaceMode, number> = { direct: 2, copy: 1, sandbox: 0 };
+
+// Whether a refused send is the mode refusal: 409, and the session's mode
+// gives more room than its agent's. The API's error carries no code, so the
+// cockpit reads it from what it already knows. Any other refusal is not.
+export function modeRefused(err: unknown, sessionMode: WorkspaceMode, agent: SavedAgent | undefined): boolean {
+  const own = agentMode(agent);
+  return (err as { status?: number })?.status === AGENT_MODE_API.refused && !!own && ROOM[sessionMode] > ROOM[own];
+}

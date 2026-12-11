@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isClosed, LiveDataSource, turnError } from '../data/LiveDataSource';
 import { CockpitEvent, SessionSummary } from '../types';
-import { ev } from './helpers';
+import { ev, flush, until, untilAdvanced } from './helpers';
 
 const BASE = 'http://cockpit.test';
 
@@ -35,7 +35,10 @@ const summary = {
   usage: { input_tokens: 1, output_tokens: 1 },
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe('LiveDataSource', () => {
   const sessionEvents = [
@@ -90,7 +93,7 @@ describe('LiveDataSource', () => {
       })
     );
     const list = await new LiveDataSource({ baseUrl: BASE }).getTurns('abc');
-    expect(urls).toEqual(['/api/v0/turns?session=abc', '/api/v0/turns?session=abc&before=20']);
+    expect(urls).toEqual(['/api/v0/turns?session=abc&limit=50', '/api/v0/turns?session=abc&limit=50&before=20']);
     // The cursor is the first page's.
     expect(list.store).toBe('st_1');
     expect(list.seq).toBe(40);
@@ -101,10 +104,123 @@ describe('LiveDataSource', () => {
     expect(t2.durationMs).toBe(7000);
     expect(t2.costComplete).toBe(false);
     expect(t2.outcome).toBe('finished');
-    expect(t3.state).toBe('running');
+    expect(t3.state).toBe('working');
     expect(t3.durationMs).toBeUndefined();
     expect(t3.usage).toBeNull();
     expect(t3.detail).toBeUndefined();
+  });
+
+  it('getTurns reads the newest page of a numbered list only; getOlderTurns reads one page more each time', async () => {
+    // Five turns, two a page. turns[] is newest first, as the service pages.
+    let turns = [5, 4, 3, 2, 1].map((n) => apiTurn(`T${n}`, n * 10, { number: n }));
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        urls.push(url.search);
+        const before = Number(url.searchParams.get('before') ?? Infinity);
+        const older = turns.filter((t) => t.started_seq < before);
+        const page = older.slice(0, 2);
+        return json({ store: 'st_1', seq: 90, turns: page, next_before: older.length > 2 ? page[1].started_seq : null });
+      })
+    );
+    const src = new LiveDataSource({ baseUrl: BASE });
+    let list = await src.getTurns('abc');
+    expect(urls).toEqual(['?session=abc&limit=50']);
+    expect(list.turns.map((t) => [t.id, t.turnNumber])).toEqual([['T4', 4], ['T5', 5]]);
+    expect(list.older).toBe(true);
+
+    list = await src.getOlderTurns('abc');
+    expect(urls[1]).toBe('?session=abc&limit=50&before=40');
+    expect(list.turns.map((t) => t.id)).toEqual(['T2', 'T3', 'T4', 'T5']);
+    expect(list.older).toBe(true);
+    expect(list.seq).toBe(90);
+
+    // A new turn: a read again asks for the newest page only and keeps the
+    // older rows read before.
+    turns = [apiTurn('T6', 60, { number: 6 }), ...turns];
+    urls.length = 0;
+    list = await src.getTurns('abc');
+    expect(urls).toEqual(['?session=abc&limit=50']);
+    expect(list.turns.map((t) => t.id)).toEqual(['T2', 'T3', 'T4', 'T5', 'T6']);
+    expect(list.older).toBe(true);
+
+    list = await src.getOlderTurns('abc');
+    expect(urls[1]).toBe('?session=abc&limit=50&before=20');
+    expect(list.turns.map((t) => t.id)).toEqual(['T1', 'T2', 'T3', 'T4', 'T5', 'T6']);
+    expect(list.older).toBe(false);
+    // Nothing older is left: no read.
+    urls.length = 0;
+    list = await src.getOlderTurns('abc');
+    expect(urls).toEqual([]);
+    expect(list.turns).toHaveLength(6);
+  });
+
+  it('getTurns starts over from the newest page when it no longer reaches the rows held', async () => {
+    let turns = [3, 2, 1].map((n) => apiTurn(`T${n}`, n * 10, { number: n }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        const before = Number(url.searchParams.get('before') ?? Infinity);
+        const older = turns.filter((t) => t.started_seq < before);
+        const page = older.slice(0, 2);
+        return json({ store: 'st_1', seq: 90, turns: page, next_before: older.length > 2 ? page[1].started_seq : null });
+      })
+    );
+    const src = new LiveDataSource({ baseUrl: BASE });
+    await src.getTurns('abc');
+    expect((await src.getOlderTurns('abc')).turns.map((t) => t.id)).toEqual(['T1', 'T2', 'T3']);
+    // More than a page of turns started since: the newest page does not reach
+    // what is held, so it is shown alone, with older turns left to read.
+    turns = [5, 4].map((n) => apiTurn(`T${n}`, n * 10, { number: n })).concat(turns);
+    const list = await src.getTurns('abc');
+    expect(list.turns.map((t) => t.id)).toEqual(['T4', 'T5']);
+    expect(list.older).toBe(true);
+  });
+
+  it('getTurns reads past a newest page of queued turns only, to the running turn', async () => {
+    const turns = [
+      apiTurn('Q3', 0, { state: 'queued', started_seq: undefined, number: 3 }),
+      apiTurn('T2', 20, { state: 'running', number: 2 }),
+      apiTurn('T1', 10, { number: 1 }),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const before = new URL(input).searchParams.get('before');
+        if (!before) return json({ store: 'st_1', seq: 90, turns: [turns[0]], next_before: 30 });
+        if (before === '30') return json({ store: 'st_1', seq: 90, turns: [turns[1]], next_before: 20 });
+        return json({ store: 'st_1', seq: 90, turns: [turns[2]], next_before: null });
+      })
+    );
+    const list = await new LiveDataSource({ baseUrl: BASE }).getTurns('abc');
+    expect(list.turns.map((t) => [t.id, t.state])).toEqual([['T2', 'working']]);
+    expect(list.older).toBe(true);
+  });
+
+  it('getTurns keeps the newer list when an older read of the same store answers after it', async () => {
+    const pages: Record<number, unknown[]> = {
+      90: [apiTurn('T2', 20, { number: 2 }), apiTurn('T1', 10, { number: 1 })],
+      95: [apiTurn('T3', 30, { number: 3 }), apiTurn('T2', 20, { number: 2 })],
+    };
+    let answer = 95;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const before = new URL(input).searchParams.get('before');
+        if (before) return json({ store: 'st_1', seq: answer, turns: [], next_before: null });
+        return json({ store: 'st_1', seq: answer, turns: pages[answer], next_before: 10 });
+      })
+    );
+    const src = new LiveDataSource({ baseUrl: BASE });
+    expect((await src.getTurns('abc')).turns.map((t) => t.id)).toEqual(['T2', 'T3']);
+    // A read sent earlier answers late, at seq 90: the list read at 95 stands.
+    answer = 90;
+    const late = await src.getTurns('abc');
+    expect(late.seq).toBe(95);
+    expect(late.turns.map((t) => t.id)).toEqual(['T2', 'T3']);
   });
 
   it('getTurns reads the list again when a page comes from another store, and fails on a second change', async () => {
@@ -286,7 +402,7 @@ describe('LiveDataSource', () => {
     const got: CockpitEvent[] = [];
     const handed: SessionSummary[][] = [];
     const stop = src.subscribe!((e) => got.push(e), (sessions) => handed.push(sessions));
-    await vi.waitFor(() => expect(got).toHaveLength(1));
+    await until(() => got.length === 1, 'the event');
     stop();
 
     const streams = calls.filter((c) => c.startsWith('/api/v0/events'));
@@ -302,6 +418,7 @@ describe('LiveDataSource', () => {
   });
 
   it('R2#6 a failed fetch or a broken stream reconnects from the last store and seq, and stops on unsubscribe', async () => {
+    vi.useFakeTimers();
     const streams: string[] = [];
     let attempt = 0;
     const enc = new TextEncoder();
@@ -319,7 +436,10 @@ describe('LiveDataSource', () => {
           const body = new ReadableStream<Uint8Array>({
             start(c) {
               c.enqueue(enc.encode(`data: ${JSON.stringify(e)}\n\n`));
-              setTimeout(() => c.error(new TypeError('network error')), 5);
+            },
+            // The reader took the event and asks for more: the connection breaks.
+            pull(c) {
+              c.error(new TypeError('network error'));
             },
           });
           return new Response(body, { status: 200 });
@@ -330,14 +450,16 @@ describe('LiveDataSource', () => {
     const src = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5, retryMaxMs: 20 });
     const got: CockpitEvent[] = [];
     const stop = src.subscribe((e) => got.push(e));
-    await vi.waitFor(() => expect(got.map((e) => e.seq)).toEqual([21, 22]), { timeout: 2000 });
+    await untilAdvanced(() => got.length === 2, 'both events', 5);
+    expect(got.map((e) => e.seq)).toEqual([21, 22]);
     expect(streams[0]).toContain('after=20');
     expect(streams[1]).toContain('after=20');
     expect(streams[2]).toContain('store=st_1');
     expect(streams[2]).toContain('after=21');
     stop();
     const count = streams.length;
-    await new Promise((r) => setTimeout(r, 60));
+    // Long past the longest retry wait: no new try.
+    await vi.advanceTimersByTimeAsync(1000);
     expect(streams.length).toBe(count);
   });
 
@@ -360,7 +482,7 @@ describe('LiveDataSource', () => {
     await src.getSessions(); // the App's own earlier read, at seq 20
     const handed: SessionSummary[][] = [];
     const stop = src.subscribe(() => {}, (sessions) => handed.push(sessions));
-    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    await until(() => streams.length === 1, 'the stream');
     stop();
     expect(handed).toHaveLength(1);
     const after = new URLSearchParams(streams[0]).get('after');
@@ -439,7 +561,9 @@ describe('closed and error fields, read before and after the service gives them'
 });
 
 describe('a stream that goes silent', () => {
-  afterEach(() => vi.unstubAllGlobals());
+  // The clock is the test's: idleMs passes when the test moves it, however
+  // slow the machine.
+  beforeEach(() => vi.useFakeTimers());
 
   // The service restarted behind a proxy, or the laptop slept: the connection
   // stays open and sends nothing, not even the ping that comes every 15 s.
@@ -470,7 +594,15 @@ describe('a stream that goes silent', () => {
     const got: CockpitEvent[] = [];
     const states: boolean[] = [];
     const stop = src.subscribe((e) => got.push(e), undefined, (up) => states.push(up));
-    await vi.waitFor(() => expect(got.map((e) => e.seq)).toEqual([21, 22]), { timeout: 2000 });
+    await until(() => got.length === 1, 'the first event');
+    // Silent for one ms short of idleMs: still open.
+    await vi.advanceTimersByTimeAsync(39);
+    expect(streams).toHaveLength(1);
+    expect(states).toEqual([true]);
+    // idleMs reached: closed, said to be down, and opened again after the retry wait.
+    await vi.advanceTimersByTimeAsync(1);
+    await untilAdvanced(() => got.length === 2, 'the event after the reconnect', 5);
+    expect(got.map((e) => e.seq)).toEqual([21, 22]);
     expect(streams[1]).toContain('store=st_1');
     expect(streams[1]).toContain('after=21');
     expect(states.slice(0, 3)).toEqual([true, false, true]);
@@ -479,8 +611,8 @@ describe('a stream that goes silent', () => {
 
   it('a ping keeps it open', async () => {
     const streams: string[] = [];
+    const pings: ReadableStreamDefaultController<Uint8Array>[] = [];
     const enc = new TextEncoder();
-    const timers: ReturnType<typeof setInterval>[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string, init?: RequestInit) => {
@@ -489,12 +621,8 @@ describe('a stream that goes silent', () => {
         streams.push(url.search);
         const body = new ReadableStream<Uint8Array>({
           start(c) {
-            const t = setInterval(() => c.enqueue(enc.encode(': ping\n\n')), 10);
-            timers.push(t);
-            init?.signal?.addEventListener('abort', () => {
-              clearInterval(t);
-              c.error(new DOMException('aborted', 'AbortError'));
-            });
+            pings.push(c);
+            init?.signal?.addEventListener('abort', () => c.error(new DOMException('aborted', 'AbortError')));
           },
         });
         return new Response(body, { status: 200 });
@@ -503,10 +631,15 @@ describe('a stream that goes silent', () => {
     const src = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5, retryMaxMs: 20, idleMs: 40 });
     const states: boolean[] = [];
     const stop = src.subscribe(() => {}, undefined, (up) => states.push(up));
-    await new Promise((r) => setTimeout(r, 200));
+    await until(() => states.length === 1, 'the stream open');
+    // A ping every 30 ms for 300 ms: never idleMs (40) without one.
+    for (let t = 0; t < 10; t++) {
+      await vi.advanceTimersByTimeAsync(30);
+      pings[0].enqueue(enc.encode(': ping\n\n'));
+      await flush();
+    }
     expect(streams).toHaveLength(1);
     expect(states).toEqual([true]);
     stop();
-    timers.forEach(clearInterval);
   });
 });

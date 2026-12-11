@@ -1,15 +1,17 @@
 import { CommandsTable } from './CommandLine';
 import { commandEnded } from '../data/commands';
 import { ApiCommand, ApiTurn } from '../data/jobs';
+import { turnAtWork } from '../data/turnState';
 import type { WorkspaceOutcome } from '../data/outcome';
 import React, { useEffect, useState } from 'react';
-import { CloseState, PendingMachine, RunnerHarness, RunnerInfo, WorkspaceRow } from '../types';
+import { CloseState, PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
 import { formatAgo } from '../utils/format';
 import { ColHead } from './PageFrame';
 import { RunnersState } from './RunnersList';
-import { Button } from './Controls';
+import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { Notice } from './Notice';
+import { cantCheck, ineligibleWords, loginOf } from './SignInDot';
 import { useWorkspaces, WorkspacesApi, WorkspacesTable } from './Workspaces';
 import { FolderInfo } from '../data/folders';
 import { harnessName, LOADING, STATE } from '../words';
@@ -63,15 +65,6 @@ const REASON: Record<string, string> = {
   no_answer: 'no clear answer',
 };
 const reasonWords = (r?: string) => (r ? (REASON[r] ?? r.replace(/_/g, ' ')) : '');
-
-// loginOf is a CLI's login on its machine as one word: yes, no or unknown,
-// from login, or from signed_in on a service before 0.6.11.
-function loginOf(h: RunnerHarness): string {
-  if (h.login) return h.login;
-  if (h.signed_in === true) return 'yes';
-  if (h.signed_in === false) return 'no';
-  return 'unknown';
-}
 
 // useMachines is the Machines page's parts: list is the machines (waiting
 // machines, then the machines with their turns at once), detail the picked
@@ -197,23 +190,25 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
   const [text, setText] = useState(cap === undefined ? '' : String(cap));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  // A newer read moves the number while nothing is typed.
+  // A newer read moves the number while nothing is typed; an unsaved edit is
+  // kept and notes that the stored value changed.
   const [base, setBase] = useState(cap);
+  const [storedChanged, setStoredChanged] = useState(false);
   useEffect(() => {
     if (cap !== base) {
+      const clean = text.trim() === String(base ?? '');
       setBase(cap);
-      setText(cap === undefined ? '' : String(cap));
+      if (clean) {
+        setText(cap === undefined ? '' : String(cap));
+        setStoredChanged(false);
+      } else {
+        setStoredChanged(true);
+      }
     }
-  }, [cap, base]);
+  }, [cap, base, text]);
   if (cap === undefined) return <span className="dim">—</span>;
-  const dflt = r.capacity_set === false ? <span className="dim"> (default)</span> : null;
   if (!set) {
-    return (
-      <span className="t">
-        {cap}
-        {dflt}
-      </span>
-    );
+    return <span className="t">{cap}</span>;
   }
   const n = Number(text.trim());
   const bad = !/^\d+$/.test(text.trim()) || n < 1 || n > 64;
@@ -224,6 +219,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
     set(r.id, v).then(
       () => {
         setBusy(false);
+        setStoredChanged(false);
         onSet?.();
       },
       (e: unknown) => {
@@ -232,6 +228,11 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
       }
     );
   };
+  const reset = () => {
+    setText(String(cap));
+    setErr(null);
+    setStoredChanged(false);
+  };
   return (
     <span className="rn-atonce">
       <input
@@ -239,26 +240,38 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
         inputMode="numeric"
         className="pg-num"
         aria-label={`Turns at once on ${r.name}`}
+        placeholder={String(cap)}
         value={text}
         disabled={busy}
         onChange={(e) => {
           setText(e.target.value);
           setErr(null);
+          if (e.target.value.trim() === String(cap)) setStoredChanged(false);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && changed && !bad) send(n);
         }}
       />
-      {!changed && dflt}
-      {changed && (
-        <Button kind="secondary" small className="rn-atonce-save" disabled={busy || bad} onClick={() => send(n)}>
-          {busy ? 'Saving…' : 'Save'}
-        </Button>
-      )}
+      <SaveReset
+        dirty={changed}
+        saving={busy}
+        canSave={!bad}
+        onSave={() => send(n)}
+        onReset={reset}
+        small
+        hideCleanSave
+        saveClassName="rn-atonce-save"
+        resetClassName="rn-atonce-reset"
+      />
       {!changed && r.capacity_set && (
         <Button kind="link" className="rn-atonce-default" disabled={busy} onClick={() => send(null)} title="Half its CPUs, 2 to 8">
           Default
         </Button>
+      )}
+      {changed && storedChanged && !err && (
+        <Notice kind="warn" inline>
+          Stored value changed ({cap}).
+        </Notice>
       )}
       {changed && bad && (
         <Notice kind="error" inline>
@@ -483,9 +496,9 @@ const RunnerDetail: React.FC<{
                 <tr key={h.name} className={h.found ? '' : 'off'} data-harness={h.name}>
                   <td>{harnessName(h.name)}</td>
                   <td className="t">{h.found ? h.version || '—' : <span className="dim">not installed</span>}</td>
-                  <td className={login === 'yes' ? 'ok' : login === 'no' ? 'bad' : 'dim'}>
-                    {h.found || h.login ? login : '—'}
-                    {login === 'unknown' && h.reason && h.reason !== 'not_installed' && <span className="dim"> · {reasonWords(h.reason)}</span>}
+                  <td className={login === 'yes' ? 'ok' : login === 'no' || login === 'ineligible' ? 'bad' : 'dim'}>
+                    {!(h.found || h.login) ? '—' : login === 'ineligible' ? ineligibleWords(h.name) : cantCheck(h) ? "can't check" : login}
+                    {login === 'unknown' && !cantCheck(h) && h.reason && h.reason !== 'not_installed' && <span className="dim"> · {reasonWords(h.reason)}</span>}
                   </td>
                   <td className="t">{h.since ? formatAgo(h.since) || 'now' : '—'}</td>
                 </tr>
@@ -549,7 +562,7 @@ const RunnerDetail: React.FC<{
               <tr>
                 <th>Folder</th>
                 <th>Method</th>
-                <th>Since</th>
+                <th>Last used</th>
               </tr>
             </thead>
             <tbody>
@@ -557,11 +570,17 @@ const RunnerDetail: React.FC<{
                 <tr key={f.ref} data-folder={f.ref}>
                   <td title={f.ref}>{f.name}</td>
                   <td>
-                    {f.method || <span className="dim">not reported</span>}
-                    {f.fallback && <span className="dim"> · else {f.fallback}</span>}
-                    {f.reason && <span className="dim"> · {reasonWords(f.reason)}</span>}
+                    {f.missing ? (
+                      <span className="dim">folder missing</span>
+                    ) : (
+                      <>
+                        {f.method || <span className="dim">not reported</span>}
+                        {f.fallback && <span className="dim"> · else {f.fallback}</span>}
+                        {f.reason && <span className="dim"> · {reasonWords(f.reason)}</span>}
+                      </>
+                    )}
                   </td>
-                  <td className="t">{f.since ? formatAgo(f.since) || 'now' : '—'}</td>
+                  <td className="t">{f.used ? formatAgo(f.used) || 'now' : '—'}</td>
                 </tr>
               ))}
             </tbody>
@@ -603,8 +622,8 @@ const RunnerDetail: React.FC<{
 // groups, each under its heading.
 const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined } }> = ({ queue }) => {
   if (!queue) return <p className="empty rn-queue-all">This service keeps no queue.</p>;
-  const waiting = queue.turns.filter((t) => t.state === 'queued');
-  const running = queue.turns.filter((t) => t.state === 'running');
+  const waiting = queue.turns.filter((t) => t.state === 'submitted');
+  const running = queue.turns.filter((t) => turnAtWork(t.state));
   // A queue view is built from GET /turns, which carries facts only. It names
   // a turn by its session (its title from GET /sessions where the cockpit has
   // it, else the id) and its agent, never the turn's prompt or reply.

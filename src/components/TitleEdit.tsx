@@ -57,7 +57,8 @@ export const TitleEdit: React.FC<TitleEditProps> = ({ title, onSave, onDone, cla
         aria-label="Session name"
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          // Safari can report the confirming Enter as keyCode 229 after composition ends.
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
             e.preventDefault();
             void save();
           } else if (e.key === 'Escape') {
@@ -80,9 +81,4 @@ export const TitleEdit: React.FC<TitleEditProps> = ({ title, onSave, onDone, cla
   );
 };
 
-// The pencil that starts a rename.
-export const PencilIcon: React.FC = () => (
-  <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5">
-    <path d="M11.5 2.5l2 2L5 13H3v-2l8.5-8.5z" strokeLinejoin="round" />
-  </svg>
-);
+export { PencilIcon } from './Icons';

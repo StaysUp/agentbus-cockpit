@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { describe, expect, it } from 'vitest';
-import { App } from '../App';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App, LIST_REFRESH_MS } from '../App';
 import { SessionsColumn } from '../components/SessionsColumn';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { applyList, countedIn, isNewerList } from '../data/sessionList';
@@ -39,6 +39,13 @@ describe('formatCost', () => {
     expect(formatCost(0.004)).toBe('<$0.01');
     expect(formatCost(0.31)).toBe('$0.31');
     expect(formatCost(123.4)).toBe('$123');
+  });
+
+  it('shows an amount whose cents round up to 100.00 as $100, never $100.00', () => {
+    expect(formatCost(99.994)).toBe('$99.99');
+    expect(formatCost(99.995)).toBe('$100');
+    expect(formatCost(99.999)).toBe('$100');
+    expect(formatCost(100)).toBe('$100');
   });
 
   it('shows exactly zero as $0, not <$0.01', () => {
@@ -222,8 +229,11 @@ describe('list against stream ordering (by store and seq)', () => {
 
 describe('live rows in the app', () => {
   // Session a is shown; b is not. The stream starts from a snapshot at seq 10.
-  // Each list refresh takes the next list from `lists`.
+  // Each list refresh takes the next list from `lists`. The clock is the
+  // test's: a refresh comes when the test moves it on LIST_REFRESH_MS.
+  afterEach(() => vi.useRealTimers());
   async function setup() {
+    vi.useFakeTimers();
     const events = [
       ev({ seq: 1, session: 'a', kind: 'session.registered', agent: 'claude', folder: '/w' }),
       ev({ seq: 2, session: 'a', kind: 'turn.started', turn: 'A1', exchange: 'ax1', text: 'first' }),
@@ -262,10 +272,10 @@ describe('live rows in the app', () => {
     const send = async (e: Partial<CockpitEvent> & { kind: string }) => {
       await act(async () => push!(ev(e)));
     };
-    // b is not shown, so its events schedule one list refresh after 500 ms.
+    // b is not shown, so its events schedule one list refresh after LIST_REFRESH_MS.
     const refresh = async () => {
       await act(async () => {
-        await new Promise((res) => setTimeout(res, 600));
+        await vi.advanceTimersByTimeAsync(LIST_REFRESH_MS);
       });
       await flush();
     };
@@ -330,7 +340,9 @@ describe('live rows in the app', () => {
 });
 
 describe('switching sessions', () => {
+  afterEach(() => vi.useRealTimers());
   it('a list landing mid-switch keeps the old session fresh counts, not its old detail', async () => {
+    vi.useFakeTimers();
     const events = [
       ev({ seq: 1, session: 'a', kind: 'session.registered', agent: 'claude', folder: '/w' }),
       ev({ seq: 2, session: 'a', kind: 'turn.started', turn: 'A1', exchange: 'ax1', text: 'first' }),
@@ -374,7 +386,7 @@ describe('switching sessions', () => {
     lists.push({ store: 'st', seq: 11, sessions: rowsAt(2) });
     await act(async () => push!(ev({ seq: 11, session: 'a', kind: 'turn.started', turn: 'A2', exchange: 'ax2', text: 'second' })));
     await act(async () => {
-      await new Promise((res) => setTimeout(res, 600));
+      await vi.advanceTimersByTimeAsync(LIST_REFRESH_MS);
     });
     await flush();
     expect(turnsOf('a')).toContain('2 turns');
@@ -425,7 +437,7 @@ describe('the switch window', () => {
       getTurn: (s, t) => replay.getTurn(s, t),
       sendMessage: async (id) => {
         sent.push(id);
-        return { session: id, turn: 'Tnext', state: 'running' as const };
+        return { session: id, turn: 'Tnext', state: 'working' as const };
       },
     };
     const r = await render(<App dataSource={source} />);

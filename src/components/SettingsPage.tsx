@@ -11,7 +11,7 @@ import {
   Versioned,
 } from "../data/settings";
 import { ColHead, PageFrame } from "./PageFrame";
-import { Button, Seg, Switch } from "./Controls";
+import { Button, SaveReset, Seg, Switch } from "./Controls";
 import { follow, setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
 import { APIKey, KeysApi, OpenRouterKey } from "./OpenRouterKey";
 import { SubscriptionList, SubscriptionState } from "../types";
@@ -25,12 +25,16 @@ import { harnessName, KEPT, PRODUCT } from "../words";
 // Limits, Context, Keys and Advanced. Every setting of the policy is a plain
 // control on its tab; Context also holds the instructions every turn gets;
 // Keys the keys control holds and old token files; Advanced the whole policy
-// as JSON. Each tab saves on its own, with the version it read; a change made
-// elsewhere in between is refused, and the page reads everything again.
+// as JSON. The page shows one snapshot (the policy and the instructions, read
+// together) with the person's edits over it. With nothing unsaved, a change
+// made elsewhere reads the whole snapshot again; with edits, nothing from the
+// service touches the page and one line says it changed elsewhere. Each tab
+// saves on its own, each part with its own ETag; a part changed elsewhere in
+// between is refused (412).
 //
 // One description per thing: the list shows only each tab's name, each
-// setting has one line, and the right column ("How it applies") is there only
-// where a rule needs explaining (Sandbox's order, how Keys are kept).
+// setting has one line, and every tab has the right column ("How it applies")
+// saying what the tab is about and how its settings apply.
 //
 // A save sends only the keys the person changed (PATCH), never a full copy with the defaults filled in: a copy
 // would keep every default at today's value after a later build changes it.
@@ -52,6 +56,12 @@ interface SettingsPageProps {
   // The keys control holds and old token files. Absent: a service that
   // keeps none, and the Keys tab says so.
   keys?: KeysApi;
+  // How many settings.changed events named each setting (permissions,
+  // instructions), counted by the cockpit from its stream. A count that moves
+  // is a change made elsewhere.
+  changes?: Record<string, number>;
+  // The highest settings version a settings.changed named.
+  settingsVersion?: number;
 }
 
 interface Loaded {
@@ -90,7 +100,7 @@ interface Control {
   unit?: string;
   // The value a person who changed nothing has, as the policy holds it
   // (settings/defaults.go in the framework; the API does not serve it yet,
-  // NEEDS.md). Shown beside the control.
+  // NEEDS.md). An empty box shows it as its placeholder, without a word.
   dflt: unknown;
 }
 
@@ -107,8 +117,7 @@ interface Group {
   id: GroupId;
   name: string;
   controls: Control[];
-  // "How it applies": only where a rule needs explaining; empty, and the
-  // tab has no right column.
+  // "How it applies": what the tab is about and how its settings apply.
   side: string[];
 }
 
@@ -134,18 +143,18 @@ const GROUPS: Group[] = [
         line: "Commands agents may run without asking, one per line." },
       { key: "ask", policyKey: "ask", of: "cmd", name: "Ask", kind: { t: "list", mono: true }, dflt: [],
         line: "Commands that wait for you, one per line." },
-      { key: "forbid", policyKey: "forbid", of: "cmd", name: "Refuse", kind: { t: "list", mono: true }, dflt: [],
+      { key: "forbid", policyKey: "forbid", of: "cmd", name: "Forbid", kind: { t: "list", mono: true }, dflt: [],
         line: "Commands they may never run, one per line." },
       { key: "allow.tool", policyKey: "allow", of: "tool", name: "Allow", head: "Tools", kind: { t: "list", mono: true }, dflt: ["*", "tool:*"],
         line: "Tools agents may use without asking, one per line." },
       { key: "ask.tool", policyKey: "ask", of: "tool", name: "Ask", kind: { t: "list", mono: true }, dflt: [],
         line: "Tools that wait for you, one per line." },
-      { key: "forbid.tool", policyKey: "forbid", of: "tool", name: "Refuse", kind: { t: "list", mono: true }, dflt: [],
+      { key: "forbid.tool", policyKey: "forbid", of: "tool", name: "Forbid", kind: { t: "list", mono: true }, dflt: [],
         line: "Tools they may never use, one per line." },
     ],
     side: [
       "These rules apply only to Sandbox sessions. Direct and Copy sessions have none.",
-      "AgentBus decides every command and tool: Refuse wins, then Ask, then Allow.",
+      "AgentBus decides every command and tool: Forbid wins, then Ask, then Allow.",
       "By default Allow holds * (every command) and tool:* (every tool), so with the default rules nothing is held.",
       "A command or tool is held for you only when you narrow Allow and it matches none of the lists.",
       "On a held command or tool, Allow once lets it run that turn only; Always allow adds it to the allow list.",
@@ -158,7 +167,11 @@ const GROUPS: Group[] = [
       { key: "agent_api.apply", name: "Agents may apply", kind: { t: "switch" }, dflt: false,
         line: "An agent may apply a turn's changes to your folder, in every mode. You always may." },
     ],
-    side: [],
+    side: [
+      "What an agent may do through AgentBus during a turn.",
+      "Off: only you apply a turn's changes to your folder.",
+      "A change applies from the next turn. A running turn keeps the rules it started with.",
+    ],
   },
   {
     id: "limits",
@@ -169,7 +182,11 @@ const GROUPS: Group[] = [
       { key: "workspaces.put_away_after_minutes", name: "Put a copy away after", kind: { t: "number", whole: true }, unit: "minutes", optional: true, dflt: 30,
         line: PUT_AWAY_LINE },
     ],
-    side: [],
+    side: [
+      "How much a turn may cost, and how long a finished copy is kept.",
+      "The cost counts every model call of your turn and of the work it asks for. A change applies from the next request.",
+      "A copy with changes not applied is never put away.",
+    ],
   },
   {
     id: "context",
@@ -178,8 +195,23 @@ const GROUPS: Group[] = [
       { key: "context.history_budget", name: "History budget", kind: { t: "percent" }, unit: "% of the window", optional: true, dflt: 0.4,
         line: BUDGET_LINE },
     ],
-    side: [],
+    side: [
+      "What each turn carries besides your message.",
+      "The history budget is AgentBus's own limit. It is not where the agent's CLI compacts: that is the CLI's setting.",
+      "Instructions reach every turn from the next one on. Words that stay the same let the model's cache work.",
+    ],
   },
+];
+
+// The right column of Keys and Advanced, which hold no controls of GROUPS.
+const KEYS_SIDE = (keptLine: string) => [
+  `${PRODUCT} adds each key to its agents' calls. No runner or agent holds it. ${keptLine}`,
+  "An agent on a plan needs no key here. It uses its tool's own sign-in, on the machine that runs the turn.",
+];
+const ADVANCED_SIDE = [
+  "The whole policy as JSON, with the keys that have no row of their own.",
+  "Save sends only the keys you changed. A key you leave out keeps its value.",
+  "A change applies from the next turn. A running turn keeps the rules it started with.",
 ];
 
 const CONTROLS = GROUPS.flatMap((g) => g.controls);
@@ -205,7 +237,8 @@ function draftOf(c: Control, v: unknown): string | boolean {
     case "list":
       return Array.isArray(v) ? v.join("\n") : "";
     case "number":
-      return typeof v === "number" ? String(v) : "";
+      // Plain digits, never "1e-7": the box takes nothing else.
+      return typeof v === "number" ? v.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 }) : "";
     case "percent":
       return typeof v === "number" ? String(Math.round(v * 1000) / 10) : "";
     case "seg":
@@ -241,7 +274,7 @@ function valueOf(c: Control, d: string | boolean): { v: unknown } | { error: str
     case "number": {
       const t = String(d).trim();
       const n = Number(t);
-      if (t === "" || !Number.isFinite(n) || n < 0 || (c.kind.whole && !Number.isInteger(n))) {
+      if (!PLAIN_NUMBER.test(t) || !Number.isFinite(n) || n < 0 || (c.kind.whole && !Number.isInteger(n))) {
         return { error: c.kind.whole ? "A whole number, 0 or more." : "A number, 0 or more." };
       }
       return { v: n };
@@ -249,35 +282,80 @@ function valueOf(c: Control, d: string | boolean): { v: unknown } | { error: str
     case "percent": {
       const t = String(d).trim();
       const n = Number(t);
-      if (t === "" || !Number.isFinite(n) || n <= 0 || n > 100) return { error: "A share from 1 to 100." };
+      if (!PLAIN_NUMBER.test(t) || !Number.isFinite(n) || n <= 0 || n > 100) return { error: "A share from 1 to 100." };
       return { v: Math.round(n * 10) / 1000 };
     }
   }
 }
 
+// What a number box takes: digits with an optional point. Number() alone also
+// reads "0x10", "1e2" and "0b11".
+const PLAIN_NUMBER = /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+
 const json = (p: Policy) => JSON.stringify(p, null, 2);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel, keys }) => {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  // The drafts, reset from what was read.
-  const [draft, setDraft] = useState<Draft>({});
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const [policyText, setPolicyText] = useState("");
-  // The policy the Advanced draft was made from. A save of another part
-  // reads a newer policy but keeps an unsaved Advanced draft; the draft's
-  // change is what the person edited against this, never a revert of that
-  // save.
-  const [advancedBase, setAdvancedBase] = useState<Policy | null>(null);
-  // The flat policy of the last read: a kept group's untouched controls
-  // follow a newer read, so they write nothing back.
-  const lastRead = useRef<Record<string, unknown>>({});
-  const [instructions, setInstructions] = useState("");
-  // Which part is saving, and what the last save said.
-  const [busy, setBusy] = useState<string | null>(null);
+// The settings a settings.changed event names that this page holds.
+const HELD = new Set(["permissions", "instructions"]);
+
+// A snapshot: the settings' state, the policy and the instructions, read
+// together. Its version is the lower Settings-Version of the policy's and
+// the instructions' answers: a change between the two reads is not yet
+// covered, so its settings.changed still reads again. None on an older
+// AgentBus.
+interface Snapshot extends Loaded {
+  version?: number;
+}
+
+const minVersion = (...vs: (number | undefined)[]): number | undefined => {
+  const known = vs.filter((v): v is number => v !== undefined);
+  return known.length ? Math.min(...known) : undefined;
+};
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel, keys, changes, settingsVersion }) => {
+  // The page shows one snapshot, and the person's edits over it. A read
+  // replaces the whole snapshot, and only while nothing is unsaved (or right
+  // after a save). Nothing is merged into an edit.
+  const [snap, setSnap] = useState<Snapshot | null>(null);
+  const snapRef = useRef<Snapshot | null>(null);
+  const loaded = snap;
+  const [readError, setReadError] = useState<string | null>(null);
+  // The edits, by control key: only the controls typed in, each a value that
+  // differs from the snapshot's.
+  const [drafts, setDrafts] = useState<Record<string, string | boolean>>({});
+  const [insDraft, setInsDraft] = useState<string | null>(null);
+  // Advanced's text, and the policy it was typed over: its change is what
+  // the person edited against that, never a revert of a save made since.
+  const [advDraft, setAdvDraft] = useState<{ v: string; base: Policy } | null>(null);
+  // The parts whose write runs. Each part's save is held only by its own.
+  const [saving, setSaving] = useState<Partial<Record<Part, boolean>>>({});
   const [message, setMessage] = useState<{ part: string; text: string; ok: boolean } | null>(null);
+  // A newer version exists that the page did not read, because edits were
+  // unsaved (or a save was refused with 412).
+  const [elsewhere, setElsewhere] = useState(false);
+  // The versions the page's own saves answered: the stream's echo of one is
+  // not a change made elsewhere.
+  const ownVersions = useRef(new Set<number>());
+  // Whether the page holds unsaved edits, for a read that lands later.
+  const dirtyRef = useRef(false);
+  // What the page's own saves sent, shown until a snapshot at or after their
+  // version arrives: the saved draft lives a little longer, so a field never
+  // shows the old value after Save. Nothing from the service goes in here.
+  // The ETags are the saves' answers, so a next save is not refused for the
+  // page's own write.
+  interface Landed {
+    policy: Record<string, unknown>; // the keys sent, dotted
+    instructions?: string;
+    policyEtag?: string;
+    instructionsEtag?: string;
+    version?: number;
+  }
+  const [landed, setLanded] = useState<Landed | null>(null);
+  // Each tab's base: what the page showed when the tab's first edit began
+  // (policy keys, dotted). A save checks the keys it changes against it.
+  const [bases, setBases] = useState<Partial<Record<GroupId, Record<string, unknown>>>>({});
+  // The instructions' ETag when their edit began: their save's If-Match.
+  const [insBase, setInsBase] = useState<string | null>(null);
   // The tab on screen: the address's hash. Choosing a tab changes the
   // address in place; a new hash (typed, or a link within the cockpit) opens
   // its tab.
@@ -296,100 +374,60 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     if (window.location.hash !== `#${k}`) window.history.replaceState(null, "", `${window.location.pathname}#${k}`);
   };
 
-  // Which parts hold changes not saved, as of the last render: a read
-  // after one part's save leaves another part's unsaved draft as it is.
-  const dirtyRef = useRef<Partial<Record<Part, boolean>>>({});
-  const read = useCallback(
-    async (parts: { policy: boolean; instructions: boolean }, saved?: Part | "all") => {
-      const keep = (p: Part) => saved !== "all" && p !== saved && !!dirtyRef.current[p];
-      const [info, policy, ins] = await Promise.all([
-        api.getSettings(),
-        parts.policy ? api.getPolicy() : undefined,
-        parts.instructions ? api.getInstructions() : undefined,
-      ]);
-      setLoaded((cur) => ({
-        info,
-        policy: policy ?? cur!.policy,
-        instructions: ins ?? cur!.instructions,
-      }));
-      if (policy) {
-        const flat = flatPolicy(policy.value);
-        const before = lastRead.current;
-        lastRead.current = flat;
-        setDraft((cur) => {
-          const next: Draft = { ...cur };
-          for (const g of GROUPS) {
-            const kept = keep(g.id);
-            for (const c of g.controls) {
-              if (kept && c.key in cur && cur[c.key] !== draftOf(c, before[pkey(c)])) continue;
-              next[c.key] = draftOf(c, flat[pkey(c)]);
-            }
-          }
-          return next;
-        });
-        if (!keep("advanced")) {
-          setPolicyText(json(policy.value));
-          setAdvancedBase(policy.value);
-        }
-      }
-      if (ins && !keep("context")) setInstructions(ins.value);
-    },
-    [api],
-  );
-
-  // load reads everything again, and drops every draft.
-  const load = useCallback(async () => {
+  // readAll reads the whole snapshot. A failure shows the API's words once,
+  // and the page keeps what it showed. An answer with a lower version than
+  // the snapshot's is dropped: a later read got there first. On an older
+  // AgentBus (no versions) the last answer wins. A read that lands while the
+  // page holds edits (typed after it was sent) touches nothing: it only says
+  // a newer version exists. Only Reload and the read after a save (force)
+  // replace the snapshot under edits.
+  const readAll = useCallback(async (force = false) => {
+    let got: Snapshot;
     try {
-      await read({ policy: true, instructions: true }, "all");
-      setLoadError(null);
+      const [info, policy, instructions] = await Promise.all([api.getSettings(), api.getPolicy(), api.getInstructions()]);
+      got = { info, policy, instructions, version: minVersion(policy.version, instructions.version) };
     } catch (err) {
-      setLoadError((err as Error).message);
+      setReadError((err as Error).message);
+      return;
     }
-  }, [read]);
+    // A read that answered: its error is gone, whether or not the page shows
+    // what it read.
+    setReadError(null);
+    const cur = snapRef.current;
+    if (cur && got.version !== undefined && cur.version !== undefined && got.version < cur.version) return;
+    if (cur && !force && dirtyRef.current) {
+      if (got.version === undefined || cur.version === undefined || got.version > cur.version) setElsewhere(true);
+      return;
+    }
+    snapRef.current = got;
+    setSnap(got);
+    // The saves the snapshot covers are shown by it now.
+    setLanded((l) =>
+      l && (got.version === undefined || l.version === undefined || got.version >= l.version) ? null : l,
+    );
+  }, [api]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    readAll();
+  }, [readAll]);
 
-  // save runs one part's write, then reads the settings' state and what the
-  // write changed. A draft of a part it did not change stays.
-  const save = async (part: Part, write: () => Promise<unknown>, changes: { policy: boolean; instructions: boolean }) => {
-    if (busy) return;
-    setBusy(part);
-    setMessage(null);
-    try {
-      await write();
-      setMessage({ part, text: "Saved.", ok: true });
-      await read(changes, part);
-    } catch (err) {
-      const e = err as Error & { status?: number };
-      const text =
-        e.status === 412 ? "Changed elsewhere since this page read it. Read again, then make your change." : e.message;
-      setMessage({ part, text, ok: false });
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const note = (part: string) =>
-    message?.part === part && (
-      message.ok ? (
-        <div className="nd-note ok">{message.text}</div>
-      ) : (
-        <Notice kind="error">
-          {message.text}{" "}
-          <Button kind="link" onClick={load}>
-            Read again
-          </Button>
-        </Notice>
-      )
-    );
-
-  const flatRead = loaded ? flatPolicy(loaded.policy.value) : {};
+  // The policy as the page shows it stored: the snapshot, with the page's own
+  // saves not yet read back.
+  const flatRead: Record<string, unknown> = loaded ? { ...flatPolicy(loaded.policy.value), ...(landed?.policy ?? {}) } : {};
+  const storedPolicy: Policy | null = loaded ? (landed ? nestPolicy(flatRead) : loaded.policy.value) : null;
+  const storedIns = landed?.instructions ?? loaded?.instructions.value ?? "";
+  const policyEtag = landed?.policyEtag ?? loaded?.policy.etag ?? "";
+  const insEtag = landed?.instructionsEtag ?? loaded?.instructions.etag ?? "";
+  // A control's stored value, as its box shows it.
+  const storedOf = (c: Control) => draftOf(c, flatRead[pkey(c)]);
+  // What a control's box shows: the edit, else the stored value.
+  const shownOf = (c: Control) => (c.key in drafts ? drafts[c.key] : storedOf(c));
+  const instructions = insDraft ?? storedIns;
+  const policyText = advDraft?.v ?? (storedPolicy ? json(storedPolicy) : "");
   // A control is on screen unless it is optional and the policy read has no
   // such key (a service before it).
   const shownControl = (c: Control) => !c.optional || pkey(c) in flatRead;
-  // groupChange is what a group's drafts change from what was read: only
+  // groupChange is what a group's edits change from the snapshot: only
   // those keys. An entry that is not a value yet holds an error instead.
   const groupChange = (g: Group): { change: Record<string, unknown>; errors: Record<string, string> } => {
     const change: Record<string, unknown> = {};
@@ -398,16 +436,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     for (const k of [...new Set(g.controls.filter((c) => c.of).map(pkey))]) {
       const cmd = g.controls.find((c) => pkey(c) === k && c.of === "cmd");
       const tool = g.controls.find((c) => pkey(c) === k && c.of === "tool");
-      if (!cmd || !tool || !(cmd.key in draft) || !(tool.key in draft)) continue;
-      const next = ruleChange(draft, cmd.key, tool.key, flatRead[k]);
+      if (!cmd || !tool || (!(cmd.key in drafts) && !(tool.key in drafts))) continue;
+      const next = ruleChange({ [cmd.key]: shownOf(cmd), [tool.key]: shownOf(tool) }, cmd.key, tool.key, flatRead[k]);
       if (next !== undefined) change[k] = next;
     }
     for (const c of g.controls) {
       if (c.of || !shownControl(c)) continue;
-      // Untouched is no change, whatever was read (a key an older control
-      // does not have reads as empty).
-      if (!(c.key in draft) || draft[c.key] === draftOf(c, flatRead[c.key])) continue;
-      const r = valueOf(c, draft[c.key]);
+      if (!(c.key in drafts) || drafts[c.key] === storedOf(c)) continue;
+      const r = valueOf(c, drafts[c.key]);
       if ("error" in r) {
         errors[c.key] = r.error;
         continue;
@@ -417,10 +453,103 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     return { change, errors };
   };
 
-  const instructionsChanged = !!loaded && instructions !== loaded.instructions.value;
+  const instructionsChanged = !!loaded && insDraft !== null && insDraft !== storedIns;
+
+  // What each part holds that is not saved: its edits against the snapshot.
+  const dirty: Partial<Record<Part, boolean>> = {};
+  for (const g of GROUPS) {
+    const { change, errors } = groupChange(g);
+    dirty[g.id] = !!loaded && (Object.keys(change).length > 0 || Object.keys(errors).length > 0);
+  }
+  dirty.context = dirty.context || instructionsChanged;
+  dirty.advanced = !!storedPolicy && advDraft !== null && advDraft.v !== json(storedPolicy);
+  // Each key save and each Remove is done at once, so nothing waits to be
+  // saved.
+  dirty.keys = false;
+  const anyDirty = SETTINGS_TABS.some((k) => dirty[k]);
+  dirtyRef.current = anyDirty;
+
+  // A settings.changed on the stream: with nothing unsaved, the page reads
+  // the whole snapshot again; with edits, it only says so. A change at or
+  // below the version the page holds (its own save's echo) is no news. On
+  // an older AgentBus the event has no version, and every one is news. One
+  // that arrives before the first read is done waits for it.
+  const seen = useRef(changes);
+  const pending = useRef(false);
+  useEffect(() => {
+    const was = seen.current ?? {};
+    seen.current = changes;
+    for (const [name, n] of Object.entries(changes ?? {})) {
+      if (n !== (was[name] ?? 0) && HELD.has(name)) pending.current = true;
+    }
+  }, [changes]);
+  useEffect(() => {
+    if (!pending.current || !snap) return;
+    pending.current = false;
+    if (settingsVersion !== undefined && snap.version !== undefined) {
+      if (settingsVersion <= snap.version || ownVersions.current.has(settingsVersion)) return;
+    }
+    if (anyDirty) setElsewhere(true);
+    else readAll();
+  }, [changes, settingsVersion, snap, anyDirty, readAll]);
+  // Once nothing is unsaved, a newer version the page held back is read.
+  useEffect(() => {
+    if (!elsewhere || anyDirty) return;
+    setElsewhere(false);
+    readAll();
+  }, [elsewhere, anyDirty, readAll]);
+
+  // save runs a part's write. Success clears that part's edits and reads the
+  // whole snapshot again. A 412 says the part changed elsewhere; nothing is
+  // cleared, so Reload shows what is stored, and what a two-part save wrote
+  // first. Only this part's Save waits for its write.
+  const save = async (p: Part, write: () => Promise<Landed>, clear: () => void) => {
+    if (saving[p]) return;
+    setSaving((cur) => ({ ...cur, [p]: true }));
+    setMessage(null);
+    let sent: Landed;
+    try {
+      sent = await write();
+    } catch (err) {
+      const e = err as Error & { status?: number };
+      if (e.status === 412) setElsewhere(true);
+      else setMessage({ part: p, text: e.message, ok: false });
+      return;
+    } finally {
+      setSaving((cur) => ({ ...cur, [p]: false }));
+    }
+    setLanded((l) => ({
+      policy: { ...(l?.policy ?? {}), ...sent.policy },
+      instructions: sent.instructions ?? l?.instructions,
+      policyEtag: sent.policyEtag ?? l?.policyEtag,
+      instructionsEtag: sent.instructionsEtag ?? l?.instructionsEtag,
+      version: l?.version === undefined || sent.version === undefined ? sent.version : Math.max(l.version, sent.version),
+    }));
+    clear();
+    setMessage({ part: p, text: "Saved.", ok: true });
+    readAll(true);
+  };
+  const wrote = (v: Versioned<unknown>) => {
+    if (v.version !== undefined) ownVersions.current.add(v.version);
+    return v;
+  };
+  // moved says a key a save changes has moved since its edit began: a
+  // change made elsewhere (or on another tab) the person never saw. The
+  // save is refused as a 412 is.
+  const moved = (base: Record<string, unknown> | undefined, change: Record<string, unknown>) =>
+    !!base && Object.keys(change).some((k) => !same(base[k], flatRead[k]));
+
+  const note = (p: string) =>
+    message?.part === p &&
+    (message.ok ? (
+      <div className="nd-note ok">{message.text}</div>
+    ) : (
+      <Notice kind="error">{message.text}</Notice>
+    ));
 
   // saveGroup sends only the group's changed keys (PATCH). Context also
   // writes the instructions, when they changed: their own document (PUT).
+  // Each part goes with the ETag it was read with.
   const saveGroup = (g: Group) => {
     if (!loaded) return;
     const { change, errors } = groupChange(g);
@@ -428,20 +557,51 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     const policy = Object.keys(change).length > 0;
     const ins = g.id === "context" && instructionsChanged;
     if (!policy && !ins) return;
+    if (policy && moved(bases[g.id], change)) {
+      setElsewhere(true);
+      return;
+    }
+    const sentIns = instructions;
+    // The policy goes with the ETag of what the page shows; the instructions
+    // with the ETag they had when their edit began, so a change made since
+    // is refused (412).
+    const pTag = policyEtag;
+    const iTag = insBase ?? insEtag;
     save(
       g.id,
       async () => {
-        // One settings version covers the policy and the instructions, so
-        // the instructions go with the version the policy's save answered.
-        const saved = policy ? await api.patchPolicy(nestPolicy(change), loaded.policy.etag) : null;
-        if (ins) await api.putInstructions(instructions, saved ? saved.etag : loaded.instructions.etag);
+        const out: Landed = { policy: {} };
+        if (policy) {
+          const r = wrote(await api.patchPolicy(nestPolicy(change), pTag));
+          out.policy = flatPolicy(nestPolicy(change));
+          out.policyEtag = r.etag;
+          out.version = r.version;
+        }
+        if (ins) {
+          const r = wrote(await api.putInstructions(sentIns, iTag));
+          out.instructions = sentIns;
+          out.instructionsEtag = r.etag;
+          out.version = r.version;
+        }
+        return out;
       },
-      { policy, instructions: ins },
+      () => {
+        setDrafts((cur) => {
+          const next = { ...cur };
+          for (const c of g.controls) delete next[c.key];
+          return next;
+        });
+        setBases((b) => ({ ...b, [g.id]: undefined }));
+        if (ins) {
+          setInsDraft(null);
+          setInsBase(null);
+        }
+      },
     );
   };
 
   const saveAdvanced = () => {
-    if (!loaded) return;
+    if (!loaded || !advDraft) return;
     let p: Policy;
     try {
       p = JSON.parse(policyText);
@@ -453,31 +613,51 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       setMessage({ part: "advanced", text: "The policy must be one JSON object.", ok: false });
       return;
     }
-    const change = changeOf(advancedBase ?? loaded.policy.value, p);
+    const change = changeOf(advDraft.base, p);
     if (isEmpty(change)) {
+      setAdvDraft(null);
       setMessage({ part: "advanced", text: "Nothing changed. A key left out keeps its value.", ok: true });
-      setPolicyText(json(loaded.policy.value));
-      setAdvancedBase(loaded.policy.value);
       return;
     }
-    save("advanced", () => api.patchPolicy(change, loaded.policy.etag), { policy: true, instructions: false });
+    // The text was typed over base. A key it changes that has moved in the
+    // snapshot since (a save on another tab read back) is a conflict, as a
+    // 412 is: the write would replace a value the person never saw.
+    if (moved(flatPolicy(advDraft.base), flatPolicy(change))) {
+      setElsewhere(true);
+      return;
+    }
+    const pTag = policyEtag;
+    save(
+      "advanced",
+      async () => {
+        const r = wrote(await api.patchPolicy(change, pTag));
+        return { policy: flatPolicy(change), policyEtag: r.etag, version: r.version };
+      },
+      () => setAdvDraft(null),
+    );
   };
 
   const info = loaded?.info.value;
   const ready = !!(loaded && info);
 
-  // What each part holds that is not saved: its draft against what was read.
-  const dirty: Partial<Record<Part, boolean>> = {};
-  for (const g of GROUPS) {
-    const { change, errors } = groupChange(g);
-    dirty[g.id] = !!loaded && (Object.keys(change).length > 0 || Object.keys(errors).length > 0);
-  }
-  dirty.context = dirty.context || instructionsChanged;
-  dirty.advanced = !!loaded && policyText !== json(advancedBase ?? loaded.policy.value);
-  // Each key save and each Remove is done at once, so nothing waits to be
-  // saved.
-  dirty.keys = false;
-  dirtyRef.current = dirty;
+  // reset puts a part back to the snapshot: it drops the part's edits.
+  const reset = (p: Part) => {
+    const g = GROUPS.find((x) => x.id === p);
+    if (g) {
+      setDrafts((cur) => {
+        const next = { ...cur };
+        for (const c of g.controls) delete next[c.key];
+        return next;
+      });
+    }
+    if (g) setBases((b) => ({ ...b, [g.id]: undefined }));
+    if (p === "context") {
+      setInsDraft(null);
+      setInsBase(null);
+    }
+    if (p === "advanced") setAdvDraft(null);
+    setMessage(null);
+  };
 
   // The left column: the six tabs, in order, each saved on its own. Only
   // the name: each setting says what it does on its own row.
@@ -491,11 +671,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
   };
   const parts: [Part, string][] = SETTINGS_TABS.map((k) => [k, NAMES[k]]);
   const unsaved = parts.filter(([k]) => dirty[k]).map(([, n]) => n);
+  const unsavedWords = unsaved.join(" and ").replace(/ and (?=.* and )/g, ", ");
+
+  // Reload drops every edit and reads the whole snapshot. With edits, it
+  // asks first.
+  const [reloadAsk, setReloadAsk] = useState(false);
+  const reload = () => {
+    setDrafts({});
+    setBases({});
+    setInsDraft(null);
+    setInsBase(null);
+    setAdvDraft(null);
+    setMessage(null);
+    setElsewhere(false);
+    setReloadAsk(false);
+    readAll(true);
+  };
 
   // Leaving with changes not saved asks first: a move within the cockpit
   // through the page guard, a reload or a closed tab through the browser.
   const [asking, setAsking] = useState<(() => void) | null>(null);
-  const anyDirty = unsaved.length > 0;
   // Asked while a save was landing, and nothing is unsaved now: nothing
   // would be lost, so the move goes on.
   useEffect(() => {
@@ -533,37 +728,94 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     </a>
   ));
 
-  // Save is open only while the part on screen holds a change it can save.
-  const saveBtn = (label: string, onClick: () => void, can = true) => (
+  // Save is open only while the part on screen holds a change it can save;
+  // Reset shows only then.
+  const saveBtn = (onClick: () => void, can = true) => (
     <span className="pg-save-at">
       {dirty[part] && <span className="pg-dirty">Unsaved changes</span>}
-      <Button kind="primary" className="pg-save" disabled={!ready || !!busy || !dirty[part] || !can} onClick={onClick}>
-        {busy === part ? "Saving…" : label}
-      </Button>
+      <SaveReset
+        dirty={ready && !!dirty[part]}
+        saving={!!saving[part]}
+        canSave={can && !saving[part]}
+        onSave={onClick}
+        onReset={() => reset(part)}
+      />
     </span>
   );
 
+  // The right column of every tab: what it is about and how it applies.
+  const sidePanel = (lines: string[]) => (
+    <>
+      {head("How it applies")}
+      <div className="colbody pg-body">
+        {lines.map((t, i) => (
+          <p className="pg-note" key={i}>
+            {t}
+          </p>
+        ))}
+      </div>
+    </>
+  );
+
   const head = (title: React.ReactNode, action?: React.ReactNode) => <ColHead title={title} action={action} />;
+  // The page's state: one read error, or the one line that a newer version
+  // is held back, or Loading before the first snapshot.
   const status = (
     <>
-      {loadError && (
+      {readError && (
         <Notice kind="error">
-          {loadError}{" "}
-          <Button kind="link" onClick={load}>
+          {readError}{" "}
+          <Button kind="link" onClick={() => readAll()}>
             Read again
           </Button>
         </Notice>
       )}
-      {!loaded && !loadError && <Loading />}
+      {elsewhere && (
+        <Notice kind="warn" className="pg-stale" role="status">
+          Changed elsewhere.{" "}
+          <Button kind="link" onClick={() => (anyDirty ? setReloadAsk(true) : reload())}>
+            Reload
+          </Button>
+        </Notice>
+      )}
+      {!loaded && !readError && <Loading />}
     </>
   );
 
-  const set = (key: string, v: string | boolean) => setDraft((cur) => ({ ...cur, [key]: v }));
+  // The setters keep what the person typed. An edit equal to what is
+  // shown stored is no edit. A tab's first edit takes what the page shows
+  // as its base; its last edit gone, the base goes too.
+  const set = (key: string, v: string | boolean) => {
+    const c = CONTROLS.find((x) => x.key === key)!;
+    const g = GROUPS.find((x) => x.controls.includes(c))!;
+    const now = storedOf(c);
+    const next = { ...drafts };
+    if (v === now) delete next[key];
+    else next[key] = v;
+    setDrafts(next);
+    const any = g.controls.some((x) => x.key in next);
+    if (!any) setBases((b) => ({ ...b, [g.id]: undefined }));
+    else if (!bases[g.id]) setBases((b) => ({ ...b, [g.id]: flatRead }));
+  };
+  const setIns = (v: string) => {
+    if (v === storedIns) {
+      setInsDraft(null);
+      setInsBase(null);
+      return;
+    }
+    if (insDraft === null) setInsBase(insEtag);
+    setInsDraft(v);
+  };
+  const setPolicyText = (v: string) => {
+    if (!storedPolicy) return;
+    const now = storedPolicy;
+    setAdvDraft((cur) => (v === json(now) ? null : { v, base: cur?.base ?? now }));
+  };
 
 
   // control is one setting: its name, the control, and its one plain line.
   const control = (c: Control, error?: string) => {
-    const d = draft[c.key];
+    const d = shownOf(c);
     let input: React.ReactNode;
     switch (c.kind.t) {
       case "switch":
@@ -605,6 +857,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
             className="pg-num"
             value={String(d ?? "")}
             onChange={(e) => set(c.key, e.target.value)}
+            placeholder={String(draftOf(c, c.dflt))}
             aria-label={c.name}
           />
         );
@@ -612,19 +865,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
           <span className="pg-budget-in">
             {box}
             {c.unit && <span className="pg-unit">{c.unit}</span>}
-            {dfltMark(c, d)}
           </span>
         );
         break;
       }
-    }
-    if (c.kind.t === "switch" || c.kind.t === "onoff") {
-      input = (
-        <span className="pg-budget-in">
-          {input}
-          {dfltMark(c, d)}
-        </span>
-      );
     }
     return (
       <React.Fragment key={c.key}>
@@ -634,7 +878,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         <span className="pg-note">{c.line}</span>
         {c.more && <span className="nd-note">{c.more}</span>}
         {input}
-        {c.kind.t === "list" && dfltMark(c, d)}
         {error && (
           <Notice kind="error" inline>
             {error}
@@ -655,14 +898,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     const words = instructions.trim() ? instructions.trim().split(/\s+/).length : 0;
     main = (
       <>
-        {head(group.name, saveBtn(`Save ${group.name.toLowerCase()}`, () => saveGroup(group), can))}
+        {head(group.name, saveBtn(() => saveGroup(group), can))}
         <div className="colbody pg-body">
           {status}
           {ready && (
             <>
               {note(group.id)}
-              {shown.length > 0 && (
-                <fieldset className="pg-edit pg-ctls" disabled={!!busy}>
+                            {shown.length > 0 && (
+                <fieldset className="pg-edit pg-ctls" disabled={!!saving[group.id]}>
                   {shown.map((c) => control(c, errors[c.key]))}
                 </fieldset>
               )}
@@ -679,8 +922,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
                       className="pg-text"
                       aria-label="Instructions"
                       value={instructions}
-                      onChange={(e) => setInstructions(e.target.value)}
-                      disabled={!!busy}
+                      onChange={(e) => setIns(e.target.value)}
+                      disabled={!!saving.context}
                     />
                   </div>
                 </div>
@@ -690,20 +933,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         </div>
       </>
     );
-    if (group.side.length > 0) {
-      side = (
-        <>
-          {head("How it applies")}
-          <div className="colbody pg-body">
-            {group.side.map((t, i) => (
-              <p className="pg-note" key={i}>
-                {t}
-              </p>
-            ))}
-          </div>
-        </>
-      );
-    }
+    side = sidePanel(group.side);
   } else if (part === "keys") {
     main = (
       <>
@@ -713,32 +943,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         </div>
       </>
     );
-    side = (
-      <>
-        {head("How it applies")}
-        <div className="colbody pg-body">
-          <p className="pg-note">{PRODUCT} adds each key to its agents&apos; calls. No runner or agent holds it. {KEPT.replace("It stays", "Each key stays")}</p>
-          <p className="pg-note">An agent on a plan needs no key here. It uses its tool&apos;s own login, on the machine that runs the turn.</p>
-        </div>
-      </>
-    );
+    side = sidePanel(KEYS_SIDE(KEPT.replace("It stays", "Each key stays")));
   } else {
     main = (
       <>
-        {head("Advanced", saveBtn("Save policy", saveAdvanced))}
+        {head("Advanced", saveBtn(saveAdvanced))}
         <div className="colbody pg-body">
           {status}
           {ready && (
             <>
               {note("advanced")}
-              <p className="pg-note">The whole policy as JSON. Only the keys you change are saved.</p>
-              <textarea
+                            <textarea
                 name="policy"
                 className="st-code pg-code"
                 aria-label="Policy"
                 value={policyText}
                 onChange={(e) => setPolicyText(e.target.value)}
-                disabled={!!busy}
+                disabled={!!saving.advanced}
                 spellCheck={false}
               />
             </>
@@ -746,13 +967,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         </div>
       </>
     );
+    side = sidePanel(ADVANCED_SIDE);
   }
 
   const leaveAsk = asking && (
     <ConfirmDialog
       className="leave-ask"
       title="Unsaved changes"
-      line={`Your changes to ${unsaved.join(" and ").replace(/ and (?=.* and )/g, ", ")} are not saved. Leave and lose them?`}
+      line={`Your changes to ${unsavedWords} are not saved. Leave and lose them?`}
       action="Leave without saving"
       busyAction="Leaving…"
       onConfirm={async () => {
@@ -764,9 +986,22 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     />
   );
 
+  const reloadDialog = reloadAsk && (
+    <ConfirmDialog
+      className="reload-ask"
+      title="Reload settings?"
+      line={`Your changes to ${unsavedWords} are not saved. Reload and lose them?`}
+      action="Reload"
+      busyAction="Reloading…"
+      onConfirm={async () => reload()}
+      onClose={() => setReloadAsk(false)}
+    />
+  );
+
   return (
     <>
     {leaveAsk}
+    {reloadDialog}
     <PageFrame
       title="Settings"
       current="settings"
@@ -793,38 +1028,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
 export const SETTINGS_CONTROLS = [...new Set(CONTROLS.map(pkey))];
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
-
-// dfltText is a control's default as the person reads it: "30 minutes",
-// "40% of the window", "Off", "*", or "none" for an empty list.
-export function dfltText(c: Control): string {
-  const d = draftOf(c, c.dflt);
-  switch (c.kind.t) {
-    case "switch":
-    case "onoff":
-      return d === true ? "On" : "Off";
-    case "list":
-      return lines(String(d)).join(", ") || "none";
-    case "seg":
-      return String(d);
-    case "number":
-    case "percent":
-      return !c.unit ? String(d) : c.unit.startsWith("%") ? `${d}${c.unit}` : `${d} ${c.unit}`;
-  }
-}
-
-// isDefault says the draft d holds the control's default.
-function isDefault(c: Control, d: string | boolean | undefined): boolean {
-  const def = draftOf(c, c.dflt);
-  if (c.kind.t === "list") return lines(String(d ?? "")).join("\n") === lines(String(def)).join("\n");
-  if (c.kind.t === "number" || c.kind.t === "percent") return String(d ?? "").trim() !== "" && Number(String(d).trim()) === Number(def);
-  return d === def;
-}
-
-// dfltMark is the default beside a control: "(default)" when it holds it,
-// else "(default: 30 minutes)". So an empty box never hides a value.
-function dfltMark(c: Control, d: string | boolean | undefined): React.ReactNode {
-  return <span className="dim pg-dflt">{isDefault(c, d) ? "(default)" : `(default: ${dfltText(c)})`}</span>;
-}
 
 // KeysPart is the Keys tab: the keys control holds (OpenRouter, then each
 // vendor's), and each token file a Connect left on control before 0.6.11,
