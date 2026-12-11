@@ -38,7 +38,7 @@ docker compose -f docker-compose.dev.yml up -d
 
 View logs:
 ```sh
-docker compose -f docker-compose.dev.yml logs -f
+docker compose -f docker-compose.dev.yml logs
 ```
 
 Retrieve AgentBus authentication token from development backend:
@@ -55,7 +55,7 @@ docker compose up -d
 
 View logs:
 ```sh
-docker compose logs -f
+docker compose logs
 ```
 
 Retrieve AgentBus authentication token from production backend:
@@ -76,7 +76,7 @@ docker build -f docker/Dockerfile --target dev -t agentbus-cockpit:dev .
 
 Run with live source mount bound to loopback (preserving container node_modules):
 ```sh
-docker run -it --rm -p 127.0.0.1:5173:5173 -v $(pwd):/app -v /app/node_modules agentbus-cockpit:dev
+docker run -it --rm -p 127.0.0.1:5173:5173 -v "$(pwd):/app" -v /app/node_modules agentbus-cockpit:dev
 ```
 
 ### Production Container
@@ -104,5 +104,5 @@ docker compose -f docker-compose.dev.yml run --rm agentbus-cockpit npm test
 
 Via Standalone Docker dev container (preserving node_modules):
 ```sh
-docker run --rm -v $(pwd):/app -v /app/node_modules -w /app agentbus-cockpit:dev npm test
+docker run --rm -v "$(pwd):/app" -v /app/node_modules -w /app agentbus-cockpit:dev npm test
 ```
