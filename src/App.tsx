@@ -2240,6 +2240,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           onStart={startRun}
           folders={folders}
           machines={runners.runners ?? []}
+          browseFolder={dataSource.browseFolder ? (machine, path) => dataSource.browseFolder!({ machine, path }) : undefined}
+          makeFolder={dataSource.makeFolder ? (machine, path, name) => dataSource.makeFolder!({ machine, path, name }) : undefined}
           onClose={() => setNewSession(null)}
           initialAgent={newSession.agent}
           onAddAgent={

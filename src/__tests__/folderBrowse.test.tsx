@@ -1,0 +1,356 @@
+// @vitest-environment jsdom
+// Browse and New folder in New session: a "Choose a folder" dialog over the
+// form. It only picks a folder: the field gets it, everything else typed in
+// the form stays, and the session starts from the form's own Start.
+import { act } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { NewSessionDialog } from '../components/NewSessionDialog';
+import { pathParts } from '../components/FolderBrowser';
+import { badFolderName, FOLDER_BROWSE_API, FolderListing, listFolder, makeFolder } from '../data/folderBrowse';
+import { LiveDataSource } from '../data/LiveDataSource';
+import { RunnerInfo, SavedAgent } from '../types';
+import { click, flush, render, unmountAll, until } from './helpers';
+
+const BASE = 'http://cockpit.test';
+const HOME = '/Users/me';
+const AGENTS = [{ id: 'claude', name: 'Claude Code', harness: 'claude' } as SavedAgent, { id: 'codex', name: 'Codex', harness: 'codex' } as SavedAgent];
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+afterEach(() => {
+  unmountAll();
+  vi.unstubAllGlobals();
+});
+
+// A machine's folders: each path's child folder names.
+const TREE: Record<string, string[]> = {
+  [HOME]: ['Sites', 'notes'],
+  [`${HOME}/Sites`]: ['agentbus', 'cockpit'],
+  [`${HOME}/Sites/agentbus`]: [],
+  [`${HOME}/Sites/agentbus/new`]: [],
+  '/w/app': ['src'],
+};
+
+function listing(path: string): FolderListing {
+  if (path === '/') return { path, home: HOME, folders: TREE[path] ?? [] };
+  return { path, parent: path.slice(0, path.lastIndexOf('/')) || '/', home: HOME, folders: TREE[path] ?? [] };
+}
+
+async function type(el: Element | null, value: string) {
+  if (!el) throw new Error('no input');
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setter.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+const picker = () => document.querySelector('.folder-dialog');
+const field = () => document.querySelector<HTMLInputElement>('.session-dialog input[name="folder"]')!;
+const nameField = () => document.querySelector<HTMLInputElement>('.session-dialog input[name="name"]')!;
+const crumbs = () => [...document.querySelectorAll<HTMLButtonElement>('.folder-dialog .fd-path .crumb')];
+const children = () => [...document.querySelectorAll<HTMLButtonElement>('.folder-dialog .fd-child')].map((b) => b.textContent);
+const childButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.folder-dialog .fd-child')].find((b) => b.textContent === name)!;
+const byText = (scope: ParentNode, sel: string, text: string) => [...scope.querySelectorAll<HTMLElement>(sel)].find((b) => b.textContent?.trim() === text) ?? null;
+
+async function open(opts: { machines?: RunnerInfo[]; refuseMake?: string } = {}) {
+  const browse = vi.fn(async (_machine: string | undefined, path?: string) => listing(path ?? HOME));
+  const make = vi.fn(async (_machine: string | undefined, path: string, name: string) => {
+    if (opts.refuseMake) throw new Error(opts.refuseMake);
+    return `${path}/${name}`;
+  });
+  const onStart = vi.fn(async () => {});
+  const r = await render(
+    <NewSessionDialog
+      loadAgents={async () => AGENTS}
+      onStart={onStart}
+      onClose={() => {}}
+      recentFolders={() => []}
+      machines={opts.machines}
+      browseFolder={browse}
+      makeFolder={make}
+    />
+  );
+  await flush();
+  return { r, browse, make, onStart };
+}
+
+async function browse() {
+  await click(document.querySelector('.session-dialog .nd-browse'));
+  await until(() => !!picker() && crumbs().length > 0, 'the picker to list a folder');
+}
+
+describe('the data module', () => {
+  const http = { baseUrl: BASE, headers: { Authorization: 'Bearer t' }, pollMs: 0, timeoutMs: 1000 };
+
+  it('lists a folder: posts folder-lists (no path for home), then reads the check until it has answered', async () => {
+    const calls: { url: string; body?: unknown }[] = [];
+    let reads = 0;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url.endsWith(FOLDER_BROWSE_API.list)) return json({ job: 'chk_1' }, 202);
+      reads++;
+      return json(reads === 1 ? { state: 'checking' } : { state: 'listed', path: HOME, parent: '/Users', home: HOME, folders: ['b', 'a'] });
+    });
+    expect(await listFolder(http, { machine: 'con_1' })).toEqual({ path: HOME, parent: '/Users', home: HOME, folders: ['a', 'b'] });
+    expect(calls[0]).toEqual({ url: `${BASE}/api/v0/folder-lists`, body: { machine: 'con_1' } });
+    expect(calls.slice(1).map((c) => c.url)).toEqual([`${BASE}/api/v0/folder-checks/chk_1`, `${BASE}/api/v0/folder-checks/chk_1`]);
+  });
+
+  it('makes a folder: posts folder-makes with the folder shown and the name, and answers its path', async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.endsWith(FOLDER_BROWSE_API.make)) {
+        bodies.push(JSON.parse(String(init!.body)));
+        return json({ job: 'chk_2' }, 202);
+      }
+      return json({ state: 'made', path: `${HOME}/x` });
+    });
+    expect(await makeFolder(http, { machine: 'con_1', path: HOME, name: 'x' })).toBe(`${HOME}/x`);
+    expect(bodies).toEqual([{ machine: 'con_1', path: HOME, name: 'x' }]);
+  });
+
+  it("a refused check rejects with the service's refused text", async () => {
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.endsWith(FOLDER_BROWSE_API.make) ? json({ job: 'chk_3' }, 202) : json({ state: 'refused', refused: 'a folder of that name is already there' })
+    );
+    await expect(makeFolder(http, { path: HOME, name: 'x' })).rejects.toThrow('a folder of that name is already there');
+  });
+
+  it('a check read too late reads refused, and rejects in its words', async () => {
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.endsWith(FOLDER_BROWSE_API.list) ? json({ job: 'j' }, 202) : json({ state: 'refused', refused: 'this listing is too old; list the folder again' })
+    );
+    await expect(listFolder(http, { path: HOME })).rejects.toThrow('list the folder again');
+  });
+
+  it('a listing at the root has no parent, and keeps more when names were cut', async () => {
+    vi.stubGlobal('fetch', async (url: string) =>
+      url.endsWith(FOLDER_BROWSE_API.list) ? json({ job: 'j' }, 202) : json({ state: 'listed', path: '/', home: HOME, folders: [], more: true })
+    );
+    expect(await listFolder(http, { path: '/' })).toEqual({ path: '/', home: HOME, folders: [], more: true });
+  });
+
+  it('the live source reaches the routes through the module', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string) => {
+      urls.push(url);
+      return url.endsWith('/folder-lists') ? json({ job: 'c' }, 202) : json({ state: 'listed', path: HOME, parent: '/Users', home: HOME, folders: [] });
+    });
+    const src = new LiveDataSource({ baseUrl: BASE, token: 't', folderCheckPollMs: 0 });
+    expect((await src.browseFolder({})).path).toBe(HOME);
+    expect(urls).toEqual([`${BASE}/api/v0/folder-lists`, `${BASE}/api/v0/folder-checks/c`]);
+  });
+
+  it('refuses an empty name, or one with "/"', () => {
+    expect(badFolderName('')).not.toBeNull();
+    expect(badFolderName('  ')).not.toBeNull();
+    expect(badFolderName('a/b')).not.toBeNull();
+    expect(badFolderName('new')).toBeNull();
+  });
+
+  it('shows the home as ~, and a path outside it from /', () => {
+    expect(pathParts(`${HOME}/Sites/agentbus`, HOME)).toEqual([
+      { label: '~', path: HOME },
+      { label: 'Sites', path: `${HOME}/Sites` },
+      { label: 'agentbus', path: `${HOME}/Sites/agentbus` },
+    ]);
+    expect(pathParts('/w/app', HOME).map((p) => p.label)).toEqual(['/', 'w', 'app']);
+  });
+});
+
+describe('Choose a folder', () => {
+  it("opens at the machine's home with an empty field: no path is sent", async () => {
+    const { browse: b } = await open();
+    await browse();
+    expect(b).toHaveBeenCalledWith(undefined, undefined);
+    expect(picker()!.getAttribute('aria-label')).toBe('Choose a folder');
+    expect(crumbs().map((c) => c.textContent)).toEqual(['~']);
+    expect(children()).toEqual(['Sites', 'notes']);
+  });
+
+  it('opens at the folder already in the field, on the machine the dialog targets', async () => {
+    const machines = [{ id: 'run_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo];
+    const { browse: b } = await open({ machines });
+    await type(field(), '/w/app');
+    await browse();
+    expect(b).toHaveBeenCalledWith('con_1', '/w/app');
+    expect(crumbs().map((c) => c.textContent)).toEqual(['/', 'w', 'app']);
+  });
+
+  it('says in one muted line when the runner cut the list', async () => {
+    const { browse: b } = await open();
+    b.mockImplementation(async (_m: string | undefined, path?: string) => ({ ...listing(path ?? HOME), more: path === undefined }));
+    await browse();
+    expect(picker()!.querySelector('.fd-more.nd-note')!.textContent).toBe('The list is cut.');
+    await click(childButton('Sites'));
+    await until(() => children().includes('agentbus'), 'Sites to be listed');
+    expect(picker()!.querySelector('.fd-more')).toBeNull();
+  });
+
+  it('a folder goes in, and a path part goes up to it', async () => {
+    const { browse: b } = await open();
+    await browse();
+    await click(childButton('Sites'));
+    await until(() => children().includes('agentbus'), 'Sites to be listed');
+    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/Sites`);
+    await click(childButton('agentbus'));
+    await until(() => crumbs().length === 3, 'agentbus to be listed');
+    expect(crumbs().map((c) => c.textContent)).toEqual(['~', 'Sites', 'agentbus']);
+    await click(crumbs()[1]);
+    await until(() => crumbs().length === 2, 'Sites again');
+    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/Sites`);
+    await click(crumbs()[0]);
+    await until(() => crumbs().length === 1, 'home again');
+    expect(b).toHaveBeenLastCalledWith(undefined, HOME);
+  });
+
+  it('Use this folder fills the field and keeps everything else in the form', async () => {
+    const { onStart } = await open();
+    await type(nameField(), 'my session');
+    await browse();
+    await click(childButton('Sites'));
+    await until(() => children().includes('agentbus'), 'Sites to be listed');
+    await click(byText(picker()!, 'button', 'Use this folder'));
+    expect(picker()).toBeNull();
+    expect(field().value).toBe(`${HOME}/Sites`);
+    expect(nameField().value).toBe('my session');
+    expect(document.querySelector('.session-dialog')!.textContent).toContain('Claude Code');
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('Cancel changes nothing', async () => {
+    const { onStart } = await open();
+    await type(field(), '/w/app');
+    await type(nameField(), 'kept');
+    await browse();
+    await click(childButton('src'));
+    await until(() => crumbs().length === 4, 'src to be listed');
+    await click(byText(picker()!, 'button', 'Cancel'));
+    expect(picker()).toBeNull();
+    expect(field().value).toBe('/w/app');
+    expect(nameField().value).toBe('kept');
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('New folder makes it inside the folder shown and moves the list into it; the field and the form wait', async () => {
+    const { make, browse: b, onStart } = await open();
+    await type(nameField(), 'kept');
+    await browse();
+    await click(childButton('Sites'));
+    await until(() => children().includes('agentbus'), 'Sites to be listed');
+    await click(childButton('agentbus'));
+    await until(() => crumbs().length === 3, 'agentbus to be listed');
+    await click(picker()!.querySelector('.fd-new'));
+    await type(picker()!.querySelector('input[name="new-folder"]'), 'new');
+    await click(picker()!.querySelector('.fd-make'));
+    await until(() => crumbs().length === 4, 'the list to move into the new folder');
+    expect(make).toHaveBeenCalledWith(undefined, `${HOME}/Sites/agentbus`, 'new');
+    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/Sites/agentbus/new`);
+    expect(crumbs().map((c) => c.textContent)).toEqual(['~', 'Sites', 'agentbus', 'new']);
+    // Still in the picker: the field fills only on Use this folder.
+    expect(picker()).not.toBeNull();
+    expect(field().value).toBe('');
+    await click(byText(picker()!, 'button', 'Use this folder'));
+    expect(field().value).toBe(`${HOME}/Sites/agentbus/new`);
+    expect(nameField().value).toBe('kept');
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty name or one with "/" before sending', async () => {
+    const { make } = await open();
+    await browse();
+    await click(picker()!.querySelector('.fd-new'));
+    await click(picker()!.querySelector('.fd-make'));
+    expect(picker()!.querySelector('.fd-make-error')).not.toBeNull();
+    await type(picker()!.querySelector('input[name="new-folder"]'), 'a/b');
+    await click(picker()!.querySelector('.fd-make'));
+    expect(picker()!.querySelector('.fd-make-error')!.textContent).toContain('/');
+    expect(make).not.toHaveBeenCalled();
+  });
+
+  it('makes nothing while a listing loads: Make and Enter do nothing, and the box and button are greyed out', async () => {
+    // The real data module behind the dialog: the listing of home by its
+    // path (a path part's click) never answers, so it stays loading.
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      urls.push(url);
+      if (url.endsWith(FOLDER_BROWSE_API.list)) {
+        const path = (JSON.parse(String(init!.body)) as { path?: string }).path;
+        return Promise.resolve(json({ job: path === HOME ? 'hang' : `l:${path ?? ''}` }, 202));
+      }
+      if (url.endsWith(FOLDER_BROWSE_API.make)) return Promise.resolve(json({ job: 'm' }, 202));
+      if (url.endsWith('/hang')) return new Promise<Response>(() => {});
+      if (url.endsWith('/m')) return Promise.resolve(json({ state: 'made', path: `${HOME}/Sites/x` }));
+      const path = decodeURIComponent(url.slice(url.indexOf('/l%3A') + 5)) || HOME;
+      return Promise.resolve(json({ state: 'listed', ...listing(path) }));
+    });
+    const src = new LiveDataSource({ baseUrl: BASE, token: 't', folderCheckPollMs: 0 });
+    await render(
+      <NewSessionDialog
+        loadAgents={async () => AGENTS}
+        onStart={async () => {}}
+        onClose={() => {}}
+        recentFolders={() => []}
+        browseFolder={(machine, path) => src.browseFolder({ machine, path })}
+        makeFolder={(machine, path, name) => src.makeFolder({ machine, path, name })}
+      />
+    );
+    await flush();
+    await browse();
+    await click(childButton('Sites'));
+    await until(() => children().includes('agentbus'), 'Sites to be listed');
+    await click(picker()!.querySelector('.fd-new'));
+    const box = () => picker()!.querySelector<HTMLInputElement>('input[name="new-folder"]')!;
+    await type(box(), 'x');
+    await click(crumbs()[0]);
+    await until(() => urls.some((u) => u.endsWith('/hang')), 'the listing of home to be asked for');
+    expect(box().disabled).toBe(true);
+    expect(picker()!.querySelector<HTMLButtonElement>('.fd-make')!.disabled).toBe(true);
+    await click(picker()!.querySelector('.fd-make'));
+    await act(async () => {
+      box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await flush();
+    expect(urls.filter((u) => u.endsWith(FOLDER_BROWSE_API.make))).toEqual([]);
+  });
+
+  it("closes when the dialog's machine changes while it is open", async () => {
+    const browseFn = vi.fn(async (_m: string | undefined, path?: string) => listing(path ?? HOME));
+    const dialog = (machines: RunnerInfo[]) => (
+      <NewSessionDialog
+        loadAgents={async () => AGENTS}
+        onStart={async () => {}}
+        onClose={() => {}}
+        recentFolders={() => []}
+        machines={machines}
+        browseFolder={browseFn}
+      />
+    );
+    const r = await render(dialog([]));
+    await flush();
+    await browse();
+    expect(browseFn).toHaveBeenCalledWith(undefined, undefined);
+    // The machines load while the picker is open, and the dialog takes one.
+    await act(async () => {
+      r.root.render(dialog([{ id: 'run_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo]));
+    });
+    await flush();
+    expect(picker()).toBeNull();
+    expect(field().value).toBe('');
+  });
+
+  it("shows the service's reason by the name box when it refuses", async () => {
+    await open({ refuseMake: 'a folder of that name is already there' });
+    await browse();
+    await click(picker()!.querySelector('.fd-new'));
+    await type(picker()!.querySelector('input[name="new-folder"]'), 'notes');
+    await click(picker()!.querySelector('.fd-make'));
+    await until(() => !!picker()!.querySelector('.fd-make-error'), 'the refusal');
+    expect(picker()!.querySelector('.fd-make-error')!.textContent).toBe('a folder of that name is already there');
+    expect(picker()!.querySelector('input[name="new-folder"]')).not.toBeNull();
+    expect(field().value).toBe('');
+  });
+});

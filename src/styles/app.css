@@ -477,6 +477,16 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .nd-recent button { text-align: left; padding: 2px 0.375rem; border-radius: 0.3125rem; color: var(--ink3); }
 .nd-recent button:hover, .nd-recent button.on { color: var(--ink); }
 .nd-recent code { font-size: var(--fs-xs); }
+/* Choose a folder (FolderBrowser.tsx), over New session: the path as parts,
+   then the folders, in the picks' own look. A long list scrolls in place. */
+.nd-frow .nd-browse { flex: none; }
+.fd-path { display: flex; flex-wrap: wrap; align-items: baseline; font-family: var(--mono); }
+.fd-path .crumb { font-family: inherit; font-size: var(--fs-xs); }
+.fd-path .crumb.on { color: var(--ink); }
+.fd-path .crumb-sep { margin: 0 0.25rem; font-size: var(--fs-xs); }
+.folder-dialog .nd-recent { margin-top: 0; }
+.fd-list { max-height: 16rem; overflow-y: auto; }
+.fd-list .fd-new { align-self: flex-start; }
 .nd-note { font-size: var(--fs-xs); color: var(--ink3); margin-top: -0.375rem; }
 .nd-sandbox { display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.125rem; }
 .nd-sandbox .nd-note { margin-top: 0; }

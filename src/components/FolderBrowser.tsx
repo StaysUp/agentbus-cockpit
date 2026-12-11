@@ -1,0 +1,200 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { badFolderName, childPath, FolderListing } from '../data/folderBrowse';
+import { Button } from './Controls';
+import { Dialog, DialogActions } from './Dialog';
+import { PlusIcon } from './Icons';
+import { Notice } from './Notice';
+import { LOADING } from '../words';
+
+export interface FolderBrowserProps {
+  // Where it opens: a path, or none for the machine's home.
+  start?: string;
+  // The machine's runner lists a folder (no path: its home).
+  listFolder: (path?: string) => Promise<FolderListing>;
+  // The machine's runner makes name inside path; resolves to the new path.
+  // Absent: no New folder.
+  makeFolder?: (path: string, name: string) => Promise<string>;
+  // Use this folder: the folder shown.
+  onPick: (path: string) => void;
+  onCancel: () => void;
+}
+
+// The parts of a path, each with the path it goes up to. Inside the home,
+// the home is the first part and reads "~".
+export function pathParts(path: string, home: string): { label: string; path: string }[] {
+  const h = home.replace(/\/+$/, '');
+  if (h && (path === h || path.startsWith(`${h}/`))) {
+    const out = [{ label: '~', path: h }];
+    let at = h;
+    for (const p of path.slice(h.length).split('/').filter(Boolean)) {
+      at = `${at}/${p}`;
+      out.push({ label: p, path: at });
+    }
+    return out;
+  }
+  const out = [{ label: '/', path: '/' }];
+  let at = '';
+  for (const p of path.split('/').filter(Boolean)) {
+    at = `${at}/${p}`;
+    out.push({ label: p, path: at });
+  }
+  return out;
+}
+
+// Choose a folder, over the New session dialog: the folder shown as parts at
+// the top (a part goes up to it), its child folders (one goes into it), and
+// + New folder at the end. It only picks a folder; the dialog starts the
+// session.
+export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder, makeFolder, onPick, onCancel }) => {
+  const [shown, setShown] = useState<FolderListing | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  // New folder: the name being typed (null: closed), and its own error.
+  const [newName, setNewName] = useState<string | null>(null);
+  const [making, setMaking] = useState(false);
+  const [makeError, setMakeError] = useState<string | null>(null);
+  // Only the latest listing asked for is shown: a slow answer to an earlier
+  // click does not replace a later one.
+  const asked = useRef(0);
+
+  const go = (path?: string) => {
+    const n = ++asked.current;
+    setLoading(true);
+    setError(null);
+    listFolder(path).then(
+      (l) => {
+        if (n !== asked.current) return;
+        setShown(l);
+        setLoading(false);
+        setNewName(null);
+        setMakeError(null);
+      },
+      (err: Error) => {
+        if (n !== asked.current) return;
+        setError(err.message);
+        setLoading(false);
+      }
+    );
+  };
+  useEffect(() => {
+    go(start || undefined);
+    return () => {
+      asked.current++;
+    };
+    // Opened once; it reopens to start again.
+  }, []);
+
+  // The folder is made inside the one shown, and the list moves into it.
+  const make = async () => {
+    // While a listing loads, the folder shown is about to change: nothing is
+    // made in it.
+    if (!shown || newName === null || making || loading) return;
+    const bad = badFolderName(newName);
+    if (bad) {
+      setMakeError(bad);
+      return;
+    }
+    setMaking(true);
+    setMakeError(null);
+    try {
+      const made = await makeFolder!(shown.path, newName.trim());
+      setMaking(false);
+      go(made);
+    } catch (err) {
+      setMakeError((err as Error).message);
+      setMaking(false);
+    }
+  };
+
+  const busy = loading || making;
+  return (
+    <Dialog title="Choose a folder" onClose={onCancel} className="folder-dialog">
+      <div className="fd-path" aria-label="Folder shown">
+        {shown
+          ? pathParts(shown.path, shown.home).map((p, i, all) => (
+              <React.Fragment key={p.path}>
+                {i > 0 && all[i - 1].label !== '/' && <span className="crumb-sep">/</span>}
+                <button type="button" className={`crumb${i === all.length - 1 ? ' on' : ''}`} disabled={busy} onClick={() => go(p.path)} title={p.path}>
+                  {p.label}
+                </button>
+              </React.Fragment>
+            ))
+          : <span className="nd-note">{loading ? LOADING : start}</span>}
+      </div>
+      {error && <Notice kind="error">{error}</Notice>}
+      {error && (
+        <div className="nd-recent">
+          <button type="button" className="pick fd-home" onClick={() => go(undefined)}>
+            <code>~</code>
+          </button>
+        </div>
+      )}
+      {shown && !error && (
+        <div className="nd-recent fd-list" role="list" aria-label="Folders">
+          {shown.folders.map((f) => (
+            <button
+              type="button"
+              role="listitem"
+              key={f}
+              className="pick fd-child"
+              title={childPath(shown.path, f)}
+              disabled={busy}
+              onClick={() => go(childPath(shown.path, f))}
+            >
+              <code>{f}</code>
+            </button>
+          ))}
+          {shown.folders.length === 0 && <div className="nd-note fd-empty">none</div>}
+          {shown.more && <div className="nd-note fd-more">The list is cut.</div>}
+          {makeFolder &&
+            (newName === null ? (
+              <Button kind="quiet" small className="fd-new" disabled={busy} onClick={() => setNewName('')}>
+                <PlusIcon />
+                New folder
+              </Button>
+            ) : (
+              <div className="nd-frow fd-new-row">
+                <input
+                  name="new-folder"
+                  type="text"
+                  aria-label="New folder name"
+                  aria-invalid={makeError ? true : undefined}
+                  className={makeError ? 'invalid' : undefined}
+                  value={newName}
+                  autoFocus
+                  disabled={busy}
+                  onChange={(e) => {
+                    setNewName(e.target.value);
+                    setMakeError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void make();
+                    } else if (e.key === 'Escape') {
+                      // Esc closes the name box, not the picker.
+                      e.preventDefault();
+                      setNewName(null);
+                      setMakeError(null);
+                    }
+                  }}
+                  placeholder="Folder name"
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                <Button kind="secondary" small className="fd-make" disabled={busy} onClick={() => void make()}>
+                  {making ? 'Making…' : 'Make'}
+                </Button>
+              </div>
+            ))}
+          {makeError && <Notice kind="error" className="fd-make-error">{makeError}</Notice>}
+        </div>
+      )}
+      <DialogActions>
+        <Button kind="primary" className="fd-use" disabled={!shown || busy || !!error} onClick={() => shown && onPick(shown.path)}>
+          Use this folder
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+};
