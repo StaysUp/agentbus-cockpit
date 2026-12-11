@@ -71,43 +71,24 @@ button for it, so people using the cockpit never land there.
 
 ## Running with Docker & Docker Compose
 
-> [!NOTE]
-> Pass `--build` when running Docker Compose commands (or run `docker build -f docker/Dockerfile ...` first) on initial setup or after modifying Dockerfiles / dependency files (`package.json`) to ensure images are updated.
+For comprehensive Docker documentation, hot-reloading details, and standalone container commands, see [docker/README.md](docker/README.md).
 
-### 1. Standalone Cockpit Container
+Run both `agentbus` and `agentbus-cockpit` together using Docker Compose (assuming git checkout of both repos side-by-side):
 
-- **Production container** (Nginx serving built SPA):
+- **Development mode (with live hot reload)**:
   ```sh
-  docker build -f docker/Dockerfile -t agentbus-cockpit:latest .
-  docker run -d --name agentbus-cockpit -p 5173:80 agentbus-cockpit:latest
+  docker compose -f docker-compose.dev.yml up -d
   ```
 
-- **Development container** (Vite dev server with hot reload):
+- **Production mode**:
   ```sh
-  docker build -f docker/Dockerfile --target dev -t agentbus-cockpit:dev .
-  docker run -it --rm -p 5173:5173 -v $(pwd)/src:/app/src agentbus-cockpit:dev
+  docker compose up -d
   ```
 
-### 2. Running Both Applications via Docker Compose
-
-Run both `agentbus` and `agentbus-cockpit` together (assuming git checkout of both repos side-by-side):
-
-- **Production containers** (builds both `agentbus` and `agentbus-cockpit` images automatically if needed):
+- **Retrieve authentication token**:
   ```sh
-  docker compose up --build -d
+  docker exec agentbus-dev cat /data/token
   ```
-
-- **Development containers**:
-  ```sh
-  docker compose -f docker-compose.dev.yml up --build
-  ```
-
-Once started:
-1. Open the cockpit in your browser at `http://localhost:5173`.
-2. Retrieve the AgentBus authentication token:
-   ```sh
-   docker exec agentbus cat /data/token
-   ```
 3. Enter `http://localhost:8787` and paste the token on the Cockpit connection page.
 
 ## Using it
@@ -173,17 +154,14 @@ lock the service to that host, pass its origin to `agentbus up -origin`.
 
 ## Test
 
-Run unit tests locally or inside Docker dev environment:
+Run unit tests locally or inside Docker dev environment (see [docker/README.md](docker/README.md)):
 
 ```sh
 # Local test execution
 npm test
 
-# Run tests in Docker dev container
-docker run --rm -v $(pwd):/app -w /app agentbus-cockpit:dev npm test
-
-# Run tests via Docker Compose dev file
-docker compose -f docker-compose.dev.yml run --build --rm agentbus-cockpit npm test
+# Run tests via Docker Compose
+docker compose -f docker-compose.dev.yml run --rm agentbus-cockpit npm test
 ```
 
 ## License
