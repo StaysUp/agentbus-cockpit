@@ -152,11 +152,13 @@ lock the service to that host, pass its origin to `agentbus up -origin`.
 
 Run unit tests locally or inside Docker dev environment (see [docker/README.md](docker/README.md)):
 
+Local test execution:
 ```sh
-# Local test execution
 npm test
+```
 
-# Run tests via Docker Compose
+Docker dev container execution:
+```sh
 docker compose -f docker-compose.dev.yml run --rm agentbus-cockpit npm test
 ```
 
