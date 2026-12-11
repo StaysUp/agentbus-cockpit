@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { Button, Combo, FieldLabel, Seg, Select } from "./Controls";
+import React, { useEffect, useRef, useState } from "react";
+import { Button, Combo, ComboChoice, FieldLabel, Seg, Select } from "./Controls";
 import { Dialog, DialogActions } from "./Dialog";
 import { Loading, Notice } from "./Notice";
 import { accessLabel, harnessName, MODE_NOTE, PRODUCT } from "../words";
@@ -8,6 +8,7 @@ import { AccessOption, AgentFields, Harness, ModelList, RunnerInfo, SavedAgent, 
 import { CardHead } from "./ConnectStep";
 import { APIKey, KeysApi, OpenRouterKey, vendorKeys } from "./OpenRouterKey";
 import { ineligibleWords, ownSignIn, usesOwnLogin } from "./SignInDot";
+import { OPENROUTER_EMPTY, orderModels } from "../data/openRouterModels";
 
 // The "+ Agent" form, and the same form to edit a saved agent: Name (filled
 // from harness and model until the person types one) and Description first,
@@ -35,7 +36,9 @@ interface AgentsDialogProps {
   // The agent on edit was changed elsewhere since the form opened.
   stale?: boolean;
   // The models a harness's access can use now (GET /api/v0/harnesses/<h>/
-  // models), offered beside the harness's own. Absent: only those.
+  // models), offered beside the harness's own. For OpenRouter this is the
+  // AgentBus catalogue (control fetches OpenRouter server-side). Absent: only
+  // the harness's own model ids; typing an id still works.
   loadModels?: (harness: string, access: string, refresh?: boolean) => Promise<ModelList>;
 }
 
@@ -193,28 +196,45 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 
   // The list of models for the form's harness and access, read when either
   // changes; a typed name is still taken, and none is the tool's default.
+  // OpenRouter uses the same AgentBus route: control fetches OpenRouter.
   const [models, setModels] = useState<ModelList | null>(null);
   const [modelsBusy, setModelsBusy] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const modelsFor = form ? `${form.harness} ${form.access}` : "";
+  // Ownership for every models request (effect load or Refresh). A later
+  // harness/access change or a newer refresh takes the token so an outdated
+  // reply cannot write the list, clear the current error, or drop Loading.
+  const modelsSeq = useRef(0);
   const readModels = (refresh: boolean) => {
     if (!loadModels || !form?.harness || !form.access) return () => undefined;
-    let active = true;
     const [h, a] = [form.harness, form.access];
+    const mine = ++modelsSeq.current;
+    const stillMine = () => mine === modelsSeq.current;
     setModelsBusy(true);
     setModelsError(null);
     loadModels(h, a, refresh)
       .then(
-        (l) => active && setModels(l),
-        (err: Error) => active && setModelsError(err.message),
+        (l) => {
+          if (!stillMine()) return;
+          setModels(l);
+          setModelsError(null);
+        },
+        (err: Error) => {
+          if (!stillMine()) return;
+          // A refresh that fails keeps the list already shown. Keep the API's words.
+          setModelsError(err.message);
+        },
       )
-      .finally(() => active && setModelsBusy(false));
+      .finally(() => {
+        if (stillMine()) setModelsBusy(false);
+      });
     return () => {
-      active = false;
+      if (stillMine()) modelsSeq.current++;
     };
   };
   useEffect(() => {
     setModels(null);
+    setModelsError(null);
     return readModels(false);
     // The list follows the harness and access only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -309,6 +329,17 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // A key set in Settings that the access uses: the vendor's (access "api")
   // or a provider's, such as xAI's (access "xai"). The service names it.
   const apiKey = form?.access === "api" || (!openRouter && !!access?.key_name);
+  // Suggested ids from the harness, then the rest of the AgentBus catalogue.
+  const orChoices: ComboChoice[] | undefined =
+    openRouter && loadModels
+      ? orderModels(listed?.models ?? [], access?.models ?? []).map((row) => ({
+          value: row.id,
+          label: row.title,
+          detail: row.detail || undefined,
+          group: row.group,
+          search: row.search,
+        }))
+      : undefined;
 
   // While a save is in flight nothing closes: its answer would land on
   // whatever came next.
@@ -440,6 +471,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     }
                     suggestions={offered}
                     labels={modelLabels}
+                    choices={orChoices}
                   />
                 ) : (
                   <Select
@@ -457,21 +489,31 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   />
                 )}
                 {loadModels && access?.any_model && (
-                  <span className="nd-note ad-models" data-source={listed?.source ?? ""} title={listed ? `From ${sourceText(listed.source, hName, apiKey ? access?.key_name : undefined)}` : undefined}>
+                  <span
+                    className="nd-note ad-models"
+                    data-source={listed?.source ?? ""}
+                    title={listed ? `From ${sourceText(listed.source, hName, apiKey ? access?.key_name : undefined)}` : undefined}
+                  >
                     {modelsBusy
                       ? "Loading…"
                       : modelsError
                         ? modelsError
                         : listed && listed.models.length === 0 && listed.source !== "fixed"
-                          ? access.kind === "openrouter" || (access.kind !== "api" && access.key_name)
-                            ? `No list of ${hName}'s models yet. Type a model id above.`
-                            : // The note below says an empty model is the tool's default.
-                              `No list of ${hName}'s models yet.`
+                          ? openRouter
+                            ? listed.error || OPENROUTER_EMPTY
+                            : access.kind !== "api" && access.key_name
+                              ? `No list of ${hName}'s models yet. Type a model id above.`
+                              : // The note below says an empty model is the tool's default.
+                                `No list of ${hName}'s models yet.`
                           : listed?.error
-                          ? listed.error
-                          : listed?.fetched_at
-                            ? `List updated ${when(listed.fetched_at)}`
-                            : ""}{" "}
+                            ? listed.error
+                            : openRouter && listed
+                              ? listed.fetched_at
+                                ? `${listed.models.length} ${listed.models.length === 1 ? "model" : "models"} · updated ${when(listed.fetched_at)}`
+                                : `${listed.models.length} ${listed.models.length === 1 ? "model" : "models"}`
+                              : listed?.fetched_at
+                                ? `List updated ${when(listed.fetched_at)}`
+                                : ""}{" "}
                     {listed && listed.source !== "fixed" && (
                       <Button kind="secondary" small className="ad-models-refresh" onClick={() => readModels(true)} disabled={modelsBusy}>
                         Refresh
