@@ -30,31 +30,37 @@ When running in development mode, the local repository root is mounted into the 
 The Docker Compose configuration in this repository allows running both `agentbus` (API backend) and `agentbus-cockpit` (UI frontend) together seamlessly.
 
 ### 1. Running Both Apps in Development Mode
+
+Start both applications with hot reloading:
 ```sh
-# Start both applications with hot reloading
 docker compose -f docker-compose.dev.yml up -d
+```
 
-# View logs
+View logs:
+```sh
 docker compose -f docker-compose.dev.yml logs -f
+```
 
-# Retrieve AgentBus authentication token from development backend
+Retrieve AgentBus authentication token from development backend:
+```sh
 docker exec agentbus-dev cat /data/token
-
-# Access Cockpit at http://localhost:5173
 ```
 
 ### 2. Running Both Apps in Production Mode
+
+Start production containers:
 ```sh
-# Start production containers
 docker compose up -d
+```
 
-# View logs
+View logs:
+```sh
 docker compose logs -f
+```
 
-# Retrieve AgentBus authentication token from production backend
+Retrieve AgentBus authentication token from production backend:
+```sh
 docker exec agentbus cat /data/token
-
-# Access Cockpit at http://localhost:5173
 ```
 
 ---
@@ -62,20 +68,26 @@ docker exec agentbus cat /data/token
 ## Standalone Cockpit Commands
 
 ### Development Container
-```sh
-# Build dev image (once)
-docker build -f docker/Dockerfile --target dev -t agentbus-cockpit:dev .
 
-# Run with live source mount bound to loopback (preserving container node_modules)
+Build dev image (once):
+```sh
+docker build -f docker/Dockerfile --target dev -t agentbus-cockpit:dev .
+```
+
+Run with live source mount bound to loopback (preserving container node_modules):
+```sh
 docker run -it --rm -p 127.0.0.1:5173:5173 -v $(pwd):/app -v /app/node_modules agentbus-cockpit:dev
 ```
 
 ### Production Container
-```sh
-# Build production image
-docker build -f docker/Dockerfile -t agentbus-cockpit:latest .
 
-# Run production container bound to loopback
+Build production image:
+```sh
+docker build -f docker/Dockerfile -t agentbus-cockpit:latest .
+```
+
+Run production container bound to loopback:
+```sh
 docker run -d --name agentbus-cockpit -p 127.0.0.1:5173:80 agentbus-cockpit:latest
 ```
 
@@ -85,10 +97,12 @@ docker run -d --name agentbus-cockpit -p 127.0.0.1:5173:80 agentbus-cockpit:late
 
 Run the Vitest test suite inside the development environment:
 
+Via Docker Compose dev file:
 ```sh
-# Via Docker Compose dev file
 docker compose -f docker-compose.dev.yml run --rm agentbus-cockpit npm test
+```
 
-# Via Standalone Docker dev container (preserving node_modules)
+Via Standalone Docker dev container (preserving node_modules):
+```sh
 docker run --rm -v $(pwd):/app -v /app/node_modules -w /app agentbus-cockpit:dev npm test
 ```

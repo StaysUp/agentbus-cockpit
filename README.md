@@ -76,14 +76,22 @@ For comprehensive Docker documentation, hot-reloading details, and standalone co
 Run both `agentbus` and `agentbus-cockpit` together using Docker Compose (requires the `agentbus` repository checked out side-by-side at `../agentbus`):
 
 - **Development mode (with live hot reload)**:
+  Start containers:
   ```sh
   docker compose -f docker-compose.dev.yml up -d
+  ```
+  Retrieve API token:
+  ```sh
   docker exec agentbus-dev cat /data/token
   ```
 
 - **Production mode**:
+  Start containers:
   ```sh
   docker compose up -d
+  ```
+  Retrieve API token:
+  ```sh
   docker exec agentbus cat /data/token
   ```
 
