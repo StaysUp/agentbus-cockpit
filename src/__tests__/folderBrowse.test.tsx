@@ -26,7 +26,8 @@ afterEach(() => {
 
 // A machine's folders: each path's child folder names.
 const TREE: Record<string, string[]> = {
-  [HOME]: ['Sites', 'notes'],
+  [HOME]: ['.aws', '.cache', 'Sites', 'notes'],
+  [`${HOME}/.config`]: ['.git', 'gh'],
   [`${HOME}/Sites`]: ['agentbus', 'cockpit'],
   [`${HOME}/Sites/agentbus`]: [],
   [`${HOME}/Sites/agentbus/new`]: [],
@@ -169,6 +170,28 @@ describe('Choose a folder', () => {
     expect(picker()!.getAttribute('aria-label')).toBe('Choose a folder');
     expect(crumbs().map((c) => c.textContent)).toEqual(['~']);
     expect(children()).toEqual(['Sites', 'notes']);
+  });
+
+  it('leaves hidden folders out of the list; a hidden folder in the field still opens there', async () => {
+    const { browse: b } = await open();
+    await browse();
+    expect(children()).toEqual(['Sites', 'notes']);
+    await click(byText(picker()!, 'button', 'Cancel'));
+    await type(field(), `${HOME}/.config`);
+    await browse();
+    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/.config`);
+    expect(crumbs().map((c) => c.textContent)).toEqual(['~', '.config']);
+    expect(children()).toEqual(['gh']);
+  });
+
+  it('says "No folders here." in one muted line for an empty folder', async () => {
+    await open();
+    await type(field(), `${HOME}/Sites/agentbus`);
+    await browse();
+    const empty = picker()!.querySelector('.fd-empty')!;
+    expect(empty.textContent).toBe('No folders here.');
+    expect(empty.classList.contains('nd-note')).toBe(true);
+    expect(picker()!.textContent).not.toMatch(/\bnone\b/);
   });
 
   it('opens at the folder already in the field, on the machine the dialog targets', async () => {

@@ -107,6 +107,9 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
   };
 
   const busy = loading || making;
+  // Hidden folders (a name starting with ".") are left out of the list. A
+  // hidden path typed in the field still opens, and still lists.
+  const visible = shown ? shown.folders.filter((f) => !f.startsWith('.')) : [];
   return (
     <Dialog title="Choose a folder" onClose={onCancel} className="folder-dialog">
       <div className="fd-path" aria-label="Folder shown">
@@ -131,7 +134,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
       )}
       {shown && !error && (
         <div className="nd-recent fd-list" role="list" aria-label="Folders">
-          {shown.folders.map((f) => (
+          {visible.map((f) => (
             <button
               type="button"
               role="listitem"
@@ -144,7 +147,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
               <code>{f}</code>
             </button>
           ))}
-          {shown.folders.length === 0 && <div className="nd-note fd-empty">none</div>}
+          {visible.length === 0 && <div className="nd-note fd-empty">No folders here.</div>}
           {shown.more && <div className="nd-note fd-more">The list is cut.</div>}
           {makeFolder &&
             (newName === null ? (
