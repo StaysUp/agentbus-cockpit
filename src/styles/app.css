@@ -662,7 +662,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .tcard.sel { border-color: var(--line2); }
 /* The name keeps its own width (at least the short names' column); the
    argument takes the rest of the row and ends in an ellipsis. */
-.tcard-h { display: grid; grid-template-columns: minmax(3.25rem, max-content) minmax(0, 1fr) auto; gap: 0.625rem; align-items: baseline; cursor: pointer; }
+.tcard-h { width: 100%; display: grid; grid-template-columns: minmax(3.25rem, max-content) minmax(0, 1fr) auto; gap: 0.625rem; align-items: baseline; cursor: pointer; }
 .tcard .k { font-family: var(--mono); font-size: var(--fs-s); color: var(--ink2); white-space: nowrap; }
 .tcard .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--fs-m); }
 .tcard .t code { color: var(--ink); font-size: var(--fs-s); }

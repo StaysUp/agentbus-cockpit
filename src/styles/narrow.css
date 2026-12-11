@@ -61,6 +61,10 @@
   #app button, #app .tb.pick, #app [role="button"], #app [role="tab"] { min-height: 40px; }
   #app .icon-btn, #app .col-back, #app .agents-menu, #app .c-rename { min-width: 40px; }
   #app .colhead { height: auto; min-height: 3.5rem; }
+  /* A row's open button keeps its 40px but sits on the row's first line. */
+  #app .row-open { display: inline-flex; align-items: flex-start; vertical-align: top; }
+  /* The header is a 40px button here; keep its one row centred, not stretched. */
+  #app .tcard-h { align-content: center; }
 
   /* The conversation and the panel use the full width. */
   .c-in { padding: 0 0.75rem; }

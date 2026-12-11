@@ -126,7 +126,19 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
             )}
             {turns.map((t) => (
               <tr key={t.id} className="ev" onClick={() => onSelectTurn(t)}>
-                <td>{t.turnNumber}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="row-open"
+                    aria-label={`Open turn ${t.turnNumber}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectTurn(t);
+                    }}
+                  >
+                    {t.turnNumber}
+                  </button>
+                </td>
                 <td>{t.prompt.length > 80 ? `${t.prompt.slice(0, 80)}…` : t.prompt}</td>
                 <td className="r">{formatDuration(t.durationMs)}</td>
                 <td className="r">

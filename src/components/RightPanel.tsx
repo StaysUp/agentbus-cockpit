@@ -657,7 +657,20 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                       className={`ev ${isOpen ? 'sel' : ''} ${isDenied ? 'denied' : ''}`}
                       onClick={() => toggleEventDetail(e.id)}
                     >
-                      <td className="c">{isOpen ? <DownIcon /> : <ChevIcon />}</td>
+                      <td className="c">
+                        <button
+                          type="button"
+                          className="row-open"
+                          aria-expanded={isOpen}
+                          aria-label={`${e.kind}${e.tool_name ? ` ${e.tool_name}` : ''} at ${formatTime(e.time)}`}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            toggleEventDetail(e.id);
+                          }}
+                        >
+                          {isOpen ? <DownIcon /> : <ChevIcon />}
+                        </button>
+                      </td>
                       <td className="t">{formatTime(e.time)}</td>
                       <td>
                         <code className="ty">{e.kind}</code>
@@ -708,7 +721,20 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                         className={`ev ${isOpen ? 'sel' : ''}`}
                         onClick={() => toggleEventDetail(req.id, isOpen)}
                       >
-                        <td className="c">{isOpen ? <DownIcon /> : <ChevIcon />}</td>
+                        <td className="c">
+                          <button
+                            type="button"
+                            className="row-open"
+                            aria-expanded={isOpen}
+                            aria-label={`Model call ${idx + 1}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleEventDetail(req.id, isOpen);
+                            }}
+                          >
+                            {isOpen ? <DownIcon /> : <ChevIcon />}
+                          </button>
+                        </td>
                         <td>{idx + 1}</td>
                         <td className="r">{res?.usage?.input_tokens ?? 0}</td>
                         <td className="r">{res?.usage?.cache_read_tokens ?? 0}</td>
