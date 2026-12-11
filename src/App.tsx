@@ -43,6 +43,7 @@ import { useCommands } from './data/commands';
 import { addRun } from './data/shell';
 import { sessionAgent } from './data/sessionAgent';
 import { startsWithoutWorkspace } from './data/sessionStart';
+import { continueRequest, limitStop } from './data/planLimit';
 import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail } from './data/turns';
 import {
   ApplyPreview,
@@ -1747,6 +1748,21 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setPrefill({ session: previewSession, text: MERGE_REQUEST, agent: agentId });
   };
 
+  // The latest turn failed because its agent's plan ran out (data/planLimit.ts):
+  // the conversation says which limit and when it resets, and offers each other
+  // agent with plan left. AgentBus refuses a message that names another agent
+  // (a session has one), so Continue opens a new session in the same folder on
+  // that agent, with its first message filled in and not sent.
+  const limit = sessionView
+    ? limitStop(sessionView.turnsList[sessionView.turnsList.length - 1], savedAgents, dataSource.listSubscriptions ? subs : null, runners.runners, new Date())
+    : undefined;
+  const continueOn = async (agent: SavedAgent) => {
+    if (!limit || !sessionView) return;
+    const task = sessionView.turnsList[sessionView.turnsList.length - 1]?.prompt;
+    await startRun({ agent: agent.id, folder: sessionView.folder, folder_ref: sessionView.folder_ref });
+    setPrefill({ session: draftKey(draftSeq.current), text: continueRequest(limit, task) });
+  };
+
   // Load the events of a selected turn that has none yet. Events streamed
   // while they load join them.
   useEffect(() => {
@@ -2028,6 +2044,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           resumable
           focusOnOpen
           onSend={sendDraft}
+          prefill={prefill}
+          onPrefillTaken={() => setPrefill(null)}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
           onCancelQueued={cancelQueued}
@@ -2058,6 +2076,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           prefill={prefill}
           onPrefillTaken={() => setPrefill(null)}
           savedDraft={draftsRef.current.get(sessionView.id)}
+          limitStop={limit}
+          onContinueOn={limit && canStart && (sessionView.folder || sessionView.folder_ref) ? continueOn : undefined}
           onDraftChange={onDraftChange}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}

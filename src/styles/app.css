@@ -492,6 +492,9 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .form-hint.next-step .next-step-text { flex: 1; min-width: 0; }
 .form-hint.next-step svg { margin-right: 0; }
 .form-hint.next-step { display: flex; align-items: center; gap: 0.75rem; font-size: var(--fs-s); padding: 0.625rem 0.75rem; }
+.form-warn.limit-stop { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 0.75rem; font-size: var(--fs-s); padding: 0.625rem 0.75rem; }
+#c-reply .form-warn.limit-stop { box-sizing: border-box; max-width: 45.6rem; margin: 0 0 0.375rem; }
+.form-warn.limit-stop .limit-stop-text { flex: 1; min-width: 12rem; }
 .form-error code, .form-warn code, .form-hint code { font-size: var(--fs-xs); color: inherit; }
 .reply-foot { display: flex; align-items: center; gap: 0.625rem; padding: 0.375rem 0.25rem 0; font-size: var(--fs-xs); color: var(--ink3); min-height: 1.25rem; }
 #c-reply .form-error { margin-top: 0.3125rem; }

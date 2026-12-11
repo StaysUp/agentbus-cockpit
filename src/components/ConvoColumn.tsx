@@ -21,6 +21,7 @@ import { Button, KindPill } from './Controls';
 import { stateTone, stateWord, turnAtWork, turnState, TurnState } from '../data/turnState';
 import { deliveredResult, isReplyCard } from '../data/replies';
 import { Notice } from './Notice';
+import { LimitStop } from '../data/planLimit';
 import { PRODUCT, SESSION, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
 import { commandsAfter } from '../data/shell';
@@ -159,6 +160,12 @@ interface ConvoColumnProps {
   // approvals, when set, is the commands of this session waiting for a person,
   // shown at the top of the conversation (the ask approvals card).
   approvals?: React.ReactNode;
+  // Set when the session's latest turn failed because its agent's plan ran
+  // out (data/planLimit.ts): the line that says which limit and when it
+  // resets, and the agents that could carry on. Each is a button that calls
+  // onContinueOn, which opens a new session on that agent. Absent: nothing.
+  limitStop?: LimitStop | null;
+  onContinueOn?: (agent: SavedAgent) => Promise<void>;
   // The session's "!" commands from before AgentBus 0.5, oldest first, shown
   // read-only between its turns. A "!" message now runs its line as a turn
   // of the shell agent in this session, shown as a command.
@@ -813,6 +820,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onRename,
   applyBar,
   approvals,
+  limitStop,
+  onContinueOn,
   commands,
   onBack,
   archived,
@@ -1869,6 +1878,17 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               Changes ▸
             </Button>
           </div>
+        )}
+        {limitStop && (
+          <Notice kind="warn" className="limit-stop" role="status">
+            <span className="limit-stop-text">{limitStop.text}</span>
+            {onContinueOn &&
+              limitStop.options.map((a) => (
+                <Button key={a.id} kind="secondary" small className="limit-stop-go" onClick={() => onContinueOn(a).catch((err) => setSendError((err as Error).message))}>
+                  Continue on {a.name}
+                </Button>
+              ))}
+          </Notice>
         )}
         <form className="box" onSubmit={send}>
           <textarea
