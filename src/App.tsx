@@ -2006,6 +2006,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onRename={renameSession}
         agents={savedAgents}
         empty={personSessions.length === 0}
+        emptyState={
+          columns.narrow && canKeepAgents && firstStep?.kind === 'add-agent'
+            ? <NextStepHint step={firstStep} onAddAgent={() => setAgentsDialog({})} />
+            : undefined
+        }
         noAgentYet={canStart && canKeepAgents && savedAgents?.length === 0}
         showArchived={showArchived}
         archivedCount={archivedCount}
