@@ -73,23 +73,19 @@ button for it, so people using the cockpit never land there.
 
 For comprehensive Docker documentation, hot-reloading details, and standalone container commands, see [docker/README.md](docker/README.md).
 
-Run both `agentbus` and `agentbus-cockpit` together using Docker Compose (assuming git checkout of both repos side-by-side):
+Run both `agentbus` and `agentbus-cockpit` together using Docker Compose (requires the `agentbus` repository checked out side-by-side at `../agentbus`):
 
 - **Development mode (with live hot reload)**:
   ```sh
   docker compose -f docker-compose.dev.yml up -d
+  docker exec agentbus-dev cat /data/token
   ```
 
 - **Production mode**:
   ```sh
   docker compose up -d
+  docker exec agentbus cat /data/token
   ```
-
-- **Retrieve authentication token**:
-  ```sh
-  docker exec agentbus-dev cat /data/token
-  ```
-3. Enter `http://localhost:8787` and paste the token on the Cockpit connection page.
 
 ## Using it
 
