@@ -570,13 +570,16 @@ describe('New session', () => {
     r.unmount();
   });
 
-  it('opens the new agent dialog directly from the narrow Sessions empty state', async () => {
+  it.each([
+    { state: 'no sessions', sessions: [] },
+    { state: 'only archived sessions', sessions: [row('archived', { archived: true })] },
+  ])('opens the new agent dialog from the narrow Sessions list with $state', async ({ sessions }) => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(max-width: 900px)',
       addEventListener: () => undefined,
       removeEventListener: () => undefined,
     }));
-    const r = await mount(fakeService({ sessions: [], agents: AGENTS, saved: [] }));
+    const r = await mount(fakeService({ sessions, agents: AGENTS, saved: [] }));
     try {
       expect(r.container.querySelector('#app')?.getAttribute('data-column')).toBe('sessions');
       const addAgent = r.container.querySelector('#sessions .next-step-go');

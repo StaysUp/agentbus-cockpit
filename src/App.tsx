@@ -1083,6 +1083,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   );
   const loadSaved = useCallback(() => dataSource.listAgents!(), [dataSource]);
   const canKeepAgents = !!(dataSource.listAgents && dataSource.getHarnesses && dataSource.createAgent);
+  const noAgentYet = canStart && canKeepAgents && savedAgents?.length === 0;
   
   const loadRunners = useMemo(
     () =>
@@ -2007,11 +2008,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         agents={savedAgents}
         empty={personSessions.length === 0}
         emptyState={
-          columns.narrow && canKeepAgents && firstStep?.kind === 'add-agent'
-            ? <NextStepHint step={firstStep} onAddAgent={() => setAgentsDialog({})} />
+          columns.narrow && noAgentYet
+            ? <NextStepHint step={{ kind: 'add-agent' }} onAddAgent={() => setAgentsDialog({})} />
             : undefined
         }
-        noAgentYet={canStart && canKeepAgents && savedAgents?.length === 0}
+        noAgentYet={noAgentYet}
         showArchived={showArchived}
         archivedCount={archivedCount}
         onToggleArchived={archivedCount > 0 || showArchived ? () => setShowArchived((v) => !v) : undefined}
