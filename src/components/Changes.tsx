@@ -801,7 +801,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
             )}
           </div>
           {sameHarness && !confirming && (
-            <p className="ap-review-note">
+            <p className="ap-review-note" role="status">
               Same harness as the author ({harnessName(sameHarness)}). {otherSaved ? 'Pick' : 'Add'} an agent from another vendor for
               an independent review.
             </p>

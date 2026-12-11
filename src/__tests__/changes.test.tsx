@@ -1203,6 +1203,8 @@ describe('Update from my folder', () => {
     expect(r.container.textContent).not.toContain('Same harness as the author');
     await choose(r.container, 'reviewer', 'cl');
     expect(r.container.textContent).toContain(SAME_HARNESS);
+    // It appears after an action, so screen readers announce it.
+    expect(r.container.querySelector('.ap-review-note')!.getAttribute('role')).toBe('status');
     await choose(r.container, 'reviewer', 'cx');
     expect(r.container.textContent).not.toContain('Same harness as the author');
     r.unmount();
