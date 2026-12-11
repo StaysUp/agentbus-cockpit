@@ -7,6 +7,12 @@ export default defineConfig({
     port: 5173,
   },
   test: {
+    // From Node 25 on, Node has a localStorage of its own, which without a
+    // file has no working methods, and it hides jsdom's. The tests run
+    // without it. Node 20 does not know the flag and would refuse to start.
+    execArgv: process.allowedNodeEnvironmentFlags.has('--experimental-webstorage')
+      ? ['--no-experimental-webstorage']
+      : [],
     // A backstop for the whole run, not a wait. No test waits on wall-clock
     // time (noWallClock.test.ts): each waits for a condition, and time the
     // code needs comes from a fake clock. So a test's own speed never decides
