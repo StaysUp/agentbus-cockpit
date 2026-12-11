@@ -1,0 +1,12 @@
+.git
+.gitignore
+.github
+.idea
+.vscode
+node_modules
+dist
+coverage
+npm-debug.log*
+*.tmp
+*.log
+docker-compose*.yml

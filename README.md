@@ -69,6 +69,44 @@ To work on the cockpit with no service, add `?recorded` to the address
 (`http://localhost:5173/?recorded`). It opens a recorded sample. The connect screen has no
 button for it, so people using the cockpit never land there.
 
+## Running with Docker & Docker Compose
+
+### 1. Standalone Cockpit Container
+
+- **Production container** (Nginx serving built SPA):
+  ```sh
+  docker build -f docker/Dockerfile -t agentbus-cockpit:latest .
+  docker run -d --name agentbus-cockpit -p 5173:80 agentbus-cockpit:latest
+  ```
+
+- **Development container** (Vite dev server with hot reload):
+  ```sh
+  docker build -f docker/Dockerfile --target dev -t agentbus-cockpit:dev .
+  docker run -it --rm -p 5173:5173 -v $(pwd)/src:/app/src agentbus-cockpit:dev
+  ```
+
+### 2. Running Both Applications via Docker Compose
+
+Run both `agentbus` and `agentbus-cockpit` together (assuming git checkout of both repos side-by-side):
+
+- **Production containers** (builds both `agentbus` and `agentbus-cockpit` images automatically if needed):
+  ```sh
+  docker compose up --build -d
+  ```
+
+- **Development containers**:
+  ```sh
+  docker compose -f docker-compose.dev.yml up --build
+  ```
+
+Once started:
+1. Open the cockpit in your browser at `http://localhost:5173`.
+2. Retrieve the AgentBus authentication token:
+   ```sh
+   docker exec agentbus cat /data/token
+   ```
+3. Enter `http://localhost:8787` and paste the token on the Cockpit connection page.
+
 ## Using it
 
 - **An agent is a saved setup**: a harness (Claude Code, Codex or Antigravity), how it reaches a
