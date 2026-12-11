@@ -43,11 +43,13 @@ import { useCommands } from './data/commands';
 import { addRun } from './data/shell';
 import { sessionAgent } from './data/sessionAgent';
 import { startsWithoutWorkspace } from './data/sessionStart';
+import { addRefusal, refusalOf } from './data/refused';
 import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail } from './data/turns';
 import {
   ApplyPreview,
   CockpitEvent,
   DataSource,
+  DeliveryRefusal,
   EventSelection,
   Level,
   RunRequest,
@@ -265,7 +267,17 @@ interface AppProps {
   queue?: QueueSource;
 }
 
-export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabel, onDisconnect, disconnectLabel, queue }) => {
+export const App: React.FC<AppProps> = (props) => {
+  // Session and event IDs can repeat in another source. Give it a fresh
+  // conversation, including the refusal cache and its stream subscription.
+  const [source, setSource] = useState({ dataSource: props.dataSource, key: 0 });
+  if (source.dataSource !== props.dataSource) {
+    setSource({ dataSource: props.dataSource, key: source.key + 1 });
+  }
+  return <SourceApp key={source.key} {...props} />;
+};
+
+const SourceApp: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabel, onDisconnect, disconnectLabel, queue }) => {
   const [dataSource] = useState<DataSource>(
     () => propDataSource || new ReplayDataSource(rawSessionsJsonl)
   );
@@ -748,6 +760,34 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const knownSessionsRef = useRef<Set<string>>(new Set());
   for (const s of sessions) knownSessionsRef.current.add(s.id);
 
+  // The replies refused delivery to each session (delivery.refused), by
+  // session, so a switch shows only the shown session's. Read when a session
+  // is shown and when the stream starts over; the stream adds the new ones.
+  // The same event from both is one entry (addRefusal keeps one per id).
+  const [refusalsBySession, setRefusalsBySession] = useState<Record<string, DeliveryRefusal[]>>({});
+  const refusalStore = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (selectedSessionId === null || !dataSource.getRefusals) return;
+    let active = true;
+    const id = selectedSessionId;
+    const gen = snapshotGen.current;
+    dataSource
+      .getRefusals(id)
+      .then(({ store, events }) => {
+        if (!active || gen !== snapshotGen.current) return;
+        // A history request can reach the new store before the stream's
+        // replacement snapshot. Its notices do not belong to the old view.
+        const currentStore = refusalStore.current ?? shownRef.current?.cursor.store;
+        if (store !== undefined && currentStore !== undefined && store !== currentStore) return;
+        refusalStore.current ??= store;
+        setRefusalsBySession((m) => ({ ...m, [id]: events.reduce((cur, r) => addRefusal(cur, r), m[id] ?? []) }));
+      })
+      .catch((err) => console.warn(`Reading the refused deliveries of ${id} failed:`, err));
+    return () => {
+      active = false;
+    };
+  }, [dataSource, selectedSessionId, reloadKey]);
+
   // Follow new events while the cockpit itself is on screen in a tab that is
   // shown. Settings and Runners need no stream, and a tab left hidden gives
   // its stream back (useTabShown): each stream holds one of the browser's
@@ -790,6 +830,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           setLiveTurns(live.next);
         }
         if (live.backfill) backfillLive.current(event.session, event.turn!);
+        const refused = refusalOf(event);
+        if (refused) setRefusalsBySession((m) => ({ ...m, [refused.sessionId]: addRefusal(m[refused.sessionId], refused) }));
         // The shown session: an event of a loaded turn joins that turn, and
         // an event that changes the turn list (not yet counted in it) reads
         // the list again. While a session's turns load, its events wait.
@@ -879,6 +921,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       (snapshot, cursor) => {
         snapshotGen.current++;
         takeList({ sessions: snapshot, store: cursor?.store, seq: cursor?.seq }, true);
+        if (cursor && refusalStore.current !== cursor.store) {
+          // Session and event IDs are scoped to the store that issued them.
+          refusalStore.current = cursor.store;
+          setRefusalsBySession({});
+        }
         // The stream starts over: the live turns are read again from it.
         liveTurnsRef.current = {};
         setLiveTurns({});
@@ -1684,6 +1731,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         archived: (archivedOverride.get(shown.session.id) ?? !!shownRow?.archived) || undefined,
       }
     : null;
+  // A replacement store can deliver notices before its turn list arrives.
+  // Keep them off the old conversation while that list is still on screen.
+  const refusalsMatchConversation = refusalStore.current === undefined || refusalStore.current === shown?.cursor.store;
 
   // The conversation on screen's apply preview, read when it opens.
   const previewSession = sessionView?.id ?? null;
@@ -2098,6 +2148,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           onExport={exportSession}
           hidden={columns.narrow && columns.column !== 'convo'}
           commands={commandsBySession[sessionView.id]}
+          refusals={refusalsMatchConversation ? refusalsBySession[sessionView.id] : undefined}
           approvals={<ApprovalsPanel dataSource={dataSource} sessionId={sessionView.id} />}
           onBack={() => columns.back('convo')}
         />
