@@ -3,7 +3,7 @@ import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
 import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnDetail, TurnOrigin, Answer, WorkspaceMode } from '../types';
 import { useNow } from '../utils/useNow';
-import { Markdown } from './Markdown';
+import { FileBase, FileClick, Markdown } from './Markdown';
 import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
@@ -35,6 +35,9 @@ interface ConvoColumnProps {
   session: SessionDetail;
   selectedTurn: Turn | null;
   onSelectTurn: (turn: Turn) => void;
+  // A click on a local file in a turn's reply. `base` is the session folder
+  // the reply's paths were shown relative to. Absent: the click copies the path.
+  onOpenFile?: (turn: Turn, base: FileBase, file: FileClick) => void;
   // The selected level. While the panel is open on a turn or one of its
   // calls, that turn carries the mark; at the session level, and while the
   // panel is closed, nothing here does.
@@ -540,6 +543,8 @@ interface TurnBlockProps {
   onStopAsked?: (turn: string) => Promise<'stopping' | 'not-running'>;
   // For a delivered answer: the ask it answers, when the cockpit has it.
   replyAsk?: string;
+  // A click on a local file in this turn's reply. Absent: the click copies the path.
+  onOpenFile?: (turn: Turn, base: FileBase, file: FileClick) => void;
   // Tells the column which element shows the turn, for the scroll.
   register: (turn: string, el: HTMLDivElement | null) => void;
 }
@@ -562,6 +567,7 @@ const TurnBlock = React.memo(function TurnBlock({
   onOpenSession,
   onStopAsked,
   replyAsk,
+  onOpenFile,
   register,
 }: TurnBlockProps) {
   const detail = turn.detail;
@@ -710,7 +716,12 @@ const TurnBlock = React.memo(function TurnBlock({
         {answer && !showLive && (
           <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
             {/* The agent's reply is markdown, shown formatted. The turn panel keeps it raw. */}
-            <Markdown text={answer} cut={answerCut} files={files} />
+            <Markdown
+              text={answer}
+              cut={answerCut}
+              files={files}
+              onFile={onOpenFile ? (file) => onOpenFile(turn, files, file) : undefined}
+            />
           </div>
         )}
 
@@ -772,6 +783,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   session,
   selectedTurn,
   onSelectTurn,
+  onOpenFile,
   level = 'turn',
   panelOpen = true,
   agentName,
@@ -909,12 +921,16 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // caller may pass new ones on each of its renders; these call the latest,
   // so a caller's render that leaves the turns as they were renders none of
   // them again. One the caller does not give stays absent.
-  const latest = useRef({ onSelectTurn, onOpenSession, onStopAsked });
-  latest.current = { onSelectTurn, onOpenSession, onStopAsked };
+  const latest = useRef({ onSelectTurn, onOpenSession, onStopAsked, onOpenFile });
+  latest.current = { onSelectTurn, onOpenSession, onStopAsked, onOpenFile };
   const selectTurn = useCallback((t: Turn) => latest.current.onSelectTurn(t), []);
   const openSessionOf = useCallback((id: string) => latest.current.onOpenSession?.(id), []);
   const stopAsked = useCallback(
     (id: string) => (latest.current.onStopAsked ? latest.current.onStopAsked(id) : Promise.resolve('not-running' as const)),
+    []
+  );
+  const openFileOf = useCallback(
+    (turn: Turn, base: FileBase, file: FileClick) => latest.current.onOpenFile?.(turn, base, file),
     []
   );
   const scrollToEnd = () => {
@@ -1758,6 +1774,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   onOpenSession={onOpenSession ? openSessionOf : undefined}
                   onStopAsked={onStopAsked ? stopAsked : undefined}
                   replyAsk={facts?.ask}
+                  onOpenFile={onOpenFile ? openFileOf : undefined}
                   register={registerTurn}
                 />
                 {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
