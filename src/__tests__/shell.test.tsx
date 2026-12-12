@@ -13,6 +13,7 @@ import { commandsAfter, shellRun } from '../data/shell';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent, DataSource, Turn } from '../types';
 import { click, ev, flush, jsonl, render } from './helpers';
+import { oneTurnReply, sessionEventsReply } from './fakeApi';
 import { SHELL_FOLD_LINES } from '../components/ShellEntry';
 import { STREAM_HIDDEN_MS, useTabShown } from '../data/useTabShown';
 
@@ -93,12 +94,13 @@ function fakeService(opts: { events: CockpitEvent[]; settingsCreated?: string; r
     if (p === '/api/v0/sessions') return json({ store: 'st_1', seq, sessions: [opts.row ?? row] });
     if (p === '/api/v0/settings' && opts.settingsCreated) return tagged({ version: 1, created: opts.settingsCreated, imported_files: [] });
     if (p === '/api/v0/turns' && method === 'GET') return json({ store: 'st_1', seq, turns: apiTurns(opts.events), next_before: null });
-    if (p === '/api/v0/sessions/s1/events') {
-      const kinds = url.searchParams.get('kind')?.split(',');
-      const turn = url.searchParams.get('turn');
-      const list = opts.events.filter((e) => (kinds ? kinds.includes(e.kind) : turn ? e.turn === turn : true));
-      return json({ store: 'st_1', events: list, next_after: null });
+    const tm = p.match(/^\/api\/v0\/turns\/([^/]+)$/);
+    if (tm && method === 'GET') {
+      const one = oneTurnReply(decodeURIComponent(tm[1]), { s1: opts.events }, url.searchParams, seq);
+      return one ? json(one) : json({ error: 'no such turn' }, 404);
     }
+    const m = p.match(/^\/api\/v0\/sessions\/([^/]+)\/events$/);
+    if (m && method === 'GET') return json(sessionEventsReply(decodeURIComponent(m[1]), opts.events, url.searchParams));
     if (p === '/api/v0/events') {
       const stream = new ReadableStream<Uint8Array>({
         start(c) {

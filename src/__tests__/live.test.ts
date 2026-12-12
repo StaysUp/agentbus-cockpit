@@ -38,6 +38,7 @@ const summary = {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe('LiveDataSource', () => {
@@ -447,11 +448,17 @@ describe('LiveDataSource', () => {
         return sse([ev({ seq: 22, session: 'abc', kind: 'model.requested', turn: 'T9' })], init?.signal);
       })
     );
+    // Each break is said, then the stream is opened again.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const src = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5, retryMaxMs: 20 });
     const got: CockpitEvent[] = [];
     const stop = src.subscribe((e) => got.push(e));
     await untilAdvanced(() => got.length === 2, 'both events', 5);
     expect(got.map((e) => e.seq)).toEqual([21, 22]);
+    expect(warn.mock.calls.map((c) => [c[0], (c[1] as Error).message])).toEqual([
+      ['Event stream interrupted, reconnecting:', 'Failed to fetch'],
+      ['Event stream interrupted, reconnecting:', 'network error'],
+    ]);
     expect(streams[0]).toContain('after=20');
     expect(streams[1]).toContain('after=20');
     expect(streams[2]).toContain('store=st_1');
@@ -590,6 +597,7 @@ describe('a stream that goes silent', () => {
         return sse([ev({ seq: 22, session: 'abc', kind: 'model.requested', turn: 'T9' })], init?.signal);
       })
     );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const src = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5, retryMaxMs: 20, idleMs: 40 });
     const got: CockpitEvent[] = [];
     const states: boolean[] = [];
@@ -606,6 +614,9 @@ describe('a stream that goes silent', () => {
     expect(streams[1]).toContain('store=st_1');
     expect(streams[1]).toContain('after=21');
     expect(states.slice(0, 3)).toEqual([true, false, true]);
+    // The silent stream closed at idleMs is said once.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toBe('Event stream interrupted, reconnecting:');
     stop();
   });
 
