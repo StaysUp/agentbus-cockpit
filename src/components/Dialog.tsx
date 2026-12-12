@@ -41,6 +41,9 @@ export const Dialog: React.FC<DialogProps> = ({ title, label, onClose, busy = fa
   const box = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const [id] = useState(() => ++nextId);
+  // Where focus was when it opened. Read on the first render: by the effect,
+  // a field marked autoFocus already has it.
+  const [before] = useState(() => document.activeElement as HTMLElement | null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   const busyRef = useRef(busy);
@@ -48,7 +51,6 @@ export const Dialog: React.FC<DialogProps> = ({ title, label, onClose, busy = fa
 
   useEffect(() => {
     stack.push(id);
-    const before = document.activeElement as HTMLElement | null;
     // Focus moves in: to a field marked autoFocus, else the first control.
     const el = box.current;
     if (el && !el.contains(document.activeElement)) {
