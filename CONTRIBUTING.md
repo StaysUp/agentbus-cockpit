@@ -5,7 +5,7 @@ AgentBus's HTTP API and holds no state of its own.
 
 ## Build and run it
 
-You need Node.js 20.19 or later in the 20 line, or 22.12 or later, and a running AgentBus
+You need Node.js 26, the current LTS line (`.nvmrc`), and a running AgentBus
 (`agentbus up`) of the same version.
 
 ```sh

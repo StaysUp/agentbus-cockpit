@@ -11,7 +11,7 @@ AgentBus client API, and it uses nothing else.
 
 ## Build and test
 
-You need Node.js 20.19 or later in the 20 line, or 22.12 or later.
+You need Node.js 26, the current LTS line. `.nvmrc` names it and CI uses it.
 
 ```sh
 npm ci
