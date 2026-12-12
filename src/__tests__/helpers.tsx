@@ -203,7 +203,10 @@ export function liveReplay(base: CockpitEvent[], extra: Partial<DataSource> = {}
   const push = (e: CockpitEvent) => {
     events = [...events, e];
     replay = new ReplayDataSource(jsonl(events));
-    onEvent?.(e);
+    // The app hears it inside act, as it would hear it from a stream read.
+    act(() => {
+      onEvent?.(e);
+    });
   };
   return { source, push, unsubscribed: () => unsubscribed, replay: () => replay };
 }

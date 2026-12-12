@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentsColumn } from '../components/AgentsColumn';
 import { Cockpit } from '../Cockpit';
 import { click, ev, flush, render } from './helpers';
+import { sessionEventsReply } from './fakeApi';
 
 const ADDR = 'http://127.0.0.1:8787';
 const TOKEN = 'tok-test-1234';
@@ -64,7 +65,8 @@ function fakeService() {
     if (/^\/api\/v0\/turns\/[^/]+$/.test(url.pathname)) {
       return json({ store: 'st_1', seq: 5, turn: { id: 'T1', session: 'live-abc', state: 'finished', prompt: 'live prompt' } });
     }
-    if (url.pathname === '/api/v0/sessions/live-abc/events' && url.searchParams.get('turn') === 'T1') return json({ store: 'st_1', events: events.slice(1), next_after: null });
+    const evs = url.pathname.match(/^\/api\/v0\/sessions\/([^/]+)\/events$/);
+    if (evs) return json(sessionEventsReply(decodeURIComponent(evs[1]), events, url.searchParams));
     return json({}, 404);
   });
   return { fn, calls };
