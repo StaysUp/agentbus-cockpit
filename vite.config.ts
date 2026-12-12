@@ -15,6 +15,8 @@ export default defineConfig({
     // never comes true; vitest has no limit for the run as a whole, so the one
     // per test stands in for it, set far above any test's run time under load.
     testTimeout: 300_000,
+    // Fails a test that logs a warning or an error it did not expect.
+    setupFiles: ['src/__tests__/setup.ts'],
     hookTimeout: 300_000,
   },
 });

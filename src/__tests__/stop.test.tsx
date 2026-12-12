@@ -9,6 +9,7 @@ import { ReplayDataSource } from '../data/ReplayDataSource';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent, DataSource } from '../types';
 import { click, ev, flush, jsonl, render } from './helpers';
+import { oneTurnReply, sessionEventsReply } from './fakeApi';
 
 const BASE = 'http://cockpit.test';
 
@@ -93,11 +94,14 @@ function fakeService(opts: { sessions: ReturnType<typeof row>[]; events: Record<
     if (stop && method === 'POST') {
       return opts.stop ? opts.stop() : json({ session: 's1', turn: decodeURIComponent(stop[1]) }, 202);
     }
+    const tm = p.match(/^\/api\/v0\/turns\/([^/]+)$/);
+    if (tm && method === 'GET') {
+      const one = oneTurnReply(decodeURIComponent(tm[1]), state.events, url.searchParams, seq);
+      return one ? json(one) : json({ error: 'no such turn' }, 404);
+    }
     const m = p.match(/^\/api\/v0\/sessions\/([^/]+)\/events$/);
-    if (m && method === 'GET' && url.searchParams.has('turn')) {
-      const turn = url.searchParams.get('turn')!;
-      const list = Object.values(state.events).flat().filter((e) => e.turn === turn);
-      return json({ store: 'st_1', events: list, next_after: null });
+    if (m && method === 'GET') {
+      return json(sessionEventsReply(decodeURIComponent(m[1]), Object.values(state.events).flat(), url.searchParams));
     }
     if (p === '/api/v0/events') {
       const stream = new ReadableStream<Uint8Array>({

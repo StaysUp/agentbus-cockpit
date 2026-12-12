@@ -11,6 +11,7 @@ import { FOLDER_CHECK_POLL_MS, LiveDataSource } from '../data/LiveDataSource';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent } from '../types';
 import { choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, panelOpen, render, rowSession, selectIn, shownSession } from './helpers';
+import { oneTurnReply, sessionEventsReply } from './fakeApi';
 
 const BASE = 'http://cockpit.test';
 
@@ -234,35 +235,13 @@ function fakeService(opts: {
     // (the list carries neither). The cockpit loads each shown turn's text here.
     const tm = p.match(/^\/api\/v0\/turns\/([^/]+)$/);
     if (tm && method === 'GET') {
-      const turnId = tm[1];
-      const named = url.searchParams.get('session');
-      for (const s of named ? [named] : Object.keys(state.events)) {
-        const t = buildTurns(s, state.events[s] ?? []).find((x) => x.id === turnId);
-        if (t) {
-          return json({
-            store: 'st_1',
-            seq,
-            turn: {
-              id: t.id,
-              session: s,
-              state: t.state,
-              started_seq: t.startedSeq,
-              prompt: t.detail!.rawPrompt ?? '',
-              reply: t.detail!.agentResponse,
-              model: t.model,
-              model_calls: t.modelCalls,
-              ...opts.turnFields?.[t.id],
-            },
-          });
-        }
-      }
-      return json({ error: 'no such turn' }, 404);
+      const one = oneTurnReply(tm[1], state.events, url.searchParams, seq);
+      if (!one) return json({ error: 'no such turn' }, 404);
+      return json({ ...one, turn: { ...one.turn, ...opts.turnFields?.[tm[1]] } });
     }
     const m = p.match(/^\/api\/v0\/sessions\/([^/]+)\/events$/);
-    if (m && method === 'GET' && url.searchParams.has('turn')) {
-      const turn = url.searchParams.get('turn')!;
-      const list = Object.values(state.events).flat().filter((e) => e.turn === turn);
-      return json({ store: 'st_1', events: list, next_after: null });
+    if (m && method === 'GET') {
+      return json(sessionEventsReply(decodeURIComponent(m[1]), Object.values(state.events).flat(), url.searchParams));
     }
     if (p === '/api/v0/events') {
       const stream = new ReadableStream<Uint8Array>({

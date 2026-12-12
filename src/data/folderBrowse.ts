@@ -11,6 +11,8 @@
 //
 // Every API name this feature uses is here, so a change of shape is one edit.
 
+import { request } from './http';
+
 export const FOLDER_BROWSE_API = {
   list: '/api/v0/folder-lists',
   make: '/api/v0/folder-makes',
@@ -72,7 +74,7 @@ export async function makeFolder(http: BrowseHttp, req: { machine?: string; path
 // checked posts body to route, then reads the check it names until the
 // runner has answered. A refused check rejects with its reason.
 async function checked(http: BrowseHttp, route: string, body: Record<string, string>): Promise<Check> {
-  const res = await fetch(`${http.baseUrl}${route}`, {
+  const res = await request(`${http.baseUrl}${route}`, {
     method: 'POST',
     headers: { ...http.headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -82,7 +84,7 @@ async function checked(http: BrowseHttp, route: string, body: Record<string, str
   if (!check) throw new Error('the service named no folder check');
   const deadline = Date.now() + http.timeoutMs;
   for (;;) {
-    const r = await fetch(`${http.baseUrl}${FOLDER_BROWSE_API.check(check)}`, { headers: http.headers });
+    const r = await request(`${http.baseUrl}${FOLDER_BROWSE_API.check(check)}`, { headers: http.headers });
     if (!r.ok) throw new Error(await reasonOf(r));
     const c = (await r.json()) as Check;
     if (c.state !== FOLDER_BROWSE_API.checking) {
