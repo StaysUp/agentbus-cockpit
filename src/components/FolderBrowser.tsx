@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { badFolderName, childPath, FolderListing } from '../data/folderBrowse';
 import { Button } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
-import { PlusIcon } from './Icons';
+import { FolderIcon, PlusIcon } from './Icons';
 import { Notice } from './Notice';
 import { LOADING } from '../words';
 
@@ -42,7 +42,8 @@ export function pathParts(path: string, home: string): { label: string; path: st
 }
 
 // Choose a folder, over the New session dialog: the folder shown as parts at
-// the top (a part goes up to it), its child folders (one goes into it), and
+// the top (a part goes up to it), a ".." row that goes up one level (none at
+// the machine's root), its child folders (one click goes into it), and
 // + New folder at the end. It only picks a folder; the dialog starts the
 // session.
 export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder, makeFolder, onPick, onCancel }) => {
@@ -128,12 +129,27 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
       {error && (
         <div className="nd-recent">
           <button type="button" className="pick fd-home" onClick={() => go(undefined)}>
-            <code>~</code>
+            <FolderIcon />
+            <span className="fd-name">~</span>
           </button>
         </div>
       )}
       {shown && !error && (
         <div className="nd-recent fd-list" role="list" aria-label="Folders">
+          {shown.parent && (
+            <button
+              type="button"
+              role="listitem"
+              className="pick fd-up"
+              title={shown.parent}
+              aria-label="Up one level"
+              disabled={busy}
+              onClick={() => go(shown.parent)}
+            >
+              <FolderIcon />
+              <span className="fd-name">..</span>
+            </button>
+          )}
           {visible.map((f) => (
             <button
               type="button"
@@ -144,7 +160,8 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
               disabled={busy}
               onClick={() => go(childPath(shown.path, f))}
             >
-              <code>{f}</code>
+              <FolderIcon />
+              <span className="fd-name">{f}</span>
             </button>
           ))}
           {visible.length === 0 && <div className="nd-note fd-empty">No folders here.</div>}

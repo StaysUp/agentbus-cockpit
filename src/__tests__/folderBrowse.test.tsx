@@ -230,6 +230,40 @@ describe('Choose a folder', () => {
     expect(b).toHaveBeenLastCalledWith(undefined, HOME);
   });
 
+  it('each row has the Folder icon and its name in the UI font; the path parts too, never monospace', async () => {
+    await open();
+    await browse();
+    const rows = [...picker()!.querySelectorAll('.fd-list .fd-child, .fd-list .fd-up')];
+    expect(rows.length).toBe(3);
+    for (const row of rows) {
+      expect(row.querySelector('svg.lucide-folder')).not.toBeNull();
+      expect(row.querySelector('.fd-name')).not.toBeNull();
+      expect(row.querySelector('code')).toBeNull();
+    }
+    expect(picker()!.querySelector('.fd-path code, .fd-list code')).toBeNull();
+    // The stylesheet side (no monospace rule) is in folderBrowseCss.test.ts.
+  });
+
+  it('".." at the top goes up one level, and is absent at the machine\'s root', async () => {
+    const { browse: b } = await open();
+    await type(field(), `${HOME}/Sites`);
+    await browse();
+    const first = picker()!.querySelector('.fd-list')!.firstElementChild!;
+    expect(first.classList.contains('fd-up')).toBe(true);
+    expect(first.textContent).toBe('..');
+    await click(first);
+    await until(() => crumbs().length === 1, 'home to be listed');
+    expect(b).toHaveBeenLastCalledWith(undefined, HOME);
+    expect(children()).toEqual(['Sites', 'notes']);
+    // From the home it goes on up, out of it, to the root, where it is gone.
+    await click(picker()!.querySelector('.fd-up'));
+    await until(() => crumbs().map((c) => c.textContent).join('/') === '//Users', '/Users to be listed');
+    await click(picker()!.querySelector('.fd-up'));
+    await until(() => crumbs().length === 1 && crumbs()[0].textContent === '/', 'the root to be listed');
+    expect(b).toHaveBeenLastCalledWith(undefined, '/');
+    expect(picker()!.querySelector('.fd-up')).toBeNull();
+  });
+
   it('Use this folder fills the field and keeps everything else in the form', async () => {
     const { onStart } = await open();
     await type(nameField(), 'my session');

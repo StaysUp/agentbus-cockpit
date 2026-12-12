@@ -538,6 +538,9 @@ interface TurnBlockProps {
   onSelect: (turn: Turn) => void;
   onOpenSession?: (sessionId: string) => void;
   onStopAsked?: (turn: string) => Promise<'stopping' | 'not-running'>;
+  // Given only to the running turn the person can stop: its Stop, at the
+  // right end of its status line.
+  onStopTurn?: () => Promise<void>;
   // For a delivered answer: the ask it answers, when the cockpit has it.
   replyAsk?: string;
   // Tells the column which element shows the turn, for the scroll.
@@ -561,6 +564,7 @@ const TurnBlock = React.memo(function TurnBlock({
   onSelect,
   onOpenSession,
   onStopAsked,
+  onStopTurn,
   replyAsk,
   register,
 }: TurnBlockProps) {
@@ -586,6 +590,14 @@ const TurnBlock = React.memo(function TurnBlock({
   // breaks between facts and between the parts of the agent's name,
   // never inside one.
   const head = turnHeadFacts(turnAgentName(turn, agents), model);
+  // The running turn's Stop, the same control as a Waiting on row's. It is
+  // never beside Send: a second click after a steer lands on Send's spot,
+  // which can never stop the turn. A click on it does not open the turn.
+  const stopSlot = onStopTurn ? (
+    <span className="wait-stop-slot" onClick={(e) => e.stopPropagation()}>
+      <WaitStop onStop={onStopTurn} stopping={stopping} />
+    </span>
+  ) : null;
   const facts = [
     head.agent.length > 0 ? (
       <i className="tb-agent">
@@ -686,6 +698,8 @@ const TurnBlock = React.memo(function TurnBlock({
                 <span className="live-text">{STATE.working}</span>
               </span>
             )}
+            {/* Stop sits at the right end of the status line. */}
+            {stopSlot}
           </div>
         )}
 
@@ -735,6 +749,9 @@ const TurnBlock = React.memo(function TurnBlock({
               {turn.state === 'failed' && !turn.stopped && turn.error ? ` · ${turn.error}` : ''}
             </span>
           )}
+          {/* No live line yet (its events have not come): Stop sits by the
+              foot's state instead. */}
+          {!showLive && stopSlot}
           {(turn.discarded || discarded) && (
             <span className="tb-discarded" title="A Discard dropped this turn's changes">
               Discarded
@@ -917,6 +934,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     (id: string) => (latest.current.onStopAsked ? latest.current.onStopAsked(id) : Promise.resolve('not-running' as const)),
     []
   );
+  // The running turn's Stop: one function for the column's life, calling the
+  // latest stop (set below, once it is defined).
+  const stopRef = useRef<() => Promise<void>>(async () => {});
+  const stopLast = useCallback(() => stopRef.current(), []);
   const scrollToEnd = () => {
     const el = msgsRef.current;
     if (!el) return;
@@ -1181,17 +1202,6 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 
   const lastTurn = session.turnsList[session.turnsList.length - 1];
   const lastState = lastTurn?.state;
-  // The reply is in but the service has not stored run.ended yet (it
-  // holds the turn open for its last writes). Send waits for that close. With
-  // the turn's events, its status says so (a reply beside a tool call is not
-  // the last one); without them, any reply counts.
-  const lastEvents = lastTurn ? liveEventsOf(lastTurn) : undefined;
-  const lastStatus = lastEvents && lastEvents.length > 0 ? liveStatus(lastEvents, now, lastTurn.agent) : undefined;
-  const finishing =
-    pending.every((p) => p.state === 'failed' || p.state === 'delivered') &&
-    turnAtWork(lastState) &&
-    (lastStatus ? lastStatus.state !== 'starting' && lastStatus.state !== 'model' && lastStatus.state !== 'tools' && lastStatus.state !== 'agent' : !!(lastTurn?.detail?.agentResponse || lastTurn?.reply));
-
   // The scroll is driven by one signal only: the id of the turn that is running,
   // or null. The turn list is authoritative and a turn never returns to running
   // once it ends, so a start and an end are read cleanly from it. Turns run one
@@ -1244,26 +1254,30 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const turnRunning = active > 0 || turnAtWork(lastState) || !!open;
   const why = !turnRunning && !resumable ? cannotContinue(session.turnsList) : null;
   const canSend = !!onSend && why === null;
-  // While the last turn runs, Stop shows. Only a turn a run started
-  // (it names its agent) can be stopped: the service refuses any other. A
-  // turn whose reply is in and that only waits for its close keeps
-  // "finishing…", unless a stop was already asked for.
-  const lastStopping = !!lastTurn && turnAtWork(lastState) && !!stopping?.has(lastTurn.id);
-  // While the last turn runs, Stop shows beside Send. Send reads Queue when
-  // the message will wait behind the running turn, or Send where it goes to
-  // that turn as a note (steer, below).
+  // Stop shows on the running turn whenever it can be stopped, whatever its
+  // status line says (starting, working, waiting on a background command or
+  // on its asks, holding for approval, no live events yet). One condition:
+  // the turn is at work and a run started it (it names its agent: the
+  // service refuses any other). It is the running turn, not the last one: a
+  // queued message's turn can sit after it, and has its own Cancel.
+  const stopTarget = session.turnsList.find((t) => turnAtWork(t.state));
+  const lastStopping = !!stopTarget && !!stopping?.has(stopTarget.id);
+  // While the last turn runs, Stop shows on its status line. Send reads
+  // Queue when the message will wait behind the running turn, or Send where
+  // it goes to that turn as a note (steer, below).
   const busy = active > 0 || turnAtWork(lastState);
-  const canStop = !!onStop && !!lastTurn?.agent && turnAtWork(lastState) && (lastStopping || !finishing);
+  const canStop = !!onStop && !!stopTarget?.agent;
 
   const stop = async () => {
-    if (!lastTurn || lastStopping) return;
+    if (!stopTarget || lastStopping) return;
     setSendError(null);
     try {
-      await onStop!(lastTurn);
+      await onStop!(stopTarget);
     } catch (err) {
       setSendError((err as Error).message);
     }
   };
+  stopRef.current = stop;
 
   // The session's one agent (0.6.14): the saved agent its first turn named,
   // else its latest turn's, else the one a new session was started on. A
@@ -1757,6 +1771,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   onSelect={selectTurn}
                   onOpenSession={onOpenSession ? openSessionOf : undefined}
                   onStopAsked={onStopAsked ? stopAsked : undefined}
+                  onStopTurn={canStop && turn.id === stopTarget?.id ? stopLast : undefined}
                   replyAsk={facts?.ask}
                   register={registerTurn}
                 />
@@ -1887,14 +1902,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             disabled={!canSend}
           />
           <div className="box-row">
-            {/* While the last turn can be stopped, Stop is its own button,
-                left of Send. Send stays where it is and never turns into
-                Stop, so a second click after a steer cannot stop the turn. */}
-            {canStop && (
-              <button type="button" className="go stop" disabled={lastStopping} onClick={stop}>
-                {lastStopping ? 'Stopping…' : 'Stop'}
-              </button>
-            )}
+            {/* The box holds only Send (or Queue). Stop is on the running
+                turn's status line. */}
             <button
               type="submit"
               className="go"
@@ -1947,9 +1956,11 @@ const WaitRow: React.FC<{
 );
 
 // Stop on a row: asks once, says Stopping… until the row goes, and shows a
-// refusal in the API's words.
-const WaitStop: React.FC<{ onStop: () => Promise<unknown> }> = ({ onStop }) => {
-  const [busy, setBusy] = useState(false);
+// refusal in the API's words. The running turn's status line uses it too,
+// with stopping given: the column then owns Stopping… and the refusal.
+const WaitStop: React.FC<{ onStop: () => Promise<unknown>; stopping?: boolean }> = ({ onStop, stopping }) => {
+  const [own, setBusy] = useState(false);
+  const busy = stopping ?? own;
   const [err, setErr] = useState<string | null>(null);
   const stop = async () => {
     setBusy(true);

@@ -95,11 +95,6 @@ code { font-size: .86em; }
 #c-reply .box { padding: 0.5rem 0.5rem 0.5rem 1rem; border-radius: var(--bubble-radius); display: flex; flex-wrap: wrap; align-items: flex-end; column-gap: 0.5rem; row-gap: 0.25rem; }
 #c-reply #input { font-size: 0.9375rem; flex: 1 1 14rem; min-width: 0; width: auto; padding: 0.3125rem 0; max-height: calc(1.35em * 10 + 0.625rem); overflow-y: auto; }
 #c-reply .box-row { flex: none; margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; min-width: 0; max-width: 100%; }
-/* Stop and Stopping… keep one width, so a changing label moves nothing. */
-#c-reply .go.stop:disabled { opacity: .5; }
-/* Stop sits left of Send while a turn runs, quiet, so Send keeps its place and look. */
-#c-reply .go.stop { background: var(--panel); color: var(--ink); border: 1.5px solid var(--line3); }
-#c-reply .go.stop:not(:disabled):hover { background: var(--hover); color: var(--ink); border-color: var(--ink3); }
 /* The agent for the next message, beside Send: quiet text until hovered (mockup v4, round 17). */
 #c-reply .next-agent { max-width: 10rem; min-width: 0; height: 2rem; }
 #c-reply .next-agent:disabled { cursor: default; opacity: .6; }
@@ -480,11 +475,15 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 /* Choose a folder (FolderBrowser.tsx), over New session: the path as parts,
    then the folders, in the picks' own look. A long list scrolls in place. */
 .nd-frow .nd-browse { flex: none; }
-.fd-path { display: flex; flex-wrap: wrap; align-items: baseline; font-family: var(--mono); }
-.fd-path .crumb { font-family: inherit; font-size: var(--fs-xs); }
+.fd-path { display: flex; flex-wrap: wrap; align-items: baseline; }
+.fd-path .crumb { font-size: var(--fs-s); }
 .fd-path .crumb.on { color: var(--ink); }
-.fd-path .crumb-sep { margin: 0 0.25rem; font-size: var(--fs-xs); }
+.fd-path .crumb-sep { margin: 0 0.25rem; font-size: var(--fs-s); }
 .folder-dialog .nd-recent { margin-top: 0; }
+/* A row: the folder icon, then the name in the UI's own font. */
+.fd-list .fd-child, .fd-list .fd-up, .folder-dialog .fd-home { display: flex; align-items: center; gap: 0.375rem; font-size: var(--fs-s); padding: 0.1875rem 0.375rem; }
+.fd-list .fd-child svg, .fd-list .fd-up svg, .folder-dialog .fd-home svg { flex: none; }
+.fd-list .fd-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fd-list { max-height: 16rem; overflow-y: auto; }
 .fd-list .fd-new { align-self: flex-start; }
 .nd-note { font-size: var(--fs-xs); color: var(--ink3); margin-top: -0.375rem; }
@@ -1411,8 +1410,13 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .wait-row .wait-title .origin-link { font-weight: 600; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .wait-row .wait-state { flex: none; color: var(--ink3); }
 .wait-row .wait-time { flex: none; color: var(--ink3); font-variant-numeric: tabular-nums; }
-.wait-row .wait-stop-slot { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 0.375rem; }
-.wait-row .wait-stop { font-size: var(--fs-s); }
+.wait-row .wait-stop-slot, .m-live .wait-stop-slot { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 0.375rem; }
+.wait-row .wait-stop, .m-live .wait-stop { font-size: var(--fs-s); }
+/* A running turn's status line: the line shrinks, its Stop keeps the right end. */
+.m-live > .live-line { flex: 0 1 auto; }
+.m-live .wait-stop-slot { padding-left: 0.5rem; }
+.tb-foot .wait-stop-slot { margin-left: 0; }
+.tb-foot .wait-stop { font-size: var(--fs-s); }
 
 /* A dot's state, one meaning per colour, from the theme (data/tree.ts
    toneOf): green working (the running dot), amber held for you, red failed,
