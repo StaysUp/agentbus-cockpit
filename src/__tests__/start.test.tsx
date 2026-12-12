@@ -570,6 +570,27 @@ describe('New session', () => {
     r.unmount();
   });
 
+  it.each([
+    { state: 'no sessions', sessions: [] },
+    { state: 'only archived sessions', sessions: [row('archived', { archived: true })] },
+  ])('opens the new agent dialog from the narrow Sessions list with $state', async ({ sessions }) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 900px)',
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const r = await mount(fakeService({ sessions, agents: AGENTS, saved: [] }));
+    try {
+      expect(r.container.querySelector('#app')?.getAttribute('data-column')).toBe('sessions');
+      const addAgent = r.container.querySelector('#sessions .next-step-go');
+      expect(addAgent?.textContent).toBe('Add agent');
+      await click(addAgent);
+      expect(document.querySelector('.agents-dialog')).not.toBeNull();
+    } finally {
+      r.unmount();
+    }
+  });
+
   it('with no agent saved, New waits and the chat says to add one first', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS, saved: [] });
     const r = await mount(svc);
