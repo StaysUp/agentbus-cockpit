@@ -29,6 +29,7 @@ import { SessionPanel } from './SessionPanel';
 import { folderLabel, useFolders } from '../data/folders';
 import { TurnChangesTab } from './Changes';
 import { ContextView } from './ContextView';
+import { AttachmentLightbox, FetchAttachmentFn, LightboxImage, TurnAttachments } from './Attachments';
 import { SessionContext, TurnChangesPage, TurnContext, TurnDiff } from '../types';
 
 interface RightPanelProps {
@@ -87,6 +88,8 @@ interface RightPanelProps {
   // outlive this panel while the apply preview takes its place. Absent:
   // kept here.
   tabs?: PanelTabs;
+  // Fetches persisted attachment bytes (GET /api/v0/attachments/{id}) with auth.
+  fetchAttachment?: FetchAttachmentFn;
 }
 
 type TabKey = 'result' | 'changes' | 'events' | 'model' | 'context' | 'tools' | 'prompt';
@@ -198,7 +201,9 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   panelOpen,
   tooBig,
   rev,
+  fetchAttachment,
 }) => {
+  const [lightbox, setLightbox] = useState<LightboxImage | null>(null);
   // A running turn's status from its events, read each second while it runs.
   const running = !!live && !!turn && turnAtWork(turn.state) && !!turn.detail;
   const now = useNow(running);
@@ -285,7 +290,13 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           Turn {turn.turnNumber} of {totalTurns}
         </span>
         <span className="ch-sub ph-t">
-          {turn.prompt.length > 50 || turn.promptTruncated ? `${turn.prompt.slice(0, 50)}…` : turn.prompt}
+          {turn.prompt
+            ? turn.prompt.length > 50 || turn.promptTruncated
+              ? `${turn.prompt.slice(0, 50)}…`
+              : turn.prompt
+            : turn.attachments && turn.attachments.length > 0
+              ? plural(turn.attachments.length, 'image')
+              : ''}
         </span>
       </PanelHead>
 
@@ -811,7 +822,19 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
 
         {tab === 'prompt' && (
           <div>
-            <textarea className="prompt prompt-box" readOnly rows={6} value={detail.prompt ?? turn.prompt} />
+            {((detail.prompt ?? turn.prompt) !== '' || !(turn.attachments && turn.attachments.length > 0)) && (
+              <textarea className="prompt prompt-box" readOnly rows={6} value={detail.prompt ?? turn.prompt} />
+            )}
+            {turn.attachments && turn.attachments.length > 0 && (
+              <div className={`prompt-atts${(detail.prompt ?? turn.prompt) === '' ? ' first' : ''}`}>
+                <div className="sub-h">Attached images</div>
+                <TurnAttachments
+                  attachments={turn.attachments}
+                  fetchAttachment={fetchAttachment}
+                  onOpen={setLightbox}
+                />
+              </div>
+            )}
 
             {detail.rawPrompt !== undefined && detail.rawPrompt !== detail.prompt && (
               <>
@@ -824,6 +847,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           </div>
         )}
       </div>
+      {lightbox && <AttachmentLightbox image={lightbox} onClose={() => setLightbox(null)} />}
     </section>
   );
 };
@@ -881,6 +905,7 @@ export const TabSum: React.FC<{ tab: TabKey; turn: Turn; detail: TurnDetail }> =
     case 'prompt': {
       const text = (detail.prompt ?? turn.prompt).trim();
       head = plural(text === '' ? 0 : text.split(/\s+/).length, 'word');
+      if (turn.attachments && turn.attachments.length > 0) facts.push(plural(turn.attachments.length, 'image'));
       break;
     }
     case 'events':

@@ -71,9 +71,10 @@ export function steerOf(m: {
   agent: string;
   command: boolean;
   text: string;
+  hasAttachments?: boolean;
 }): { steer: boolean; why?: string } {
   const r = m.running;
-  if (!m.steers || !r || m.command) return { steer: false };
+  if (!m.steers || !r || m.command || m.hasAttachments) return { steer: false };
   const runOn = r.agentId ?? r.agent;
   if (!runOn || runOn !== m.agent) return { steer: false };
   if (r.agent && NO_STEER.has(r.agent)) return { steer: false, why: notSteeredLine(STEER_API.notSupported, r.agent) };

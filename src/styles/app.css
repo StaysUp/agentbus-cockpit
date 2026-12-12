@@ -1506,3 +1506,41 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
    selected card's too. */
 #agents .ag-t b > .ag-name, #agents .pick.on .ag-t b > .ag-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: inherit; font-weight: inherit; color: inherit; }
 #agents .ag-t b > .s-icons { flex: none; }
+
+/* ---------- turn image attachments ---------- */
+/* Drop-zone highlight on the message box when dragging image files over it. */
+#c-reply .box.drop-over { border-color: var(--accent); background: var(--accent-soft); }
+/* Thumbnail strip inside the message box above the text input. */
+.att-strip { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.25rem 0 0.375rem; min-width: 0; }
+.att-chip { display: inline-flex; align-items: center; gap: 0.375rem; max-width: 14rem; min-width: 0; padding: 0.25rem 0.25rem 0.25rem 0.25rem; background: var(--bg); border: 1px solid var(--line2); border-radius: 0.5rem; }
+.att-thumb-btn { flex: none; width: 2.5rem; height: 2.5rem; border-radius: 0.375rem; overflow: hidden; display: grid; place-items: center; background: var(--panel); border: 1px solid var(--line); cursor: zoom-in; }
+.att-thumb { display: block; width: 100%; height: 100%; object-fit: cover; }
+.att-thumb-fallback { display: grid; place-items: center; color: var(--ink3); }
+.att-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.2; }
+.att-name { font-size: var(--fs-xs); font-weight: 550; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-size { font-size: var(--fs-xs); color: var(--ink3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.att-rm { flex: none; width: 1.5rem; height: 1.5rem; border-radius: 0.375rem; display: grid; place-items: center; color: var(--ink3); }
+.att-rm:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.att-rm:disabled { opacity: 0.4; cursor: default; }
+.att-add:disabled { opacity: 0.4; cursor: default; }
+.att-error { margin-top: 0.375rem; max-width: 45.6rem; }
+
+/* Persisted and pending image thumbnails inside a user turn bubble and Prompt tab. */
+.m-atts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem; max-width: 100%; }
+.m-atts:last-child { margin-bottom: 0; }
+.m-att { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.m-att-btn { display: inline-flex; align-items: center; justify-content: center; width: fit-content; padding: 0; border: 1px solid var(--line2); border-radius: 0.5rem; overflow: hidden; background: var(--panel); cursor: zoom-in; max-width: 100%; line-height: 0; }
+.m-att-btn:hover { border-color: var(--ink3); }
+.m-att-img { display: block; max-width: 14rem; max-height: 11rem; width: auto; height: auto; object-fit: cover; }
+.m-att-loading { display: inline-grid; place-items: center; width: 4.5rem; height: 4.5rem; border-radius: 0.5rem; background: var(--panel); border: 1px solid var(--line); color: var(--ink3); }
+.m-att-fallback { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.375rem 0.625rem; border-radius: 0.5rem; background: var(--panel); border: 1px solid var(--line2); color: var(--ink2); font-size: var(--fs-s); max-width: 100%; }
+.m-att-fallback-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.m-att-fallback-size { flex: none; font-size: var(--fs-xs); color: var(--ink3); font-variant-numeric: tabular-nums; }
+.prompt-atts { margin-top: 0.75rem; }
+.prompt-atts.first { margin-top: 0; }
+
+/* Full-size image lightbox dialog. */
+.new-dialog.att-lightbox { width: min(52rem, calc(100vw - 2rem)); max-width: calc(100vw - 2rem); }
+.att-lightbox-body { display: flex; justify-content: center; align-items: center; background: var(--bg); border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.5rem; overflow: hidden; }
+.att-lightbox-img { display: block; max-width: 100%; max-height: 70vh; width: auto; height: auto; object-fit: contain; border-radius: 0.25rem; }
+.att-lightbox-meta { font-size: var(--fs-xs); color: var(--ink3); font-variant-numeric: tabular-nums; }

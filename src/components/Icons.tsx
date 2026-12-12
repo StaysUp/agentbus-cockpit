@@ -18,6 +18,7 @@ import {
   Copy,
   FileDiff,
   Folder,
+  Image,
   LayoutGrid,
   Lock,
   Menu,
@@ -69,6 +70,10 @@ export const CopyIcon: React.FC = () => <Copy size={12} strokeWidth={1.7} aria-h
 export const TickIcon: React.FC = () => <Check size={13} strokeWidth={2.5} aria-hidden="true" />;
 
 export const CloseIcon: React.FC = () => <X size={16} strokeWidth={2.2} aria-hidden="true" />;
+
+export const SmallCloseIcon: React.FC = () => <X size={12} strokeWidth={2.2} aria-hidden="true" />;
+
+export const ImageIcon: React.FC = () => <Image size={15} strokeWidth={1.8} aria-hidden="true" />;
 
 // ShieldIcon marks a session that runs in a copy of the folder (Copy or Sandbox).
 export const ShieldIcon: React.FC = () => <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />;

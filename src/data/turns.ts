@@ -14,6 +14,7 @@ import {
   TurnState,
   Usage,
 } from '../types';
+import { readAttachments } from './attachments';
 
 // A turn's origin as turn.started and GET /api/v0/turns send it.
 export interface ApiOrigin {
@@ -167,6 +168,7 @@ export function turnDetail(rawEvents: CockpitEvent[]): TurnDetail {
   const events = bySeq(rawEvents);
   const start = events.find((e) => e.kind === 'turn.started');
   const rawPrompt = typeof start?.text === 'string' ? start.text : undefined;
+  const attachments = readAttachments(start?.attachments);
   const modelCalls = pairModelCalls(events);
   const toolCalls = pairToolCalls(events, events);
   // The answer is the last exchange's reply, whatever order replies arrived in.
@@ -178,6 +180,7 @@ export function turnDetail(rawEvents: CockpitEvent[]): TurnDetail {
     toolCalls,
     rawPrompt,
     prompt: rawPrompt === undefined ? undefined : extractCleanPrompt(rawPrompt),
+    attachments,
     agentResponse: text,
     answers: turnAnswers(events, modelCalls),
   };
@@ -319,6 +322,7 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
       endedAt: ended?.time,
       durationMs,
       prompt: detail.prompt ?? '',
+      attachments: detail.attachments,
       reply: reply.text || undefined,
       replyTruncated: reply.truncated,
       model: (lastCall?.requested.model as string) || undefined,
