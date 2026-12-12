@@ -18,6 +18,20 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+// Headers come at once, then the body stalls. As with a real fetch, the body
+// read stops with the signal's reason when the request is aborted.
+function headersThenStall() {
+  return vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('{"agents":['));
+        init?.signal?.addEventListener('abort', () => c.error(init.signal!.reason));
+      },
+    });
+    return new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+}
+
 // Starts p, then moves the fake clock past the limit; the rejection is
 // caught before the clock moves so it is never unhandled.
 async function afterLimit<T>(p: Promise<T>): Promise<unknown> {
@@ -97,6 +111,26 @@ describe('request', () => {
     expect((err as Error).name).toBe('AbortError');
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  // fetch settles at the headers; the body can still stall after them.
+  it('gives up when the body stalls after the headers', async () => {
+    vi.stubGlobal('fetch', headersThenStall());
+    const err = await afterLimit(request(`${BASE}/api/v0/agents`).then((r) => r.json()));
+    expect((err as Error).message).toBe(NO_ANSWER);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps the caller's own cancel while the body is still coming", async () => {
+    vi.stubGlobal('fetch', headersThenStall());
+    const cancel = new AbortController();
+    const p = request(`${BASE}/x`, { signal: cancel.signal }).then((r) => r.json());
+    const outcome = p.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    cancel.abort();
+    const err = await outcome;
+    expect((err as Error).name).toBe('AbortError');
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe('every AgentBus request/response call has the limit', () => {
@@ -122,6 +156,22 @@ describe('every AgentBus request/response call has the limit', () => {
     vi.stubGlobal('fetch', hung());
     const tc = new TurnsClient(BASE, 't');
     expect(((await afterLimit(tc.listOns())) as Error).message).toBe(NO_ANSWER);
+  });
+
+  it('LiveDataSource (agents), a body that stalls', async () => {
+    vi.stubGlobal('fetch', headersThenStall());
+    const err = await afterLimit(new LiveDataSource({ baseUrl: BASE }).listAgents());
+    expect((err as Error).message).toBe(NO_ANSWER);
+  });
+
+  it("Export's Cancel stops a page whose body is still coming", async () => {
+    vi.stubGlobal('fetch', headersThenStall());
+    const cancel = new AbortController();
+    const read = new LiveDataSource({ baseUrl: BASE }).getSessionEvents('c1', { signal: cancel.signal });
+    const outcome = read.catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    cancel.abort();
+    expect(await outcome).toMatchObject({ name: 'AbortError' });
   });
 
   it('folder browse', async () => {
