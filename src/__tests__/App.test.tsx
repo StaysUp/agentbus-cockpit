@@ -3,10 +3,16 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, LIST_REFRESH_MS } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
+import { eventsNow, resetClock } from '../data/liveStatus';
 import { CockpitEvent, DataSource, SessionSummary } from '../types';
 import { click, ev, flush, jsonl, liveReplay, nextTurn, render, openCall, rowSession, shownSession, untilAdvanced } from './helpers';
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  // The events clock's skew is module-global: left set, it shifts every other
+  // file's elapsed times. afterEach runs even when an assertion fails.
+  resetClock();
+});
 
 describe('App', () => {
   it('#9 subscribes, applies new events to the shown session, and unsubscribes on unmount', async () => {
@@ -261,5 +267,41 @@ describe('App', () => {
     expect(tab('Events').className).toContain('on');
     expect(r.container.querySelectorAll('#d-body tr.ev-open')).toHaveLength(1);
     r.unmount();
+  });
+  it('a new data source starts its own events clock (the previous service skew does not survive a connect)', async () => {
+    // Service A runs 90 seconds behind this browser: its events teach the
+    // events clock that skew. Cockpit keys App on the connection, so service
+    // B's connect remounts App with a fresh source; B's events must estimate
+    // their own offset, not start from A's. Without the mount reset, B's
+    // smallest-wins update cannot replace A's skew and B's fresh approval
+    // reads "timing out…".
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-05T09:00:00Z'));
+    // Service A: every event stamped 90 seconds AHEAD of the browser clock.
+    // The skew is negative, and noteEventTime keeps only the smallest, so a
+    // later synchronized service can never replace it — this is the stuck
+    // state. A's own countdowns are wrong the same way.
+    const first = liveReplay([]);
+    const r1 = await render(<App dataSource={first.source} />);
+    await flush();
+    await act(async () => {
+      first.push(ev({ seq: 1, session: 'live1', kind: 'session.registered', agent: 'claude', folder: '/w', time: '2026-11-05T09:01:30Z' }));
+    });
+    await flush();
+    // The skew was learned: the events clock now runs ahead of the browser's.
+    expect(eventsNow() - Date.now()).toBeGreaterThan(89_000);
+    r1.unmount();
+
+    // Service B: synchronized. A fresh source remounts App; its clock starts
+    // at zero, not at A's 90 seconds.
+    const second = liveReplay([]);
+    const r2 = await render(<App dataSource={second.source} />);
+    await flush();
+    await act(async () => {
+      second.push(ev({ seq: 2, session: 'live2', kind: 'session.registered', agent: 'claude', folder: '/w', time: '2026-11-05T09:00:01Z' }));
+    });
+    await flush();
+    expect(eventsNow() - Date.now()).toBeLessThan(2_000);
+    r2.unmount();
   });
 });

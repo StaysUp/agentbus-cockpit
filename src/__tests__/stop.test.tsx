@@ -142,6 +142,7 @@ const stops = (svc: ReturnType<typeof fakeService>) => svc.reqs.filter((q) => q.
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('The Stop button', () => {
@@ -167,6 +168,11 @@ describe('The Stop button', () => {
   });
 
   it('is not shown for a running turn no run started (traffic pointed at the gateway by hand)', async () => {
+    // Its events arrive on the snapshot path, not the stream, so nothing
+    // teaches the events clock this source's offset. Pin the system time to
+    // the events instead of leaning on clock state leaked from another test.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-05T09:00:05Z'));
     const handPointed = [
       ev({ session: 's1', kind: 'turn.started', turn: 'T1', text: 'hello' }),
       ev({ session: 's1', kind: 'model.requested', turn: 'T1', exchange: 'x1' }),
