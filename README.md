@@ -33,7 +33,7 @@ This repository is for working on the cockpit itself, with its dev server.
 
 ## Work on the cockpit
 
-You need Node.js 20.19 or later in the 20 line, or 22.12 or later (Vite needs one of these), and a
+You need Node.js 26, the current LTS line (`.nvmrc`; `nvm use` picks it), and a
 running AgentBus (`agentbus up`) of the same version.
 
 1. Start AgentBus:
