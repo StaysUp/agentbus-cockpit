@@ -415,6 +415,10 @@ export interface Pending {
   cancelling?: 'cancel' | 'edit';
   // Why a Cancel or Edit did not take, in plain words or the API's.
   cancelError?: string;
+  // A runner has its turn (QueuedTurn.working), which the session's turns do
+  // not list yet. Once set it stays: a turn a runner has started never waits
+  // for a runner again.
+  starting?: boolean;
 }
 
 // An asked session's title is cut to this many characters on its line; the
@@ -472,6 +476,9 @@ export interface QueuedRow {
   // Asked by AgentBus (a delivered result) or another agent, not the person:
   // it shows in the queue, and the person may not edit or cancel it.
   byOthers?: boolean;
+  // A runner has taken it and is getting it ready (the list reads it working
+  // with no start), as Pending.starting.
+  starting?: boolean;
 }
 
 // An update of a session's pending messages.
@@ -1115,6 +1122,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       turnsAtSend: turnCount,
       state: 'submitted',
       ahead: q.ahead,
+      starting: q.starting,
       turn: q.id,
       agent: q.agent,
       fromRecord: true,
@@ -1124,6 +1132,17 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     });
   }
   const aheadOf = new Map((queuedTurns ?? []).map((q) => [q.id, q.ahead]));
+  const startingOf = new Set((queuedTurns ?? []).flatMap((q) => (q.starting ? [q.id] : [])));
+  // A message whose turn the list shows starting keeps it, as when the queued
+  // turn's own read says so (Pending.starting): the next list may already leave
+  // the turn out (its start is recorded) before the session's turns list it.
+  const startingIds = [...startingOf].join(',');
+  useEffect(() => {
+    if (startingIds === '') return;
+    const ids = new Set(startingIds.split(','));
+    const marks = (x: Pending) => x.state === 'submitted' && !!x.turn && ids.has(x.turn) && !x.starting;
+    if (pending.some(marks)) setPending((list) => list.map((x) => (marks(x) ? { ...x, starting: true } : x)));
+  }, [startingIds, pending]);
   // A message the browser marked failed (the service took it but its answer
   // did not come back) that the record lists as queued by its key is that
   // queued turn: it shows as queued, with the turn's id and place in line,
@@ -1135,8 +1154,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // does not list yet (just sent, or failed) goes at the end.
   const asOwn = (p: Pending): Pending => {
     const q = p.state === 'failed' && !p.turn ? queuedByKey.get(p.key) : undefined;
-    if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'submitted', turn: q.id, ahead: q.ahead, error: undefined, queuedAt: undefined };
-    return p.state === 'submitted' && p.turn && aheadOf.has(p.turn) ? { ...p, ahead: aheadOf.get(p.turn) } : p;
+    if (q && !session.turnsList.some((t) => t.id === q.id))
+      return { ...p, state: 'submitted', turn: q.id, ahead: q.ahead, starting: q.starting, error: undefined, queuedAt: undefined };
+    return p.state === 'submitted' && p.turn && aheadOf.has(p.turn)
+      ? { ...p, ahead: aheadOf.get(p.turn), starting: p.starting || startingOf.has(p.turn) || undefined }
+      : p;
   };
   const ownByTurn = new Map<string, Pending>();
   for (const p of pending) {
@@ -1401,9 +1423,16 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   };
 
   // A queued message whose turn ends without starting (refused, stopped)
-  // shows as failed, with why.
+  // shows as failed, with why. A message whose turn a runner has taken shows
+  // as starting until the session's turns list it: in Copy and Sandbox the
+  // runner makes the copy first, which takes minutes on a large folder. Such
+  // a turn never goes back to the queue (a lost one fails with runner_lost),
+  // so the line never goes back to waiting.
   const sessionId = session.id;
   const waiting = pending.filter((p) => p.state === 'submitted' && p.turn).map((p) => p.turn!).join(',');
+  // The messages as now, for the poll to change a row only when it differs.
+  const pendingNow = useRef(pending);
+  pendingNow.current = pending;
   useEffect(() => {
     if (!queuedTurn || waiting === '') return;
     let active = true;
@@ -1414,6 +1443,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           if (!active) return;
           if (st.ended && st.failed)
             setPending((list) => list.map((x) => (x.turn === turn && x.state === 'submitted' ? { ...x, state: 'failed', error: st.why } : x)));
+          else if (st.working && pendingNow.current.some((x) => x.turn === turn && x.state === 'submitted' && !x.starting))
+            setPending((list) => list.map((x) => (x.turn === turn && x.state === 'submitted' ? { ...x, starting: true } : x)));
         } catch {
           // A read that fails is tried again on the next tick.
         }
@@ -1546,14 +1577,19 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               ? STATE.sending
               : p.state === 'pending'
                 ? 'sent to the running turn'
-              : p.state === 'submitted' && notSteeredLine(p.steer, ownHarness)
+              : // Why the message waits, until a runner takes its turn: then it is starting.
+                p.state === 'submitted' && !p.starting && notSteeredLine(p.steer, ownHarness)
                 ? `${STATE.submitted} · ${notSteeredLine(p.steer, ownHarness)}`
               : p.state === 'submitted'
-                ? p.ahead
-                  ? `${STATE.submitted} · runs after ${p.ahead === 1 ? 'the working turn' : `${p.ahead} turns`}`
-                  : p.queuedAt !== undefined && steadyNow() - p.queuedAt < RUNNER_WAIT_MS
-                    ? `${STATE.waiting} for ${p.agent === SHELL_HARNESS ? 'the command' : 'the agent'}`
-                    : `${STATE.submitted} · waiting for a runner`
+                ? p.starting
+                  ? modeOf(session) === 'direct'
+                    ? STATE.starting
+                    : `${STATE.starting} · getting the copy ready`
+                  : p.ahead
+                    ? `${STATE.submitted} · runs after ${p.ahead === 1 ? 'the working turn' : `${p.ahead} turns`}`
+                    : p.queuedAt !== undefined && steadyNow() - p.queuedAt < RUNNER_WAIT_MS
+                      ? `${STATE.waiting} for ${p.agent === SHELL_HARNESS ? 'the command' : 'the agent'}`
+                      : `${STATE.submitted} · waiting for a runner`
                 : `${STATE.waiting} for ${p.agent === SHELL_HARNESS ? 'the command' : 'the agent'}`}
           </span>
           {p.state === 'submitted' && p.turn && onCancelQueued && !p.byOthers && (

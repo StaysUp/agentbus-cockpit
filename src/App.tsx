@@ -37,7 +37,7 @@ import { runningAsks, startedByPerson, workTree } from './data/tree';
 import { turnAtWork } from './data/turnState';
 import { refreshNow } from './utils/useNow';
 import { versionLabel } from './utils/format';
-import { QueueSource } from './data/jobs';
+import { ApiTurn, QueueSource, takenNotStarted } from './data/jobs';
 import { useQueue } from './data/useJobs';
 import { useCommands } from './data/commands';
 import { addRun } from './data/shell';
@@ -441,10 +441,38 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   };
   const taskOfWorkspace = useMemo(() => workspaceTasks(allSessions ?? []), [allSessions]);
   // The shown session's queued turns, from the turn list already read every
-  // POLL_MS (queued ones come first): whoever asked for them. The list carries
-  // no prompt, so each turn's text is read once, as any turn's text is.
+  // POLL_MS (queued ones come first): whoever asked for them, with any a runner
+  // has taken but not started. The list carries no prompt, so each turn's text
+  // is read once, as any turn's text is.
   const [queuedTexts, setQueuedTexts] = useState<Record<string, string>>({});
-  const queuedAsked = (queueView && shownId ? queueView.ofSession(shownId) : []).filter((t) => t.state === 'submitted');
+  // A turn the list showed taken but not started keeps its row once the list
+  // reads it started and working, until the shown session lists the turn: the
+  // session's turns are read again only on its events, so for a moment the list
+  // can be ahead of them. The app keeps this from the list, not the
+  // conversation, so it holds across a switch to another session and back. A
+  // turn is forgotten once the session lists it, once it ends, or once the list
+  // no longer has it. One that ended before it started has no event to make the
+  // shown session read its turns again, so the app reads them: its record (a
+  // stop, or why its setup failed) then shows.
+  const sawTaken = useRef<Set<string>>(new Set());
+  for (const t of queueView?.turns ?? []) if (takenNotStarted(t)) sawTaken.current.add(t.id);
+  const shownTurns = new Set((shown?.session.turnsList ?? []).map((t) => t.id));
+  const startedAhead = (t: ApiTurn) => t.state === 'working' && sawTaken.current.has(t.id) && !shownTurns.has(t.id);
+  const shownTurnIds = [...shownTurns].join(',');
+  useEffect(() => {
+    if (!queueView) return;
+    const listed = new Map(queueView.turns.map((t) => [t.id, t]));
+    const shownList = new Set(shownTurnIds.split(','));
+    for (const id of [...sawTaken.current]) {
+      const t = listed.get(id);
+      if (t && t.state === 'working' && !shownList.has(id)) continue;
+      sawTaken.current.delete(id);
+      if (t && !t.started_seq && t.state !== 'submitted' && t.session === shownId) refreshTurns.current(t.session);
+    }
+  }, [queueView, shownTurnIds, shownId]);
+  const queuedAsked = (queueView && shownId ? queueView.ofSession(shownId) : []).filter(
+    (t) => t.state === 'submitted' || takenNotStarted(t) || startedAhead(t)
+  );
   const queuedIds = queuedAsked.map((t) => t.id).join(',');
   const queuedRead = useRef<Set<string>>(new Set());
   // The effect also runs on every refresh of the queue (queueView is new on
@@ -462,7 +490,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     }
   }, [dataSource, shownId, queuedIds, queueView]);
   const queuedRows: QueuedRow[] | undefined = queueView
-    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, prompt: queuedTexts[t.id], byOthers: !!t.origin }))
+    ? queuedAsked.map((t) => ({
+        id: t.id,
+        key: t.idempotency_key,
+        agent: t.agent_id ?? t.agent,
+        ahead: t.ahead,
+        prompt: queuedTexts[t.id],
+        byOthers: !!t.origin,
+        starting: takenNotStarted(t) || startedAhead(t) || undefined,
+      }))
     : undefined;
   const loading = allSessions === null;
   // A session's title, from the sessions the cockpit holds (GET /sessions).

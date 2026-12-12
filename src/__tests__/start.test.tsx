@@ -1591,6 +1591,156 @@ describe('The prompt box', () => {
     r.unmount();
   });
 
+  // A runner that took the turn makes the session's copy before the turn
+  // starts: on a large folder (a Windows drive under WSL2) that is over a
+  // minute, and the API reads the turn working the whole time.
+  describe('a message whose turn a runner has taken, before its start is recorded', () => {
+    const takenSvc = (mode: string | undefined, turnState: () => Record<string, unknown>, ahead?: number, answer?: Record<string, unknown>) => {
+      const svc = fakeService({
+        sessions: [row('s1', { resumable: true, ...(mode ? { mode } : {}) })],
+        events: { s1: oneTurn('s1', 'first') },
+        messages: (id) => json({ session: id, turn: 't_q', state: 'submitted', ...(ahead ? { ahead } : {}), ...answer }, 202),
+      });
+      const inner = svc.fn.getMockImplementation()!;
+      svc.fn.mockImplementation(async (input: string, init?: RequestInit) => {
+        if (new URL(input).pathname === '/api/v0/turns/t_q')
+          return json({ store: 'st_1', seq: 1, turn: { id: 't_q', session: 's1', agent: 'shell', folder: '', prompt: 'p', ...turnState() } });
+        return inner(input, init);
+      });
+      return svc;
+    };
+    const send = async (svc: ReturnType<typeof fakeService>) => {
+      const r = await mount(svc);
+      await setValue(box(r), 'go');
+      await submitForm(r.container.querySelector('#c-reply form'));
+      await settle();
+      return r;
+    };
+    const stateOf = (r: Awaited<ReturnType<typeof mount>>) => () => r.container.querySelector('.tb.pending .tb-state')?.textContent;
+
+    it('in a Copy session says it is getting the copy ready, not waiting for a runner', async () => {
+      vi.useFakeTimers();
+      const r = await send(takenSvc('copy', () => ({ state: 'working' })));
+      const state = stateOf(r);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5500);
+      });
+      expect(state()).toBe('starting · getting the copy ready');
+      // Still the queued row, with Cancel: the turn has not started in the record.
+      expect(r.container.querySelector('.tb.pending.queued .pend-cancel')).not.toBeNull();
+      r.unmount();
+    });
+
+    it('a message the running turn did not take says why it waits, then starting once a runner takes its turn', async () => {
+      vi.useFakeTimers();
+      let taken = false;
+      const r = await send(takenSvc('copy', () => ({ state: taken ? 'working' : 'submitted' }), undefined, { message: 'm_q', steer: 'too_long' }));
+      const state = stateOf(r);
+      expect(state()).toBe('submitted · Too long to give the running turn, so this one runs after it.');
+      taken = true;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5500);
+      });
+      expect(state()).toBe('starting · getting the copy ready');
+      r.unmount();
+    });
+
+    it('in a Direct session says starting', async () => {
+      vi.useFakeTimers();
+      const r = await send(takenSvc(undefined, () => ({ state: 'working' })));
+      const state = stateOf(r);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5500);
+      });
+      expect(state()).toBe('starting');
+      r.unmount();
+    });
+
+    it('sent behind an earlier turn, no longer says it runs after it once a runner has it', async () => {
+      vi.useFakeTimers();
+      const now: Record<string, unknown> = { state: 'submitted', ahead: 1 };
+      const r = await send(takenSvc('copy', () => now, 1));
+      const state = stateOf(r);
+      expect(state()).toBe('submitted · runs after the working turn');
+      // The earlier turn ended and a runner took this one: it makes the copy.
+      now.state = 'working';
+      delete now.ahead;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3500);
+      });
+      expect(state()).toBe('starting · getting the copy ready');
+      r.unmount();
+    });
+
+    it('says starting when the first read already has its start, before the session lists the turn', async () => {
+      vi.useFakeTimers();
+      const r = await send(takenSvc('copy', () => ({ state: 'working', started_seq: 99 })));
+      const state = stateOf(r);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5500);
+      });
+      expect(state()).toBe('starting · getting the copy ready');
+      r.unmount();
+    });
+
+    it('keeps saying starting once its start is recorded, until the session lists the turn', async () => {
+      vi.useFakeTimers();
+      const now: Record<string, unknown> = { state: 'submitted', ahead: 1 };
+      const r = await send(takenSvc('copy', () => now, 1));
+      const state = stateOf(r);
+      now.state = 'working';
+      delete now.ahead;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3500);
+      });
+      expect(state()).toBe('starting · getting the copy ready');
+      // The record has its start; the session's list has not caught up.
+      now.started_seq = 99;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3500);
+      });
+      expect(state()).toBe('starting · getting the copy ready');
+      r.unmount();
+    });
+
+    // A service whose turn list shows a turn a runner has taken but not
+    // started (staysup/agentbus#333): working, with no start recorded.
+    const listsTaken = (svc: ReturnType<typeof fakeService>, taken: () => Record<string, unknown> | undefined) => {
+      const inner = svc.fn.getMockImplementation()!;
+      svc.fn.mockImplementation(async (input: string, init?: RequestInit) => {
+        const url = new URL(input);
+        const t = taken();
+        if (t && url.pathname === '/api/v0/turns' && (init?.method ?? 'GET') === 'GET' && !url.searchParams.has('before')) {
+          const shown = url.searchParams.get('session');
+          if (shown === null || shown === 's1') {
+            const page = (await (await inner(input, init)).json()) as { turns: unknown[] };
+            return json({ ...page, turns: [{ session: 's1', agent: 'shell', folder: '', state: 'working', started_seq: 0, ...t }, ...page.turns] });
+          }
+        }
+        if (t && url.pathname === `/api/v0/turns/${t.id}`)
+          return json({ store: 'st_1', seq: 1, turn: { session: 's1', agent: 'shell', folder: '', prompt: 'echo hi', state: 'working', started_seq: 0, ...t } });
+        return inner(input, init);
+      });
+      return svc;
+    };
+
+    it('a session opened while a runner gets a turn ready does not show that turn as one that started', async () => {
+      vi.useFakeTimers();
+      const svc = listsTaken(
+        fakeService({ sessions: [row('s1', { resumable: true, mode: 'copy' })], events: { s1: oneTurn('s1', 'first') } }),
+        () => ({ id: 't_q', idempotency_key: 'k_q' })
+      );
+      const r = await mount(svc);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3500);
+      });
+      // The session is on screen with its one turn, and only that one.
+      expect(r.container.querySelector('#convo')?.textContent).toContain('first');
+      expect(r.container.querySelector('[data-turn="t_q"]')).toBeNull();
+      r.unmount();
+    });
+  });
+
   describe('a message still queued', () => {
     const queuedSvc = (stop: (turn: string) => Response) =>
       fakeService({

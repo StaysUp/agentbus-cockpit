@@ -670,10 +670,12 @@ export interface Started {
 }
 
 // Where a queued message's turn stands (GET /api/v0/turns/<id>): ended, and
-// why it ended without running when it did.
+// why it ended without running when it did. working: a runner has it (the API
+// reads it working), as while its runner makes the session's copy.
 export interface QueuedTurn {
   ended: boolean;
   failed: boolean;
+  working: boolean;
   why?: string;
 }
 

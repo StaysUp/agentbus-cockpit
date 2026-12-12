@@ -706,7 +706,7 @@ describe("A turn's Changes tab", () => {
       let page: TurnChangesPage = { count: 0, changes: [], next_before: null };
       const settledRef = { v: false };
       const getTurnChanges = vi.fn(async () => page);
-      const queuedTurn = vi.fn(async () => ({ ended: settledRef.v, failed: false }));
+      const queuedTurn = vi.fn(async () => ({ ended: settledRef.v, failed: false, working: false }));
       const { source } = runningSource({ getTurnDiff: async () => diff, getTurnChanges, queuedTurn }, settledRef);
       const r = await render(<App dataSource={source} />);
       await flush();
