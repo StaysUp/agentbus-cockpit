@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // The first run's one next step: add an agent, sign it in, start a session.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { freshAgent, installedTools } from '../components/AgentsDialog';
 import { NextStep } from '../components/NextStep';
 import { nextStep } from '../data/nextStep';
-import { RunnerInfo, SavedAgent, SubscriptionList } from '../types';
-import { click, render, unmountAll } from './helpers';
+import { Harness, RunnerInfo, SavedAgent, SubscriptionList } from '../types';
+import { click, render, unmountAll, until } from './helpers';
 
 const CLAUDE: SavedAgent = { id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' };
 const CODEX: SavedAgent = { id: 'codex', name: 'Codex', harness: 'codex', access: 'subscription' };
@@ -85,5 +86,39 @@ describe('NextStep', () => {
   it('leaves out a button the source cannot act on', async () => {
     const r = await render(<NextStep step={{ kind: 'add-agent' }} />);
     expect(r.container.querySelector('.next-step-go')).toBeNull();
+  });
+});
+
+describe('the installed tools on the first run', () => {
+  const plan = { kind: 'subscription', label: 'Plan', models: [] };
+  const CLAUDE_CLI: Harness = { name: 'claude', found: true, version: '2.1.318', access: [plan] };
+  const OPENCODE: Harness = {
+    name: 'opencode',
+    found: true,
+    access: [{ kind: 'openrouter', label: 'OpenRouter', models: ['x-ai/grok-5', 'z-ai/glm-5'] }],
+  };
+
+  it('offers only a tool that is installed and can hold an agent', () => {
+    const missing: Harness = { ...CLAUDE_CLI, name: 'codex', found: false };
+    const off: Harness = { ...CLAUDE_CLI, name: 'gemini', disabled: true };
+    const shell: Harness = { name: 'shell', found: true, access: [{ kind: 'none', label: 'None', models: [] }] };
+    expect(installedTools([CLAUDE_CLI, missing, off, shell, OPENCODE])).toEqual([CLAUDE_CLI, OPENCODE]);
+  });
+
+  it('adds the agent the New agent form starts with', () => {
+    expect(freshAgent(CLAUDE_CLI)).toEqual({ name: 'Claude Code', harness: 'claude', access: 'subscription', mode: 'direct' });
+    expect(freshAgent(OPENCODE)).toMatchObject({ access: 'openrouter', model: 'x-ai/grok-5' });
+  });
+
+  it('adds one with a press, and shows the API words when it fails', async () => {
+    const add = vi.fn().mockRejectedValue(new Error('agent name already used'));
+    const r = await render(<NextStep step={{ kind: 'add-agent' }} tools={[CLAUDE_CLI]} onAddTool={add} onAddAgent={vi.fn()} />);
+    const button = r.container.querySelector('.next-step-tool')!;
+    expect(button.textContent).toBe('Add Claude Code 2.1.318');
+    expect(r.container.querySelector('.next-step-go')?.textContent).toBe('Add agent');
+    await click(button);
+    expect(add).toHaveBeenCalledWith(CLAUDE_CLI);
+    await until(() => !!r.container.querySelector('[role=alert]'), 'the error');
+    expect(r.container.querySelector('[role=alert]')?.textContent).toBe('agent name already used');
   });
 });

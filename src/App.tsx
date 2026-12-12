@@ -4,7 +4,7 @@ import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
 import { agentNameOf, authorHarnesses, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
-import { AgentsDialog } from './components/AgentsDialog';
+import { AgentsDialog, freshAgent, installedTools } from './components/AgentsDialog';
 import { SettingsPage } from './components/SettingsPage';
 import { AppsPage, AppsApi } from './components/AppsPage';
 import { MachinesPage } from './components/MachinesPage';
@@ -58,6 +58,7 @@ import {
   SessionList,
   SessionSummary,
   TurnOrigin,
+  Harness,
   ShellRun,
   Started,
   SubscriptionList,
@@ -1100,6 +1101,20 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     canStart && allSessions
       ? nextStep(savedAgents, dataSource.listSubscriptions ? subs : null, allSessions.length, runners.runners)
       : null;
+  // While no agent exists, the tools already installed, offered one press each.
+  const [tools, setTools] = useState<Harness[]>();
+  const offerTools = firstStep?.kind === 'add-agent' && canKeepAgents;
+  useEffect(() => {
+    if (!offerTools) return;
+    let active = true;
+    loadHarnesses().then(
+      (hs) => active && setTools(installedTools(hs)),
+      () => undefined
+    );
+    return () => {
+      active = false;
+    };
+  }, [offerTools, loadHarnesses]);
   // The folders the runners own, by reference: a turn built from a snapshot
   // on another machine names its folder by reference, and this gives its
   // name. Read again when the list of sessions grows (a new folder), and
@@ -2121,6 +2136,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
                     : undefined
                 }
                 onNewSession={(agent) => setNewSession({ agent })}
+                tools={tools}
+                onAddTool={async (h) => {
+                  await dataSource.createAgent!(freshAgent(h));
+                  setAgentsKey((k) => k + 1);
+                }}
               />
             ) : (
               <p className="empty">
