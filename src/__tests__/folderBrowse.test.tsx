@@ -56,8 +56,11 @@ const children = () => [...document.querySelectorAll<HTMLButtonElement>('.folder
 const childButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('.folder-dialog .fd-child')].find((b) => b.textContent === name)!;
 const byText = (scope: ParentNode, sel: string, text: string) => [...scope.querySelectorAll<HTMLElement>(sel)].find((b) => b.textContent?.trim() === text) ?? null;
 
-async function open(opts: { machines?: RunnerInfo[]; refuseMake?: string } = {}) {
-  const browse = vi.fn(async (_machine: string | undefined, path?: string) => listing(path ?? HOME));
+async function open(opts: { machines?: RunnerInfo[]; refuseMake?: string; refuseList?: { path: string; error: string } } = {}) {
+  const browse = vi.fn(async (_machine: string | undefined, path?: string) => {
+    if (opts.refuseList && path === opts.refuseList.path) throw new Error(opts.refuseList.error);
+    return listing(path ?? HOME);
+  });
   const make = vi.fn(async (_machine: string | undefined, path: string, name: string) => {
     if (opts.refuseMake) throw new Error(opts.refuseMake);
     return `${path}/${name}`;
@@ -409,5 +412,99 @@ describe('Choose a folder', () => {
     expect(picker()!.querySelector('.fd-make-error')!.textContent).toBe('a folder of that name is already there');
     expect(picker()!.querySelector('input[name="new-folder"]')).not.toBeNull();
     expect(field().value).toBe('');
+  });
+});
+
+// Each step replaces the row that had focus, or greys it out while the next
+// listing loads. Focus is put back inside the picker, never left on the page
+// body, where the next Tab would leave the picker for the page behind it.
+describe('Choose a folder: keyboard focus', () => {
+  const focused = () => document.activeElement as HTMLElement | null;
+  const press = async (el: Element | null, key: string) => {
+    await act(async () => {
+      el!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    });
+  };
+
+  it('opens with focus on the first row of the list: "..", or at the root the first control in the list', async () => {
+    await open();
+    await browse();
+    expect(focused()).toBe(picker()!.querySelector('.fd-up'));
+    unmountAll();
+    await open();
+    await type(field(), '/');
+    await browse();
+    expect(picker()!.querySelector('.fd-up')).toBeNull();
+    expect(focused()).toBe(picker()!.querySelector('.fd-list button'));
+  });
+
+  it('a folder gone into puts focus on ".." in its list', async () => {
+    await open();
+    await browse();
+    const row = childButton('Sites');
+    row.focus();
+    await click(row);
+    await until(() => children().includes('agentbus'), 'Sites to be listed');
+    expect(focused()).toBe(picker()!.querySelector('.fd-up'));
+  });
+
+  it('".." and a path part put focus on the first row of the folder they list', async () => {
+    await open();
+    await type(field(), `${HOME}/Sites/agentbus`);
+    await browse();
+    const up = picker()!.querySelector<HTMLButtonElement>('.fd-up')!;
+    up.focus();
+    await click(up);
+    await until(() => crumbs().length === 2, 'Sites to be listed');
+    expect(focused()).toBe(picker()!.querySelector('.fd-up'));
+    const home = crumbs()[0];
+    home.focus();
+    await click(home);
+    await until(() => crumbs().length === 1, 'home to be listed');
+    expect(focused()).toBe(picker()!.querySelector('.fd-up'));
+  });
+
+  it('Esc in the name box closes it and puts focus on New folder', async () => {
+    await open();
+    await browse();
+    await click(picker()!.querySelector('.fd-new'));
+    const box = picker()!.querySelector('input[name="new-folder"]');
+    expect(focused()).toBe(box);
+    await press(box, 'Escape');
+    expect(picker()!.querySelector('input[name="new-folder"]')).toBeNull();
+    expect(picker()).not.toBeNull();
+    expect(focused()).toBe(picker()!.querySelector('.fd-new'));
+  });
+
+  it('a folder made puts focus in the list of the new folder', async () => {
+    await open();
+    await browse();
+    await click(picker()!.querySelector('.fd-new'));
+    const box = picker()!.querySelector('input[name="new-folder"]');
+    await type(box, 'new');
+    await press(box, 'Enter');
+    await until(() => crumbs().length === 2, 'the list to move into the new folder');
+    expect(focused()).toBe(picker()!.querySelector('.fd-up'));
+  });
+
+  it('a refused name keeps focus in the name box', async () => {
+    await open({ refuseMake: 'a folder of that name is already there' });
+    await browse();
+    await click(picker()!.querySelector('.fd-new'));
+    const box = picker()!.querySelector('input[name="new-folder"]');
+    await type(box, 'notes');
+    await press(box, 'Enter');
+    await until(() => !!picker()!.querySelector('.fd-make-error'), 'the refusal');
+    expect(focused()).toBe(picker()!.querySelector('input[name="new-folder"]'));
+  });
+
+  it('a folder that cannot be listed puts focus on ~, the way back', async () => {
+    await open({ refuseList: { path: `${HOME}/Sites`, error: 'permission denied' } });
+    await browse();
+    const row = childButton('Sites');
+    row.focus();
+    await click(row);
+    await until(() => !!picker()!.querySelector('.fd-home'), 'the error');
+    expect(focused()).toBe(picker()!.querySelector('.fd-home'));
   });
 });

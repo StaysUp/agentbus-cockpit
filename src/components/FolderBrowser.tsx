@@ -57,6 +57,28 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
   // Only the latest listing asked for is shown: a slow answer to an earlier
   // click does not replace a later one.
   const asked = useRef(0);
+  // Where focus goes once the next render is on the page. Each control that
+  // had it is replaced (a listing) or disabled (while busy), so it is put
+  // back on purpose rather than left on the page body.
+  const focusNext = useRef<'list' | 'home' | 'new' | 'name' | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const homeRef = useRef<HTMLButtonElement | null>(null);
+  const nameRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    const at = focusNext.current;
+    if (!at) return;
+    focusNext.current = null;
+    const list = listRef.current;
+    const el =
+      at === 'home'
+        ? homeRef.current
+        : at === 'name'
+          ? nameRef.current
+          : at === 'new'
+            ? list?.querySelector<HTMLElement>('.fd-new')
+            : (list?.querySelector<HTMLElement>('button:not(:disabled)') ?? list);
+    el?.focus();
+  });
 
   const go = (path?: string) => {
     const n = ++asked.current;
@@ -69,11 +91,14 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
         setLoading(false);
         setNewName(null);
         setMakeError(null);
+        // The list's first control: "..", else the first folder, else New folder.
+        focusNext.current = 'list';
       },
       (err: Error) => {
         if (n !== asked.current) return;
         setError(err.message);
         setLoading(false);
+        focusNext.current = 'home';
       }
     );
   };
@@ -104,6 +129,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
     } catch (err) {
       setMakeError((err as Error).message);
       setMaking(false);
+      focusNext.current = 'name';
     }
   };
 
@@ -128,14 +154,14 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
       {error && <Notice kind="error">{error}</Notice>}
       {error && (
         <div className="nd-recent">
-          <button type="button" className="pick fd-home" onClick={() => go(undefined)}>
+          <button type="button" ref={homeRef} className="pick fd-home" onClick={() => go(undefined)}>
             <FolderIcon />
             <span className="fd-name">~</span>
           </button>
         </div>
       )}
       {shown && !error && (
-        <div className="nd-recent fd-list" role="list" aria-label="Folders">
+        <div className="nd-recent fd-list" role="list" aria-label="Folders" ref={listRef} tabIndex={-1}>
           {shown.parent && (
             <button
               type="button"
@@ -176,6 +202,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
               <div className="nd-frow fd-new-row">
                 <input
                   name="new-folder"
+                  ref={nameRef}
                   type="text"
                   aria-label="New folder name"
                   aria-invalid={makeError ? true : undefined}
@@ -196,6 +223,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
                       e.preventDefault();
                       setNewName(null);
                       setMakeError(null);
+                      focusNext.current = 'new';
                     }
                   }}
                   placeholder="Folder name"
