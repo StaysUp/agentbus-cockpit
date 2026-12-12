@@ -9,6 +9,7 @@ import { CardHead } from "./ConnectStep";
 import { APIKey, KeysApi, OpenRouterKey, vendorKeys } from "./OpenRouterKey";
 import { ineligibleWords, ownSignIn, usesOwnLogin } from "./SignInDot";
 import { OPENROUTER_EMPTY, orderModels } from "../data/openRouterModels";
+import { fetchRoleFile, readRoleFile, RoleFile } from "../data/roleFile";
 
 // The "+ Agent" form, and the same form to edit a saved agent: Name (filled
 // from harness and model until the person types one) and Description first,
@@ -176,6 +177,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const editing = edit?.id ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Start a new agent from a role file: a link or a file, whose front matter
+  // fills Name and Description. The model and mode are still the person's.
+  const [roleUrl, setRoleUrl] = useState("");
+  const [roleBusy, setRoleBusy] = useState(false);
+  const [roleError, setRoleError] = useState<string | null>(null);
+  const [roleNote, setRoleNote] = useState<string | null>(null);
+  const roleFile = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -272,6 +280,57 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       return f;
     });
 
+  // applyRole fills what the role file has. A missing name is the one the
+  // person must still give (the form needs one); a missing description is
+  // only said, since Description is optional.
+  const applyRole = (role: RoleFile) => {
+    update({
+      ...(role.name ? { name: role.name, named: true } : {}),
+      ...(role.description ? { description: role.description } : {}),
+    });
+    setRoleError(role.name ? null : "The role file has no name in its front matter.");
+    setRoleNote(
+      role.name && role.description
+        ? "Filled Name and Description from the role file."
+        : role.name
+          ? "Filled Name. The role file has no description."
+          : role.description
+            ? "Filled Description. The role file has no name."
+            : null,
+    );
+  };
+
+  // readRole runs one read (a link or a file) and fills the form, or shows
+  // the read's own words.
+  const readRole = async (read: () => Promise<RoleFile>) => {
+    setRoleBusy(true);
+    setRoleError(null);
+    setRoleNote(null);
+    try {
+      applyRole(await read());
+    } catch (err) {
+      setRoleError((err as Error).message);
+    } finally {
+      setRoleBusy(false);
+    }
+  };
+
+  const loadRoleUrl = () => {
+    const url = roleUrl.trim();
+    if (!url) {
+      setRoleError("Paste a link to a role file first.");
+      return;
+    }
+    void readRole(() => fetchRoleFile(url));
+  };
+
+  const pickRoleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    // Clear it, so picking the same file again reads it again.
+    e.target.value = "";
+    if (file) void readRole(() => readRoleFile(file));
+  };
+
   const fields = (f: FormState): AgentFields => {
     // Mode is always sent: POST /api/v0/agents requires it.
     const out: AgentFields = {
@@ -359,6 +418,48 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
             {/* While a save is in flight nothing in the form changes: the
                 answer closes the form with what was sent. */}
             <fieldset className="ad-set" disabled={busy}>
+              {!editing && (
+                <div className="ad-role">
+                  <FieldLabel name="Start from a role file" optional />
+                  <div className="ad-role-row">
+                    <input
+                      name="roleUrl"
+                      type="text"
+                      value={roleUrl}
+                      onChange={(e) => {
+                        setRoleUrl(e.target.value);
+                        setRoleError(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          loadRoleUrl();
+                        }
+                      }}
+                      placeholder="Paste a link to a markdown file"
+                      spellCheck={false}
+                      autoComplete="off"
+                      disabled={roleBusy}
+                    />
+                    <Button kind="secondary" small onClick={loadRoleUrl} disabled={roleBusy || !roleUrl.trim()}>
+                      {roleBusy ? "Loading…" : "Load"}
+                    </Button>
+                    <Button kind="secondary" small onClick={() => roleFile.current?.click()} disabled={roleBusy}>
+                      Choose file
+                    </Button>
+                    <input
+                      ref={roleFile}
+                      className="ad-file"
+                      type="file"
+                      accept=".md,.markdown,text/markdown,text/plain"
+                      onChange={pickRoleFile}
+                      disabled={roleBusy}
+                    />
+                  </div>
+                  {roleError && <Notice kind="error">{roleError}</Notice>}
+                  {roleNote && <span className="nd-note">{roleNote}</span>}
+                </div>
+              )}
               <label>
                 <FieldLabel name="Name" />
                 <input
