@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // The first run's one next step: add an agent, sign it in, start a session.
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { freshAgent, installedTools } from '../components/AgentsDialog';
 import { NextStep } from '../components/NextStep';
@@ -120,5 +121,8 @@ describe('the installed tools on the first run', () => {
     expect(add).toHaveBeenCalledWith(CLAUDE_CLI);
     await until(() => !!r.container.querySelector('[role=alert]'), 'the error');
     expect(r.container.querySelector('[role=alert]')?.textContent).toBe('agent name already used');
+    // An agent added another way moves the step on, and the old failure goes with it.
+    await act(async () => r.root.render(<NextStep step={{ kind: 'sign-in', agent: CLAUDE }} onAddTool={add} />));
+    expect(r.container.querySelector('[role=alert]')).toBeNull();
   });
 });

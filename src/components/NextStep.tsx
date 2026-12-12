@@ -72,7 +72,7 @@ export const NextStep: React.FC<{
           {label}
         </Button>
       )}
-      {error && (
+      {step.kind === 'add-agent' && error && (
         <Notice kind="error" inline role="alert">
           {error}
         </Notice>

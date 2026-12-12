@@ -2138,7 +2138,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
                 onNewSession={(agent) => setNewSession({ agent })}
                 tools={tools}
                 onAddTool={async (h) => {
-                  await dataSource.createAgent!(freshAgent(h));
+                  const saved = await dataSource.createAgent!(freshAgent(h));
+                  // The step moves on now, not when the list is read again, so Add can't send it twice.
+                  setSavedAgents((list) => [...(list ?? []), saved]);
                   setAgentsKey((k) => k + 1);
                 }}
               />
