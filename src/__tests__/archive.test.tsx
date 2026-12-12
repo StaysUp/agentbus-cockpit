@@ -8,7 +8,7 @@ import { App } from '../App';
 import { ARCHIVE_RUNNING } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { recordFileName, recordText } from '../data/exportRecord';
-import { click, ev, flush, liveReplay, render, untilPopstate } from './helpers';
+import { click, ev, flush, liveReplay, render, until, untilPopstate } from './helpers';
 
 const finished = [
   ev({ seq: 1, session: 'c1', kind: 'session.registered', agent: 'claude', folder: '/w' }),
@@ -329,6 +329,32 @@ describe('The live source', () => {
     await expect(read).rejects.toMatchObject({ name: 'AbortError' });
   });
 
+  // Cancel reaches the page request in flight (not only the next page): the
+  // fetch is aborted, the read rejects with an AbortError, and no later page
+  // is asked for.
+  it('cancels the page request in flight when the signal is aborted', async () => {
+    const ctl = new AbortController();
+    const signals: AbortSignal[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_, reject) => {
+            const s = init!.signal!;
+            signals.push(s);
+            s.addEventListener('abort', () => reject(s.reason));
+          })
+      )
+    );
+    const src = new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 'tok' });
+    const read = src.getSessionEvents('c1', { signal: ctl.signal });
+    await until(() => signals.length === 1, 'the first page request');
+    ctl.abort();
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(true);
+  });
+
   it('stops between pages when the signal is aborted, and asks for no later page', async () => {
     const ctl = new AbortController();
     const urls: string[] = [];
@@ -336,7 +362,8 @@ describe('The live source', () => {
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         urls.push(url);
-        expect(init?.signal).toBe(ctl.signal);
+        // A signal that follows ctl (request() adds its own time limit).
+        expect(init?.signal).toBeInstanceOf(AbortSignal);
         return new Response(JSON.stringify({ store: 's', events: [{ seq: urls.length }], next_after: urls.length }), { status: 200 });
       })
     );

@@ -8,6 +8,7 @@ import { STATE } from '../words';
 import { Usage } from '../types';
 import type { ApiOrigin } from './turns';
 import { turnOver, TurnState, withTurnState } from './turnState';
+import { request } from './http';
 
 // A turn's state, with A2A's names (turnState.ts maps an older service's).
 export type QueueState = TurnState;
@@ -162,7 +163,7 @@ export class TurnsClient implements QueueSource {
   private async call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json', Authorization: `Bearer ${this.token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(`${this.address}${path}`, {
+    const res = await request(`${this.address}${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -182,7 +183,7 @@ export class TurnsClient implements QueueSource {
   }
 
   async getCommand(id: string): Promise<ApiCommand | null> {
-    const res = await fetch(`${this.address}/api/v0/commands/${encodeURIComponent(id)}`, {
+    const res = await request(`${this.address}/api/v0/commands/${encodeURIComponent(id)}`, {
       headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` },
     });
     // 404: no such command. 410: the route is gone (a command is an asked
@@ -193,7 +194,7 @@ export class TurnsClient implements QueueSource {
   }
 
   async stopCommand(id: string): Promise<'stopping' | 'not-running'> {
-    const res = await fetch(`${this.address}/api/v0/commands/${encodeURIComponent(id)}/stop`, {
+    const res = await request(`${this.address}/api/v0/commands/${encodeURIComponent(id)}/stop`, {
       method: 'POST',
       headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` },
     });
@@ -205,7 +206,7 @@ export class TurnsClient implements QueueSource {
   }
 
   async listOns(): Promise<ApiOn[] | null> {
-    const res = await fetch(`${this.address}/api/v0/ons`, { headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` } });
+    const res = await request(`${this.address}/api/v0/ons`, { headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` } });
     // An older service has POST and DELETE on this path but no list.
     if (res.status === 404 || res.status === 405) return null;
     if (!res.ok) throw new Error(await apiError(res));
