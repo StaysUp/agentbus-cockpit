@@ -335,6 +335,19 @@ describe('the turn panel', () => {
     expect(a.qa('#d-head .strip > div > span').map((x) => x.textContent)).toEqual(['Cost', 'Tokens', 'Time', 'Turn']);
     a.r.unmount();
   });
+
+  it.each([
+    [2100, 'call 1 · 40 out · $0.25 · 2.1s'],
+    [640, 'call 1 · 40 out · $0.25 · 640ms'],
+    [0, 'call 1 · 40 out · $0.25 · 0ms'],
+    [undefined, 'call 1 · 40 out · $0.25'],
+  ])('the Tools tab call line shows latency %s with the one duration rule', async (latency, expected) => {
+    const record = events().map((e) => e.seq === 4 ? { ...e, latency_ms: latency } : e);
+    const a = await app(new ReplayDataSource(jsonl(record)));
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Tools'));
+    expect(a.q('#d-body .tcall')!.textContent).toBe(expected);
+    a.r.unmount();
+  });
 });
 
 describe('the model call panel', () => {
