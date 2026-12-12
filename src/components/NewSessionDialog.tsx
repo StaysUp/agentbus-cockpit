@@ -5,6 +5,8 @@ import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
 import { agentLine } from './AgentsDialog';
 import { Button, FieldLabel, Select } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
+import { FolderListing } from '../data/folderBrowse';
+import { FolderBrowser } from './FolderBrowser';
 import { CloseIcon, PlusIcon } from './Icons';
 import { Notice, WithCode } from './Notice';
 import { LOADING, PRODUCT, SESSION } from '../words';
@@ -39,6 +41,12 @@ interface NewSessionDialogProps {
   // the machine picked, in a folder on it. Empty or absent: a service that
   // names no machine, where the folder is a path on the one AgentBus runs on.
   machines?: RunnerInfo[];
+  // Browse: the machine's runner lists a folder's child folders (no path:
+  // its home). Absent: no Browse button.
+  browseFolder?: (machine: string | undefined, path?: string) => Promise<FolderListing>;
+  // New folder in Browse: the machine's runner makes name inside path, and
+  // resolves to the new folder's path. Absent: no New folder.
+  makeFolder?: (machine: string | undefined, path: string, name: string) => Promise<string>;
 }
 
 // A refused typed folder, in plain words. The service's own text is written
@@ -98,6 +106,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   onAddAgent,
   folders: allFolders = [],
   machines = [],
+  browseFolder,
+  makeFolder,
 }) => {
   const [agents, setAgents] = useState<SavedAgent[] | null>(null);
   const [harnesses, setHarnesses] = useState<Harness[] | undefined>(undefined);
@@ -192,6 +202,17 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     setMachine(m);
   };
   const several = wheres.length > 1;
+  // The row Browse is choosing a folder for (null: closed). It opens at the
+  // row's folder, else at the machine's home.
+  const [browsing, setBrowsing] = useState<number | null>(null);
+  // The picker lists one machine's folders: when the dialog's machine
+  // changes (picked, or first known once the machines load), it closes.
+  useEffect(() => setBrowsing(null), [machine]);
+  const browseStart = (w: Where | null): string | undefined => {
+    if (!w) return undefined;
+    const p = 'path' in w ? w.path.trim() : folderPaths?.get(w.ref);
+    return p || undefined;
+  };
   // A row shows its folder as the picks show it: a listed folder by its name,
   // a path as typed. One row or several, the same way.
   const rowText = (w: Where | null) => (!w ? '' : 'path' in w ? w.path : (folders.find((f) => f.ref === w.ref)?.name ?? w.ref));
@@ -338,7 +359,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     }
   };
 
+  // The picker is drawn beside the form, not inside it, so it is a dialog of
+  // its own over this one, and nothing in it submits the form.
+  const browseMachine = byMachine ? machine : undefined;
   return (
+    <>
     <Dialog title={`New ${SESSION}`} onClose={onClose} busy={starting} onSubmit={submit} className="session-dialog">
         <label>
           <FieldLabel name="Agent" />
@@ -420,6 +445,21 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                     spellCheck={false}
                     autoComplete="off"
                   />
+                  {browseFolder && (
+                    <Button
+                      kind="secondary"
+                      small
+                      className="nd-browse"
+                      aria-label={several ? `Browse for folder ${i + 1}` : 'Browse'}
+                      disabled={starting || !machineOk}
+                      onClick={() => {
+                        setActive(i);
+                        setBrowsing(i);
+                      }}
+                    >
+                      Browse
+                    </Button>
+                  )}
                   {several && (
                     <button
                       type="button"
@@ -498,5 +538,20 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           </Button>
         </DialogActions>
     </Dialog>
+    {browseFolder && browsing !== null && (
+      <FolderBrowser
+        start={browseStart(wheres[browsing] ?? null)}
+        listFolder={(path) => browseFolder(browseMachine, path)}
+        makeFolder={makeFolder ? (path, n) => makeFolder(browseMachine, path, n) : undefined}
+        onPick={(path) => {
+          const i = browsing;
+          setBrowsing(null);
+          setTypedRow(null);
+          setRow(i, { path });
+        }}
+        onCancel={() => setBrowsing(null)}
+      />
+    )}
+    </>
   );
 };

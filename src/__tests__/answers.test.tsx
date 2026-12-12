@@ -18,7 +18,7 @@ const ev = (kind: string, time: string, f: Partial<CockpitEvent> = {}): CockpitE
 // One turn: a first answer (a table for the person), a background command
 // ends, the agent resumes and answers again.
 const events = (): CockpitEvent[] => [
-  ev('turn.started', '2026-11-26T14:50:00Z', { text: 'pick one' }),
+  ev('turn.started', '2026-11-26T14:50:00Z', { text: 'pick one', agent: 'claude' }),
   ev('model.requested', '2026-11-26T14:56:40Z', { exchange: 'x1' }),
   ev('model.responded', '2026-11-26T14:56:48Z', { exchange: 'x1', text: '| a | b |\n|---|---|\n| 1 | 2 |' }),
   ev('turn.completed', '2026-11-26T14:56:49Z', { exchange: 'x1' }),
@@ -47,21 +47,34 @@ describe('a turn that answered twice', () => {
     ];
     function conversation(seen: CockpitEvent[], fetchedReply?: string) {
       const turnsList = buildTurns('s', seen);
-      if (fetchedReply !== undefined) turnsList[0] = { ...turnsList[0], reply: fetchedReply };
+      if (fetchedReply !== undefined) {
+        turnsList[0] = { ...turnsList[0], reply: fetchedReply, answers: [{ text: fetchedReply, time: run[4].time }] };
+      }
       const session = { ...summarizeSession('s', seen, turnsList), turnsList };
-      return <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} live={{ turn: 'T1', events: seen }} />;
+      return (
+        <ConvoColumn
+          session={session}
+          selectedTurn={null}
+          onSelectTurn={() => {}}
+          onStop={async () => {}}
+          live={{ turn: 'T1', events: seen }}
+        />
+      );
     }
     const r = await render(conversation(run.slice(0, 6)));
     const entries = [...r.container.querySelectorAll('.tb .m-agent, .tb .m-live')];
     expect(entries).toHaveLength(2);
     expect(entries[0].querySelector('table')).not.toBeNull();
     expect(entries[1].textContent).toContain('waiting on the model · call 2');
+    expect(r.container.querySelectorAll('.wait-stop')).toHaveLength(1);
+    expect(entries[1].querySelector('.wait-stop')).not.toBeNull();
 
     // Events can get ahead of the single-turn API. Its first reply still
     // appears once while the read of the second reply is in flight.
     await act(async () => r.root.render(conversation(run.slice(0, 7), run[3].text as string)));
     expect(r.container.querySelectorAll('.tb .m-agent')).toHaveLength(1);
     expect(r.container.querySelector('.tb .m-agent table')).not.toBeNull();
+    expect(r.container.querySelectorAll('.tb-foot .wait-stop')).toHaveLength(1);
 
     // The second reply arrives just before its turn.completed. Both answers
     // stay visible then and when the run ends.
@@ -73,6 +86,7 @@ describe('a turn that answered twice', () => {
       expect(answers[1].textContent).toBe('The build finished.');
       expect(r.container.querySelector('.tb .m-live')).toBeNull();
     }
+    expect(r.container.querySelector('.wait-stop')).toBeNull();
   });
 
   it('shows the first answer above the last in the conversation', async () => {
