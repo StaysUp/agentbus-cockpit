@@ -13,7 +13,7 @@ import { sessionAgent } from '../data/sessionAgent';
 import { modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
 import { TitleEdit } from './TitleEdit';
-import { ArrowDownIcon, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
+import { ArrowDownIcon, CopyButton, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
 import { CommandLine } from './CommandLine';
 import { ApiCommand } from '../data/jobs';
 import { ShellEntry } from './ShellEntry';
@@ -710,6 +710,12 @@ const TurnBlock = React.memo(function TurnBlock({
           <React.Fragment key={i}>
             <div className="m-agent md-reply earlier">
               <Markdown text={a.text} files={files} />
+              {/* An earlier reply is markdown too; copy its own source. */}
+              {!turn.replyTruncated && (
+                <div className="m-copy-row">
+                  <CopyButton text={a.text} copiedLabel="Copied" />
+                </div>
+              )}
             </div>
             <div className="tb-foot">
               <span className="tb-stat">
@@ -725,6 +731,14 @@ const TurnBlock = React.memo(function TurnBlock({
           <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
             {/* The agent's reply is markdown, shown formatted. The turn panel keeps it raw. */}
             <Markdown text={answer} cut={answerCut} files={files} />
+            {/* Copy the reply's markdown source, not the rendered HTML. Below
+                the reply, so it never covers a fenced block's copy button;
+                hidden while the reply is only the recorded preview. */}
+            {!turn.replyTruncated && (
+              <div className="m-copy-row">
+                <CopyButton text={answer} copiedLabel="Copied" />
+              </div>
+            )}
           </div>
         )}
 

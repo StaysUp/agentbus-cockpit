@@ -622,9 +622,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         // so the Changes and Context tabs follow every path and a settled turn
         // is current without each path having to know to bump.
         const prev = shownRef.current;
+        let moved: string[] = [];
         if (prev && prev.session.id === sessionId && isNewerList(prev.cursor, list)) {
           const was = new Map(prev.session.turnsList.map((t) => [t.id, t.state]));
-          const moved = list.turns.filter((t) => was.has(t.id) && was.get(t.id) !== t.state).map((t) => t.id);
+          moved = list.turns.filter((t) => was.has(t.id) && was.get(t.id) !== t.state).map((t) => t.id);
           if (moved.length > 0) {
             setTurnRev((cur) => {
               const next = { ...cur };
@@ -633,13 +634,25 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
             });
           }
         }
+        // A failed fetch leaves a moved turn without a text: its stale
+        // running-turn reply must not look complete, and the near-read must
+        // try again.
+        const missed = moved.filter((id) => !(id in texts));
+        for (const id of missed) nearReads.current.delete(`${sessionId}\n${id}`);
         setShown((s) =>
           s && s.session.id === sessionId && isNewerList(s.cursor, list)
             ? {
                 ...s,
                 session: { ...s.session, turnsList: keepRows(s.session.turnsList, list.turns) },
                 cursor: { store: list.store, seq: list.seq },
-                texts: Object.keys(texts).length > 0 ? { ...s.texts, ...texts } : s.texts,
+                texts:
+                  Object.keys(texts).length > 0 || missed.length > 0
+                    ? (() => {
+                        const next = { ...s.texts, ...texts };
+                        for (const id of missed) delete next[id];
+                        return next;
+                      })()
+                    : s.texts,
                 older: !!list.older,
               }
             : s
@@ -1657,6 +1670,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         answers: text?.replies ?? detail?.answers ?? t.answers,
         // A "!" line's output: text too, so from the single turn.
         output: text?.output ?? t.output,
+        // The reply is complete when it comes from the loaded texts or the
+        // turn's detail; otherwise the row holds the reply, and the row's
+        // own flag knows whether it is a short preview or the whole reply.
+        replyTruncated: (text?.reply ?? detail?.agentResponse) ? false : (t.replyTruncated ?? false),
       };
       const turn = detail ? { ...row, detail } : row;
       now.set(t.id, { row: t, text, detail, turn });
