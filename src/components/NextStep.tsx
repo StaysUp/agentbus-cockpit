@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NextStep as Step } from '../data/nextStep';
+import { Harness } from '../types';
 import { harnessName, SESSION } from '../words';
 import { Button } from './Controls';
 import { HintIcon } from './Icons';
@@ -13,7 +14,19 @@ export const NextStep: React.FC<{
   // Opens where the agent signs in: Machines for a plan, Keys for a key.
   onSignIn?: (agentId: string) => void;
   onNewSession?: (agentId?: string) => void;
-}> = ({ step, onAddAgent, onSignIn, onNewSession }) => {
+  // The tools already installed, each added with one press while no agent exists.
+  tools?: Harness[];
+  onAddTool?: (h: Harness) => Promise<void>;
+}> = ({ step, onAddAgent, onSignIn, onNewSession, tools, onAddTool }) => {
+  const [adding, setAdding] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const addTool = (h: Harness) => {
+    setAdding(true);
+    setError(null);
+    onAddTool!(h)
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setAdding(false));
+  };
   let text: string;
   let label: string;
   let act: (() => void) | undefined;
@@ -46,10 +59,23 @@ export const NextStep: React.FC<{
     <Notice kind="hint" className="next-step">
       <HintIcon />
       <span className="next-step-text">{text}</span>
+      {step.kind === 'add-agent' &&
+        onAddTool &&
+        tools?.map((h) => (
+          <Button key={h.name} kind="secondary" small className="next-step-tool" disabled={adding} onClick={() => addTool(h)}>
+            Add {harnessName(h.name, h.label)}
+            {h.version && ` ${h.version}`}
+          </Button>
+        ))}
       {act && (
         <Button kind="secondary" small className="next-step-go" onClick={act}>
           {label}
         </Button>
+      )}
+      {error && (
+        <Notice kind="error" inline role="alert">
+          {error}
+        </Notice>
       )}
     </Notice>
   );
