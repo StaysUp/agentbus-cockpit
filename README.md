@@ -85,6 +85,9 @@ button for it, so people using the cockpit never land there.
 - **Other agents answer in the conversation.** Ask in the chat, for example "ask codex to add a
   test". The answer comes back as the next turn.
 - **Click a turn** to see its result, prompt, events, every model call with its cost, and its tools.
+- **Discard** in Changes confirms the preview on screen when supported. If the preview changes or
+  the service can no longer check it, review the latest changes and confirm again. On older AgentBus
+  versions, Discard confirms all unapplied work, including turns that finish before it runs.
 
 ## Runners and Settings
 

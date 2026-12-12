@@ -1041,6 +1041,8 @@ export class LiveDataSource implements DataSource {
     // out, so the panel still shows the out-of-date warning.
     let stale = preview.stale;
     let why = preview.why;
+    let discardPreview = preview.discard_preview;
+    let discardPreviewEvent = preview.discard_preview_event;
     while (before !== null && before !== undefined && preview.event) {
       const pq = new URLSearchParams({ limit: '1000', event: preview.event, before: String(before) });
       const pr = await fetch(`${path}?${pq.toString()}`, { headers: this.headers() });
@@ -1051,9 +1053,12 @@ export class LiveDataSource implements DataSource {
         stale = true;
         why = page.why ?? why;
       }
+      // Later pages may see the preview lose eligibility for Discard.
+      if (page.discard_preview === true) discardPreview = true;
+      if (page.discard_preview_event !== discardPreviewEvent) discardPreviewEvent = undefined;
       before = page.next_before;
     }
-    return { ...preview, files, next_before: null, stale, why };
+    return { ...preview, files, next_before: null, stale, why, discard_preview: discardPreview, discard_preview_event: discardPreviewEvent };
   }
 
   // POST /api/v0/workspaces/<id>/apply: writes the workspace's unapplied
@@ -1079,17 +1084,24 @@ export class LiveDataSource implements DataSource {
     return readOutcome(await res.json());
   }
 
-  // POST /api/v0/workspaces/<id>/discard: drops the workspace's unapplied
-  // changes. 202 queued with the event to follow; the outcome names the turns
-  // whose file changes went (dropped_turns). 409 when another action is in
-  // flight. The conversation stays.
-  async discardWorkspace(workspace: string): Promise<DiscardState> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/discard`, {
+  // /discard-preview binds the reset to the confirmed preview. If that route
+  // is unavailable or rejects the preview, ask the caller to refresh. Only a
+  // workspace-wide confirmation may send /discard.
+  async discardWorkspace(workspace: string, previewEvent?: string): Promise<DiscardState> {
+    const guarded = previewEvent !== undefined;
+    const route = guarded ? 'discard-preview' : 'discard';
+    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/${route}`, {
       method: 'POST',
-      headers: this.headers(),
+      ...(guarded ? {
+        headers: { ...this.headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ preview_event: previewEvent }),
+        redirect: 'error',
+      } : { headers: this.headers() }),
     });
     if (res.ok) return res.json().catch(() => ({}));
-    throw new Error(await apiError(res));
+    const error = await apiError(res);
+    if (guarded && [404, 405, 412].includes(res.status)) return { state: 'stale', error };
+    throw new Error(error);
   }
 
   // POST /api/v0/workspaces/<id>/update: merges the person's folder as it is

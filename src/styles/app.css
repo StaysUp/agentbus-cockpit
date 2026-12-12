@@ -767,6 +767,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .apply-panel .ap-actions .ap-right,
 .apply-panel .ap-actions .ap-confirm { margin-left: auto; display: flex; align-items: center; gap: 0.5rem; flex: none; }
 .apply-panel .ap-confirm-q { font-size: var(--fs-s); color: var(--ink2); white-space: nowrap; }
+.apply-panel .ap-confirm-q.legacy { max-width: 25ch; white-space: normal; }
 .ch-conflict { display: block; margin-top: 0.125rem; font-size: var(--fs-xs); color: var(--bad); }
 .ch-file.conflict > .ch-path code { color: var(--bad); }
 .ch-files { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }

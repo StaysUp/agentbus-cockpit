@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { failedWords, followOutcome, ongoing, stalledWords, WorkspaceOutcome } from '../data/outcome';
 import { ApplyPreview, ApplyState, DiscardState, TurnChangesPage, TurnDiff, TurnDiffFile, UpdateState } from '../types';
 import { PanelHead } from './PanelHead';
@@ -322,7 +322,7 @@ interface ApplyPanelProps {
   // asks once, in place, before it runs. onDiscarded carries the turns whose
   // changes were dropped, so the conversation can mark them. Absent: no
   // Discard (a direct session, or a source that cannot discard).
-  discard?: () => Promise<DiscardState>;
+  discard?: (previewEvent?: string) => Promise<DiscardState>;
   onDiscarded?: (droppedTurns: string[]) => void;
   // On a sandbox session whose copy fell behind the folder (an apply was
   // refused because the folder changed), brings the folder into the copy by a
@@ -352,11 +352,27 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   // The reviewer the small picker shows; empty follows review.defaultAgent.
   const [reviewer, setReviewer] = useState('');
   const [applyError, setApplyError] = useState<string | null>(null);
-  // Discard asks once, in place: confirming shows the question beside Apply;
-  // discarding is true while the drop runs.
-  const [confirming, setConfirming] = useState(false);
+  // Keep the preview the person saw when they opened the confirmation.
+  const [discardConfirmation, setDiscardConfirmation] = useState<ApplyPreview | null>(null);
   const [discarding, setDiscarding] = useState(false);
+  const discardInFlight = useRef(false);
   const [discardError, setDiscardError] = useState<string | null>(null);
+  const [discardChanged, setDiscardChanged] = useState(false);
+  const [rejectedDiscardToken, setRejectedDiscardToken] = useState<string | null>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  const restoreDiscardFocus = useRef(false);
+  const dismissDiscard = useCallback(() => {
+    const focused = document.activeElement;
+    restoreDiscardFocus.current = focused === document.body || !!panelRef.current?.contains(focused);
+    setDiscardConfirmation(null);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (discardConfirmation || !restoreDiscardFocus.current) return;
+    restoreDiscardFocus.current = false;
+    const panel = panelRef.current;
+    (panel?.querySelector<HTMLButtonElement>('.ap-discard:not(:disabled)') ?? panel)?.focus();
+  }, [discardConfirmation]);
   // Update from the folder: updating while the merge runs, a plain result line
   // (updated, or N files still conflict), and an error.
   const [updating, setUpdating] = useState(false);
@@ -392,6 +408,21 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
 
   const state = asked?.state;
   const pending = !!asked && (!state || ongoing(state.state));
+
+  const matchingDiscard = discardConfirmation !== null && preview !== null && !error && !preview.stale && (
+    preview === discardConfirmation || (
+      !!preview.event && preview.event === discardConfirmation.event && preview.store === discardConfirmation.store &&
+      preview.discard_preview === discardConfirmation.discard_preview &&
+      preview.discard_preview_event === discardConfirmation.discard_preview_event
+    )
+  );
+  const confirming = discardConfirmation !== null && (matchingDiscard || discarding);
+  useEffect(() => {
+    if (!discardConfirmation || matchingDiscard || discarding) return;
+    dismissDiscard();
+    setDiscardChanged(true);
+    if (preview?.stale) refreshRef.current?.();
+  }, [discardConfirmation, matchingDiscard, discarding, preview?.stale, dismissDiscard]);
 
   // While mounted, a follow keeps reading; after, it stops.
   const mounted = useRef(true);
@@ -431,19 +462,29 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   };
 
   const doDiscard = async () => {
-    if (!discard) return;
+    if (!discard || !discardConfirmation || !matchingDiscard || !canDiscard || discardInFlight.current) return;
+    const token = discardConfirmation.discard_preview === true ? discardConfirmation.discard_preview_event : undefined;
     const at = Date.now();
+    discardInFlight.current = true;
     setDiscarding(true);
     setDiscardError(null);
     try {
-      const o = await follow(await discard());
+      const result = await discard(token);
+      if (result.state === 'stale') {
+        dismissDiscard();
+        setRejectedDiscardToken(token ?? null);
+        setDiscardError(result.error ?? 'The preview is out of date. Review the latest changes, then confirm again.');
+        refreshRef.current?.();
+        return;
+      }
+      const o = await follow(result);
       if (o.state === 'gone') return;
       if (o.state === 'failed') {
         setDiscardError(failedWords('discard', o));
       } else if (o.state === 'stalled') {
         setDiscardError(stalledWords('discard', at));
       } else {
-        setConfirming(false);
+        setDiscardConfirmation(null);
         noteEventRef.current();
         // The turns whose changes went, from the outcome of this discard.
         onDiscarded?.(o.dropped_turns ?? []);
@@ -452,6 +493,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
     } catch (err) {
       setDiscardError((err as Error).message);
     } finally {
+      discardInFlight.current = false;
       if (mounted.current) setDiscarding(false);
     }
   };
@@ -584,11 +626,13 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   const reviewers = review?.options ?? [];
   const reviewerId = reviewers.some((o) => o.id === reviewer) ? reviewer : review?.defaultAgent ?? '';
   const canReview = reviewers.length > 0 && has && !tooBig;
-  // How many files would be dropped, for the confirm question. Discard drops
-  // the copy's changes whether or not a file in the folder also changed, so a
-  // conflict does not block it.
-  const changedCount = preview ? preview.count || preview.files.length : 0;
-  const canDiscard = !!discard && has && !pending && !discarding && !tooBig;
+  const guardedDiscard = preview?.discard_preview === true;
+  const discardToken = preview?.discard_preview_event;
+  const eligibleDiscard = !!discardToken && discardToken === preview?.event;
+  const discardNeedsRefresh = !!discard && has && !error && !preview?.stale && guardedDiscard && !eligibleDiscard;
+  // A conflict in the person's folder does not block a reset of the copy.
+  const canDiscard = !!discard && has && !pending && !discarding && !tooBig && !error && !preview?.stale &&
+    (!guardedDiscard || (eligibleDiscard && discardToken !== rejectedDiscardToken));
   // Update is offered when an apply would be refused because the folder changed
   // since the copy was made: it brings the folder in so the apply can go.
   // Merge stands in for Review while files still hold the merge's markers
@@ -615,7 +659,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   const otherSaved = reviewers.some((o) => !!o.harness && !review?.authorHarnesses?.includes(o.harness));
 
   return (
-    <section id="right" className="apply-panel">
+    <section id="right" className="apply-panel" ref={panelRef} tabIndex={-1}>
       <PanelHead up={[]} onClose={onClose}>
         {has && !applied ? 'Changes not applied' : 'Changes'}
       </PanelHead>
@@ -645,16 +689,15 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
                         ? 'the changes are being written to your folder'
                         : preview.why || `your folder matches this ${SESSION}`}
                   </div>
-                  {preview.previewed_at && (
+                  {(preview.previewed_at || (discardNeedsRefresh && onRefresh)) && (
                     <div className="nd-note ap-asof">
-                      As of {new Date(preview.previewed_at).toLocaleString()}
+                      {preview.previewed_at && (
+                        <>As of {new Date(preview.previewed_at).toLocaleString()}{onRefresh && ' · '}</>
+                      )}
                       {onRefresh && (
-                        <>
-                          {' · '}
-                          <Button kind="link" small onClick={() => { noteEvent(); onRefresh(); }}>
-                            Refresh
-                          </Button>
-                        </>
+                        <Button kind="link" small onClick={() => { noteEvent(); onRefresh(); }}>
+                          Refresh
+                        </Button>
                       )}
                     </div>
                   )}
@@ -711,7 +754,13 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
               </Notice>
             )}
             {applyError && <Notice kind="error">{applyError}</Notice>}
-            {discardError && <Notice kind="error">{discardError}</Notice>}
+            {discardNeedsRefresh && (
+              <Notice kind="warn" role="status">Refresh Changes before discarding.</Notice>
+            )}
+            {discardChanged && !discardNeedsRefresh && (
+              <Notice kind="warn" role="status">The preview changed. Review the latest changes, then confirm again.</Notice>
+            )}
+            {discardError && <Notice kind="error" role="alert">{discardError}</Notice>}
             {updateError && <Notice kind="error">{updateError}</Notice>}
             {updateMsg && (
               <p className="nd-note" role="status">
@@ -755,13 +804,34 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
               </span>
             )}
             {confirming ? (
-              // The question in place, no pop-up window: Discard N files?
-              <span className="ap-confirm" role="group" aria-label="Discard changes">
-                <span className="ap-confirm-q">Discard {files(changedCount)}?</span>
-                <Button kind="secondary" className="ap-discard-no" onClick={() => setConfirming(false)} disabled={discarding}>
+              <span
+                key="discard-confirmation"
+                className="ap-confirm"
+                role="group"
+                aria-label="Discard changes"
+                onKeyDown={(e) => {
+                  if (e.key !== 'Escape' || discarding) return;
+                  e.preventDefault();
+                  dismissDiscard();
+                }}
+              >
+                {discardConfirmation.discard_preview === true ? (
+                  <span className="ap-confirm-q">Discard {files(discardConfirmation.count || discardConfirmation.files.length)}?</span>
+                ) : (
+                  <span className="ap-confirm-q legacy">Discard all unapplied work, including turns that finish before it runs?</span>
+                )}
+                <Button kind="secondary" autoFocus className="ap-discard-no" onClick={dismissDiscard} disabled={discarding}>
                   Cancel
                 </Button>
-                <Button kind="secondary" className="ap-discard-go" onClick={doDiscard} disabled={discarding}>
+                <Button
+                  kind="secondary"
+                  className="ap-discard-go"
+                  onClick={doDiscard}
+                  onKeyDown={(e) => {
+                    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+                  }}
+                  disabled={discarding || !canDiscard}
+                >
                   {discarding ? 'Discarding…' : 'Discard'}
                 </Button>
               </span>
@@ -786,7 +856,8 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
                     title="Drop these changes and reset the copy"
                     onClick={() => {
                       setDiscardError(null);
-                      setConfirming(true);
+                      setDiscardChanged(false);
+                      setDiscardConfirmation(preview);
                     }}
                   >
                     Discard
