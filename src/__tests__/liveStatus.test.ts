@@ -162,6 +162,30 @@ describe('liveStatus, finishing names what it waits on', () => {
     const st = at([...base, e('turn.completed', 3, { exchange: 'x1' })], 10);
     expect(st.line).toBe('waiting for Claude Code to exit · 7s');
   });
+
+  it('follows the next call and its tool when the same run resumes after an answer', () => {
+    const events = [...base, e('turn.completed', 3, { exchange: 'x1' })];
+    events.push(e('model.requested', 3, { id: 'probe', exchange: 'probe', probe: true }));
+    expect(at(events, 4).state).toBe('finishing');
+
+    events.push(e('model.requested', 3, { exchange: 'x2' }));
+    expect(at(events, 5).line).toBe('waiting on the model · call 2 · 2s');
+    events.push(
+      e('model.responded', 6, { exchange: 'x2', status: 200 }),
+      e('tool.requested', 6, { exchange: 'x2', tool_id: 'r', tool_name: 'Read', tool_input: { file_path: '/w/result.txt' } }),
+    );
+    expect(at(events, 7).line).toBe('reading result.txt · 1s');
+
+    events.push(
+      e('tool.completed', 8, { tool_id: 'r' }),
+      e('model.requested', 8, { exchange: 'x3' }),
+      e('model.responded', 9, { exchange: 'x3', status: 200 }),
+      e('turn.completed', 10, { exchange: 'x3' }),
+    );
+    expect(at(events, 11).line).toBe('waiting for Claude Code to exit · 1s');
+    events.push(e('run.ended', 12, { exit_code: 0 }));
+    expect(at(events, 13).state).toBe('completed');
+  });
 });
 
 describe('codexExits', () => {
