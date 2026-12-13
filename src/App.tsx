@@ -2138,11 +2138,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
                 onNewSession={(agent) => setNewSession({ agent })}
                 tools={tools}
                 onAddTool={async (h) => {
-                  const saved = await dataSource.createAgent!(freshAgent(h));
-                  // The step moves on now, not when the list is read again, so Add can't send it twice.
-                  // A read that ended first may hold it already.
-                  setSavedAgents((list) => (list?.some((a) => a.id === saved.id) ? list : [...(list ?? []), saved]));
-                  setAgentsKey((k) => k + 1);
+                  try {
+                    const saved = await dataSource.createAgent!(freshAgent(h));
+                    // The step moves on now, not when the list is read again, so Add can't send it twice.
+                    // A read that ended first may hold it already.
+                    setSavedAgents((list) => (list?.some((a) => a.id === saved.id) ? list : [...(list ?? []), saved]));
+                  } finally {
+                    // A failed answer may still have saved it: read the list again either way.
+                    setAgentsKey((k) => k + 1);
+                  }
                 }}
               />
             ) : (

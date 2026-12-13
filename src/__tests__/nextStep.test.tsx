@@ -158,4 +158,26 @@ describe('one press in the app', () => {
     await flush();
     expect(r.container.querySelectorAll('[data-agent="a1"]')).toHaveLength(1);
   });
+
+  it('reads the list again when the save fails, since the service may have saved it', async () => {
+    const saved: SavedAgent = { id: 'a1', name: 'Claude Code', harness: 'claude', access: 'subscription' };
+    const claude: Harness = { name: 'claude', found: true, access: [{ kind: 'subscription', label: 'Plan', models: [] }] };
+    let agents: SavedAgent[] = [];
+    const live = liveReplay([], {
+      listAgents: async () => agents,
+      getHarnesses: async () => [claude],
+      // Saved, then the answer is lost on the way back.
+      createAgent: async () => {
+        agents = [saved];
+        throw new Error('Failed to fetch');
+      },
+      createWorkspace: async () => 'ws',
+      startInWorkspace: async () => ({}) as never,
+    });
+    const r = await render(<App dataSource={live.source} />);
+    await until(() => !!r.container.querySelector('.next-step-tool'), 'the Add button');
+    await click(r.container.querySelector('.next-step-tool'));
+    await until(() => !!r.container.querySelector('[data-agent="a1"]'), 'the saved agent, read again');
+    expect(r.container.querySelector('.next-step-tool')).toBeNull();
+  });
 });
