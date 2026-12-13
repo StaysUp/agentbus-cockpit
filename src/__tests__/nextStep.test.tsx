@@ -2,11 +2,12 @@
 // The first run's one next step: add an agent, sign it in, start a session.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
 import { freshAgent, installedTools } from '../components/AgentsDialog';
 import { NextStep } from '../components/NextStep';
 import { nextStep } from '../data/nextStep';
 import { Harness, RunnerInfo, SavedAgent, SubscriptionList } from '../types';
-import { click, render, unmountAll, until } from './helpers';
+import { click, ev, flush, liveReplay, render, unmountAll, until } from './helpers';
 
 const CLAUDE: SavedAgent = { id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' };
 const CODEX: SavedAgent = { id: 'codex', name: 'Codex', harness: 'codex', access: 'subscription' };
@@ -124,5 +125,37 @@ describe('the installed tools on the first run', () => {
     // An agent added another way moves the step on, and the old failure goes with it.
     await act(async () => r.root.render(<NextStep step={{ kind: 'sign-in', agent: CLAUDE }} onAddTool={add} />));
     expect(r.container.querySelector('[role=alert]')).toBeNull();
+  });
+});
+
+describe('one press in the app', () => {
+  it('lists the new agent once when a read of the list already holds it', async () => {
+    const saved: SavedAgent = { id: 'a1', name: 'Claude Code', harness: 'claude', access: 'subscription' };
+    const claude: Harness = { name: 'claude', found: true, access: [{ kind: 'subscription', label: 'Plan', models: [] }] };
+    let agents: SavedAgent[] = [];
+    let readFails = false;
+    let answer!: (a: SavedAgent) => void;
+    const live = liveReplay([], {
+      listAgents: async () => {
+        if (readFails) throw new Error('offline');
+        return agents;
+      },
+      getHarnesses: async () => [claude],
+      createAgent: () => new Promise<SavedAgent>((done) => (answer = done)),
+      createWorkspace: async () => 'ws',
+      startInWorkspace: async () => ({}) as never,
+    });
+    const r = await render(<App dataSource={live.source} />);
+    await until(() => !!r.container.querySelector('.next-step-tool'), 'the Add button');
+    await click(r.container.querySelector('.next-step-tool'));
+    // The service saves it and says so on the stream before the POST answers.
+    agents = [saved];
+    await act(async () => live.push(ev({ session: '', kind: 'settings.changed', setting: 'agents', keys: ['a1'] })));
+    await until(() => !!r.container.querySelector('[data-agent="a1"]'), 'the agent read from the list');
+    // Then the POST answers, and the next read fails, so nothing tidies up after it.
+    readFails = true;
+    await act(async () => answer(saved));
+    await flush();
+    expect(r.container.querySelectorAll('[data-agent="a1"]')).toHaveLength(1);
   });
 });
