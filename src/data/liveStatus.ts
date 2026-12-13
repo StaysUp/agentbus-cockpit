@@ -20,9 +20,9 @@ export type LiveState =
   | 'tools' // one or more tool calls are open
   | 'agent' // nothing is open: the agent works between steps
   | 'finishing' // the last reply is in, the agent has not exited
-  | 'finished'
+  | 'completed' // the turn's end states, with A2A's names
   | 'failed'
-  | 'stopped';
+  | 'canceled';
 
 export interface LiveStatus {
   state: LiveState;
@@ -341,8 +341,8 @@ function toolLine(card: ToolCard): string {
 // - A run's turn (it has run.started) ends at its run.ended: stopped
 //   when it says so, finished on exit code 0 with no error, else failed. Any
 //   other turn ends at its turn.completed.
-// - A run's turn with turn.completed and no run.ended yet is finishing,
-//   and so is one whose last reply asked for no tool (that reply is its answer).
+// - After turn.completed, a run is finishing until it starts another model
+//   call. A last reply that asks for no tool is also an answer.
 // - Otherwise the open step is the status: an open model call (no reply yet)
 //   or open tool calls (no result yet); the later one wins.
 // - Nothing open and no call yet: the agent is starting. Nothing open after a
@@ -371,20 +371,20 @@ export function liveStatus(rawEvents: CockpitEvent[], now: number, agent?: strin
   const ended = (state: LiveState, end: CockpitEvent, why?: string): LiveStatus => {
     const endedMs = ms(end.time);
     const elapsedMs = Math.max(0, endedMs - startedMs);
-    const parts: string[] = [STATE[state as 'finished' | 'stopped' | 'failed']];
+    const parts: string[] = [STATE[state as 'completed' | 'canceled' | 'failed']];
     if (why) parts.push(why);
     parts.push(formatDuration(elapsedMs));
     const c = formatCost(cost.usd, cost.complete);
-    if (c && state === 'finished') parts.push(c);
+    if (c && state === 'completed') parts.push(c);
     return { ...base, state, running: false, line: parts.join(' · '), sinceMs: endedMs, endedMs, elapsedMs };
   };
 
   if (opened && closed) {
-    if (closed.stopped === true) return ended('stopped', closed);
-    if (closed.exit_code === 0 && !closed.error) return ended('finished', closed);
+    if (closed.stopped === true) return ended('canceled', closed);
+    if (closed.exit_code === 0 && !closed.error) return ended('completed', closed);
     return ended('failed', closed, failure(closed, modelCalls.map((p) => p.responded)));
   }
-  if (!opened && completed) return ended('finished', completed);
+  if (!opened && completed) return ended('completed', completed);
 
   const elapsedMs = Math.max(0, now - startedMs);
   const open = (state: LiveState, what: string, sinceMs: number, call?: number): LiveStatus => ({
@@ -406,10 +406,14 @@ export function liveStatus(rawEvents: CockpitEvent[], now: number, agent?: strin
   const finishing = background
     ? `Waiting on a background command · ${shortCommand(str(input(background).command) ?? '', folderOf(start)) || 'running'}`
     : `Waiting for ${name ? harnessName(name) : 'the agent'} to exit`;
-  if (completed) return open('finishing', finishing, ms(completed.time));
+  const lastCall = modelCalls[modelCalls.length - 1];
+  // The harness can answer, then call the model again in the same run.
+  // Use event order: the completion and the next request can share a time.
+  if (completed && (!lastCall || events.indexOf(completed) > events.indexOf(lastCall.requested))) {
+    return open('finishing', finishing, ms(completed.time));
+  }
   // The last reply asked for no tool and did not fail: it is the turn's
   // answer, and the agent is ending (turn.completed comes with it, or soon).
-  const lastCall = modelCalls[modelCalls.length - 1];
   const lastReply = lastCall?.responded;
   if (
     lastReply &&

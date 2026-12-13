@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
-import { WorkspaceMode } from '../types';
+import { startedByPerson } from './tree';
+import type { SessionSummary } from '../types';
 
 // The last few folders a session was started in, kept in localStorage so they
 // survive the tab: one list per machine (its id, a runner's connector), and
@@ -29,32 +30,6 @@ export function rememberFolder(folder: string, machine?: string): void {
   }
 }
 
-// The mode of the last new session (direct, copy or sandbox), remembered per
-// viewer so the dialog offers the same choice next time. Anything else, or
-// storage blocked, reads as copy. A choice kept before Sandbox existed
-// ('agentbus.sandbox': '0' for the folder as it is, '1' for a copy) still reads.
-const MODE_KEY = 'agentbus.mode';
-const OLD_SANDBOX_KEY = 'agentbus.sandbox';
-
-export function lastMode(): WorkspaceMode {
-  try {
-    const m = localStorage.getItem(MODE_KEY);
-    if (m === 'direct' || m === 'copy' || m === 'sandbox') return m;
-    return localStorage.getItem(OLD_SANDBOX_KEY) === '0' ? 'direct' : 'copy';
-  } catch {
-    return 'copy';
-  }
-}
-
-export function rememberMode(mode: WorkspaceMode): void {
-  try {
-    localStorage.setItem(MODE_KEY, mode);
-    localStorage.removeItem(OLD_SANDBOX_KEY);
-  } catch {
-    // Storage blocked: a copy is offered next time.
-  }
-}
-
 // The machine a session was last started on, so the dialog offers it first.
 const MACHINE_KEY = 'agentbus.machine';
 
@@ -81,6 +56,18 @@ export interface FolderInfo {
   name: string;
   machine?: string;
   runner?: string;
+  // How a copy of it is made, as its machine reported: the method, the one it
+  // falls back to, since when, and reason (stale, not_reported or
+  // older_agentbus) when the report cannot be trusted now.
+  method?: string;
+  fallback?: string;
+  since?: string;
+  reported_at?: string;
+  reason?: string;
+  // When an agent last worked in it, and whether the folder is gone from its
+  // machine. A missing folder is never offered to start in.
+  used?: string;
+  missing?: boolean;
 }
 
 // The folder to show for a turn or session: the folder's name when the API
@@ -121,8 +108,12 @@ export const RECENT_KEEP = 10;
 // /api/v0/workspaces): a workspace with no machine is on the service's own
 // machine. With machine given, only that machine's folders; a session whose
 // machine is not known is left out. clean makes two spellings of one path one.
+//
+// Only sessions the person started count (tree.ts startedByPerson, the
+// Sessions list's rule): an asked session or a command names whatever folder
+// its asker worked in, often a copy or a temp folder, never one to offer.
 export function recentFromSessions(
-  sessions: { folder?: string; workspace?: string; started: string }[],
+  sessions: ({ folder?: string; workspace?: string; started: string } & Partial<Pick<SessionSummary, 'origin' | 'agent' | 'first_agent'>>)[],
   clean: (p: string) => string,
   machine?: string,
   machineOf?: (workspace: string) => string | undefined
@@ -131,7 +122,7 @@ export function recentFromSessions(
   const seen = new Set<string>();
   const newest = [...sessions].sort((a, b) => b.started.localeCompare(a.started));
   for (const s of newest) {
-    if (!s.folder || isAgentBusCopy(s.folder)) continue;
+    if (!s.folder || isAgentBusCopy(s.folder) || !startedByPerson({ origin: s.origin, agent: s.agent ?? '', first_agent: s.first_agent })) continue;
     if (machine !== undefined && (!s.workspace || machineOf?.(s.workspace) !== machine)) continue;
     const c = clean(s.folder);
     if (seen.has(c)) continue;

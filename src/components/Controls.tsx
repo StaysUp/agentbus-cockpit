@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { DownIcon } from './Icons';
+import { DownIcon, FoldCloseIcon, FoldOpenIcon, PlusIcon } from './Icons';
 
 // The cockpit's own controls. Every select, checkbox, switch and segmented
 // choice in the cockpit is one of these, so they look and behave the same
@@ -14,9 +13,37 @@ export interface Option {
   label: React.ReactNode;
   // A quiet second part on the option's line, such as a model's provider.
   hint?: React.ReactNode;
+  // A second line under the label. The row grows tall enough to wrap.
+  detail?: React.ReactNode;
   disabled?: boolean;
   // A group heading shown above the first option of each group.
   group?: string;
+}
+
+// Bring the active choices row into the menu. A row already fully inside
+// the menu is left where it is. scrollIntoView is the common path; setting
+// scrollTop covers an environment that has no such method. Called only after
+// Menu has applied its final placement and height, so the row is scrolled
+// against the height the person sees (not the stylesheet's 40rem cap).
+function revealActiveRow(menu: HTMLElement, row: HTMLElement): void {
+  const menuBox = menu.getBoundingClientRect();
+  const rowBox = row.getBoundingClientRect();
+  if (rowBox.height > 0 && rowBox.top >= menuBox.top && rowBox.bottom <= menuBox.bottom) return;
+  const byScroll = () => {
+    const top = row.offsetTop;
+    const height = row.offsetHeight || rowBox.height;
+    if (rowBox.top < menuBox.top) menu.scrollTop = top;
+    else menu.scrollTop = Math.max(0, top + height - menu.clientHeight);
+  };
+  if (typeof row.scrollIntoView !== 'function') {
+    byScroll();
+    return;
+  }
+  try {
+    row.scrollIntoView({ block: 'nearest' });
+  } catch {
+    byScroll();
+  }
 }
 
 // The menu, drawn over everything at the trigger's place, so a dialog that
@@ -33,31 +60,51 @@ const Menu: React.FC<{
   align?: 'left' | 'right';
 }> = ({ anchor, label, options, value, active, setActive, onPick, menuRef, align }) => {
   const [pos, setPos] = useState<React.CSSProperties>({ visibility: 'hidden' });
+  // A detail line wraps inside the field's width, and stays on the screen.
+  const wrap = options.some((o) => !!o.detail);
   useLayoutEffect(() => {
     const place = () => {
       const r = anchor.getBoundingClientRect();
       const h = menuRef.current?.offsetHeight ?? 0;
       const below = window.innerHeight - r.bottom;
       const up = h > below - 8 && r.top > below;
-      const width = Math.max(r.width, 160);
-      const left = align === 'right' ? Math.max(8, r.right - width) : Math.min(r.left, window.innerWidth - width - 8);
+      const room = Math.max(160, window.innerWidth - 16);
+      const width = Math.min(Math.max(r.width, 160), room);
+      const left = align === 'right' ? Math.max(8, r.right - width) : Math.min(Math.max(8, r.left), window.innerWidth - width - 8);
       setPos({
         position: 'fixed',
         left,
         minWidth: width,
+        ...(wrap ? { width, maxWidth: room } : {}),
         // Both set: the stylesheet's .menu has a top of its own.
         ...(up ? { top: 'auto', bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4, bottom: 'auto' }),
         maxHeight: Math.max(120, (up ? r.top : below) - 16),
       });
     };
+    // Menu-internal scrolling must not re-place: a new pos object would
+    // re-run the reveal effect and yank the active row back into view.
+    const onScroll = (e: Event) => {
+      const t = e.target;
+      if (t instanceof Node && menuRef.current?.contains(t)) return;
+      place();
+    };
     place();
     window.addEventListener('resize', place);
-    window.addEventListener('scroll', place, true);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       window.removeEventListener('resize', place);
-      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
-  }, [anchor, align, menuRef]);
+  }, [anchor, align, menuRef, wrap]);
+  // One reveal path: after placement (pos) has left the hidden first frame,
+  // and whenever the active row changes, scroll against the height in place.
+  useLayoutEffect(() => {
+    if (active < 0 || pos.visibility === 'hidden') return;
+    const menu = menuRef.current;
+    const row = menu?.querySelectorAll<HTMLElement>('[role="option"]')[active];
+    if (!menu || !row) return;
+    revealActiveRow(menu, row);
+  }, [active, pos, options, menuRef]);
   let group: string | undefined;
   return createPortal(
     <div className="menu ctl-menu" role="listbox" aria-label={label} ref={menuRef} style={pos}>
@@ -70,7 +117,7 @@ const Menu: React.FC<{
             <button
               type="button"
               role="option"
-              className={`menu-i${i === active ? ' act' : ''}`}
+              className={`menu-i${o.detail ? ' big' : ''}${i === active ? ' act' : ''}`}
               aria-selected={o.value === value}
               data-value={o.value}
               disabled={o.disabled}
@@ -78,7 +125,10 @@ const Menu: React.FC<{
               onClick={() => onPick(o.value)}
             >
               <span className="ck">{o.value === value ? '✓' : ''}</span>
-              <span className="mi-l">{o.label}</span>
+              <span className="mi-l">
+                {o.label}
+                {o.detail && <span className="sub">{o.detail}</span>}
+              </span>
               {o.hint && <span className="tag">{o.hint}</span>}
             </button>
           </React.Fragment>
@@ -211,8 +261,21 @@ export const Select: React.FC<{
   );
 };
 
+// One rich suggestion. Searched by its value, label and search text.
+// detail is the second line on screen; it is not searched, so words that
+// only decorate that line (a price's "in" and "out") do not match every row.
+// A group with no match is absent, because only its options carry the heading.
+export interface ComboChoice {
+  value: string;
+  label: string;
+  detail?: string;
+  group?: string;
+  search?: string;
+}
+
 // Combo is a text field with suggestions in the same menu: any text may be
-// typed, and a suggestion fills the field.
+// typed, and a suggestion fills the field. choices, when passed, is that
+// list instead of suggestions and labels.
 export const Combo: React.FC<{
   name: string;
   label: string;
@@ -225,7 +288,8 @@ export const Combo: React.FC<{
   // A suggestion's name for a screen, by its value, such as a model's label:
   // shown with the value beside it, and searched too.
   labels?: Record<string, string>;
-}> = ({ name, label, value, suggestions, onChange, placeholder, disabled, className, labels }) => {
+  choices?: ComboChoice[];
+}> = ({ name, label, value, suggestions, onChange, placeholder, disabled, className, labels, choices }) => {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   // The list filters by what the person typed since it opened, never by a
@@ -236,10 +300,17 @@ export const Combo: React.FC<{
   const input = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const q = typed ? value.trim().toLowerCase() : '';
-  const list = suggestions.filter(
-    (s) => !q || ((s.toLowerCase().includes(q) || !!labels?.[s]?.toLowerCase().includes(q)) && s.toLowerCase() !== q),
-  );
-  const options: Option[] = list.map((s) => (labels?.[s] ? { value: s, label: labels[s], hint: s } : { value: s, label: s }));
+  const options: Option[] = choices
+    ? choices
+        .filter((c) => {
+          if (!q) return true;
+          if (c.value.toLowerCase() === q) return false;
+          return [c.label, c.value, c.search ?? ''].join('\n').toLowerCase().includes(q);
+        })
+        .map((c) => ({ value: c.value, label: c.label, detail: c.detail || undefined, group: c.group }))
+    : suggestions
+        .filter((s) => !q || ((s.toLowerCase().includes(q) || !!labels?.[s]?.toLowerCase().includes(q)) && s.toLowerCase() !== q))
+        .map((s) => (labels?.[s] ? { value: s, label: labels[s], hint: s } : { value: s, label: s }));
   const shown = open && options.length > 0 && !disabled;
   useEffect(() => {
     if (!open) return;
@@ -298,8 +369,10 @@ export const Combo: React.FC<{
             setOpen(true);
             const n = options.length;
             const down = e.key === 'ArrowDown';
-            // From no option: down is the first, up the last.
-            if (n) setActive((i) => (i < 0 ? (down ? 0 : n - 1) : (i + (down ? 1 : -1) + n) % n));
+            // From no option: down is the first, up the last. The ends wrap.
+            if (!n) return;
+            const next = active < 0 ? (down ? 0 : n - 1) : (active + (down ? 1 : -1) + n) % n;
+            setActive(next);
           } else if (e.key === 'Tab') {
             setOpen(false);
           } else if (e.key === 'Enter' && shown && active >= 0 && active < options.length) {
@@ -427,6 +500,97 @@ export const FoldButton: React.FC<{ folded: boolean; name: string; onToggle: () 
     aria-label={folded ? `Show ${name}` : `Hide ${name}`}
     title={folded ? `Show ${name}` : `Hide ${name}`}
   >
-    {folded ? <PanelLeftOpen size={16} strokeWidth={1.8} aria-hidden="true" /> : <PanelLeftClose size={16} strokeWidth={1.8} aria-hidden="true" />}
+    {folded ? <FoldOpenIcon /> : <FoldCloseIcon />}
   </button>
+);
+
+// NewButton is the one "+ New" button beside each column or page header
+// wherever a screen creates something.
+export const NewButton: React.FC<{
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  className?: string;
+}> = ({ label, onClick, disabled, className }) => (
+  <Button kind="quiet" className={className} onClick={onClick} disabled={disabled} aria-label={label} title={label}>
+    <PlusIcon />
+    New
+  </Button>
+);
+
+// SaveReset is the one Save and Reset pair on every page that edits
+// something. Reset appears only while there are unsaved changes and restores
+// what is stored. Labels are always "Save" and "Reset".
+export const SaveReset: React.FC<{
+  dirty: boolean;
+  saving?: boolean;
+  canSave?: boolean;
+  onSave: () => void;
+  onReset: () => void;
+  small?: boolean;
+  hideCleanSave?: boolean;
+  saveClassName?: string;
+  resetClassName?: string;
+}> = ({
+  dirty,
+  saving = false,
+  canSave = true,
+  onSave,
+  onReset,
+  small,
+  hideCleanSave = false,
+  saveClassName,
+  resetClassName,
+}) => {
+  if (!dirty && hideCleanSave) return null;
+  return (
+    <span className="save-reset">
+      {dirty && (
+        <Button
+          kind="secondary"
+          small={small}
+          className={`pg-reset${resetClassName ? ` ${resetClassName}` : ''}`}
+          disabled={saving}
+          onClick={onReset}
+        >
+          Reset
+        </Button>
+      )}
+      {(dirty || !hideCleanSave) && (
+        <Button
+          kind="primary"
+          small={small}
+          className={`pg-save${saveClassName ? ` ${saveClassName}` : ''}`}
+          disabled={saving || !dirty || !canSave}
+          onClick={onSave}
+        >
+          {saving ? 'Saving…' : 'Save'}
+        </Button>
+      )}
+    </span>
+  );
+};
+
+// KindPill is the small grey pill naming what a row is: an agent's session or
+// a command. No vendor or model.
+// title is its hover, such as the session's agent's name.
+export const KindPill: React.FC<{ kind: 'agent' | 'command'; title?: string }> = ({ kind, title }) => (
+  <span className="chip kind-pill" title={title || undefined}>
+    {kind}
+  </span>
+);
+
+// FieldLabel is a form field's name, in both dialogs. A field the form
+// accepts empty says "(optional)" after its name, muted: drawn here only, so
+// every optional field is marked one way. A required one carries no mark.
+export const FieldLabel: React.FC<{ name: string; optional?: boolean; id?: string }> = ({ name, optional, id }) => (
+  <span id={id}>
+    {name}
+    {optional && (
+      <>
+        {' '}
+        <span className="dim field-optional">(optional)</span>
+      </>
+    )}
+  </span>
 );

@@ -10,7 +10,7 @@ import { App } from '../App';
 import { AgentsColumn } from '../components/AgentsColumn';
 import { isReset, leftNow, planLine, shortLabel, shortLine, stale, usageOf, windowLabel } from '../components/PlanUsage';
 import { CockpitEvent, DataSource, PlanReading, SavedAgent, SubscriptionList } from '../types';
-import { ev, liveReplay, render, unmountAll } from './helpers';
+import { ev, flushTurns, liveReplay, render, unmountAll, until } from './helpers';
 
 // Local times, so the line reads the same in every time zone.
 const now = new Date(2026, 10, 14, 10, 0);
@@ -46,7 +46,7 @@ describe('the plan line', () => {
     expect(planLine({ ...fiveHour, used_percent: 38 }, now)).toBe('5-hour limit · 62% left · resets 14:20');
     expect(shortLine({ ...fiveHour, used_percent: 38 }, now)).toBe('5h · 62% left · 14:20');
     expect(shortLabel({ ...fiveHour, window_minutes: 7 * 24 * 60 })).toBe('7d');
-    expect(planLine(weekly, now)).toBe('Weekly limit · 31% left · resets Fri 09:00');
+    expect(planLine(weekly, now)).toBe(`Weekly limit · 31% left · resets ${new Date(2026, 10, 20, 9, 0).toLocaleDateString([], { weekday: 'short' })} 09:00`);
   });
   it('names other windows by their length, or by the vendor when it gave none', () => {
     expect(windowLabel({ ...fiveHour, window_minutes: 60 })).toBe('1-hour limit');
@@ -122,7 +122,8 @@ describe('the Agents column', () => {
     const bar = barOf(row);
     expect(bar.getAttribute('aria-valuenow')).toBe('31');
     expect((bar.querySelector('i') as HTMLElement).style.width).toBe('31%');
-    expect(bar.getAttribute('title')).toMatch(/^Weekly limit · 31% left · resets \w+ \d\d:\d\d$/);
+    const day = new Date(now.getTime() + 3 * 86400000).toLocaleDateString([], { weekday: 'short' });
+    expect(bar.getAttribute('title')).toBe(`Weekly limit · 31% left · resets ${day} 10:00`);
     expect(bar.getAttribute('aria-label')).toBe(bar.getAttribute('title'));
     expect(row.querySelector('.plan-line')?.textContent).toMatch(/^5h · 62% left · (\w+ )?\d\d:\d\d$/);
     const other = rowOf(r.container, 'codex');
@@ -157,38 +158,26 @@ describe("reading usage at a turn's end", () => {
   ];
   const done = (session: string, t: string) => ev({ session, kind: 'turn.completed', turn: t, exchange: `x-${t}`, outcome: 'finished' });
 
-  async function settle(check: () => boolean, what: string) {
-    for (let i = 0; i < 100; i++) {
-      if (check()) return;
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 10));
-      });
-    }
-    throw new Error('timed out waiting for ' + what);
-  }
-
   it("reads again on a subscription turn's turn.completed, and not on an API-key one's", async () => {
     const live = liveReplay([]);
     const listSubscriptions = vi.fn(async () => subs([fiveHour]));
     const src: DataSource = { ...live.source, listAgents: async () => [claude], listSubscriptions };
     const r = await render(<App dataSource={src} />);
-    await settle(() => listSubscriptions.mock.calls.length >= 1, 'the first read');
-    await settle(() => r.container.querySelector('#agents .quota') !== null, 'the bar');
+    await until(() => listSubscriptions.mock.calls.length >= 1, 'the first read');
+    await until(() => r.container.querySelector('#agents .quota') !== null, 'the bar');
     const before = listSubscriptions.mock.calls.length;
 
     // An API-key agent's turn: no read.
     for (const e of turn('s2', 'T2', 'api')) await act(async () => live.push(e));
     await act(async () => live.push(done('s2', 'T2')));
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 30));
-    });
+    await flushTurns();
     expect(listSubscriptions.mock.calls.length).toBe(before);
 
     // A subscription agent's turn: read at its end.
     for (const e of turn('s1', 'T1')) await act(async () => live.push(e));
     expect(listSubscriptions.mock.calls.length).toBe(before);
     await act(async () => live.push(done('s1', 'T1')));
-    await settle(() => listSubscriptions.mock.calls.length === before + 1, 'a read at the turn end');
+    await until(() => listSubscriptions.mock.calls.length === before + 1, 'a read at the turn end');
   });
 });
 

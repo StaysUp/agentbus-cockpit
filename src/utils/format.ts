@@ -1,20 +1,20 @@
 import { TurnState, Usage, VersionInfo } from '../types';
 import { STATE, TOOL_STATE } from '../words';
+import { stateTone, stateWordOf } from '../data/turnState';
 
-// Colour only for status: a failed turn is red, a finished one green.
+// Colour only for status: a failed turn is red, a completed one green, one
+// that waits on a person amber.
 export function stateClass(state: TurnState): string {
-  if (state === 'failed') return 'bad';
-  if (state === 'finished') return 'ok';
-  return 'dim';
+  return stateTone(state) || 'dim';
 }
 
 // How a turn's state reads, in the one lowercase word of each state
-// (words.ts STATE): a stopped turn as stopped, a finished turn by its
+// (words.ts STATE): a stopped turn as canceled, a completed turn by its
 // outcome, when it has one.
 export function stateLabel(turn: { state: TurnState; outcome?: string; stopped?: boolean }): string {
-  if (turn.stopped) return STATE.stopped;
-  if (turn.state === 'finished') return turn.outcome || STATE.finished;
-  return STATE[turn.state as keyof typeof STATE] ?? turn.state;
+  if (turn.stopped) return STATE.canceled;
+  if (turn.state === 'completed') return turn.outcome ? stateWordOf(turn.outcome) : STATE.completed;
+  return stateWordOf(turn.state);
 }
 
 // A tool call's state from its result event (tool.completed), the same word
@@ -44,10 +44,7 @@ export function formatTokens(usage?: Usage | null): string {
     (usage.output_tokens || 0) +
     (usage.cache_read_tokens || 0) +
     (usage.cache_write_tokens || 0);
-  if (total >= 1000) {
-    return (total / 1000).toFixed(1) + 'k';
-  }
-  return total.toLocaleString();
+  return formatCount(total);
 }
 
 export const COST_INCOMPLETE_TITLE = 'some calls could not be fully priced';
@@ -65,11 +62,15 @@ export function formatCost(usd: number | null | undefined, complete = true): str
     return `≥$${(Math.floor(usd * 100 + 1e-6) / 100).toFixed(2)}`;
   }
   if (usd < 0.01) return '<$0.01';
-  if (usd >= 100) return `$${Math.round(usd)}`;
-  return `$${usd.toFixed(2)}`;
+  // Cents that round up to 100.00 (from 99.995) read as $100, as 100 does.
+  const cents = usd.toFixed(2);
+  if (Number(cents) >= 100) return `$${Math.round(usd)}`;
+  return `$${cents}`;
 }
 
 export function formatCount(val: number): string {
+  // 999950 is where thousands would round up to "1000.0k".
+  if (val >= 999950) return (val / 1e6).toFixed(1) + 'M';
   if (val >= 1000) {
     return (val / 1000).toFixed(1) + 'k';
   }
@@ -112,18 +113,31 @@ export function formatDuration(ms?: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-export function toolInputSummary(input: unknown): string {
+// A tool call's input in one line of at most max characters. A path is cut
+// from its front, at a folder where it can be, so its file name stays; any
+// other input keeps its start.
+export function toolInputSummary(input: unknown, max?: number): string {
+  const cut = (s: string) => (max === undefined ? s : s.slice(0, max));
   if (!input) return '';
-  if (typeof input === 'string') return input;
+  if (typeof input === 'string') return cut(input);
   if (typeof input === 'object' && input !== null) {
     const obj = input as Record<string, unknown>;
-    if (typeof obj.command === 'string') return obj.command;
+    if (typeof obj.command === 'string') return cut(obj.command);
     if (typeof obj.file_path === 'string') {
-      return `${obj.file_path} ${obj.new_string ? '(edit)' : ''}`;
+      const tail = ` ${obj.new_string ? '(edit)' : ''}`;
+      return `${max === undefined ? obj.file_path : pathEnd(obj.file_path, max - tail.length)}${tail}`;
     }
-    return JSON.stringify(input);
+    return cut(JSON.stringify(input));
   }
-  return String(input);
+  return cut(String(input));
+}
+
+// The end of a path in at most room characters, after a leading "…".
+function pathEnd(path: string, room: number): string {
+  if (path.length <= room) return path;
+  const end = path.slice(path.length - (room - 1));
+  const slash = end.indexOf('/');
+  return `…${slash > 0 ? end.slice(slash) : end}`;
 }
 
 // How long ago an ISO time was, in the session list's words: "just now",

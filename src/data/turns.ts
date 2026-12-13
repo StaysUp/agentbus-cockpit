@@ -24,6 +24,8 @@ export interface ApiOrigin {
   // A turn.started stored before 0.4 names the work's kind as job_kind.
   job_kind?: string;
   agent?: string;
+  // result: the message the delivered work answers (0.6.14).
+  reply_to?: string;
 }
 
 // A turn's origin as the screens read it; a kind this cockpit does not know is
@@ -31,7 +33,14 @@ export interface ApiOrigin {
 export function turnOrigin(o: unknown): TurnOrigin | undefined {
   const a = o as ApiOrigin | undefined;
   if (!a || typeof a !== 'object' || (a.kind !== 'asked' && a.kind !== 'result')) return undefined;
-  return { kind: a.kind, session: a.session, turn: a.turn, turnKind: a.turn_kind ?? a.job_kind, agent: a.agent };
+  return {
+    kind: a.kind,
+    session: a.session,
+    turn: a.turn,
+    turnKind: a.turn_kind ?? a.job_kind,
+    agent: a.agent,
+    ...(a.reply_to ? { replyTo: a.reply_to } : {}),
+  };
 }
 
 // Kinds that belong to the session, not to any turn.
@@ -218,21 +227,21 @@ export function replyPreview(text: string): { text: string; truncated: boolean }
   return { text: chars.slice(0, REPLY_PREVIEW_CHARS).join(''), truncated: true };
 }
 
-// A turn's state by the API's rule: a run's turn (it has run.started) is
-// running until its run.ended, then finished on exit code 0 with no
-// error, stopped when someone stopped it, else failed. Any other turn is
-// finished once it has a turn.completed.
+// A turn's state by the API's rule, with A2A's names: a run's turn (it has
+// run.started) is working until its run.ended, then completed on exit code 0
+// with no error, canceled when someone stopped it, else failed. Any other
+// turn is completed once it has a turn.completed.
 function replayState(turnEvents: CockpitEvent[]): { state: TurnState; ended?: CockpitEvent; stopped?: boolean } {
   const opened = turnEvents.some((e) => e.kind === 'run.started');
   const closed = turnEvents.find((e) => e.kind === 'run.ended');
   if (opened && closed) {
     const ok = closed.exit_code === 0 && !closed.error;
     const stopped = closed.stopped === true;
-    return { state: stopped ? 'stopped' : ok ? 'finished' : 'failed', ended: closed, stopped: stopped || undefined };
+    return { state: stopped ? 'canceled' : ok ? 'completed' : 'failed', ended: closed, stopped: stopped || undefined };
   }
   const completions = turnEvents.filter((e) => e.kind === 'turn.completed');
-  if (!opened && completions.length > 0) return { state: 'finished', ended: completions[completions.length - 1] };
-  return { state: 'running' };
+  if (!opened && completions.length > 0) return { state: 'completed', ended: completions[completions.length - 1] };
+  return { state: 'working' };
 }
 
 // Group a session's events into turns, oldest first, each with its detail.
@@ -321,7 +330,7 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
       origin: turnOrigin(named?.origin),
       state,
       stopped,
-      outcome: completed ? (completed.outcome as string) || 'finished' : undefined,
+      outcome: completed ? (completed.outcome as string) || 'completed' : undefined,
       usage,
       costUsd: cost.usd,
       costComplete: cost.complete,
@@ -593,7 +602,7 @@ export function continuityLabel(notes: TurnNotes, turns: { id: string; turnNumbe
 // call and no tool event. Read from the record's own facts, so it holds after a
 // reload and on another device. A turn that ran, even a little, is not one.
 export function neverStarted(t: Pick<Turn, 'state' | 'stopped' | 'startedAt' | 'startedSeq' | 'modelCalls' | 'detail'>): boolean {
-  if (t.state !== 'stopped' && !t.stopped) return false;
+  if (t.state !== 'canceled' && !t.stopped) return false;
   if (!t.startedAt && !t.startedSeq) return true;
   const calls = t.detail ? t.detail.modelCalls.length : t.modelCalls;
   const tools = t.detail ? t.detail.toolCalls.length : 0;

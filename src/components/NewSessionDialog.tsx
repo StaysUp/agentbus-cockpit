@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderInfo, isAgentBusCopy, lastMachine, lastMode, RECENT_KEEP, recentFolders, rememberMode, shortPaths } from '../data/folders';
-import { Harness, RunnerInfo, SavedAgent, SessionSetup, WorkspaceMode } from '../types';
+import { FolderInfo, isAgentBusCopy, lastMachine, RECENT_KEEP, recentFolders, shortPaths } from '../data/folders';
+import { agentMode } from '../data/agentMode';
+import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
 import { agentLine } from './AgentsDialog';
-import { Button, Seg, Select } from './Controls';
+import { Button, FieldLabel, Select } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
+import { FolderListing } from '../data/folderBrowse';
+import { FolderBrowser } from './FolderBrowser';
 import { CloseIcon, PlusIcon } from './Icons';
 import { Notice, WithCode } from './Notice';
 import { LOADING, PRODUCT, SESSION } from '../words';
@@ -18,7 +21,7 @@ interface NewSessionDialogProps {
   loadAgents: () => Promise<SavedAgent[]>;
   // The harnesses, to say which agents cannot start here. Optional.
   loadHarnesses?: () => Promise<Harness[]>;
-  // Sets the session up (folder, mode, agent, name) and opens its empty
+  // Sets the session up (agent, folder, name) and opens its empty
   // conversation, where the first message is sent like every other. Rejects
   // with the API's message when the folder or agent is refused.
   onStart: (req: SessionSetup, title?: string) => Promise<void>;
@@ -38,14 +41,13 @@ interface NewSessionDialogProps {
   // the machine picked, in a folder on it. Empty or absent: a service that
   // names no machine, where the folder is a path on the one AgentBus runs on.
   machines?: RunnerInfo[];
+  // Browse: the machine's runner lists a folder's child folders (no path:
+  // its home). Absent: no Browse button.
+  browseFolder?: (machine: string | undefined, path?: string) => Promise<FolderListing>;
+  // New folder in Browse: the machine's runner makes name inside path, and
+  // resolves to the new folder's path. Absent: no New folder.
+  makeFolder?: (machine: string | undefined, path: string, name: string) => Promise<string>;
 }
-
-// What each mode does, under the choice.
-const MODE_NOTE: Record<WorkspaceMode, string> = {
-  direct: 'Works in your folder as it is, with no copy to apply.',
-  copy: 'Works in a copy. Your folder changes only when you apply.',
-  sandbox: 'Works in a copy, under your Sandbox rules.',
-};
 
 // A refused typed folder, in plain words. The service's own text is written
 // for programs (it names fields and endpoints), so the dialog says what the
@@ -110,6 +112,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   onAddAgent,
   folders: allFolders = [],
   machines = [],
+  browseFolder,
+  makeFolder,
 }) => {
   const [agents, setAgents] = useState<SavedAgent[] | null>(null);
   const [harnesses, setHarnesses] = useState<Harness[] | undefined>(undefined);
@@ -139,7 +143,10 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // them on a service that names no machine. At most ten recent paths,
   // newest first, from the record; from this browser only when the record
   // cannot say.
-  const folders = byMachine ? allFolders.filter((f) => f.machine === machine) : allFolders;
+  // A folder its machine reports missing is never offered, nor a recent path
+  // that is one.
+  const onMachine = byMachine ? allFolders.filter((f) => f.machine === machine) : allFolders;
+  const folders = onMachine.filter((f) => !f.missing);
   const recent = useMemo(
     () => fromRecord?.(byMachine ? machine : undefined) ?? recentFolders(byMachine ? machine : undefined),
     [fromRecord, byMachine, machine]
@@ -201,6 +208,17 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     setMachine(m);
   };
   const several = wheres.length > 1;
+  // The row Browse is choosing a folder for (null: closed). It opens at the
+  // row's folder, else at the machine's home.
+  const [browsing, setBrowsing] = useState<number | null>(null);
+  // The picker lists one machine's folders: when the dialog's machine
+  // changes (picked, or first known once the machines load), it closes.
+  useEffect(() => setBrowsing(null), [machine]);
+  const browseStart = (w: Where | null): string | undefined => {
+    if (!w) return undefined;
+    const p = 'path' in w ? w.path.trim() : folderPaths?.get(w.ref);
+    return p || undefined;
+  };
   // A row shows its folder as the picks show it: a listed folder by its name,
   // a path as typed. One row or several, the same way.
   const rowText = (w: Where | null) => (!w ? '' : 'path' in w ? w.path : (folders.find((f) => f.ref === w.ref)?.name ?? w.ref));
@@ -227,7 +245,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const listedPick = (f: FolderInfo): FolderPick => ({ key: `ref:${f.ref}`, where: { ref: f.ref, machine: f.machine }, name: f.name || f.ref, path: pathOf(f), ref: f.ref });
   const recentEntries: FolderPick[] = [];
   const seenPicks = new Set<string>();
-  for (const p of recent.filter((x) => !isAgentBusCopy(x))) {
+  const missingPaths = new Set(onMachine.flatMap((f) => (f.missing && pathOf(f) ? [cleanPath(pathOf(f)!)] : [])));
+  for (const p of recent.filter((x) => !isAgentBusCopy(x) && !missingPaths.has(cleanPath(x)))) {
     const f = listedFor(p);
     const e: FolderPick = f ? listedPick(f) : { key: `path:${cleanPath(p)}`, where: { path: p }, name: cleanPath(p).split('/').pop() || p, path: p };
     if (!seenPicks.has(e.key)) {
@@ -248,11 +267,9 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // The row being typed in, and what it holds. Picking a folder is not typing.
   const [typedRow, setTypedRow] = useState<number | null>(null);
   const [name, setName] = useState('');
-  // The session's mode, remembered per viewer: direct (the agent works in the
-  // folder as it is), copy (the default: a copy behind a wall, whose changes
-  // you apply) or sandbox (a copy under the permission rules).
-  const [mode, setMode] = useState<WorkspaceMode>(lastMode);
   const [starting, setStarting] = useState(false);
+  // The machine is checking a typed folder (the service answered 202).
+  const [checking, setChecking] = useState(false);
   // Start was pressed with something missing: the missing field says so.
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -279,6 +296,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   }, [loadAgents, loadHarnesses]);
 
   const chosen = agents?.find((a) => a.id === agent);
+  // Where the session runs is the agent's mode, set in the agent's dialog
+  // (his call 2026-12-09: no point of drift). The service picks the workspace
+  // from it; an older service is sent it with the workspace. A Direct agent
+  // works in one folder.
+  const mode = agentMode(chosen);
   const filled = (w: Where | null) => !!w && ('ref' in w || w.path.trim() !== '');
   const hasWhere = wheres.every(filled);
   // Several folders are one per row, on one machine: the service refuses the
@@ -289,7 +311,10 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const twice = several && wheres.some((_, i) => isDup(i));
   const rowMachines = new Set(wheres.flatMap((w) => (w && 'ref' in w && w.machine ? [w.machine] : [])));
   const mixed = several && rowMachines.size > 1;
-  const rowsOk = !twice && !mixed;
+  // A Direct agent works in one folder: folders added for another agent wait
+  // until all but one are removed.
+  const oneOnly = several && mode === 'direct';
+  const rowsOk = !twice && !mixed && !oneOnly;
   const machineOk = !byMachine || (!!picked && picked.online);
   const ready = agent !== '' && hasWhere && rowsOk && machineOk && !starting;
 
@@ -319,6 +344,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
       return;
     }
     setStarting(true);
+    setChecking(false);
     setError(null);
     try {
       const one = wheres[0]!;
@@ -330,9 +356,9 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         : 'ref' in one
           ? { folder_ref: one.ref, machine: one.machine }
           : { folder: one.path.trim(), ...(byMachine ? { machine: machine } : {}) };
-      rememberMode(mode);
-      await onStart({ agent, ...at, mode }, name.trim() || undefined);
+      await onStart({ agent, ...at, ...(mode ? { mode } : {}), onChecking: () => setChecking(true) }, name.trim() || undefined);
     } catch (err) {
+      setChecking(false);
       const msg = (err as Error).message;
       const typed = wheres.flatMap((w) => (w && 'path' in w ? [w.path.trim()] : []));
       setError((typed.length > 0 && folderRefusal(msg, typed)) || msg);
@@ -340,10 +366,14 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     }
   };
 
+  // The picker is drawn beside the form, not inside it, so it is a dialog of
+  // its own over this one, and nothing in it submits the form.
+  const browseMachine = byMachine ? machine : undefined;
   return (
+    <>
     <Dialog title={`New ${SESSION}`} onClose={onClose} busy={starting} onSubmit={submit} className="session-dialog">
         <label>
-          <span>Agent</span>
+          <FieldLabel name="Agent" />
           <Select
             name="agent"
             label="Agent"
@@ -373,7 +403,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         )}
         {byMachine && (
           <label>
-            <span>Machine</span>
+            <FieldLabel name="Machine" />
             <Select
               name="machine"
               label="Machine"
@@ -395,7 +425,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           </div>
         )}
         <div className="nd-folders" role="group" aria-labelledby="nd-folders-label">
-          <span id="nd-folders-label">{several ? 'Folders' : 'Folder'}</span>
+          <FieldLabel id="nd-folders-label" name={several ? 'Folders' : 'Folder'} />
           {wheres.map((w, i) => {
             const dup = isDup(i);
             const bad = dup || (tried && !filled(w));
@@ -422,6 +452,21 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                     spellCheck={false}
                     autoComplete="off"
                   />
+                  {browseFolder && (
+                    <Button
+                      kind="secondary"
+                      small
+                      className="nd-browse"
+                      aria-label={several ? `Browse for folder ${i + 1}` : 'Browse'}
+                      disabled={starting || !machineOk}
+                      onClick={() => {
+                        setActive(i);
+                        setBrowsing(i);
+                      }}
+                    >
+                      Browse
+                    </Button>
+                  )}
                   {several && (
                     <button
                       type="button"
@@ -455,6 +500,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             All folders of a session are on one machine.
           </Notice>
         )}
+        {oneOnly && (
+          <Notice kind="error" className="nd-missing nd-one">
+            A Direct agent works in one folder. Remove the others.
+          </Notice>
+        )}
         {!hasWhere && tried && (
           <Notice kind="error" className="nd-missing">
             {several ? 'Pick a folder for each row, or remove it.' : 'Pick a folder to start.'}
@@ -466,34 +516,13 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               <PlusIcon />
               Add folder
             </Button>
-            {!several && <span className="nd-note">Work in several folders in one copy.</span>}
           </div>
         )}
         <div className="nd-note">
           {byMachine ? `A folder on ${picked?.name ?? 'the machine picked'}.` : `A folder on the machine ${PRODUCT} runs on.`}
         </div>
-        <div className="nd-field nd-sandbox">
-          <span>Where it runs</span>
-          <Seg
-            label="Where the session runs"
-            dataKey="mode"
-            value={mode}
-            options={[
-              {
-                value: 'direct',
-                label: 'Direct',
-                disabled: several,
-                title: several ? 'Direct works in one folder' : undefined,
-              },
-              { value: 'copy', label: 'Copy' },
-              { value: 'sandbox', label: 'Sandbox', title: 'A copy that also runs under your permission rules' },
-            ]}
-            onChange={(v) => setMode(v as WorkspaceMode)}
-          />
-          <div className="nd-note">{MODE_NOTE[mode]}</div>
-        </div>
         <label>
-          <span>Name (optional)</span>
+          <FieldLabel name="Name" optional />
           <input
             name="name"
             type="text"
@@ -504,6 +533,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             autoComplete="off"
           />
         </label>
+        {checking && !error && <div className="nd-note nd-checking">The machine is checking the folder…</div>}
         {error && (
           <Notice kind="error">
             <WithCode text={error} />
@@ -511,9 +541,24 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         )}
         <DialogActions>
           <Button kind="primary" type="submit" className="nd-start" disabled={starting || !agents || !machineOk}>
-            {starting ? 'Starting…' : 'Start'}
+            {checking ? 'Checking…' : starting ? 'Starting…' : 'Start'}
           </Button>
         </DialogActions>
     </Dialog>
+    {browseFolder && browsing !== null && (
+      <FolderBrowser
+        start={browseStart(wheres[browsing] ?? null)}
+        listFolder={(path) => browseFolder(browseMachine, path)}
+        makeFolder={makeFolder ? (path, n) => makeFolder(browseMachine, path, n) : undefined}
+        onPick={(path) => {
+          const i = browsing;
+          setBrowsing(null);
+          setTypedRow(null);
+          setRow(i, { path });
+        }}
+        onCancel={() => setBrowsing(null)}
+      />
+    )}
+    </>
   );
 };

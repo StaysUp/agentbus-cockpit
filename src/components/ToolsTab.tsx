@@ -1,7 +1,7 @@
 import React from 'react';
 import { formatElapsed, ToolCard, ToolGroup, toolGroups } from '../data/liveStatus';
 import { CockpitEvent, ModelCallPair, TurnDetail } from '../types';
-import { formatCost } from '../utils/format';
+import { formatCost, formatDuration } from '../utils/format';
 
 // An Edit shows at most this many diff lines, a Write this many of its new
 // file, a script this many of its lines; the rest is counted.
@@ -66,7 +66,8 @@ const CallLine: React.FC<{ group: ToolGroup; pair?: ModelCallPair }> = ({ group,
   if (res?.usage?.output_tokens) facts.push(`${res.usage.output_tokens} out`);
   const c = formatCost(res?.cost_usd as number | undefined, res?.cost_complete === true);
   if (c) facts.push(c);
-  if (res?.latency_ms) facts.push(`${(res.latency_ms / 1000).toFixed(1)}s`);
+  const took = formatDuration(res?.latency_ms);
+  if (took) facts.push(took);
   const said = typeof res?.text === 'string' ? res.text.trim() : '';
   return (
     <>
@@ -102,13 +103,17 @@ const Card: React.FC<CardProps> = ({ card, grouped, now, running, isOpen, onTogg
   ) : (
     <span className="d dim">no result</span>
   );
+  // The header's spans are read as one run of text, so the button names its
+  // parts itself, with spaces between them.
+  const state = r ? r.text + took : open ? 'running' : 'no result';
+  const name = [card.label, card.target, state].filter(Boolean).join(' ');
   return (
     <div className={cls} data-tool={card.pair.requested.tool_name}>
-      <div className="tcard-h" onClick={() => onToggle(card.pair.requested.id, isOpen)}>
+      <button type="button" className="tcard-h" aria-label={name} aria-expanded={isOpen} onClick={() => onToggle(card.pair.requested.id, isOpen)}>
         <span className="k">{card.label}</span>
         <span className="t" title={card.target || undefined}>{card.target ? <code>{card.target}</code> : null}</span>
         {right}
-      </div>
+      </button>
       {card.diff && <Diff del={card.diff.del} add={card.diff.add} />}
       {card.write && <WriteLines lines={card.write} />}
       {card.script && <Script text={card.script} />}

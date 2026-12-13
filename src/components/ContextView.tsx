@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LOADING } from '../words';
 import { formatCount } from '../utils/format';
 import { ContextMeter } from './ContextMeter';
+import { AUTO_FULL_BYTES, LoadContext, loadFullCall } from './ContextTab';
+import { adjustMadeOf } from '../data/context';
 import { ContextPart, SessionContext, TurnContext } from '../types';
 
 // The practical context view, beside the Model calls debugging detail: how
@@ -17,6 +19,9 @@ interface Props {
   turn: string;
   loadTurn: (session: string, turn: string) => Promise<TurnContext>;
   loadSession: (session: string, before?: number) => Promise<SessionContext>;
+  // Optional: reads the largest call body so image blocks in made_of can be
+  // estimated from pixel size instead of base64 bytes.
+  loadContext?: LoadContext;
   // Bumps when the turn's data changes (a streamed turn.changed, its end, an
   // apply or a discard): the view reads again, keeping what it shows until the
   // new read lands, so a settled turn is current without a Refresh and without
@@ -61,6 +66,8 @@ function pct(part: number, whole: number): string {
 
 // The made_of parts as a plain table, largest first: the same grid the Model
 // calls tab uses. No stacked bar, no swatches, no caption.
+const EST_TITLE = 'Estimated from request parts (bytes ÷ 2.66 for text; pixel size for images), not the model’s own count.';
+
 const MadeOf: React.FC<{ ctx: TurnContext }> = ({ ctx }) => {
   const made = ctx.made_of;
   if (!made) return <p className="dim">No request body kept for this turn's largest call.</p>;
@@ -70,7 +77,7 @@ const MadeOf: React.FC<{ ctx: TurnContext }> = ({ ctx }) => {
       <thead>
         <tr>
           <th>Part</th>
-          <th className="r">Tokens</th>
+          <th className="r" title={EST_TITLE}>Est. tokens</th>
           <th className="r">Share</th>
         </tr>
       </thead>
@@ -78,7 +85,7 @@ const MadeOf: React.FC<{ ctx: TurnContext }> = ({ ctx }) => {
         {made.parts.map((p) => (
           <tr key={`${p.kind}-${p.label ?? ''}`}>
             <td>{partLabel(p)}</td>
-            <td className="r">~{formatCount(p.approx_tokens)}</td>
+            <td className="r" title={EST_TITLE}>~{formatCount(p.approx_tokens)}</td>
             <td className="r">{pct(p.approx_tokens, whole)}</td>
           </tr>
         ))}
@@ -140,7 +147,7 @@ const Growth: React.FC<{ sc: SessionContext; turn: string }> = ({ sc, turn }) =>
   );
 };
 
-export const ContextView: React.FC<Props> = ({ session, turn, loadTurn, loadSession, rev }) => {
+export const ContextView: React.FC<Props> = ({ session, turn, loadTurn, loadSession, loadContext, rev }) => {
   const [tc, setTc] = useState<TurnContext | undefined>();
   const [sc, setSc] = useState<SessionContext | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -154,20 +161,32 @@ export const ContextView: React.FC<Props> = ({ session, turn, loadTurn, loadSess
     let live = true;
     setLoading(true);
     Promise.all([loadTurn(session, turn), wholeSession(loadSession, session)])
-      .then(([t, s]) => {
+      .then(async ([t, s]) => {
         if (!live) return;
         setTc(t);
         setSc(s);
         setError(undefined);
+        setLoading(false);
+        if (loadContext && t.made_of?.exchange && t.made_of.bytes <= AUTO_FULL_BYTES) {
+          try {
+            const call = await loadFullCall(loadContext, turn, t.made_of.exchange);
+            if (!live) return;
+            const adjusted = adjustMadeOf(t.made_of, call);
+            if (adjusted !== t.made_of) setTc({ ...t, made_of: adjusted });
+          } catch {
+            // Keep the server's made_of when the call body cannot be read.
+          }
+        }
       })
-      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => {
-        if (live) setLoading(false);
+      .catch((e: unknown) => {
+        if (!live) return;
+        setError(e instanceof Error ? e.message : String(e));
+        setLoading(false);
       });
     return () => {
       live = false;
     };
-  }, [session, turn, loadTurn, loadSession, rev]);
+  }, [session, turn, loadTurn, loadSession, loadContext, rev]);
 
   if (loading && !tc) return <p className="dim">{LOADING}</p>;
   if (error) return <p className="bad">{error}</p>;

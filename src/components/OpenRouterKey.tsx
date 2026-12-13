@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SubscriptionList } from '../types';
 import { CardHead, SubscriptionApi } from './ConnectStep';
-import { Button } from './Controls';
+import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { Notice } from './Notice';
 import { harnessName } from '../words';
@@ -15,6 +15,12 @@ import { harnessName } from '../words';
 //
 // A plain row, not a form: it sits inside the agent form too, where a nested
 // form would submit the agent's form.
+
+// What a key row needs: the list, and the key routes. A SubscriptionApi is
+// one. removeStoredToken is the Keys tab's Remove of an old token file.
+export type KeysApi = Pick<SubscriptionApi, 'list' | 'setKey' | 'removeKey' | 'setAPIKey' | 'removeAPIKey'> & {
+  removeStoredToken?: (harness: string) => Promise<void>;
+};
 
 const day = (iso?: string) => (iso ? iso.slice(0, 10) : '');
 
@@ -30,7 +36,7 @@ export const vendorKeys: Record<string, { label: string; placeholder: string; ha
 type KeyState = { set: boolean; set_at?: string };
 
 interface KeyRowProps {
-  api: SubscriptionApi;
+  api: KeysApi;
   // The key's name in Settings: openrouter, anthropic, openai or gemini.
   name: string;
   label: string;
@@ -194,9 +200,15 @@ const KeyRow: React.FC<KeyRowProps> = ({ api, name, label, placeholder, note, st
             spellCheck={false}
             disabled={busy}
           />
-          <Button kind="primary" small className={`key-save ${cls}-save`} onClick={save} disabled={busy || !key.trim()}>
-            {busy ? 'Saving…' : 'Save'}
-          </Button>
+          <SaveReset
+            dirty={!!key.trim()}
+            saving={busy}
+            onSave={save}
+            onReset={() => setKey('')}
+            small
+            saveClassName={`key-save ${cls}-save`}
+            resetClassName={`key-reset ${cls}-reset`}
+          />
         </div>
       )}
       {error && (
@@ -211,7 +223,7 @@ const KeyRow: React.FC<KeyRowProps> = ({ api, name, label, placeholder, note, st
 
 // The OpenRouter key. A service whose api has no setKey and removeKey shows
 // no row.
-export const OpenRouterKey: React.FC<{ api: SubscriptionApi }> = ({ api }) => (
+export const OpenRouterKey: React.FC<{ api: KeysApi }> = ({ api }) => (
   <KeyRow
     api={api}
     name="openrouter"
@@ -227,7 +239,7 @@ export const OpenRouterKey: React.FC<{ api: SubscriptionApi }> = ({ api }) => (
 
 // One vendor's API key, by its name (vendorKeys). A service whose api cannot
 // set it, or one too old to list it, shows no row.
-export const APIKey: React.FC<{ api: SubscriptionApi; name: string; onChange?: () => void }> = ({ api, name, onChange }) => {
+export const APIKey: React.FC<{ api: KeysApi; name: string; onChange?: () => void }> = ({ api, name, onChange }) => {
   const v = vendorKeys[name] ?? { label: `${name} API key`, placeholder: '', harness: name };
   return (
     <KeyRow

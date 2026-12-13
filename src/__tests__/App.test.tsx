@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { describe, expect, it, vi } from 'vitest';
-import { App } from '../App';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { App, LIST_REFRESH_MS } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { CockpitEvent, DataSource, SessionSummary } from '../types';
-import { click, ev, flush, jsonl, liveReplay, render, openCall, rowSession, shownSession } from './helpers';
+import { click, ev, flush, jsonl, liveReplay, nextTurn, render, openCall, rowSession, shownSession, untilAdvanced } from './helpers';
+
+afterEach(() => vi.useRealTimers());
 
 describe('App', () => {
   it('#9 subscribes, applies new events to the shown session, and unsubscribes on unmount', async () => {
@@ -86,6 +88,7 @@ describe('App', () => {
   });
 
   it('R2#3 live events refresh the tokens of the shown session and its turns', async () => {
+    vi.useFakeTimers();
     const base = [
       ev({ seq: 1, session: 'up', kind: 'session.registered', agent: 'claude', folder: '/w' }),
       ev({ seq: 2, session: 'up', kind: 'turn.started', turn: 'T1', exchange: 'x1', text: 'first prompt' }),
@@ -110,11 +113,8 @@ describe('App', () => {
       // The turn ends, so the card shows its tokens again rather than its live status.
       push(ev({ seq: 9, session: 'up', kind: 'turn.completed', turn: 'T2', exchange: 'x2', outcome: 'finished' }));
     });
-    // The shown session's row follows the session list, read again within 500 ms.
-    await vi.waitFor(async () => {
-      await flush();
-      expect(row()).toContain('2.1k tokens');
-    }, { timeout: 3000 });
+    // The shown session's row follows the session list, read again within LIST_REFRESH_MS.
+    await untilAdvanced(() => row().includes('2.1k tokens'), 'the row read again', LIST_REFRESH_MS);
     expect(r.container.querySelectorAll('#convo .tb')).toHaveLength(2);
     r.unmount();
   });
@@ -156,6 +156,7 @@ describe('App', () => {
   });
 
   it('R3#1 an unselected session that receives events gets fresh token counts and last active time', async () => {
+    vi.useFakeTimers();
     const row = (id: string, last: string, turns: number, tokens: number): SessionSummary => ({
       id, agent: 'claude', client: 'c', title: id, started: '2026-11-05T09:00:00Z', last, open: true, turns,
       usage: { input_tokens: tokens, output_tokens: 0 },
@@ -168,7 +169,7 @@ describe('App', () => {
       getTurn: async () => null,
       subscribe: (cb, onSnapshot) => {
         push = cb;
-        setTimeout(() => onSnapshot?.(rows), 0);
+        nextTurn(() => onSnapshot?.(rows));
         return () => {};
       },
     };
@@ -188,14 +189,11 @@ describe('App', () => {
       // The turn ends, so the card shows its tokens again rather than its live status.
       push!(ev({ seq: 51, session: 'other', kind: 'turn.completed', turn: 'T2', outcome: 'finished' }));
     });
-    await vi.waitFor(async () => {
-      await flush();
-      expect(meta('other')).toContain('5.0k tokens');
-    }, { timeout: 3000 });
+    await untilAdvanced(() => meta('other').includes('5.0k tokens'), 'the row read again', LIST_REFRESH_MS);
     r.unmount();
   });
 
-  it('R4#1 a session with the empty agent "" shows in Sessions, named after its client, with no agent row', async () => {
+  it('R4#1 a session with the empty agent "" shows in Sessions, with no agent row', async () => {
     const rows: SessionSummary[] = [{
       id: 'plain', agent: '', client: 'claude-cli/2.1.318', title: 'plain', started: '2026-11-05T09:00:00Z',
       last: '2026-11-05T09:10:00Z', open: false, turns: 1, usage: { input_tokens: 1, output_tokens: 0 },
@@ -209,7 +207,8 @@ describe('App', () => {
     await flush();
     await flush();
     expect(r.container.querySelector('#agents .agent')).toBeNull();
-    expect(r.container.querySelector('#sessions [data-session="plain"] .s-ag')?.textContent).toBe('claude-cli');
+    // A row names no agent or vendor (2026-12-09): title, state, time.
+    expect(r.container.querySelector('#sessions [data-session="plain"] .s-ag')).toBeNull();
     expect(r.container.querySelector('#sessions .sess code')?.textContent).toBe('plain');
     expect(shownSession(r.container)).toBe('plain');
     r.unmount();
@@ -229,7 +228,7 @@ describe('App', () => {
       getTurns: async () => ({ turns: [] }),
       getTurn: async () => null,
       subscribe: (_cb, onSnapshot) => {
-        setTimeout(() => onSnapshot?.(streamed), 0);
+        nextTurn(() => onSnapshot?.(streamed));
         return () => {};
       },
     };

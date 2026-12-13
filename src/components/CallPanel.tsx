@@ -1,4 +1,5 @@
 import React from 'react';
+import { turnAtWork } from '../data/turnState';
 import { addedContext, CallGroup, callFailed, turnNotes } from '../data/turns';
 import { Level, Turn, TurnDetail } from '../types';
 import { formatDuration, formatTime, toolInputSummary, toolStateClass, toolStateLabel } from '../utils/format';
@@ -71,7 +72,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
           </div>
           <div>
             <span>Latency</span>
-            <b>{res?.latency_ms ? formatDuration(res.latency_ms) : '—'}</b>
+            <b>{formatDuration(res?.latency_ms) || '—'}</b>
           </div>
           <div>
             <span>Stop</span>
@@ -142,14 +143,24 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                   {call.tools.map((tc) => (
                     <tr key={tc.requested.id} className="ev" onClick={() => onOpenEvent?.(turn, tc.requested.id)}>
                       <td>
-                        <code>{tc.requested.tool_name}</code>
+                        <button
+                          type="button"
+                          className="row-open"
+                          aria-label={`Open ${tc.requested.tool_name ?? 'tool call'}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onOpenEvent?.(turn, tc.requested.id);
+                          }}
+                        >
+                          <code>{tc.requested.tool_name}</code>
+                        </button>
                       </td>
                       <td className="sm">
-                        <code>{toolInputSummary(tc.requested.tool_input).slice(0, 80)}</code>
+                        <code>{toolInputSummary(tc.requested.tool_input, 80)}</code>
                       </td>
                       <td>
-                        <span className={toolStateClass(tc.completed, turn.state === 'running')}>
-                          {toolStateLabel(tc.completed, turn.state === 'running')}
+                        <span className={toolStateClass(tc.completed, turnAtWork(turn.state))}>
+                          {toolStateLabel(tc.completed, turnAtWork(turn.state))}
                         </span>
                       </td>
                     </tr>

@@ -1,3 +1,5 @@
+import type { WorkspaceMode } from './types';
+
 // The cockpit's own words for the things it names, in one place, so a rename
 // is one edit here. The nouns match the API (/api/v0/sessions, /agents,
 // /runners, /subscriptions). Text the API sends is shown in its own words and
@@ -6,6 +8,14 @@
 // The product, as the person meets it. Never "control" or "the service" on
 // screen: that is the framework's word for its own part.
 export const PRODUCT = 'AgentBus';
+
+// What each mode does, one line under the choice: in the New session dialog
+// and in the agent dialog.
+export const MODE_NOTE: Record<WorkspaceMode, string> = {
+  direct: 'Works in your folder, like your terminal.',
+  copy: 'Works in a copy. Your folder changes only when you apply.',
+  sandbox: 'Works in a copy, under your Sandbox rules.',
+};
 
 // One name for a list of turns: the API's "session". Never "conversation" or
 // "chat" on screen.
@@ -40,18 +50,35 @@ export function harnessName(harness: string, label?: string): string {
   return label || HARNESS_NAMES[harness] || harness;
 }
 
+// An access by its kind, the same for every harness. The service's own label
+// (GET /api/v0/harnesses) differs by harness ("Claude Code's own login"), so it
+// is used only for a kind not named here, such as a provider like xai.
+const ACCESS_LABELS: Record<string, string> = {
+  subscription: 'Subscription',
+  openrouter: 'OpenRouter key',
+  api: 'API key',
+};
+
+export function accessLabel(kind: string, label?: string): string {
+  return ACCESS_LABELS[kind] ?? (label || kind);
+}
+
 // The state words: one lowercase word per state, the same on the session
 // card, the chat, the panel, the queue and the runners.
 export const STATE = {
   sending: 'sending…',
-  queued: 'queued',
+  // A turn's states, with A2A's names (data/turnState.ts).
+  submitted: 'submitted',
+  working: 'working',
+  'waiting-for-approval': 'waiting for approval',
+  completed: 'completed',
+  failed: 'failed',
+  canceled: 'canceled',
+  // The cockpit's own steps around them.
   starting: 'starting',
-  running: 'running',
   finishing: 'finishing',
   stopping: 'stopping…',
-  finished: 'finished',
-  stopped: 'stopped',
-  failed: 'failed',
+  delivered: 'delivered',
   waiting: 'waiting',
   online: 'online',
   offline: 'offline',

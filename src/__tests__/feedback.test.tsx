@@ -43,12 +43,12 @@ describe('Feedback box', () => {
     document.body.innerHTML = '';
   });
 
-  it('is a quiet link at the foot of the Agents column, after Cockpit, Runners and Settings', async () => {
+  it('is a quiet link at the foot of the Agents column, after Cockpit and Settings', async () => {
     await render(
-      <AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} onRunners={() => {}} onSettings={() => {}} />
+      <AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} onSettings={() => {}} />
     );
     const names = [...document.querySelectorAll('#agents .brand-foot .side-links .side-link')].map((x) => x.textContent);
-    expect(names).toEqual(['Cockpit', 'Runners', 'Settings', 'Feedback']);
+    expect(names).toEqual(['Cockpit', 'Settings', 'Feedback']);
   });
 
   it('shows the question, the fields and the line about what is sent', async () => {
@@ -201,6 +201,19 @@ describe('Feedback box', () => {
     window.removeEventListener('keydown', behind);
     expect(document.querySelector('[aria-label="Feedback"]')).toBeNull();
     expect(seen).toBe(true);
+  });
+
+  it('Escape gives focus back to the Feedback link, past the field that took it', async () => {
+    await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} version="0.5.4" />);
+    const link = [...document.querySelectorAll('.side-links .side-link')].find((x) => x.textContent === 'Feedback') as HTMLElement;
+    link.focus();
+    await click(link);
+    expect(document.activeElement).toBe(document.querySelector('[aria-label="Feedback"] textarea'));
+    await act(async () => {
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(document.querySelector('[aria-label="Feedback"]')).toBeNull();
+    expect(document.activeElement).toBe(link);
   });
 
   it('Cancel closes it without sending', async () => {

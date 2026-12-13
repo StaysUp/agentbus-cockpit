@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { turnAtWork } from '../data/turnState';
 import { callFailed, callGroups, continuityLabel, turnNotes } from '../data/turns';
 import { CockpitEvent, EventSelection, Level, SessionDetail, Turn, TurnDetail } from '../types';
 import {
@@ -33,6 +34,9 @@ import { SessionContext, TurnChangesPage, TurnContext, TurnDiff } from '../types
 interface RightPanelProps {
   turn: Turn | null;
   totalTurns: number;
+  // The session has older turns than it holds; onLoadOlder reads a page more.
+  older?: boolean;
+  onLoadOlder?: () => Promise<void>;
   // The last click on an event; a new nonce is a new selection, even of the same id.
   selection?: EventSelection | null;
   onSelectEvent?: (eventId: string | null) => void;
@@ -118,6 +122,9 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         costComplete={props.sessionCostComplete}
         agentName={props.agentName ?? session.agent}
         onSelectTurn={(t) => props.onSelectTurn?.(t)}
+        totalTurns={props.totalTurns}
+        older={props.older}
+        onLoadOlder={props.onLoadOlder}
         onClose={props.onClose}
       />
     );
@@ -187,12 +194,13 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   loadChanges,
   loadTurnContext,
   loadSessionContext,
+  loadContext,
   panelOpen,
   tooBig,
   rev,
 }) => {
   // A running turn's status from its events, read each second while it runs.
-  const running = !!live && turn?.state === 'running' && !!turn.detail;
+  const running = !!live && !!turn && turnAtWork(turn.state) && !!turn.detail;
   const now = useNow(running);
   const status = running ? liveStatus(turn!.detail!.events, now, turn!.agent) : undefined;
   // The open row: what was opened or collapsed in this turn. Rows start
@@ -372,7 +380,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
       case 'tool.requested':
         return (
           <span>
-            <code>{e.tool_name}</code> {toolInputSummary(e.tool_input).slice(0, 80)}
+            <code>{e.tool_name}</code> {toolInputSummary(e.tool_input, 80)}
           </span>
         );
       case 'tool.completed':
@@ -385,7 +393,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
         );
       case 'turn.completed':
         return (
-          <span className="ok">{e.outcome || STATE.finished}</span>
+          <span className="ok">{e.outcome || STATE.completed}</span>
         );
       default:
         return <span>{e.kind}</span>;
@@ -649,7 +657,20 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                       className={`ev ${isOpen ? 'sel' : ''} ${isDenied ? 'denied' : ''}`}
                       onClick={() => toggleEventDetail(e.id)}
                     >
-                      <td className="c">{isOpen ? <DownIcon /> : <ChevIcon />}</td>
+                      <td className="c">
+                        <button
+                          type="button"
+                          className="row-open"
+                          aria-expanded={isOpen}
+                          aria-label={`${e.kind}${e.tool_name ? ` ${e.tool_name}` : ''} at ${formatTime(e.time)}`}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            toggleEventDetail(e.id);
+                          }}
+                        >
+                          {isOpen ? <DownIcon /> : <ChevIcon />}
+                        </button>
+                      </td>
                       <td className="t">{formatTime(e.time)}</td>
                       <td>
                         <code className="ty">{e.kind}</code>
@@ -700,7 +721,20 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                         className={`ev ${isOpen ? 'sel' : ''}`}
                         onClick={() => toggleEventDetail(req.id, isOpen)}
                       >
-                        <td className="c">{isOpen ? <DownIcon /> : <ChevIcon />}</td>
+                        <td className="c">
+                          <button
+                            type="button"
+                            className="row-open"
+                            aria-expanded={isOpen}
+                            aria-label={`Model call ${idx + 1}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleEventDetail(req.id, isOpen);
+                            }}
+                          >
+                            {isOpen ? <DownIcon /> : <ChevIcon />}
+                          </button>
+                        </td>
                         <td>{idx + 1}</td>
                         <td className="r">{res?.usage?.input_tokens ?? 0}</td>
                         <td className="r">{res?.usage?.cache_read_tokens ?? 0}</td>
@@ -709,7 +743,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                           {callFailed(res) && <span className="bad">{STATE.failed} </span>}
                           <code>{res?.stop_reason || (callFailed(res) ? '' : '—')}</code>
                         </td>
-                        <td className="r">{res?.latency_ms ? formatDuration(res.latency_ms) : '—'}</td>
+                        <td className="r">{formatDuration(res?.latency_ms) || '—'}</td>
                         <td className="r">
                           <Cost usd={res?.cost_usd} complete={res?.cost_complete === true} />
                         </td>
@@ -756,6 +790,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             turn={turn.id}
             loadTurn={loadTurnContext}
             loadSession={loadSessionContext}
+            loadContext={loadContext}
             // rev bumps when the turn's data changes (its end, among others),
             // so a settled turn is current without a Refresh.
             rev={rev}
@@ -767,7 +802,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             detail={detail}
             folder={turn.folder}
             now={now}
-            running={!!live && turn.state === 'running'}
+            running={!!live && turnAtWork(turn.state)}
             openId={expandedEventId}
             onToggle={(id, isOpen) => toggleEventDetail(id, isOpen)}
             renderDetail={(e) => renderEventExpandedDetail(e, false)}
