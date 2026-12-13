@@ -47,6 +47,7 @@ import {
   TurnText,
 } from '../types';
 import { FolderInfo } from './folders';
+import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrowse';
 import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
@@ -1113,6 +1114,19 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
     return Array.isArray(body?.folders) ? body.folders : [];
+  }
+
+  // Browse and New folder (data/folderBrowse.ts holds the routes).
+  private browseHttp(): BrowseHttp {
+    return { baseUrl: this.baseUrl, headers: this.headers(), pollMs: this.folderCheckPollMs, timeoutMs: this.folderCheckTimeoutMs };
+  }
+
+  async browseFolder(req: { machine?: string; path?: string }): Promise<FolderListing> {
+    return listFolder(this.browseHttp(), req);
+  }
+
+  async makeFolder(req: { machine?: string; path: string; name: string }): Promise<string> {
+    return makeFolder(this.browseHttp(), req);
   }
 
   // GET /api/v0/runners: the machines control knows, one runner each. null
