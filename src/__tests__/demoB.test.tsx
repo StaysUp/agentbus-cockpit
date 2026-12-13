@@ -7,17 +7,19 @@
 // 3. a root is always its own line on the map, never "1 finished";
 // 4. the map shows each root's whole-tree cost and the page's total;
 // 5. the Sessions title never shrinks;
-// 6. while a turn runs, Stop and Send are two buttons, Send last.
+// 6. while a turn runs, the box holds only Send; Stop is on the turn's
+//    status line.
 import { act } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsColumn } from '../components/AgentsColumn';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { MapPage } from '../components/MapPage';
 import { ApiTurn } from '../data/jobs';
 import { askedText, nodeTitle, runningAsks, treeCost, workTree } from '../data/tree';
 import { createEmptyUsage } from '../data/turns';
-import { SavedAgent, SessionDetail, SessionSummary, Turn } from '../types';
-import { render, unmountAll } from './helpers';
+import { CockpitEvent, SavedAgent, SessionDetail, SessionSummary, Turn } from '../types';
+import { liveStatus } from '../data/liveStatus';
+import { click, render, unmountAll } from './helpers';
 
 afterEach(() => {
   unmountAll();
@@ -179,25 +181,132 @@ describe('6. Stop and Send while a turn runs', () => {
   const turn = (n: number, fields: Partial<Turn> = {}) =>
     ({ id: `T${n}`, turnNumber: n, sessionId: 's', startedAt: '2026-12-10T10:00:00Z', prompt: `p ${n}`, state: 'completed', agent: 'claude', agentId: 'claude', usage: createEmptyUsage(), ...fields }) as Turn;
   const session = { id: 's', title: 's', agent: 'claude', turns: 2, turnsList: [turn(1), turn(2, { state: 'working' })], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
-  const buttons = (c: HTMLElement) => [...c.querySelectorAll('#c-reply .box-row button')] as HTMLButtonElement[];
-
-  it('are two buttons, Send last, whether the box is empty or not, so Send never turns into Stop', async () => {
-    const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={async () => {}} steers />
-    );
-    // Empty box, as right after a steer was sent: Stop, then Send (disabled).
-    let b = buttons(r.container);
-    expect(b.map((x) => x.textContent)).toEqual(['Stop', 'Send']);
-    expect(b[1].type).toBe('submit');
-    expect(b[1].disabled).toBe(true);
-    // Typing changes nothing about where they are.
-    const box = r.container.querySelector('textarea') as HTMLTextAreaElement;
+  const boxButtons = (c: HTMLElement) => [...c.querySelectorAll('#c-reply .box-row button')] as HTMLButtonElement[];
+  const lineStop = (c: HTMLElement) => c.querySelector('#convo .tb .m-live .wait-stop-slot button.wait-stop') as HTMLButtonElement | null;
+  const type = async (c: HTMLElement, text: string) => {
+    const box = c.querySelector('textarea') as HTMLTextAreaElement;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'also check the tests');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text);
       box.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    b = buttons(r.container);
-    expect(b.map((x) => x.textContent)).toEqual(['Stop', 'Send']);
-    expect(b[1].disabled).toBe(false);
+  };
+
+  it('the box holds only Send while a turn runs; Stop is at the right end of the turn\'s status line, the Waiting on row\'s control', async () => {
+    const r = await render(
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={async () => {}} live={{ turn: 'T2', events: [] }} steers />
+    );
+    expect(boxButtons(r.container).map((x) => x.textContent)).toEqual(['Send']);
+    await type(r.container, 'also check the tests');
+    expect(boxButtons(r.container).map((x) => x.textContent)).toEqual(['Send']);
+    const stop = lineStop(r.container)!;
+    expect(stop.textContent).toBe('Stop');
+    // The same button a Waiting on row has: a link button, last on the line.
+    expect(stop.className).toContain('wait-stop');
+    expect(r.container.querySelector('#convo .tb .m-live')!.lastElementChild!.className).toBe('wait-stop-slot');
+    // Only the running turn has it.
+    expect(r.container.querySelectorAll('.wait-stop').length).toBe(1);
   });
+
+  it('Stop on the status line stops the turn, and does not open it', async () => {
+    const onStop = vi.fn(async () => {});
+    const onSelectTurn = vi.fn();
+    const r = await render(
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={onSelectTurn} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: [] }} steers />
+    );
+    await click(lineStop(r.container));
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect((onStop.mock.calls[0] as unknown as [Turn])[0].id).toBe('T2');
+    expect(onSelectTurn).not.toHaveBeenCalled();
+  });
+
+  it('with no live line yet, Stop sits by the turn\'s foot state, still never in the box', async () => {
+    const onStop = vi.fn(async () => {});
+    const r = await render(
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} steers />
+    );
+    expect(boxButtons(r.container).map((x) => x.textContent)).toEqual(['Send']);
+    const stop = r.container.querySelector('#convo .tb .tb-foot .wait-stop-slot button.wait-stop')!;
+    expect(stop.textContent).toBe('Stop');
+    await click(stop);
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second click at Send\'s spot right after a steer never stops the turn', async () => {
+    const onStop = vi.fn(async () => {});
+    const onSend = vi.fn(async () => undefined);
+    const r = await render(
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={onSend} onStop={onStop} live={{ turn: 'T2', events: [] }} steers />
+    );
+    await type(r.container, 'also check the tests');
+    const send = boxButtons(r.container).at(-1)!;
+    expect(send.textContent).toBe('Send');
+    await click(send);
+    expect(onSend).toHaveBeenCalledTimes(1);
+    // The box is empty now; whatever sits at Send's spot is still Send, and
+    // a click there sends nothing and stops nothing.
+    const again = boxButtons(r.container).at(-1)!;
+    expect(again.textContent).toBe('Send');
+    expect(again.type).toBe('submit');
+    expect(again.disabled).toBe(true);
+    await click(again);
+    expect(onStop).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(lineStop(r.container)!.textContent).toBe('Stop');
+  });
+});
+
+describe('Stop on the running turn, whatever its status line says', () => {
+  const at = (sec: number) => new Date(Date.UTC(2026, 11, 11, 10, 0, sec)).toISOString();
+  const e = (kind: string, sec: number, f: Partial<CockpitEvent> = {}) =>
+    ({ id: `${kind}-${sec}`, kind, time: at(sec), session: 's', turn: 'T2', ...f }) as CockpitEvent;
+  const start = [e('run.started', 0, { agent: 'claude' }), e('turn.started', 0, { agent: 'claude', folder: '/w', text: 'go' })];
+  const asked = [...start, e('model.requested', 1, { exchange: 'x1' })];
+  const answered = [...asked, e('model.responded', 2, { exchange: 'x1', status: 200 })];
+  const tool = (input: Record<string, unknown>, name = 'Bash') => e('tool.requested', 3, { exchange: 'x1', tool_id: 'b', tool_name: name, tool_input: input });
+  const background = [
+    ...answered,
+    tool({ command: 'sleep 45', run_in_background: true }),
+    e('tool.completed', 3, { tool_id: 'b', tool_output: 'Command running in background with ID: b1' }),
+    e('model.requested', 4, { exchange: 'x2' }),
+    e('model.responded', 5, { exchange: 'x2', status: 200, text: 'Started it.' }),
+    e('turn.completed', 6, { exchange: 'x2' }),
+  ];
+  const cases: { name: string; events: CockpitEvent[]; live: string | null; state?: Turn['state']; reply?: string }[] = [
+    { name: 'no live events yet', events: [], live: null },
+    { name: 'starting', events: start, live: 'starting' },
+    { name: 'waiting on the model', events: asked, live: 'model' },
+    { name: 'running a tool', events: [...answered, tool({ command: 'npm test' })], live: 'tools' },
+    { name: 'waiting on its asks', events: [...answered, tool({ agent: 'a_r', prompt: 'review' }, 'mcp__agentbus__ask_agent')], live: 'tools' },
+    {
+      name: 'working between steps',
+      events: [...answered, tool({ command: 'ls' }), e('tool.completed', 4, { tool_id: 'b', tool_output: 'x' })],
+      live: 'agent',
+    },
+    { name: 'waiting on a background command', events: background, live: 'finishing', reply: 'Started it.' },
+    { name: 'waiting for the agent to exit', events: [...answered, e('turn.completed', 3, { exchange: 'x1' })], live: 'finishing', reply: 'Done.' },
+    { name: 'holding for approval', events: [...answered, tool({ command: 'rm x' })], live: 'tools', state: 'waiting-for-approval' },
+  ];
+  const turn = (n: number, fields: Partial<Turn> = {}) =>
+    ({ id: `T${n}`, turnNumber: n, sessionId: 's', startedAt: at(0), prompt: `p ${n}`, state: 'completed', agent: 'claude', agentId: 'claude', usage: createEmptyUsage(), ...fields }) as Turn;
+
+  for (const c of cases) {
+    it(`shows Stop on the turn, never in the box: ${c.name}`, async () => {
+      const running = turn(2, { state: c.state ?? 'working', ...(c.reply ? { reply: c.reply } : {}) });
+      // A queued message's turn after it: Stop still goes on the running one.
+      const queued = turn(3, { state: 'submitted' });
+      const session = { id: 's', title: 's', agent: 'claude', turns: 3, turnsList: [turn(1), running, queued], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
+      if (c.live) expect(liveStatus(c.events, Date.parse(at(30)), 'claude').state).toBe(c.live);
+      const onStop = vi.fn(async () => {});
+      const r = await render(
+        <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: c.events }} steers />
+      );
+      const stops = [...r.container.querySelectorAll<HTMLButtonElement>('.wait-stop')];
+      expect(stops.map((b) => b.textContent)).toEqual(['Stop']);
+      expect(stops[0].closest('[data-turn], .tb')).not.toBeNull();
+      expect(r.container.querySelector('#c-reply .box .wait-stop')).toBeNull();
+      await click(stops[0]);
+      expect(onStop).toHaveBeenCalledTimes(1);
+      expect((onStop.mock.calls[0] as unknown as [Turn])[0].id).toBe('T2');
+    });
+  }
 });

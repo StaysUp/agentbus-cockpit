@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Stopping a running turn from the message box, against a fake client API
+// Stopping a running turn from its status line, against a fake client API
 // (POST /api/v0/turns/<id>/stop).
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -133,6 +133,8 @@ async function mount(svc: ReturnType<typeof fakeService>) {
 }
 
 const goBtn = (r: { container: HTMLElement }) => r.container.querySelector('#c-reply button.go') as HTMLButtonElement;
+// Stop sits at the right end of the running turn's status line.
+const stopBtn = (r: { container: HTMLElement }) => r.container.querySelector('#convo .tb .m-live .wait-stop-slot button.wait-stop') as HTMLButtonElement | null;
 const footState = (r: { container: HTMLElement }) => r.container.querySelector('#convo .tb .tb-state');
 // A running turn shows its live line where the reply will be, in place of the foot's "running".
 const liveLine = (r: { container: HTMLElement }) => r.container.querySelector('#convo .tb .m-live');
@@ -143,19 +145,24 @@ afterEach(() => {
 });
 
 describe('The Stop button', () => {
-  it('takes the place of Send only while a turn a run started is running', async () => {
+  it('sits on the running turn\'s status line, not in the message box, only while a turn a run started is running', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: runningTurn('s1') } });
     const r = await mount(svc);
-    expect(goBtn(r).textContent).toBe('Stop');
-    expect(goBtn(r).type).toBe('button');
-    expect(goBtn(r).disabled).toBe(false);
+    expect(stopBtn(r)!.textContent).toBe('Stop');
+    expect(stopBtn(r)!.disabled).toBe(false);
+    // The last thing on the status line, after the status text.
+    expect(liveLine(r)!.lastElementChild!.classList.contains('wait-stop-slot')).toBe(true);
+    // The box keeps only Send (or Queue).
+    expect([...r.container.querySelectorAll('#c-reply .box button')].map((b) => b.textContent)).toEqual([goBtn(r).textContent]);
+    expect(goBtn(r).textContent).not.toMatch(/Stop/);
+    expect(r.container.querySelector('#c-reply .box .wait-stop, #c-reply .box .stop')).toBeNull();
 
-    // The turn ends on its own: Send comes back.
+    // The turn ends on its own: Stop goes.
     svc.state.sessions = [row('s1', { open: false })];
     await svc.push(ev({ session: 's1', kind: 'run.ended', turn: 'T1', hold: 'h1', exit_code: 0 }));
     await settle();
     expect(goBtn(r).textContent).toBe('Send');
-    expect(r.container.querySelector('#c-reply button.stop')).toBeNull();
+    expect(stopBtn(r)).toBeNull();
     r.unmount();
   });
 
@@ -168,6 +175,7 @@ describe('The Stop button', () => {
     const r = await mount(svc);
     expect(liveLine(r)?.textContent).toMatch(/^waiting on the model · call 1 · \d+s$/);
     // No Stop: a message typed here would queue behind it.
+    expect(stopBtn(r)).toBeNull();
     expect(goBtn(r).textContent).toBe('Queue');
     r.unmount();
   });
@@ -175,7 +183,7 @@ describe('The Stop button', () => {
   it('calls the API once however fast it is clicked, then shows Stopping… until the turn ends', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: runningTurn('s1') } });
     const r = await mount(svc);
-    const btn = goBtn(r);
+    const btn = stopBtn(r)!;
     await act(async () => {
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -184,24 +192,24 @@ describe('The Stop button', () => {
     expect(stops(svc).length).toBe(1);
     expect(stops(svc)[0].path).toBe('/api/v0/turns/T1/stop');
     expect(stops(svc)[0].body).toBeUndefined();
-    expect(goBtn(r).textContent).toBe('Stopping…');
-    expect(goBtn(r).disabled).toBe(true);
+    expect(stopBtn(r)!.textContent).toBe('Stopping…');
+    expect(stopBtn(r)!.disabled).toBe(true);
     expect(footState(r)?.textContent).toBe('stopping…');
     // A click on the disabled button sends nothing more.
-    await click(goBtn(r));
+    await click(stopBtn(r));
     expect(stops(svc).length).toBe(1);
 
     // Events of the turn still arriving keep it stopping.
     await svc.push(ev({ session: 's1', kind: 'model.responded', turn: 'T1', exchange: 'x1', status: 200, text: '' }));
     await settle();
-    expect(goBtn(r).textContent).toBe('Stopping…');
+    expect(stopBtn(r)!.textContent).toBe('Stopping…');
     r.unmount();
   });
 
   it('shows a stopped turn as "stopped", not as a red failure, and Send comes back', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: runningTurn('s1') } });
     const r = await mount(svc);
-    await click(goBtn(r));
+    await click(stopBtn(r));
     await settle();
     svc.state.sessions = [row('s1', { open: false })];
     await svc.push(ev({ session: 's1', kind: 'run.ended', turn: 'T1', hold: 'h1', exit_code: 143, stopped: true }));
@@ -229,7 +237,7 @@ describe('The Stop button', () => {
     });
     const listReads = () => svc.reqs.filter((q) => q.method === 'GET' && q.path === '/api/v0/turns').length;
     const before = listReads();
-    await click(goBtn(r));
+    await click(stopBtn(r));
     await settle();
     expect(stops(svc).length).toBe(1);
     expect(listReads()).toBeGreaterThan(before);
@@ -246,11 +254,11 @@ describe('The Stop button', () => {
       stop: () => json({ error: 'the main token only' }, 403),
     });
     const r = await mount(svc);
-    await click(goBtn(r));
+    await click(stopBtn(r));
     await settle();
     expect(r.container.querySelector('#c-reply .form-error')?.textContent).toBe('the main token only');
-    expect(goBtn(r).textContent).toBe('Stop');
-    expect(goBtn(r).disabled).toBe(false);
+    expect(stopBtn(r)!.textContent).toBe('Stop');
+    expect(stopBtn(r)!.disabled).toBe(false);
     expect(liveLine(r)).not.toBeNull();
     r.unmount();
   });
@@ -261,7 +269,7 @@ describe('The Stop button', () => {
     const r = await render(<App dataSource={replay} />);
     await settle();
     expect(footState(r)?.textContent).toBe('working');
-    expect(r.container.querySelector('#c-reply button.stop')).toBeNull();
+    expect(r.container.querySelector('.wait-stop')).toBeNull();
     r.unmount();
   });
 

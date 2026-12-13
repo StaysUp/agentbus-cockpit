@@ -113,18 +113,31 @@ export function formatDuration(ms?: number): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
-export function toolInputSummary(input: unknown): string {
+// A tool call's input in one line of at most max characters. A path is cut
+// from its front, at a folder where it can be, so its file name stays; any
+// other input keeps its start.
+export function toolInputSummary(input: unknown, max?: number): string {
+  const cut = (s: string) => (max === undefined ? s : s.slice(0, max));
   if (!input) return '';
-  if (typeof input === 'string') return input;
+  if (typeof input === 'string') return cut(input);
   if (typeof input === 'object' && input !== null) {
     const obj = input as Record<string, unknown>;
-    if (typeof obj.command === 'string') return obj.command;
+    if (typeof obj.command === 'string') return cut(obj.command);
     if (typeof obj.file_path === 'string') {
-      return `${obj.file_path} ${obj.new_string ? '(edit)' : ''}`;
+      const tail = ` ${obj.new_string ? '(edit)' : ''}`;
+      return `${max === undefined ? obj.file_path : pathEnd(obj.file_path, max - tail.length)}${tail}`;
     }
-    return JSON.stringify(input);
+    return cut(JSON.stringify(input));
   }
-  return String(input);
+  return cut(String(input));
+}
+
+// The end of a path in at most room characters, after a leading "…".
+function pathEnd(path: string, room: number): string {
+  if (path.length <= room) return path;
+  const end = path.slice(path.length - (room - 1));
+  const slash = end.indexOf('/');
+  return `…${slash > 0 ? end.slice(slash) : end}`;
 }
 
 // How long ago an ISO time was, in the session list's words: "just now",

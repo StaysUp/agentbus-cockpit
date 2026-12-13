@@ -1,6 +1,7 @@
 import type { WorkspaceOutcome } from './data/outcome';
 import type { Compaction, Policy, SettingsInfo, Versioned } from './data/settings';
 import type { FolderInfo } from './data/folders';
+import type { FolderListing } from './data/folderBrowse';
 import type { TurnState } from './data/turnState';
 import type { MessageState, Sent } from './data/steer';
 export interface Usage {
@@ -964,6 +965,12 @@ export interface DataSource {
   // The folders the runners own (GET /api/v0/folders), each by its
   // reference and name.
   listFolders?(): Promise<FolderInfo[]>;
+  // A folder's child folders, listed by its machine's runner (POST
+  // /api/v0/folder-lists, data/folderBrowse.ts). No path: the machine's home.
+  browseFolder?(req: { machine?: string; path?: string }): Promise<FolderListing>;
+  // Makes the folder name inside path on its machine (POST
+  // /api/v0/folder-makes); resolves to the new folder's path.
+  makeFolder?(req: { machine?: string; path: string; name: string }): Promise<string>;
   // The machines control knows, one runner each (GET /api/v0/runners). null
   // when the service has no such route.
   listRunners?(): Promise<RunnerInfo[] | null>;

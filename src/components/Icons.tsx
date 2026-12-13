@@ -17,6 +17,7 @@ import {
   CircleX,
   Copy,
   FileDiff,
+  Folder,
   LayoutGrid,
   Lock,
   Menu,
@@ -59,6 +60,9 @@ export const FoldOpenIcon: React.FC = () => <PanelLeftOpen size={16} strokeWidth
 export const HintIcon: React.FC = () => <CircleAlert size={14} strokeWidth={2} aria-hidden="true" />;
 
 export const PlusIcon: React.FC = () => <Plus size={12} strokeWidth={2} aria-hidden="true" />;
+
+// A folder in Choose a folder: each row, and the row that goes up.
+export const FolderIcon: React.FC = () => <Folder size={14} strokeWidth={1.8} aria-hidden="true" />;
 
 export const CopyIcon: React.FC = () => <Copy size={12} strokeWidth={1.7} aria-hidden="true" />;
 
