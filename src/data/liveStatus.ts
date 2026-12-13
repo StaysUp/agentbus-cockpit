@@ -341,8 +341,8 @@ function toolLine(card: ToolCard): string {
 // - A run's turn (it has run.started) ends at its run.ended: stopped
 //   when it says so, finished on exit code 0 with no error, else failed. Any
 //   other turn ends at its turn.completed.
-// - A run's turn with turn.completed and no run.ended yet is finishing,
-//   and so is one whose last reply asked for no tool (that reply is its answer).
+// - After turn.completed, a run is finishing until it starts another model
+//   call. A last reply that asks for no tool is also an answer.
 // - Otherwise the open step is the status: an open model call (no reply yet)
 //   or open tool calls (no result yet); the later one wins.
 // - Nothing open and no call yet: the agent is starting. Nothing open after a
@@ -406,10 +406,14 @@ export function liveStatus(rawEvents: CockpitEvent[], now: number, agent?: strin
   const finishing = background
     ? `Waiting on a background command · ${shortCommand(str(input(background).command) ?? '', folderOf(start)) || 'running'}`
     : `Waiting for ${name ? harnessName(name) : 'the agent'} to exit`;
-  if (completed) return open('finishing', finishing, ms(completed.time));
+  const lastCall = modelCalls[modelCalls.length - 1];
+  // The harness can answer, then call the model again in the same run.
+  // Use event order: the completion and the next request can share a time.
+  if (completed && (!lastCall || events.indexOf(completed) > events.indexOf(lastCall.requested))) {
+    return open('finishing', finishing, ms(completed.time));
+  }
   // The last reply asked for no tool and did not fail: it is the turn's
   // answer, and the agent is ending (turn.completed comes with it, or soon).
-  const lastCall = modelCalls[modelCalls.length - 1];
   const lastReply = lastCall?.responded;
   if (
     lastReply &&

@@ -23,8 +23,7 @@
 @media (max-width: 1200px) {
   #app { overflow-x: auto; }
   #right .grid-scroll { max-width: 100%; overflow-x: auto; }
-  /* A long tool path or summary wraps; an event's kind stays on one line. */
-  #right .grid td.sm { overflow-wrap: anywhere; }
+  /* An event's kind stays on one line. */
   #right .grid code.ty { white-space: nowrap; }
 }
 
