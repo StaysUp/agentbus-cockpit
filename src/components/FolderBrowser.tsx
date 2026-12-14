@@ -216,6 +216,9 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
                   }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
+                      // An Enter that confirms an IME candidate only ends the
+                      // composition; the name is not finished yet.
+                      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
                       e.preventDefault();
                       void make();
                     } else if (e.key === 'Escape') {

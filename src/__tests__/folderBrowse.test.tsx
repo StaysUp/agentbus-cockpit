@@ -464,6 +464,31 @@ describe('Choose a folder: keyboard focus', () => {
     expect(focused()).toBe(picker()!.querySelector('.fd-up'));
   });
 
+  it('Enter that confirms an IME candidate makes no folder; the Enter after it does', async () => {
+    const { make } = await open();
+    await browse();
+    await click(picker()!.querySelector('.fd-new'));
+    const box = picker()!.querySelector<HTMLInputElement>('input[name="new-folder"]')!;
+    await type(box, '日本語');
+    // An IME's confirming Enter arrives right after compositionend, with
+    // keyCode 229 (Safari sends it after the composition has ended).
+    const confirm = new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, bubbles: true, cancelable: true });
+    await act(async () => {
+      box.dispatchEvent(new CompositionEvent('compositionend', { data: '日本語', bubbles: true }));
+      box.dispatchEvent(confirm);
+    });
+    await flush();
+    expect(make).not.toHaveBeenCalled();
+    expect(confirm.defaultPrevented).toBe(false);
+    expect(box.value).toBe('日本語');
+
+    await act(async () => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    });
+    await until(() => make.mock.calls.length === 1, 'the folder to be made');
+    expect(make).toHaveBeenCalledWith(undefined, HOME, '日本語');
+  });
+
   it('Esc in the name box closes it and puts focus on New folder', async () => {
     await open();
     await browse();
