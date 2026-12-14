@@ -401,10 +401,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   };
 
   const renderEventDuration = (e: CockpitEvent) => {
-    if (e.kind === 'model.responded' && e.latency_ms) {
-      return formatDuration(e.latency_ms);
-    }
-    return '';
+    // A recorded 0 shows as 0ms; formatDuration gives '' when there is none.
+    return e.kind === 'model.responded' ? formatDuration(e.latency_ms) : '';
   };
 
   // With merge (the Events tab, one row per event), a request shows its paired
@@ -504,7 +502,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             </>
           ) : null}
 
-          {latency ? (
+          {formatDuration(latency) ? (
             <>
               <span>Latency</span>
               <span>{formatDuration(latency)}</span>
