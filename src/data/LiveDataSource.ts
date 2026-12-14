@@ -10,6 +10,7 @@ import {
   CallContext,
   CockpitEvent,
   DataSource,
+  DeliveryRefusal,
   SessionEventsOptions,
   AgentFields,
   Harness,
@@ -50,6 +51,7 @@ import { FolderInfo } from './folders';
 import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrowse';
 import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
+import { refusalOf, REFUSED_KIND } from './refused';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
@@ -774,13 +776,25 @@ export class LiveDataSource implements DataSource {
   }
 
   // GET /api/v0/sessions/<id>/events?kind=<the command kinds>: the session's
-  // "!" command events from before AgentBus 0.5, read-only, oldest first,
-  // paged by next_after until it is null.
+  // "!" command events from before AgentBus 0.5, read-only, oldest first.
   async getCommands(sessionId: string): Promise<ShellRun[]> {
-    const out: ShellRun[] = [];
+    return (await this.kindEvents(sessionId, COMMAND_KINDS, shellRun)).events;
+  }
+
+  // GET /api/v0/sessions/<id>/events?kind=delivery.refused: the replies
+  // refused delivery to the session, oldest first.
+  async getRefusals(sessionId: string): Promise<{ store?: string; events: DeliveryRefusal[] }> {
+    return this.kindEvents(sessionId, [REFUSED_KIND], refusalOf);
+  }
+
+  // One session's events of kinds, each through as (null leaves it out),
+  // paged by next_after until it is null.
+  private async kindEvents<T>(sessionId: string, kinds: string[], as: (e: CockpitEvent) => T | null): Promise<{ store?: string; events: T[] }> {
+    const out: T[] = [];
+    let store: string | undefined;
     let cursor: { store: string; after: number } | null = null;
     for (;;) {
-      const params = new URLSearchParams({ kind: COMMAND_KINDS.join(','), limit: '1000' });
+      const params = new URLSearchParams({ kind: kinds.join(','), limit: '1000' });
       if (cursor) {
         params.set('store', cursor.store);
         params.set('after', String(cursor.after));
@@ -790,11 +804,16 @@ export class LiveDataSource implements DataSource {
       });
       if (!res.ok) throw new Error(await apiError(res));
       const data = await res.json();
+      const pageStore = typeof data.store === 'string' ? data.store : undefined;
+      if (store !== undefined && pageStore !== undefined && store !== pageStore) {
+        throw new Error(`Store changed while reading session ${sessionId}; try again`);
+      }
+      store ??= pageStore;
       for (const e of (data.events || []) as CockpitEvent[]) {
-        const r = shellRun(e);
+        const r = as(e);
         if (r) out.push(r);
       }
-      if (data.next_after === null || data.next_after === undefined) return out;
+      if (data.next_after === null || data.next_after === undefined) return { store, events: out };
       cursor = { store: data.store, after: data.next_after };
     }
   }
