@@ -223,6 +223,21 @@ describe('4b. one agent picked with no sessions', () => {
     const all = await render(<SessionsColumn sessions={[]} selectedSessionId={null} onSelectSession={() => {}} agents={AGENTS} listAgent={null} onListAgent={() => {}} />);
     expect(all.container.querySelector('.no-agent-sessions')).toBeNull();
   });
+
+  it('in the app, names the agent rather than saying there are no sessions yet', async () => {
+    const lr = liveReplay(
+      [ev({ session: 'p', kind: 'turn.started', turn: 'T1', text: 'do p', agent: 'claude', agent_id: 'ag_builder', folder: '/w' })],
+      { listAgents: async () => AGENTS }
+    );
+    const r = await render(<App dataSource={lr.source} />);
+    const listed = () => Array.from(r.container.querySelectorAll('#sessions [data-session]')).map((x) => rowSession(x));
+    await until(() => listed().includes('p'), 'p listed');
+    await choose(r.container.querySelector('#sessions')!, 'list_agent', 'ag_reviewer');
+    await until(() => !listed().includes('p'), 'p hidden');
+    const empties = Array.from(r.container.querySelectorAll('#sessions p.empty')).map((p) => p.textContent);
+    expect(empties).toEqual(['No sessions of Reviewer.']);
+    r.unmount();
+  });
 });
 
 describe('4c. the agent filter when its agent is removed', () => {
