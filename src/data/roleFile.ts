@@ -23,25 +23,60 @@ const NO_FRONT_MATTER =
   "No front matter found. A role file starts with --- and has name and description between it and the next ---.";
 const NO_CLOSING = 'The front matter has no closing ---.';
 const NO_FIELDS = 'The front matter has no name or description.';
+const UNTERMINATED_QUOTE = 'A quoted field in the role file has no closing quote.';
+const TRAILING_TEXT = 'Unexpected text after a quoted field in the role file.';
 
-// unquote reads a one-line YAML value: a quoted string, or plain text with a
-// trailing comment removed.
+function unescapeDoubleQuoted(inner: string): string {
+  const escapes: Record<string, string> = {
+    '"': '"',
+    '\\': '\\',
+    '/': '/',
+    b: '\b',
+    f: '\f',
+    n: '\n',
+    r: '\r',
+    t: '\t',
+  };
+  return inner.replace(/\\(["\\/bfnrt])/g, (_, c: string) => escapes[c] ?? c);
+}
+
+// unquote reads a one-line YAML value: a quoted string (before any trailing
+// comment), or plain text with a trailing comment removed.
 function unquote(raw: string): string {
   const v = raw.trim();
-  if (v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0]) {
-    const inner = v.slice(1, -1);
-    if (v[0] === "'") return inner.replace(/''/g, "'");
-    const escapes: Record<string, string> = {
-      '"': '"',
-      '\\': '\\',
-      '/': '/',
-      b: '\b',
-      f: '\f',
-      n: '\n',
-      r: '\r',
-      t: '\t',
-    };
-    return inner.replace(/\\(["\\/bfnrt])/g, (_, c: string) => escapes[c] ?? c);
+  if (v.startsWith('"')) {
+    let end = -1;
+    for (let i = 1; i < v.length; i++) {
+      if (v[i] === '\\') {
+        i++;
+        continue;
+      }
+      if (v[i] === '"') {
+        end = i;
+        break;
+      }
+    }
+    if (end < 0) throw new Error(UNTERMINATED_QUOTE);
+    const rest = v.slice(end + 1);
+    if (!/^(?:\s+(?:#.*)?)?$/.test(rest)) throw new Error(TRAILING_TEXT);
+    return unescapeDoubleQuoted(v.slice(1, end));
+  }
+  if (v.startsWith("'")) {
+    let end = -1;
+    for (let i = 1; i < v.length; i++) {
+      if (v[i] === "'") {
+        if (v[i + 1] === "'") {
+          i++;
+          continue;
+        }
+        end = i;
+        break;
+      }
+    }
+    if (end < 0) throw new Error(UNTERMINATED_QUOTE);
+    const rest = v.slice(end + 1);
+    if (!/^(?:\s+(?:#.*)?)?$/.test(rest)) throw new Error(TRAILING_TEXT);
+    return v.slice(1, end).replace(/''/g, "'");
   }
   // YAML starts a comment only at a # after whitespace; a # inside a word is
   // part of the value.

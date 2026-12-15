@@ -115,4 +115,45 @@ describe('New agent from a role file', () => {
     expect(document.querySelector('.ad-role')).toBeNull();
     r.unmount();
   });
+
+  it('rejects descriptions over 500 UTF-8 bytes without altering the form and announces role status', async () => {
+    const tooLong = 'a'.repeat(501);
+    const multiByteTooLong = 'ü'.repeat(251);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, statusText: 'OK', text: async () => `---\nname: Overlong\ndescription: ${tooLong}\n---\n` })
+      .mockResolvedValueOnce({ ok: true, status: 200, statusText: 'OK', text: async () => `---\nname: MultiByte\ndescription: ${multiByteTooLong}\n---\n` })
+      .mockResolvedValueOnce({ ok: true, status: 200, statusText: 'OK', text: async () => ROLE });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const r = await open();
+    await flush();
+    const initialName = value('name');
+    const initialDescription = value('description');
+
+    await type(document.querySelector('input[name="roleUrl"]') as HTMLInputElement, 'https://example.com/roles/long.md');
+    await act(async () => {
+      (Array.from(document.querySelectorAll('.ad-role button')).find((b) => b.textContent === 'Load') as HTMLButtonElement).click();
+    });
+    await until(() => !!document.querySelector('.ad-role .form-error'), 'the byte-limit error');
+    const errEl = document.querySelector('.ad-role .form-error')!;
+    expect(errEl.getAttribute('role')).toBe('alert');
+    expect(errEl.textContent).toMatch(/500-byte/);
+    expect(value('name')).toBe(initialName);
+    expect(value('description')).toBe(initialDescription);
+
+    await act(async () => {
+      (Array.from(document.querySelectorAll('.ad-role button')).find((b) => b.textContent === 'Load') as HTMLButtonElement).click();
+    });
+    await until(() => !!document.querySelector('.ad-role .form-error'), 'the multibyte error');
+    expect(value('name')).toBe(initialName);
+
+    await act(async () => {
+      (Array.from(document.querySelectorAll('.ad-role button')).find((b) => b.textContent === 'Load') as HTMLButtonElement).click();
+    });
+    await until(() => !!document.querySelector('.ad-role .nd-note'), 'the role note');
+    const noteEl = document.querySelector('.ad-role .nd-note')!;
+    expect(noteEl.getAttribute('role')).toBe('status');
+    expect(noteEl.getAttribute('aria-live')).toBe('polite');
+    r.unmount();
+  });
 });

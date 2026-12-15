@@ -23,10 +23,20 @@ describe('parseRoleFile', () => {
       name: 'Reviewer: the second',
       description: 'It reads # diffs',
     });
+    expect(parseRoleFile(fm('name: "Reviewer #1" # role\ndescription: \'Reads # diffs\' # note'))).toEqual({
+      name: 'Reviewer #1',
+      description: 'Reads # diffs',
+    });
     expect(parseRoleFile(fm('name: Reviewer # the person\ndescription: Reads diffs'))).toEqual({
       name: 'Reviewer',
       description: 'Reads diffs',
     });
+  });
+
+  it('rejects unterminated quoted fields', () => {
+    expect(() => parseRoleFile(fm('name: "Reviewer'))).toThrow(/closing quote/);
+    expect(() => parseRoleFile(fm("description: 'Reads diffs"))).toThrow(/closing quote/);
+    expect(() => parseRoleFile(fm('name: "Reviewer" trailing'))).toThrow(/Unexpected text/);
   });
 
   it('reads a | or > block as a description', () => {

@@ -284,6 +284,11 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // person must still give (the form needs one); a missing description is
   // only said, since Description is optional.
   const applyRole = (role: RoleFile) => {
+    if (role.description && new TextEncoder().encode(role.description).length > 500) {
+      setRoleError("The role file's description exceeds the 500-byte limit.");
+      setRoleNote(null);
+      return;
+    }
     update({
       ...(role.name ? { name: role.name, named: true } : {}),
       ...(role.description ? { description: role.description } : {}),
@@ -456,8 +461,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                       disabled={roleBusy}
                     />
                   </div>
-                  {roleError && <Notice kind="error">{roleError}</Notice>}
-                  {roleNote && <span className="nd-note">{roleNote}</span>}
+                  {roleError && <Notice kind="error" role="alert">{roleError}</Notice>}
+                  {roleNote && <span className="nd-note" role="status" aria-live="polite">{roleNote}</span>}
                 </div>
               )}
               <label>
