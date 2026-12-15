@@ -233,7 +233,7 @@ export const WHAT_MAX = 48;
 // A path of the AgentBus API (with its method), or a turn, session or workspace
 // id, whose part after the prefix is hex. A path or a name of the project the
 // session works on ("/api/users", "s_customer") is what it was asked, so it stays.
-const ID_OR_PATH = /(?:\b(?:GET|POST|PUT|PATCH|DELETE)\s+)?\/api\/v0\b\S*|\b(?:t|s|ws|cmd)_[0-9a-f]{8,}\b/i;
+const ID_OR_PATH = /(?:\b(?:GET|POST|PUT|PATCH|DELETE)\s+)?(?:https?:\/\/[^\s/]+|(?<![\w.-]))\/api\/v0(?![\w-]|\.\w)\S*|\b(?:t|s|ws|cmd)_[0-9a-f]{8,}\b/i;
 // The words that lead up to an id or a path, dropped with it.
 const LEAD_IN = /[\s:,(]*\b(?:in|at|see|of|from|the|turn|session|workspace|read|by)\s*$/i;
 

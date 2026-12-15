@@ -101,6 +101,8 @@ describe('2. the map names the agent; Waiting on names it on the kind pill', () 
       'Add a POST /api/orders route',
       '/api/login is slow, find out why',
       'Review src/api/client.ts',
+      'Review src/api/v0/client.ts for errors',
+      'Fix /api/v0.1/users so it returns 404',
       'Move GET /api/v1/users to v2',
       'Rename s_customer to customers',
     ]) {
@@ -108,6 +110,8 @@ describe('2. the map names the agent; Waiting on names it on the kind pill', () 
     }
     // AgentBus's own still go, after a project path too.
     expect(askedText('Fix /api/users, see turn t_4f2a9c1e8b7d6a50')).toBe('Fix /api/users…');
+    expect(askedText('Check the diff at http://127.0.0.1:8787/api/v0/turns')).toBe('Check the diff…');
+    expect(askedText('List what is under /api/v0.')).toBe('List what is under…');
   });
 
   it('a session with no title reads "Untitled session", never an empty title', async () => {
