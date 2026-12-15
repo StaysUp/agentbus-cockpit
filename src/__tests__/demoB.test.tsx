@@ -95,6 +95,21 @@ describe('2. the map names the agent; Waiting on names it on the kind pill', () 
     expect(nodeTitle(sessions[1], AGENTS)).toEqual({ name: 'Reviewer', what: 'Review a change another agent made…', whole: REVIEW_ASK });
   });
 
+  it("keeps the project's own API paths and names: only AgentBus's ids and paths are cut", () => {
+    for (const t of [
+      'Fix /api/users so it returns 404',
+      'Add a POST /api/orders route',
+      '/api/login is slow, find out why',
+      'Review src/api/client.ts',
+      'Move GET /api/v1/users to v2',
+      'Rename s_customer to customers',
+    ]) {
+      expect(askedText(t)).toBe(t);
+    }
+    // AgentBus's own still go, after a project path too.
+    expect(askedText('Fix /api/users, see turn t_4f2a9c1e8b7d6a50')).toBe('Fix /api/users…');
+  });
+
   it('a session with no title reads "Untitled session", never an empty title', async () => {
     for (const r of [row('s_abcdef', { title: '' }), row('x', { title: 'GET /api/v0/turns/t_4f2a9c1e8b7d6a50' })]) {
       const t = nodeTitle(r, AGENTS);
