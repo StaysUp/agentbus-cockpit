@@ -565,6 +565,70 @@ describe('a stream that goes silent', () => {
   // slow the machine.
   beforeEach(() => vi.useFakeTimers());
 
+  it('retries from the last event when a reconnect never gets response headers', async () => {
+    const streams: URL[] = [];
+    const received: CockpitEvent[] = [];
+    let stalled: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
+      const url = new URL(input);
+      if (url.pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 20, sessions: [summary] });
+      streams.push(url);
+      if (streams.length === 1) {
+        const first = ev({ seq: 21, session: 'abc', kind: 'turn.started', turn: 'T9' });
+        return new Response(`data: ${JSON.stringify(first)}\n\n`);
+      }
+      if (streams.length === 2) {
+        const signal = init?.signal;
+        if (!signal) throw new Error('missing stream signal');
+        stalled = signal;
+        return new Promise<Response>((_, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+        });
+      }
+      return sse([ev({ seq: 22, session: 'abc', kind: 'model.requested', turn: 'T9' })], init?.signal);
+    }));
+
+    const src = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5, retryMaxMs: 20, idleMs: 40 });
+    const stop = src.subscribe((e) => received.push(e));
+    try {
+      await vi.advanceTimersByTimeAsync(5 + 39);
+      expect(stalled?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(stalled?.aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(9);
+      expect(streams).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(streams[2].searchParams.get('store')).toBe('st_1');
+      expect(streams[2].searchParams.get('after')).toBe('21');
+      expect(received.map((e) => e.seq)).toEqual([21, 22]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('unsubscribing during backoff cancels only the current wait, not every past wait', async () => {
+    let attempts = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (new URL(input).pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 20, sessions: [] });
+      attempts++;
+      return new Response('');
+    }));
+    const src = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5, retryMaxMs: 5 });
+    const stop = src.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(500);
+    expect(attempts).toBe(101);
+    // An abort listener left on the subscription clears its expired timer again at stop.
+    const clear = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      stop();
+      expect(clear).toHaveBeenCalledTimes(1);
+    } finally {
+      clear.mockRestore();
+    }
+    await vi.advanceTimersByTimeAsync(50);
+    expect(attempts).toBe(101);
+  });
+
   // The service restarted behind a proxy, or the laptop slept: the connection
   // stays open and sends nothing, not even the ping that comes every 15 s.
   it('is closed after idleMs, said to be down, and opened again from the last seq', async () => {

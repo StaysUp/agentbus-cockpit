@@ -60,8 +60,8 @@ export interface LiveDataSourceConfig {
   token?: string;
   retryBaseMs?: number; // first reconnect wait, doubled each failure; default 1000
   retryMaxMs?: number; // longest reconnect wait; default 30000
-  // How long an open stream may stay silent before it counts as gone and is
-  // opened again. The service sends a ping every 15 seconds; default 45000.
+  // How long to wait for stream headers or for the next bytes of an open
+  // stream. The service sends a ping every 15 seconds; default 45000.
   idleMs?: number;
   // A typed folder's check (POST /api/v0/workspaces answered 202): how often
   // the same POST is sent again, and how long before the cockpit gives up.
@@ -1265,11 +1265,14 @@ export class LiveDataSource implements DataSource {
 
     const wait = (ms: number) =>
       new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, ms);
-        signal.addEventListener('abort', () => {
+        if (signal.aborted) return resolve();
+        const finish = () => {
           clearTimeout(t);
+          signal.removeEventListener('abort', finish);
           resolve();
-        });
+        };
+        const t = setTimeout(finish, ms);
+        signal.addEventListener('abort', finish);
       });
 
     const run = async () => {
@@ -1291,33 +1294,6 @@ export class LiveDataSource implements DataSource {
           const conn = new AbortController();
           const stopConn = () => conn.abort();
           signal.addEventListener('abort', stopConn);
-          let res: Response;
-          try {
-            res = await fetch(`${this.baseUrl}/api/v0/events?${params}`, {
-              headers: this.headers('text/event-stream'),
-              signal: conn.signal,
-            });
-          } catch (err) {
-            signal.removeEventListener('abort', stopConn);
-            throw err;
-          }
-          if (res.status === 409) {
-            signal.removeEventListener('abort', stopConn);
-            cursor = null; // the next snapshot is handed over with onSnapshot
-            // Start over at once; a second 409 in a row waits like a failure.
-            resets++;
-            if (resets === 1) continue;
-            throw new Error('store changed again');
-          }
-          if (!res.ok || !res.body) {
-            signal.removeEventListener('abort', stopConn);
-            throw new Error(`Event stream failed: ${res.status}`);
-          }
-          onState?.(true);
-          const c: { store: string; after: number } = cursor;
-          // A stream that sends nothing, not even its ping, for idleMs is a
-          // connection that is gone without closing (the service restarted
-          // behind a proxy, the laptop slept): close it and reconnect.
           let idle: ReturnType<typeof setTimeout> | null = null;
           let silent = false;
           const heard = () => {
@@ -1327,8 +1303,25 @@ export class LiveDataSource implements DataSource {
               conn.abort();
             }, this.idleMs);
           };
+          // A proxy can stall before fetch returns headers. Give the body
+          // a fresh idle interval once the headers arrive.
           heard();
           try {
+            const res = await fetch(`${this.baseUrl}/api/v0/events?${params}`, {
+              headers: this.headers('text/event-stream'),
+              signal: conn.signal,
+            });
+            if (res.status === 409) {
+              cursor = null; // the next snapshot is handed over with onSnapshot
+              // Start over at once; a second 409 in a row waits like a failure.
+              resets++;
+              if (resets === 1) continue;
+              throw new Error('store changed again');
+            }
+            if (!res.ok || !res.body) throw new Error(`Event stream failed: ${res.status}`);
+            heard();
+            onState?.(true);
+            const c: { store: string; after: number } = cursor;
             await readStream(
               res.body,
               (e) => {
