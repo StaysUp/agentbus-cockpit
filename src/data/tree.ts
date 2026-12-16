@@ -10,6 +10,7 @@
 import { SessionSummary } from '../types';
 import { ApiTurn } from './jobs';
 import { sessionAgent } from './sessionAgent';
+import { clip } from '../utils/format';
 import { stateWord, turnAtWork, turnState, TurnState } from './turnState';
 
 // The harness of the no-model agent that runs a command (run_command).
@@ -269,7 +270,7 @@ export function askedText(t: string): string {
 // Cut at a word, with an ellipsis, when longer than max.
 export function cutShort(t: string, max: number): string {
   if (t.length <= max) return t;
-  const cut = t.slice(0, max - 1);
+  const cut = clip(t, max - 1);
   const space = cut.lastIndexOf(' ');
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }

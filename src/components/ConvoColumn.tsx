@@ -4,7 +4,7 @@ import { harnessName, neverStarted, turnNotes } from '../data/turns';
 import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnOrigin, WorkspaceMode } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
-import { formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
+import { clip, formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
@@ -423,7 +423,7 @@ const ASKED_TITLE_MAX = 48;
 // A title cut to ASKED_TITLE_MAX at a word's end, with an ellipsis.
 export function shortTitle(t: string): string {
   if (t.length <= ASKED_TITLE_MAX) return t;
-  const cut = t.slice(0, ASKED_TITLE_MAX - 1);
+  const cut = clip(t, ASKED_TITLE_MAX - 1);
   const space = cut.lastIndexOf(' ');
   return `${(space > ASKED_TITLE_MAX / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }

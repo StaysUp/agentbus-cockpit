@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { modeOf, SessionDetail, Turn } from '../types';
-import { formatDuration, formatTokens, stateLabel, turnStateClass } from '../utils/format';
+import { clip, formatDuration, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
 import { CopyButton, MODE_TIP, ShieldIcon } from './Icons';
 import { PanelHead } from './PanelHead';
@@ -139,7 +139,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
                     {t.turnNumber}
                   </button>
                 </td>
-                <td>{t.prompt.length > 80 ? `${t.prompt.slice(0, 80)}…` : t.prompt}</td>
+                <td>{t.prompt.length > 80 ? `${clip(t.prompt, 80)}…` : t.prompt}</td>
                 <td className="r">{formatDuration(t.durationMs)}</td>
                 <td className="r">
                   <Cost usd={t.costUsd} complete={t.costComplete} />

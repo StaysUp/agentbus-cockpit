@@ -5,6 +5,7 @@ import { CockpitEvent, EventSelection, Level, SessionDetail, Turn, TurnDetail } 
 import {
   formatCost,
   formatDuration,
+  clip,
   formatTime,
   formatWhen,
   formatTokens,
@@ -285,7 +286,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           Turn {turn.turnNumber} of {totalTurns}
         </span>
         <span className="ch-sub ph-t">
-          {turn.prompt.length > 50 || turn.promptTruncated ? `${turn.prompt.slice(0, 50)}…` : turn.prompt}
+          {turn.prompt.length > 50 || turn.promptTruncated ? `${clip(turn.prompt, 50)}…` : turn.prompt}
         </span>
       </PanelHead>
 

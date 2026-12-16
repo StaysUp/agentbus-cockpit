@@ -13,6 +13,7 @@ import { Turn } from '../types';
 import { ApiCommand, ApiOn, QueueSource } from './jobs';
 import { turnAtWork } from './turnState';
 import { STATE } from '../words';
+import { clip } from '../utils/format';
 
 // How often a submitted or working command is read again.
 export const COMMAND_POLL_MS = 5000;
@@ -115,7 +116,7 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
 // line goes on hover.
 export function shortLine(line: string, max = 72): string {
   const first = line.split('\n')[0];
-  const cut = first.length > max ? `${first.slice(0, max - 1).trimEnd()}…` : first;
+  const cut = first.length > max ? `${clip(first, max - 1).trimEnd()}…` : first;
   return cut !== line && !cut.endsWith('…') ? `${cut} …` : cut;
 }
 

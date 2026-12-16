@@ -164,3 +164,10 @@ export function versionLabel(v: VersionInfo): string {
   if (!/dev/.test(v.version)) return v.version;
   return v.commit ? `${v.commit.slice(0, 7)}${v.modified ? '+' : ''}` : '';
 }
+
+// The first n UTF-16 units of s, one shorter when the cut would split a
+// character in two (an emoji is two units): half of one shows as "�".
+export function clip(s: string, n: number): string {
+  const code = s.charCodeAt(n - 1);
+  return n > 0 && n < s.length && code >= 0xd800 && code <= 0xdbff ? s.slice(0, n - 1) : s.slice(0, n);
+}

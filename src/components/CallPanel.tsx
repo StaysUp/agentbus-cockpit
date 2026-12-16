@@ -2,7 +2,7 @@ import React from 'react';
 import { turnAtWork } from '../data/turnState';
 import { addedContext, CallGroup, callFailed, turnNotes } from '../data/turns';
 import { Level, Turn, TurnDetail } from '../types';
-import { formatDuration, formatTime, toolInputSummary, toolStateClass, toolStateLabel } from '../utils/format';
+import { clip, formatDuration, formatTime, toolInputSummary, toolStateClass, toolStateLabel } from '../utils/format';
 import { Markdown } from './Markdown';
 import { Session, STATE } from '../words';
 import { ContextTab, LoadContext } from './ContextTab';
@@ -38,7 +38,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
   const usage = res?.usage;
   const failed = callFailed(res);
   const notes = turnNotes(turn.detail);
-  const prompt = turn.prompt.length > 40 ? `${turn.prompt.slice(0, 40)}…` : turn.prompt;
+  const prompt = turn.prompt.length > 40 ? `${clip(turn.prompt, 40)}…` : turn.prompt;
 
   return (
     <section id="right">
