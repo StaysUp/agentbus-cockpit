@@ -23,6 +23,9 @@
 @media (max-width: 1200px) {
   #app { overflow-x: auto; }
   #right .grid-scroll { max-width: 100%; overflow-x: auto; }
+  /* A two-word header may take two lines (Model calls' Cache read and Cache
+     write), so the table needs less width on a phone. */
+  #right .grid th.wrap { white-space: normal; }
   /* An event's kind stays on one line. */
   #right .grid code.ty { white-space: nowrap; }
 }
