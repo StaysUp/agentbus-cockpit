@@ -30,6 +30,12 @@ describe('toolInputSummary', () => {
     expect(toolInputSummary({ file_path: '/repo/src/a.ts' }, 80)).toBe('/repo/src/a.ts ');
     expect(toolInputSummary({ file_path: '/repo/src/a.ts', new_string: 'x' }, 80)).toBe('/repo/src/a.ts (edit)');
   });
+  it('an edit that deletes text, with an empty new_string, still reads "(edit)"', () => {
+    expect(toolInputSummary({ file_path: '/repo/src/a.ts', old_string: 'x', new_string: '' }, 80)).toBe('/repo/src/a.ts (edit)');
+    expect(toolInputSummary({ file_path: `${DIR}/calc.go`, old_string: 'a', new_string: '' }, 80)).toBe(
+      '…/63d2ec21-7c6e-4476-86d0-83fe1e490ac8/scratchpad/recordings/work/calc.go (edit)'
+    );
+  });
   it('a command keeps its start, as before', () => {
     const cmd = `cd ${DIR} && go test ./...`;
     expect(toolInputSummary({ command: cmd }, 80)).toBe(cmd.slice(0, 80));
