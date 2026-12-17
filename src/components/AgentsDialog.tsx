@@ -115,6 +115,17 @@ function freshForm(harnesses: Harness[]): FormState {
   return f;
 }
 
+// The tools a first run offers one press each: installed, and able to hold an agent.
+export const installedTools = (harnesses: Harness[]) => harnesses.filter((h) => h.found && usable(h));
+
+// freshAgent is the agent the New agent form starts with on h, ready to save.
+export function freshAgent(h: Harness): AgentFields {
+  const f = freshForm([h]);
+  const out: AgentFields = { name: f.name, harness: f.harness, access: f.access, mode: f.mode };
+  if (f.model) out.model = f.model;
+  return out;
+}
+
 function formOf(a: SavedAgent): FormState {
   return {
     harness: a.harness,
