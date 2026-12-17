@@ -63,6 +63,14 @@ export interface ApiTurn {
   cost_complete?: boolean;
 }
 
+// A turn a runner has taken that has not started: working, with no start
+// recorded, as while the runner makes a Copy session's copy. A turn list that
+// shows it (it starts with the turns that have not started) shows a message
+// about to start, not yet one of the session's turns.
+export function takenNotStarted(t: ApiTurn): boolean {
+  return t.state === 'working' && !t.started_seq;
+}
+
 // The answer to POST /api/v0/turns.
 export interface QueueStarted {
   session: string;
