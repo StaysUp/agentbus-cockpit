@@ -5,7 +5,7 @@ import { STATE } from '../words';
 // stopped. agentbus's OpenAPI description (/api/v0/openapi.json) is the
 // contract.
 
-import { Usage } from '../types';
+import { Attachment, Usage } from '../types';
 import type { ApiOrigin } from './turns';
 import { turnOver, TurnState, withTurnState } from './turnState';
 
@@ -33,6 +33,7 @@ export interface ApiTurn {
   // The whole prompt and reply are not on the list: GET /api/v0/turns/{id}
   // serves them, read from the record. The list carries facts only.
   prompt?: string;
+  attachments?: Attachment[];
   reply?: string;
   // Only on GET /api/v0/turns/{id}: every answer, oldest first.
   replies?: { text: string; time: string }[];
