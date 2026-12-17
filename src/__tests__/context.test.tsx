@@ -227,6 +227,29 @@ describe('Context tab', () => {
     r.unmount();
   });
 
+  it('a cut never ends in half an emoji, at the start or at a page end', async () => {
+    const half = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const big = `${'a'.repeat(599)}🚀${'b'.repeat(99_998)}🚀${'c'.repeat(2_000)}`;
+    const call = ctx([user([{ type: 'tool_result', tool_use_id: 't', content: big }])]);
+    const { load } = loader({ x: call });
+    const r = await render(<ContextTab turn="T1" exchange="x" load={load} />);
+    await flush();
+    await flush();
+    const fresh = r.container.querySelector('.ctx-fold.msg-new')!;
+    const pre = () => fresh.querySelector('.ctx-text')!.textContent!;
+    const more = () => fresh.querySelector('.ctx-more') as HTMLElement | null;
+    expect(half.test(pre())).toBe(false);
+    expect(pre()).toBe(`${'a'.repeat(599)}…`);
+    expect(more()!.textContent).toContain(`${(big.length - 599).toLocaleString()} left`);
+    await click(more());
+    expect(half.test(pre())).toBe(false);
+    expect(pre().endsWith(`${'b'.repeat(10)}…`)).toBe(true);
+    await click(more());
+    expect(pre()).toBe(big);
+    expect(more()).toBeNull();
+    r.unmount();
+  });
+
   it('a large request waits for a click before reading its text', async () => {
     const call = ctx([user('a short question')]);
     call.size = 5_000_000;

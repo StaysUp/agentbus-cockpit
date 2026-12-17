@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LOADING } from '../words';
+import { clip } from '../utils/format';
 import { Block, blocksOf, layoutContext, leafTools, MessageRow, pieceApproxTokens, PieceRow, ReplayGroup, splitReplayed, sum, Sum, toolCount, turnInfo } from '../data/context';
 import { AddedPiece, addedLabel } from '../data/turns';
 import { CallContext, ContextPiece, TurnDetail } from '../types';
@@ -125,11 +126,12 @@ const PAGE_CHARS = 100_000;
 
 export const LongText: React.FC<{ text: string }> = ({ text }) => {
   const [shown, setShown] = useState(text.length > LONG_CHARS ? HEAD_CHARS : text.length);
-  const rest = text.length - shown;
+  const cut = clip(text, shown);
+  const rest = text.length - cut.length;
   return (
     <>
       <pre className="ctx-text">
-        {text.slice(0, shown)}
+        {cut}
         {rest > 0 && '…'}
       </pre>
       {rest > 0 && (
