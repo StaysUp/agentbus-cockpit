@@ -115,7 +115,8 @@ export function formatDuration(ms?: number): string {
 
 // A tool call's input in one line of at most max characters. A path is cut
 // from its front, at a folder where it can be, so its file name stays; any
-// other input keeps its start.
+// other input keeps its start. An edit is one that carries new_string, even
+// an empty one: an edit that deletes text replaces it with "".
 export function toolInputSummary(input: unknown, max?: number): string {
   const cut = (s: string) => (max === undefined ? s : s.slice(0, max));
   if (!input) return '';
@@ -124,7 +125,7 @@ export function toolInputSummary(input: unknown, max?: number): string {
     const obj = input as Record<string, unknown>;
     if (typeof obj.command === 'string') return cut(obj.command);
     if (typeof obj.file_path === 'string') {
-      const tail = ` ${obj.new_string ? '(edit)' : ''}`;
+      const tail = ` ${typeof obj.new_string === 'string' ? '(edit)' : ''}`;
       return `${max === undefined ? obj.file_path : pathEnd(obj.file_path, max - tail.length)}${tail}`;
     }
     return cut(JSON.stringify(input));
