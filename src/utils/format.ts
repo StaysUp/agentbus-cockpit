@@ -117,7 +117,7 @@ export function formatDuration(ms?: number): string {
 // from its front, at a folder where it can be, so its file name stays; any
 // other input keeps its start.
 export function toolInputSummary(input: unknown, max?: number): string {
-  const cut = (s: string) => (max === undefined ? s : s.slice(0, max));
+  const cut = (s: string) => (max === undefined ? s : clip(s, max));
   if (!input) return '';
   if (typeof input === 'string') return cut(input);
   if (typeof input === 'object' && input !== null) {
@@ -135,7 +135,7 @@ export function toolInputSummary(input: unknown, max?: number): string {
 // The end of a path in at most room characters, after a leading "…".
 function pathEnd(path: string, room: number): string {
   if (path.length <= room) return path;
-  const end = path.slice(path.length - (room - 1));
+  const end = clipEnd(path, room - 1);
   const slash = end.indexOf('/');
   return `…${slash > 0 ? end.slice(slash) : end}`;
 }
@@ -170,4 +170,13 @@ export function versionLabel(v: VersionInfo): string {
 export function clip(s: string, n: number): string {
   const code = s.charCodeAt(n - 1);
   return n > 0 && n < s.length && code >= 0xd800 && code <= 0xdbff ? s.slice(0, n - 1) : s.slice(0, n);
+}
+
+// The last n UTF-16 units of s, one shorter when the cut would split a
+// character in two, as clip does from the start.
+export function clipEnd(s: string, n: number): string {
+  if (n <= 0) return '';
+  if (n >= s.length) return s;
+  const code = s.charCodeAt(s.length - n);
+  return code >= 0xdc00 && code <= 0xdfff ? s.slice(s.length - n + 1) : s.slice(s.length - n);
 }

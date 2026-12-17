@@ -389,7 +389,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           <span>
             <span className={toolStateClass(e)}>{toolStateLabel(e)}</span>
             {' · '}
-            {(e.tool_output || '').slice(0, 80).replace(/\n/g, ' ')}
+            {clip(e.tool_output || '', 80).replace(/\n/g, ' ')}
           </span>
         );
       case 'turn.completed':
