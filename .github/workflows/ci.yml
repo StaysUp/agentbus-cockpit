@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+    # ready_for_review: starts CI once a draft pull request is marked ready.
+    # converted_to_draft: cancels an in-flight run via the concurrency group.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -15,6 +18,7 @@ concurrency:
 jobs:
   test:
     name: CI (Node ${{ matrix.node }})
+    if: github.event_name == 'push' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
