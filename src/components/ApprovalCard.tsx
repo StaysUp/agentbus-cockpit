@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { HeldApproval, ApprovalGone, ApprovalDecision } from '../types';
+import { eventsNow } from '../data/liveStatus';
 import { harnessName } from '../words';
 import { Button } from './Controls';
 import { Notice } from './Notice';
@@ -13,7 +14,9 @@ const HOLD_SECONDS = 60;
 function secondsLeft(requested: string): number {
   const started = Date.parse(requested);
   if (Number.isNaN(started)) return HOLD_SECONDS;
-  return Math.max(0, Math.ceil(HOLD_SECONDS - (Date.now() - started) / 1000));
+  // Count the hold on the events' clock, not this browser's: requested is a
+  // service timestamp, and the service may run on another machine's clock.
+  return Math.max(0, Math.ceil(HOLD_SECONDS - (eventsNow() - started) / 1000));
 }
 
 // One card for a command an agent wanted to run that the gateway held for a
