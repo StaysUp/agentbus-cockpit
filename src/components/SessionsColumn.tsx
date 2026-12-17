@@ -26,6 +26,7 @@ interface SessionsColumnProps {
   onNewSession?: () => void;
   // True when the service has no sessions at all.
   empty?: boolean;
+  emptyState?: React.ReactNode;
   // No agent is saved yet, on a service that keeps them: New waits for one.
   noAgentYet?: boolean;
   // The latest turn of each session with its events, from the stream: how
@@ -64,6 +65,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
   onMap,
   onNewSession,
   empty,
+  emptyState,
   live,
   onRename,
   agents,
@@ -138,7 +140,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         )}
         {/* The line names the New button only when it is there. With no agent
             saved it is not: the first step is an agent. */}
-        {empty && (
+        {empty && (emptyState ?? (
           <p className="empty">
             {onNewSession
               ? `No ${SESSIONS} yet. Press New and pick a folder to start one.`
@@ -146,7 +148,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
                 ? `No ${SESSIONS} yet. Add an agent first.`
                 : `No ${SESSIONS} yet.`}
           </p>
-        )}
+        ))}
         {/* One agent picked and none of its sessions shown: say so. */}
         {!empty && listAgent !== null && sessions.length === 0 && (
           <p className="empty no-agent-sessions">No {SESSIONS} of {agents?.find((a) => a.id === listAgent)?.name ?? 'this agent'}.</p>
