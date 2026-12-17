@@ -1,10 +1,56 @@
 // @vitest-environment jsdom
+import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
+import { ConfirmDialog } from '../components/Dialog';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { recentFromSessions } from '../data/folders';
 import { Harness, SavedAgent, SessionSummary } from '../types';
-import { flush, render } from './helpers';
+import { click, flush, render } from './helpers';
+
+it('keeps Tab inside a confirmation while both actions are disabled', async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => { finish = resolve; });
+  const r = await render(
+    <>
+      <button type="button">Behind the dialog</button>
+      <ConfirmDialog
+        title="Remove agent"
+        line="Remove this agent?"
+        action="Remove"
+        busyAction="Removing…"
+        onConfirm={() => pending}
+        onClose={() => undefined}
+      />
+    </>
+  );
+  try {
+    const dialog = r.container.querySelector<HTMLElement>('[role="alertdialog"]')!;
+    const confirm = dialog.querySelector<HTMLButtonElement>('.confirm-go')!;
+    confirm.focus();
+    await click(confirm);
+    expect(confirm.disabled).toBe(true);
+
+    // The browser can drop focus when the focused control becomes disabled.
+    confirm.blur();
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    document.activeElement!.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(dialog);
+
+    // jsdom has no layout. Make enabled controls measurable for the trap.
+    for (const button of dialog.querySelectorAll('button')) {
+      Object.defineProperty(button, 'offsetParent', { value: dialog });
+    }
+    await act(async () => finish());
+    const back = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    dialog.dispatchEvent(back);
+    expect(back.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(confirm);
+  } finally {
+    r.unmount();
+  }
+});
 
 // New session and New agent read as one form: one placeholder on every text
 // field, "(optional)" drawn one way, Model's default said once, and the
