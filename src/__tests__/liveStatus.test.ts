@@ -7,7 +7,7 @@
 //   codex A:  exec (two exec_command steps), exec (apply_patch + command).
 import { describe, expect, it, beforeEach } from 'vitest';
 import raw from '../../testdata/live-turns-2026-11-07.jsonl?raw';
-import { codexExits, eventsNow, formatElapsed, liveStatus, noteEventTime, resetClock, shortPath, toolGroups, toolResult } from '../data/liveStatus';
+import { codexExits, describeTool, eventsNow, formatElapsed, liveStatus, noteEventTime, resetClock, shortPath, toolGroups, toolResult } from '../data/liveStatus';
 import { turnDetail } from '../data/turns';
 import { CockpitEvent } from '../types';
 
@@ -266,6 +266,19 @@ describe('helpers', () => {
     expect(shortPath('/private/tmp/x/a.py', '/tmp/x')).toBe('a.py');
     expect(shortPath('/etc/hosts', '/tmp/x')).toBe('/etc/hosts');
     expect(shortPath('/tmp/xy/a.py', '/tmp/x')).toBe('/tmp/xy/a.py');
+  });
+  // Copy/Sandbox: the agent cds into the workspace copy, which is not the
+  // turn's folder the person named (StaysUp/agentbus#57). Leave that cd out
+  // the same way a cd into the turn's folder is left out.
+  it('a Run leaves out a leading cd into an AgentBus copy, not only the turn folder', () => {
+    const copy = '/Users/ana/.local/share/agentbus-copies/ws_0123456789abcdef/app';
+    const folder = '/Users/ana/Sites/app';
+    const run = (command: string) =>
+      describeTool({ tool_name: 'Bash', tool_input: { command } } as unknown as CockpitEvent, folder).target;
+    expect(run(`cd ${copy} && go test ./...`)).toBe('go test ./...');
+    expect(run(`cd ${folder} && npm test`)).toBe('npm test');
+    // A cd into some other project stays: it is part of what the agent did.
+    expect(run('cd /tmp/other && make')).toBe('cd /tmp/other && make');
   });
   beforeEach(() => resetClock());
   it('the events clock takes the smallest receive-minus-event gap seen', () => {

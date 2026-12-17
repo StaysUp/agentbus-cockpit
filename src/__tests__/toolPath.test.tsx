@@ -35,6 +35,14 @@ describe('toolInputSummary', () => {
     expect(toolInputSummary({ command: cmd }, 80)).toBe(cmd.slice(0, 80));
     expect(toolInputSummary('x'.repeat(100), 80)).toBe('x'.repeat(80));
   });
+  // Copy/Sandbox: leave out a leading cd into the workspace copy so the cut
+  // keeps the command, as the Tools cards do (StaysUp/agentbus#57).
+  it('a command that cds into an AgentBus copy shows the part after the cd', () => {
+    const copy = '/Users/ana/.local/share/agentbus-copies/ws_0123456789abcdef/app';
+    const cmd = `cd ${copy} && go test ./...`;
+    expect(toolInputSummary({ command: cmd }, 80)).toBe('go test ./...');
+    expect(toolInputSummary({ command: cmd })).toBe('go test ./...');
+  });
   it('with no limit, nothing is cut', () => {
     expect(toolInputSummary({ file_path: `${DIR}/calc.go` })).toBe(`${DIR}/calc.go `);
   });
@@ -59,6 +67,36 @@ describe('the Events list', () => {
     await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent!.startsWith('Events')));
     const row = Array.from(r.container.querySelectorAll('#d-body td.sm')).find((td) => td.textContent!.startsWith('Write'))!;
     expect(row.textContent).toContain('calc_test.go');
+    r.unmount();
+  });
+
+  it('a Bash that cds into an AgentBus copy shows the command, not the copy path', async () => {
+    const copy = '/Users/ana/.local/share/agentbus-copies/ws_0123456789abcdef/app';
+    const src = new ReplayDataSource(
+      jsonl([
+        ev({ kind: 'turn.started', session: 's1', exchange: 'x1', text: 'run tests' }),
+        ev({ kind: 'model.requested', session: 's1', exchange: 'x1', model: 'm' }),
+        ev({ kind: 'model.responded', session: 's1', exchange: 'x1', status: 200, stop_reason: 'tool_use' }),
+        ev({
+          kind: 'tool.requested',
+          session: 's1',
+          exchange: 'x1',
+          tool_id: 't1',
+          tool_name: 'Bash',
+          tool_input: { command: `cd ${copy} && go test ./...` },
+        }),
+      ])
+    );
+    const turn = (await openSession(src, 's1'))!.turnsList[0];
+    const Harness = () => {
+      const [sel, setSel] = useSelection(null);
+      return <RightPanel turn={turn} totalTurns={1} selection={sel} onSelectEvent={setSel} />;
+    };
+    const r = await render(<Harness />);
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent!.startsWith('Events')));
+    const row = Array.from(r.container.querySelectorAll('#d-body td.sm')).find((td) => td.textContent!.startsWith('Bash'))!;
+    expect(row.textContent).toContain('go test ./...');
+    expect(row.textContent).not.toContain('agentbus-copies');
     r.unmount();
   });
 });

@@ -1,4 +1,5 @@
 import { TurnState, Usage, VersionInfo } from '../types';
+import { isAgentBusCopy } from '../data/folders';
 import { STATE, TOOL_STATE } from '../words';
 import { stateTone, stateWordOf } from '../data/turnState';
 
@@ -122,7 +123,7 @@ export function toolInputSummary(input: unknown, max?: number): string {
   if (typeof input === 'string') return cut(input);
   if (typeof input === 'object' && input !== null) {
     const obj = input as Record<string, unknown>;
-    if (typeof obj.command === 'string') return cut(obj.command);
+    if (typeof obj.command === 'string') return cut(commandSummary(obj.command));
     if (typeof obj.file_path === 'string') {
       const tail = ` ${obj.new_string ? '(edit)' : ''}`;
       return `${max === undefined ? obj.file_path : pathEnd(obj.file_path, max - tail.length)}${tail}`;
@@ -130,6 +131,16 @@ export function toolInputSummary(input: unknown, max?: number): string {
     return cut(JSON.stringify(input));
   }
   return cut(String(input));
+}
+
+// A Bash/command line for a one-line summary: leave out a leading cd into an
+// AgentBus copy (Copy/Sandbox), same as the Tools cards, so a long copy path
+// does not eat the cut.
+function commandSummary(cmd: string): string {
+  const one = cmd.trim();
+  const m = one.match(/^cd\s+("?)([^"\s&;]+)\1\s*&&\s*([\s\S]+)$/);
+  if (m && isAgentBusCopy(m[2])) return m[3];
+  return one;
 }
 
 // The end of a path in at most room characters, after a leading "…".
