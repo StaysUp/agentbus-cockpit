@@ -33,6 +33,11 @@ describe('narrow.css', () => {
     expect(narrow).toMatch(/min-height:\s*40px/);
   });
 
+  it('under 1200px a header marked wrap may take two lines (the Model calls cache headers)', () => {
+    const under = block('@media (max-width: 1200px)');
+    expect(under).toMatch(/#right \.grid th\.wrap\s*\{\s*white-space:\s*normal/);
+  });
+
   it('no rule above 1200px', () => {
     expect(css).not.toMatch(/min-width:\s*(1[2-9]\d\d|[2-9]\d\d\d)px/);
   });
