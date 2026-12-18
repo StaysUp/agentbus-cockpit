@@ -14,7 +14,7 @@ import { modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
 import { TitleEdit } from './TitleEdit';
 import { ArrowDownIcon, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
-import { CommandLine } from './CommandLine';
+import { COMMAND_ENDED, CommandLine } from './CommandLine';
 import { ApiCommand } from '../data/jobs';
 import { ShellEntry } from './ShellEntry';
 import { Button, KindPill } from './Controls';
@@ -1957,6 +1957,9 @@ const WaitRow: React.FC<{
 // Stop on a row: asks once, says Stopping… until the row goes, and shows a
 // refusal in the API's words. The running turn's status line uses it too,
 // with stopping given: the column then owns Stopping… and the refusal.
+const notRunning = (r: unknown): boolean =>
+  r === 'not-running' || (Array.isArray(r) && r.length > 0 && r.every((x) => x === 'not-running'));
+
 const WaitStop: React.FC<{ onStop: () => Promise<unknown>; stopping?: boolean }> = ({ onStop, stopping }) => {
   const [own, setBusy] = useState(false);
   const busy = stopping ?? own;
@@ -1965,7 +1968,10 @@ const WaitStop: React.FC<{ onStop: () => Promise<unknown>; stopping?: boolean }>
     setBusy(true);
     setErr(null);
     try {
-      await onStop();
+      if (notRunning(await onStop())) {
+        setBusy(false);
+        setErr(COMMAND_ENDED);
+      }
     } catch (e) {
       setBusy(false);
       setErr((e as Error).message);
