@@ -9,6 +9,7 @@
 // slot into the places marked below; until then a model call reads "Waiting on
 // the model" and a codex script is shown as code.
 import { CockpitEvent, ToolCallPair, TurnDetail } from '../types';
+import { isAgentBusCopy } from './folders';
 import { callFailed, pairModelCalls, pairToolCalls, turnCost } from './turns';
 import { formatCost, formatDuration } from '../utils/format';
 import { harnessName, STATE, TOOL_STATE } from '../words';
@@ -140,6 +141,16 @@ export function shortenCommandInput(input: unknown, folder?: string): unknown {
   const short = shortCommand(cmd, folder);
   if (short === cmd.trim()) return input;
   return { ...(input as Record<string, unknown>), command: short };
+}
+
+// The folder a command is shortened against: the turn's own, or the session's
+// when the turn names none. A session folder that is an AgentBus copy is not
+// used. guessFolder can read it off a leading cd into that copy, and that
+// destination stays on the line.
+export function commandFolder(turnFolder?: string, sessionFolder?: string): string | undefined {
+  if (turnFolder) return turnFolder;
+  if (sessionFolder && !isAgentBusCopy(sessionFolder)) return sessionFolder;
+  return undefined;
 }
 
 function input(e: CockpitEvent): Record<string, unknown> {

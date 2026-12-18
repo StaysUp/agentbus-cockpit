@@ -140,4 +140,38 @@ describe('a recorded turn with no folder of its own', () => {
     expect(run.querySelector('.t')!.textContent).toBe('cd /tmp/other && make');
     r.unmount();
   });
+
+  it('keeps a cd into an AgentBus copy when that copy is only the session folder', async () => {
+    const copy = '/tmp/agentbus-copies/ws_0123456789abcdef';
+    const command = `cd ${copy} && make`;
+    const src = new ReplayDataSource(
+      jsonl([
+        ev({ kind: 'turn.started', session: 's1', exchange: 'x1', text: 'build' }),
+        ev({
+          kind: 'tool.requested',
+          session: 's1',
+          exchange: 'x1',
+          tool_id: 't1',
+          tool_name: 'Bash',
+          tool_input: { command },
+        }),
+      ])
+    );
+    const session = (await openSession(src, 's1'))!;
+    const turn = session.turnsList[0];
+    expect(turn.folder).toBeUndefined();
+    expect(session.folder).toBe(copy);
+    const Harness = () => {
+      const [sel, setSel] = useSelection(null);
+      return <RightPanel turn={turn} session={session} totalTurns={1} selection={sel} onSelectEvent={setSel} />;
+    };
+    const r = await render(<Harness />);
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent === 'Tools'));
+    const run = Array.from(r.container.querySelectorAll('#d-body .tcard')).find((c) => c.querySelector('.k')!.textContent === 'Run')!;
+    expect(run.querySelector('.t')!.textContent).toBe(command);
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent === 'Events'));
+    const bash = Array.from(r.container.querySelectorAll('#d-body td.sm')).find((td) => td.textContent!.startsWith('Bash'))!;
+    expect(bash.textContent).toBe(`Bash ${command}`);
+    r.unmount();
+  });
 });

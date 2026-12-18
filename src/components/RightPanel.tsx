@@ -24,7 +24,7 @@ import { LoadContext } from './ContextTab';
 import { ChevIcon, CopyButton, DownIcon } from './Icons';
 import { PanelHead } from './PanelHead';
 import { ToolsTab } from './ToolsTab';
-import { formatElapsed, liveStatus, shortenCommandInput } from '../data/liveStatus';
+import { commandFolder, formatElapsed, liveStatus, shortenCommandInput } from '../data/liveStatus';
 import { useNow } from '../utils/useNow';
 import { SessionPanel } from './SessionPanel';
 import { folderLabel, useFolders } from '../data/folders';
@@ -144,7 +144,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         loadContext={props.loadContext}
         loadTurn={props.loadTurn}
         turns={session?.turnsList}
-        folder={turn.folder || session?.folder}
+        folder={commandFolder(turn.folder, session?.folder)}
         onClose={props.onClose}
       />
     );
@@ -266,10 +266,10 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   // The Folder row is the turn's own folder, from its turn.started. The
   // session's folder is its latest run's, so an earlier turn does not show it.
   // A tool path is shortened by the turn's folder, or by the session's when
-  // the turn names none: a recorded file from before the field still knows
-  // where the commands ran.
+  // the turn names none. A session folder that is an AgentBus copy is left
+  // out, so a cd into that copy stays on the line.
   const folder = folderLabel(turn.folder, turn.folderRef, folders);
-  const toolFolder = turn.folder || session?.folder;
+  const toolFolder = commandFolder(turn.folder, session?.folder);
 
   // How the turn continued, from its turn.started: the chat no longer shows it.
   const continued = continuedLine(turn.detail, session?.turnsList ?? []);
