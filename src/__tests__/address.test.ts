@@ -25,11 +25,19 @@ describe('checkConnection', () => {
     expect(fetch).toHaveBeenCalledWith('http://localhost:8787/api/v0/sessions', expect.anything());
   });
 
-  it.each(['ftp://localhost:8787', '', '/'])('refuses %j without a request', async (typed) => {
+  it.each(['ftp://localhost:8787', 'file:/tmp', 'mailto:a@b'])('refuses the scheme of %j without a request', async (typed) => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     const problem = await checkConnection({ address: normalizeAddress(typed), token: 't' }, 'http://localhost:5173');
     expect(problem).toBe('Start the address with http:// or https://.');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it.each(['', '/', 'ftp://', 'http://', 'localhost:99999'])('refuses the unreadable address %j without a request', async (typed) => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const problem = await checkConnection({ address: normalizeAddress(typed), token: 't' }, 'http://localhost:5173');
+    expect(problem).toBe('Enter the AgentBus address, such as http://127.0.0.1:8787.');
     expect(fetch).not.toHaveBeenCalled();
   });
 });

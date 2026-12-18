@@ -76,8 +76,10 @@ export function clearSaved(): void {
 // An address typed as host:port has no scheme. fetch would read "localhost:"
 // as one, or treat 127.0.0.1:8787 as a path on the cockpit's own origin.
 export function normalizeAddress(address: string): string {
-  const a = address.trim().replace(/\/+$/, '');
-  return /^[a-z][a-z0-9+.-]*:\/\//i.test(a) ? a : `http://${a}`;
+  const a = address.trim();
+  // A scheme is a word and a colon not followed by a port number: "ftp://", "file:/x".
+  const withScheme = /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(a) ? a : `http://${a}`;
+  return withScheme.replace(/\/+$/, '');
 }
 
 export const CHECK_TIMEOUT_MS = 10_000;
@@ -105,7 +107,8 @@ export async function checkConnection(c: Connection, pageOrigin: string): Promis
 async function check(c: Connection, pageOrigin: string, signal: AbortSignal): Promise<string | null> {
   // The token goes only to an http or https host the person typed: an empty
   // address would otherwise become http:// and reach a host named "api".
-  const protocol = URL.canParse(c.address) ? new URL(c.address).protocol : null;
+  if (!URL.canParse(c.address)) return 'Enter the AgentBus address, such as http://127.0.0.1:8787.';
+  const { protocol } = new URL(c.address);
   if (protocol !== 'http:' && protocol !== 'https:') return 'Start the address with http:// or https://.';
   let res: Response;
   try {
