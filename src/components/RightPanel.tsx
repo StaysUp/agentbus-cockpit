@@ -134,7 +134,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
     level === 'call' && turn?.detail ? callGroups(turn.detail).groups.find((g) => g.pair.requested.id === callId) : undefined;
   if (call && turn) {
     return (
-        <CallPanel
+      <CallPanel
         turn={turn}
         call={call}
         tab={callTab}
