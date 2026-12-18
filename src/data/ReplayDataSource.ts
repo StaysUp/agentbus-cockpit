@@ -1,4 +1,5 @@
-import { CockpitEvent, DataSource, SessionSummary, Turn, TurnDetail, TurnList } from '../types';
+import { CockpitEvent, DataSource, DeliveryRefusal, SessionSummary, Turn, TurnDetail, TurnList } from '../types';
+import { addDeliveryRefusal, deliveryRefusal } from './deliveryRefusals';
 import { buildTurns, summarizeSession } from './turns';
 
 // Reads a recorded .jsonl file. A file has no turn list, so the turns are
@@ -8,6 +9,7 @@ import { buildTurns, summarizeSession } from './turns';
 export class ReplayDataSource implements DataSource {
   private sessions: SessionSummary[] = [];
   private turns = new Map<string, Turn[]>();
+  private refusals = new Map<string, DeliveryRefusal[]>();
 
   constructor(rawJsonl: string) {
     const lines = rawJsonl.split('\n').filter((l) => l.trim().length > 0);
@@ -33,6 +35,12 @@ export class ReplayDataSource implements DataSource {
       const turns = buildTurns(id, sessEvents);
       this.sessions.push(summarizeSession(id, sessEvents, turns, dropReports));
       this.turns.set(id, turns);
+      let ref: DeliveryRefusal[] = [];
+      for (const e of sessEvents) {
+        const r = deliveryRefusal(e);
+        if (r) ref = addDeliveryRefusal(ref, r);
+      }
+      if (ref.length > 0) this.refusals.set(id, ref);
     }
 
     // Newest activity first.
@@ -50,5 +58,9 @@ export class ReplayDataSource implements DataSource {
 
   async getTurn(sessionId: string, turnId: string): Promise<TurnDetail | null> {
     return this.turns.get(sessionId)?.find((t) => t.id === turnId)?.detail ?? null;
+  }
+
+  async getDeliveryRefusals(sessionId: string): Promise<DeliveryRefusal[]> {
+    return this.refusals.get(sessionId) ?? [];
   }
 }

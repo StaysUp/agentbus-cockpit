@@ -68,6 +68,17 @@ export interface ShellRun {
   error?: string;
 }
 
+// A session-level delivery.refused event: an on did not deliver a result to
+// this session (for example, because a cost cap on asked work was reached).
+export interface DeliveryRefusal {
+  id: string;
+  sessionId: string;
+  time: string;
+  error: string;
+  originSession?: string;
+  originTurn?: string;
+}
+
 
 export interface ModelCallPair {
   requested: CockpitEvent;
@@ -1095,6 +1106,9 @@ export interface DataSource {
   // from before AgentBus 0.5, oldest first, each as a ShellRun in the state
   // that event says. Rejects with an Error in the API's own words.
   getCommands?(sessionId: string): Promise<ShellRun[]>;
+  // A source that keeps a record has this: the session's delivery.refused
+  // events, oldest first. Rejects with an Error in the API's own words.
+  getDeliveryRefusals?(sessionId: string): Promise<DeliveryRefusal[]>;
   // A source that can name sessions has this: a new title for one. Rejects
   // with an Error in the API's own words.
   renameSession?(sessionId: string, title: string): Promise<void>;

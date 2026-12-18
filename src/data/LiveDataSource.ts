@@ -10,6 +10,7 @@ import {
   CallContext,
   CockpitEvent,
   DataSource,
+  DeliveryRefusal,
   SessionEventsOptions,
   AgentFields,
   Harness,
@@ -50,6 +51,7 @@ import { FolderInfo } from './folders';
 import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrowse';
 import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
+import { DELIVERY_REFUSED_KIND, deliveryRefusal } from './deliveryRefusals';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
@@ -798,6 +800,32 @@ export class LiveDataSource implements DataSource {
       if (data.next_after === null || data.next_after === undefined) return out;
       cursor = { store: data.store, after: data.next_after };
     }
+  }
+
+  async getDeliveryRefusals(sessionId: string): Promise<DeliveryRefusal[]> {
+    const path = `${this.baseUrl}/api/v0/sessions/${encodeURIComponent(sessionId)}/events`;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const out: DeliveryRefusal[] = [];
+      let cursor: { store: string; after: number } | null = null;
+      for (;;) {
+        const params = new URLSearchParams({ kind: DELIVERY_REFUSED_KIND, limit: '1000' });
+        if (cursor) {
+          params.set('store', cursor.store);
+          params.set('after', String(cursor.after));
+        }
+        const res = await fetch(`${path}?${params}`, { headers: this.headers() });
+        if (res.status === 409) break;
+        if (!res.ok) throw new Error(await apiError(res));
+        const data = await res.json();
+        for (const e of (data.events || []) as CockpitEvent[]) {
+          const r = deliveryRefusal(e);
+          if (r) out.push(r);
+        }
+        if (data.next_after === null || data.next_after === undefined) return out;
+        cursor = { store: data.store, after: data.next_after };
+      }
+    }
+    throw new Error(`Store changed twice while reading delivery refusals for session ${sessionId}; try again`);
   }
 
   // POST /api/v0/workspaces: the folder (or folder_ref) and the mode. Returns
