@@ -113,18 +113,40 @@ export const SettingsNavIcon = Settings;
 export const FeedbackNavIcon = MessageSquare;
 
 export const CopyButton: React.FC<{ text: string }> = ({ text }) => {
-  const [copied, setCopied] = React.useState(false);
+  const [feedback, setFeedback] = React.useState<{ text: string; state: 'copying' | 'copied' | 'failed' } | null>(null);
+  const state = feedback?.text === text ? feedback.state : 'ready';
 
-  const handleCopy = (e: React.MouseEvent) => {
+  React.useEffect(() => setFeedback(null), [text]);
+
+  React.useEffect(() => {
+    if (feedback?.state !== 'copied') return;
+    const timer = setTimeout(() => setFeedback((current) => current === feedback ? null : current), 1500);
+    return () => clearTimeout(timer);
+  }, [feedback]);
+
+  const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard?.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    // The completion belongs to this write only. A changed text or a newer
+    // click must not inherit its success or failure.
+    const attempt = { text, state: 'copying' as const };
+    setFeedback(attempt);
+    try {
+      await navigator.clipboard.writeText(text);
+      setFeedback((current) => current === attempt ? { text, state: 'copied' } : current);
+    } catch {
+      setFeedback((current) => current === attempt ? { text, state: 'failed' } : current);
+    }
   };
 
   return (
-    <button className="copy" onClick={handleCopy} title={copied ? 'Copied!' : 'Copy to clipboard'} aria-label="Copy">
-      {copied ? <TickIcon /> : <CopyIcon />}
+    <button
+      className="copy"
+      onClick={handleCopy}
+      disabled={state === 'copying'}
+      title={state === 'copied' ? 'Copied!' : state === 'failed' ? 'Could not copy to clipboard' : 'Copy to clipboard'}
+      aria-label="Copy"
+    >
+      {state === 'copied' ? <TickIcon /> : <CopyIcon />}
     </button>
   );
 };
