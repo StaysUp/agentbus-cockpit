@@ -24,7 +24,7 @@ import { LoadContext } from './ContextTab';
 import { ChevIcon, CopyButton, DownIcon } from './Icons';
 import { PanelHead } from './PanelHead';
 import { ToolsTab } from './ToolsTab';
-import { formatElapsed, liveStatus } from '../data/liveStatus';
+import { formatElapsed, liveStatus, shortenCommandInput } from '../data/liveStatus';
 import { useNow } from '../utils/useNow';
 import { SessionPanel } from './SessionPanel';
 import { folderLabel, useFolders } from '../data/folders';
@@ -134,7 +134,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
     level === 'call' && turn?.detail ? callGroups(turn.detail).groups.find((g) => g.pair.requested.id === callId) : undefined;
   if (call && turn) {
     return (
-      <CallPanel
+        <CallPanel
         turn={turn}
         call={call}
         tab={callTab}
@@ -144,6 +144,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         loadContext={props.loadContext}
         loadTurn={props.loadTurn}
         turns={session?.turnsList}
+        folder={turn.folder || session?.folder}
         onClose={props.onClose}
       />
     );
@@ -262,11 +263,13 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
     );
   }
 
-  // The turn's own folder, from its turn.started. The session's folder is
-  // its latest run's, so it is not offered for an earlier turn.
-  // The name shown: the folder's, when the service lists its reference.
-  // Tool paths are shortened by the path the turn ran in (turn.folder).
+  // The Folder row is the turn's own folder, from its turn.started. The
+  // session's folder is its latest run's, so an earlier turn does not show it.
+  // A tool path is shortened by the turn's folder, or by the session's when
+  // the turn names none: a recorded file from before the field still knows
+  // where the commands ran.
   const folder = folderLabel(turn.folder, turn.folderRef, folders);
+  const toolFolder = turn.folder || session?.folder;
 
   // How the turn continued, from its turn.started: the chat no longer shows it.
   const continued = continuedLine(turn.detail, session?.turnsList ?? []);
@@ -381,7 +384,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
       case 'tool.requested':
         return (
           <span>
-            <code>{e.tool_name}</code> {toolInputSummary(e.tool_input, 80)}
+            <code>{e.tool_name}</code> {toolInputSummary(shortenCommandInput(e.tool_input, toolFolder), 80)}
           </span>
         );
       case 'tool.completed':
@@ -801,7 +804,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
         {tab === 'tools' && (
           <ToolsTab
             detail={detail}
-            folder={turn.folder}
+            folder={toolFolder}
             now={now}
             running={!!live && turnAtWork(turn.state)}
             openId={expandedEventId}

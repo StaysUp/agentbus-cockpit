@@ -130,6 +130,18 @@ function shortCommand(cmd: string, folder?: string): string {
   return one;
 }
 
+// The input a one-line summary reads. A command that starts by changing into
+// folder loses that leading cd, as a Tools card does. No folder, or a command
+// that goes somewhere else, is returned as it was given.
+export function shortenCommandInput(input: unknown, folder?: string): unknown {
+  if (!folder || !input || typeof input !== 'object' || Array.isArray(input)) return input;
+  const cmd = (input as { command?: unknown }).command;
+  if (typeof cmd !== 'string') return input;
+  const short = shortCommand(cmd, folder);
+  if (short === cmd.trim()) return input;
+  return { ...(input as Record<string, unknown>), command: short };
+}
+
 function input(e: CockpitEvent): Record<string, unknown> {
   return e.tool_input && typeof e.tool_input === 'object' ? (e.tool_input as Record<string, unknown>) : {};
 }
