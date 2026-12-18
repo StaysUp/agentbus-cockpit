@@ -511,7 +511,9 @@ export function callFailed(reply?: CockpitEvent): boolean {
 // `recovered_from` is a failed turn's id and `recovered_reason` its reason.
 export interface TurnNotes {
   // From turn.started: how the session's earlier turns reached this one.
-  continuity?: 'replay' | 'resume';
+  continuity?: 'replay' | 'resume' | 'transcript';
+  // The record explicitly reports that the turn did not get all prior history.
+  historyGap?: { reason?: string };
   // The earlier turn whose history was replayed, as a turn id.
   replayFrom?: string;
   // Set when the session continued after an interrupted turn.
@@ -529,7 +531,9 @@ export function turnNotes(detail?: TurnDetail): TurnNotes {
   if (!detail) return notes;
   const start = detail.events.find((e) => e.kind === 'turn.started');
   if (start) {
-    if (start.continuity === 'replay' || start.continuity === 'resume') notes.continuity = start.continuity;
+    if (start.continuity === 'replay' || start.continuity === 'resume' || start.continuity === 'transcript') {
+      notes.continuity = start.continuity;
+    }
     notes.replayFrom = text(start.replay_from);
     // The framework sends recovered_from as the failed turn's id (a string)
     // and recovered_reason as a string. Any other shape is ignored.
@@ -537,6 +541,10 @@ export function turnNotes(detail?: TurnDetail): TurnNotes {
     if (rec !== '') notes.recovered = { turn: rec, reason: text(start.recovered_reason)?.trim() };
   }
   for (const e of detail.events) {
+    if (e.kind === 'history.missing') {
+      notes.historyGap ??= {};
+      notes.historyGap.reason ??= text(e.text)?.trim();
+    }
     if (e.kind !== 'replay.failed') continue;
     notes.replayErrors.push(text(e.error) ?? 'a model request of this turn could not be given the earlier turn’s history');
   }

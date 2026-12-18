@@ -204,6 +204,19 @@ describe('Context tab', () => {
     r.unmount();
   });
 
+  it('explains transcript continuity in the current model request without labeling it structured replay', async () => {
+    const call = ctx([user([{ type: 'text', text: 'Earlier transcript followed by the new prompt.' }])]);
+    const { load } = loader({ x: call });
+    const r = await render(<ContextTab turn="T2" exchange="x" load={load} continuity="transcript" />);
+    await flush();
+    await flush();
+    const body = r.container.querySelector('.ctx')!;
+    expect(body.querySelector('.note')?.textContent).toContain('Earlier turns were supplied as plain text in the prompt');
+    expect(body.querySelector('.ctx-tag.new')?.textContent).toBe('prompt and transcript');
+    expect(body.querySelector('.ctx-fold.replayed')).toBeNull();
+    r.unmount();
+  });
+
   it('a large block opens cut, and shows the rest in pages', async () => {
     const big = 'line of output\n'.repeat(20_000); // 300,000 chars
     const call = ctx([user([{ type: 'tool_result', tool_use_id: 't', content: big }])]);

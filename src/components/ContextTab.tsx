@@ -15,7 +15,7 @@ interface ContextTabProps {
   load?: LoadContext;
   // `replayed` on the call's model.requested.
   replayed?: number;
-  continuity?: 'replay' | 'resume';
+  continuity?: 'replay' | 'resume' | 'transcript';
   // The id of the turn named by replay_from on the call's turn.
   replayFrom?: string;
   // The session's turns, to number the groups and to read the ones whose
@@ -314,7 +314,8 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
   }, [light.ctx, full.ctx, needFull]);
 
   const shown = full.ctx ?? light.ctx;
-  const layout = useMemo(() => (shown ? layoutContext(shown, { replayed, continuity }) : null), [shown, replayed, continuity]);
+  const replayMode = continuity === 'transcript' ? undefined : continuity;
+  const layout = useMemo(() => (shown ? layoutContext(shown, { replayed, continuity: replayMode }) : null), [shown, replayed, replayMode]);
 
   // The replayed messages split by the turn each came from. Until the walk
   // is done they show as one group.
@@ -372,7 +373,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
     <>
       <span className="ctx-idx">#{m.index}</span> {m.role}
       {abTag(m.pieceIndex)}
-      {m.part === 'new' && <span className="ctx-tag new">new message</span>}
+      {m.part === 'new' && <span className="ctx-tag new">{continuity === 'transcript' ? 'prompt and transcript' : 'new message'}</span>}
       {m.claudeCode && <span className="ctx-tag cc">Claude Code</span>}
       {m.item === 'context' && <span className="ctx-tag cc">Codex context</span>}
       {m.item === 'note' && <span className="ctx-tag">AgentBus note</span>}
@@ -432,6 +433,10 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
       {full.error && <p className="bad ctx-err">The text could not be read: {full.error}</p>}
       {continuity === 'resume' && (
         <p className="note">Continued by the vendor's resume. Earlier turns are inside these messages, and nothing marks where they end.</p>
+      )}
+
+      {continuity === 'transcript' && (
+        <p className="note">Earlier turns were supplied as plain text in the prompt. The request below shows the context that was recorded.</p>
       )}
 
       {added.length > 0 && <AddedSection added={added} />}

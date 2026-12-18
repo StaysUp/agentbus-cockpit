@@ -719,6 +719,22 @@ const TurnBlock = React.memo(function TurnBlock({
           </div>
         )}
 
+        {notes.historyGap && (
+          <Notice kind="warn" className="turn-history-gap" role="status">
+            <strong>Earlier history was incomplete.</strong>{' '}
+            {notes.continuity === 'transcript'
+              ? 'This turn received a text transcript in place of structured history.'
+              : 'This turn did not receive all the earlier context.'}{' '}
+            Verify the destination before repeating any earlier write.
+            {notes.historyGap.reason && (
+              <details>
+                <summary>Why this happened</summary>
+                <p>{notes.historyGap.reason}</p>
+              </details>
+            )}
+          </Notice>
+        )}
+
         {answer && !showLive && (
           <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
             {/* The agent's reply is markdown, shown formatted. The turn panel keeps it raw. */}
