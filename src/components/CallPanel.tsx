@@ -1,4 +1,5 @@
 import React from 'react';
+import { shortenCommandInput } from '../data/liveStatus';
 import { turnAtWork } from '../data/turnState';
 import { addedContext, CallGroup, callFailed, turnNotes } from '../data/turns';
 import { Level, Turn, TurnDetail } from '../types';
@@ -23,6 +24,8 @@ interface CallPanelProps {
   loadContext?: LoadContext;
   // The session's turns, to name the turn a replayed history came from.
   turns?: { id: string; turnNumber: number; detail?: TurnDetail }[];
+  // The folder a leading cd is dropped against, the turn's or the session's.
+  folder?: string;
   // Reads one turn's events (of this turn's session), for the Context tab.
   loadTurn?: (sessionId: string, turnId: string) => Promise<TurnDetail | null>;
   onClose?: () => void;
@@ -32,7 +35,7 @@ const n = (v: number | undefined) => (v ?? 0).toLocaleString();
 
 // The model call level: one request and its reply, from the call's
 // model.requested and model.responded pair.
-export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, onLevel, onOpenEvent, loadContext, turns, loadTurn, onClose }) => {
+export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, onLevel, onOpenEvent, loadContext, turns, loadTurn, folder, onClose }) => {
   const req = call.pair.requested;
   const res = call.pair.responded;
   const usage = res?.usage;
@@ -156,7 +159,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                         </button>
                       </td>
                       <td className="sm">
-                        <code>{toolInputSummary(tc.requested.tool_input, 80)}</code>
+                        <code>{toolInputSummary(shortenCommandInput(tc.requested.tool_input, folder), 80)}</code>
                       </td>
                       <td>
                         <span className={toolStateClass(tc.completed, turnAtWork(turn.state))}>
