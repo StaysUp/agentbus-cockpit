@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isUnauthorized } from './connection';
 import { ApiOn, ApiTurn, QueueSource } from './jobs';
 
 // How often the turns are read again. The turn list has no stream of its
@@ -61,25 +62,36 @@ export function useQueue(src: QueueSource | undefined): QueueView | undefined {
   const [ons, setOns] = useState<ApiOn[] | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const stopped = useRef<QueueSource | null>(null);
   const refresh = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
-    if (!src) return;
+    if (!src || stopped.current === src) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const read = async () => {
       try {
         // The ons are read with the turns; a failed ons read keeps the last
-        // ones and never hides the turn list.
+        // ones and never hides the turn list. A 401 is terminal on either route.
         const [list, onList] = await Promise.all([
           src.listTurns(),
-          src.listOns ? src.listOns().catch(() => undefined) : Promise.resolve(null),
+          src.listOns
+            ? src.listOns().catch((err) => {
+                if (isUnauthorized(err)) throw err;
+                return undefined;
+              })
+            : Promise.resolve(null),
         ]);
         if (!active) return;
         setTurns(list);
         if (onList !== undefined) setOns(onList);
         setError(null);
       } catch (err) {
+        if (isUnauthorized(err)) {
+          stopped.current = src;
+          active = false;
+          return;
+        }
         if (active) setError((err as Error).message);
       } finally {
         if (active) timer = setTimeout(read, pollMs);

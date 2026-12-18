@@ -5,8 +5,10 @@ import {
   checkConnection,
   clearSaved,
   Connection,
+  createAuthSession,
   DEFAULT_ADDRESS,
   exchangeSignInCode,
+  KEY_REVOKED,
   loadSaved,
   normalizeAddress,
   Saved,
@@ -70,15 +72,17 @@ export const Cockpit: React.FC = () => {
   );
 
   const live = saved?.mode === 'live' && !checking ? saved.connection : null;
+  const liveRef = useRef<Connection | null>(live);
+  liveRef.current = live;
+  useEffect(() => {
+    liveRef.current = live;
+    return () => {
+      liveRef.current = null;
+    };
+  }, [live]);
   // Whether the service keeps a turn queue: agentbus up and agentbus server
   // do; a runner's own service does not. Read once per connect.
   const [hasQueue, setHasQueue] = useState(false);
-  const dataSource = useMemo(() => {
-    if (saved?.mode === 'replay') return new ReplayDataSource(rawSessionsJsonl);
-    if (live) return new LiveDataSource({ baseUrl: live.address, token: live.token });
-    return null;
-  }, [saved, live]);
-  const queue = useMemo(() => (live && hasQueue ? new TurnsClient(live.address, live.token) : undefined), [live, hasQueue]);
 
   // Each check gets an id. Any mode change (disconnect, a new connect) takes a new id, so the result of an older check is ignored.
   const checkId = useRef(0);
@@ -87,6 +91,32 @@ export const Cockpit: React.FC = () => {
     checkId.current++;
     setChecking(false);
   };
+
+  // One shared unauthorized gate for this live connection: the first 401 from
+  // either the data source or the turn queue ends the session, clears the
+  // saved token, and returns to the connect screen once.
+  const auth = useMemo(() => {
+    if (!live) return null;
+    const conn = live;
+    return createAuthSession(() => {
+      if (liveRef.current !== conn) return;
+      liveRef.current = null;
+      cancelChecks();
+      clearSaved();
+      setSaved(null);
+      setError(KEY_REVOKED);
+    });
+  }, [live]);
+
+  const dataSource = useMemo(() => {
+    if (saved?.mode === 'replay') return new ReplayDataSource(rawSessionsJsonl);
+    if (live && auth) return new LiveDataSource({ baseUrl: live.address, token: live.token, auth });
+    return null;
+  }, [saved, live, auth]);
+  const queue = useMemo(
+    () => (live && auth && hasQueue ? new TurnsClient(live.address, live.token, auth) : undefined),
+    [live, auth, hasQueue]
+  );
 
   useEffect(() => {
     if (code === null) return;
@@ -154,6 +184,7 @@ export const Cockpit: React.FC = () => {
   };
 
   const disconnect = () => {
+    liveRef.current = null;
     cancelChecks();
     clearSaved();
     setSaved(null);
