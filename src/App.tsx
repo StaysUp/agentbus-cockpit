@@ -21,6 +21,7 @@ import { BackButton } from './components/BackButton';
 import { type SettingsApi } from './data/settings';
 import { useTabShown } from './data/useTabShown';
 import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
+import { isUnauthorized } from './data/connection';
 import { KeysApi } from './components/OpenRouterKey';
 import { SignInDot, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
@@ -717,11 +718,17 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     let active = true;
     let reading = false;
     const check = async () => {
-      if (reading) return;
+      if (reading || !active) return;
       reading = true;
       try {
         for (const turn of runningTurns.split(',')) {
-          const st = await dataSource.queuedTurn!(shownSession, turn).catch(() => null);
+          const st = await dataSource.queuedTurn!(shownSession, turn).catch((err) => {
+            if (isUnauthorized(err)) {
+              active = false;
+              clearInterval(id);
+            }
+            return null;
+          });
           if (!active) return;
           if (st?.ended) {
             // The job ended with no event to say so. Read the list again: it
@@ -977,10 +984,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     const read: Promise<SessionList> = dataSource.getSessionList
       ? dataSource.getSessionList()
       : dataSource.getSessions().then((sessions) => ({ sessions }));
-    read.then((list) => {
-      if (!active || gen !== snapshotGen.current) return;
-      takeList(list, false);
-    });
+    read.then(
+      (list) => {
+        if (!active || gen !== snapshotGen.current) return;
+        takeList(list, false);
+      },
+      (err) => {
+        if (!isUnauthorized(err)) console.warn('Reading sessions failed:', err);
+      }
+    );
     return () => {
       active = false;
     };

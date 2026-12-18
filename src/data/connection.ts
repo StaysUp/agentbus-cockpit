@@ -158,6 +158,41 @@ export function takeSignInCode(loc: Location = window.location, hist: History = 
 export const SIGN_IN_EXPIRED =
   'The sign-in link was already used or has expired. Run `agentbus open` for a new one.';
 
+export const KEY_REVOKED =
+  'Your API key is no longer valid. Run `agentbus open` for a new sign-in link.';
+
+// True when a failed request was refused with 401 (the key is no longer valid).
+export function isUnauthorized(err: unknown): boolean {
+  return (err as { status?: unknown } | null)?.status === 401;
+}
+
+// One live connection's shared unauthorized state: once any request answers
+// 401, stopped becomes true, signal aborts, and onUnauthorized runs once.
+// LiveDataSource and TurnsClient share one per connection so the first 401
+// from either stops both before another request can start.
+export interface AuthSession {
+  readonly stopped: boolean;
+  readonly signal: AbortSignal;
+  stop(): void;
+}
+
+export function createAuthSession(onUnauthorized?: () => void): AuthSession {
+  const controller = new AbortController();
+  let notified = false;
+  return {
+    get stopped() {
+      return controller.signal.aborted;
+    },
+    signal: controller.signal,
+    stop() {
+      if (notified) return;
+      notified = true;
+      controller.abort();
+      onUnauthorized?.();
+    },
+  };
+}
+
 // Trades the code for the token, once (POST /api/v0/signin). Returns the
 // token, or a plain sentence saying what went wrong. The fetch and the body
 // read share one 10-second limit, as checkConnection does.

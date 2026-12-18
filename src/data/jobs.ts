@@ -6,7 +6,9 @@ import { STATE } from '../words';
 // contract.
 
 import { Usage } from '../types';
+import { AuthSession, createAuthSession } from './connection';
 import type { ApiOrigin } from './turns';
+import { statusError } from './turnNotReady';
 import { turnOver, TurnState, withTurnState } from './turnState';
 
 // A turn's state, with A2A's names (turnState.ts maps an older service's).
@@ -154,20 +156,35 @@ export function newKey(prefix: string): string {
 export const LIST_LIMIT = 200;
 
 export class TurnsClient implements QueueSource {
+  private auth: AuthSession;
+
   constructor(
     public address: string,
-    private token: string
-  ) {}
+    private token: string,
+    auth?: AuthSession | (() => void)
+  ) {
+    this.auth = typeof auth === 'function' ? createAuthSession(auth) : (auth ?? createAuthSession());
+  }
+
+  private async request(path: string, init?: RequestInit): Promise<Response> {
+    if (this.auth.stopped) throw statusError('Unauthorized', 401);
+    const res = await fetch(`${this.address}${path}`, init);
+    if (res.status === 401) {
+      this.auth.stop();
+      throw statusError(await apiError(res), 401);
+    }
+    return res;
+  }
 
   private async call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json', Authorization: `Bearer ${this.token}` };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(`${this.address}${path}`, {
+    const res = await this.request(path, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(await apiError(res));
+    if (!res.ok) throw statusError(await apiError(res), res.status);
     return res.json();
   }
 
@@ -182,33 +199,33 @@ export class TurnsClient implements QueueSource {
   }
 
   async getCommand(id: string): Promise<ApiCommand | null> {
-    const res = await fetch(`${this.address}/api/v0/commands/${encodeURIComponent(id)}`, {
+    const res = await this.request(`/api/v0/commands/${encodeURIComponent(id)}`, {
       headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` },
     });
     // 404: no such command. 410: the route is gone (a command is an asked
     // turn of the shell agent now). Either way there is nothing to read.
     if (res.status === 404 || res.status === 410) return null;
-    if (!res.ok) throw new Error(await apiError(res));
+    if (!res.ok) throw statusError(await apiError(res), res.status);
     return withTurnState((await res.json()) as ApiCommand);
   }
 
   async stopCommand(id: string): Promise<'stopping' | 'not-running'> {
-    const res = await fetch(`${this.address}/api/v0/commands/${encodeURIComponent(id)}/stop`, {
+    const res = await this.request(`/api/v0/commands/${encodeURIComponent(id)}/stop`, {
       method: 'POST',
       headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` },
     });
     // 409: it had ended. 410: the route is gone (a command is an asked turn
     // of the shell agent now), so there is nothing left to stop here.
     if (res.status === 409 || res.status === 410) return 'not-running';
-    if (!res.ok) throw new Error(await apiError(res));
+    if (!res.ok) throw statusError(await apiError(res), res.status);
     return 'stopping';
   }
 
   async listOns(): Promise<ApiOn[] | null> {
-    const res = await fetch(`${this.address}/api/v0/ons`, { headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` } });
+    const res = await this.request('/api/v0/ons', { headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` } });
     // An older service has POST and DELETE on this path but no list.
     if (res.status === 404 || res.status === 405) return null;
-    if (!res.ok) throw new Error(await apiError(res));
+    if (!res.ok) throw statusError(await apiError(res), res.status);
     const data = (await res.json()) as { ons?: ApiOn[] };
     return Array.isArray(data.ons) ? data.ons : [];
   }
