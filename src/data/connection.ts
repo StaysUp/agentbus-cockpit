@@ -73,8 +73,11 @@ export function clearSaved(): void {
   }
 }
 
+// An address typed as host:port has no scheme. fetch would read "localhost:"
+// as one, or treat 127.0.0.1:8787 as a path on the cockpit's own origin.
 export function normalizeAddress(address: string): string {
-  return address.trim().replace(/\/+$/, '');
+  const a = address.trim().replace(/\/+$/, '');
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(a) ? a : `http://${a}`;
 }
 
 export const CHECK_TIMEOUT_MS = 10_000;
@@ -100,6 +103,10 @@ export async function checkConnection(c: Connection, pageOrigin: string): Promis
 }
 
 async function check(c: Connection, pageOrigin: string, signal: AbortSignal): Promise<string | null> {
+  // The token goes only to an http or https host the person typed: an empty
+  // address would otherwise become http:// and reach a host named "api".
+  const protocol = URL.canParse(c.address) ? new URL(c.address).protocol : null;
+  if (protocol !== 'http:' && protocol !== 'https:') return 'Start the address with http:// or https://.';
   let res: Response;
   try {
     res = await fetch(`${c.address}/api/v0/sessions`, {
