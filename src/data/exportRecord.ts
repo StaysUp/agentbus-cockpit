@@ -4,9 +4,10 @@
 
 // The file's name: the conversation's name, made safe for a file name, then
 // its id. A conversation with no name of its own (its title is its id) is
-// named by its id alone.
+// named by its id alone. An accented letter is written as its base letter: NFD
+// splits it into the letter and its marks, and the marks are dropped.
 export function recordFileName(title: string, id: string): string {
-  const name = title === id ? '' : title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
+  const name = title === id ? '' : title.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60).replace(/-+$/, '');
   return `${name ? `${name}-` : ''}${id}.jsonl`;
 }
 
