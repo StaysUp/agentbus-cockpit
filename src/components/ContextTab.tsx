@@ -166,12 +166,14 @@ const NeedText: React.FC<{ ask: boolean; need: () => void; full: Read; size?: nu
   useEffect(() => {
     if (ask) need();
   }, [ask, need]);
-  if (full.error) return <p className="bad ctx-err">The text could not be read: {full.error}</p>;
-  if (full.loading || ask) return <p className="dim">{LOADING}</p>;
+  if (full.loading || (ask && !full.error)) return <p className="dim">{LOADING}</p>;
   return (
-    <button className="ctx-more" onClick={need}>
-      Read the text{size !== undefined ? ` (${bytes(size)} for the whole call)` : ''}
-    </button>
+    <>
+      {full.error && <p className="bad ctx-err">The text could not be read: {full.error}</p>}
+      <button className="ctx-more" onClick={need}>
+        Read the text{size !== undefined ? ` (${bytes(size)} for the whole call)` : ''}
+      </button>
+    </>
   );
 };
 
@@ -292,7 +294,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
     };
   }, [load, turn, exchange]);
 
-  // Reads the whole call once per exchange; a failed read is not retried.
+  // Skip duplicate reads while loading or after success. A failed read can be retried.
   const needFull = useCallback(() => {
     if (!load || !exchange || started.current === exchange) return;
     started.current = exchange;
@@ -303,7 +305,9 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
         if (current.current === exchange) setFull({ ctx });
       },
       (e: unknown) => {
-        if (current.current === exchange) setFull({ error: e instanceof Error ? e.message : String(e) });
+        if (current.current !== exchange) return;
+        started.current = null;
+        setFull({ error: e instanceof Error ? e.message : String(e) });
       }
     );
   }, [load, turn, exchange]);

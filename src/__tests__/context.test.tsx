@@ -245,6 +245,28 @@ describe('Context tab', () => {
     r.unmount();
   });
 
+  it.each(['.ctx-sum', '.msg-new'])('Read the text in %s retries after a failed read', async (row) => {
+    const call = ctx([user('a short question')], { size: 5_000_000 });
+    const answers: Record<string, CallContext | Error> = { x: call };
+    const { load, calls } = loader(answers);
+    const r = await render(<ContextTab turn="T1" exchange="x" load={load} />);
+    await flush();
+    const read = () => r.container.querySelector(`${row} .ctx-more`);
+
+    answers.x = new Error('503: temporarily unavailable');
+    await click(read());
+    expect(calls).toEqual(['x:false', 'x:true']);
+    expect(r.container.textContent).toContain('The text could not be read: 503: temporarily unavailable');
+    expect(read()?.textContent).toContain('Read the text');
+
+    answers.x = call;
+    await click(read());
+    expect(calls).toEqual(['x:false', 'x:true', 'x:true']);
+    expect(r.container.querySelector('.ctx-err')).toBeNull();
+    expect(r.container.querySelector('.msg-new')!.textContent).toContain('a short question');
+    r.unmount();
+  });
+
   it('shows the endpoint error plainly', async () => {
     const { load } = loader({});
     const r = await render(<ContextTab turn="T1" exchange="gone" load={load} />);
