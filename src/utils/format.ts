@@ -57,9 +57,12 @@ export function formatCost(usd: number | null | undefined, complete = true): str
   // Exactly nothing spent is shown as such, not as "<$0.01".
   if (usd === 0) return complete ? '$0' : '≥$0';
   if (!complete) {
-    // The epsilon absorbs float error: 1.15 * 100 is 114.99999999999999.
-    if (usd >= 100) return `≥$${Math.floor(usd + 1e-6)}`;
-    return `≥$${(Math.floor(usd * 100 + 1e-6) / 100).toFixed(2)}`;
+    if (usd >= 100) return `≥$${Math.floor(usd)}`;
+    // Multiplying 1.15 by 100 falls just short of 115. Round first,
+    // then step down only if the result exceeds the known cost.
+    const cents = Math.round(usd * 100);
+    const lower = cents / 100 > usd ? cents - 1 : cents;
+    return `≥$${(lower / 100).toFixed(2)}`;
   }
   if (usd < 0.01) return '<$0.01';
   // Cents that round up to 100.00 (from 99.995) read as $100, as 100 does.

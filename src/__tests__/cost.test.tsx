@@ -66,6 +66,12 @@ describe('formatCost', () => {
     expect(formatCost(0.29, false)).toBe('≥$0.29');
     expect(formatCost(null, false)).toBe('');
   });
+
+  it('keeps incomplete costs below the next cent or dollar until it is reached', () => {
+    expect(formatCost(1.149999999, false)).toBe('≥$1.14');
+    expect(formatCost(99.999999999, false)).toBe('≥$99.99');
+    expect(formatCost(100.9999999, false)).toBe('≥$100');
+  });
 });
 
 describe('turn cost', () => {
