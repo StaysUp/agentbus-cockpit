@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react';
 import { describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { ContextTab, LONG_CHARS } from '../components/ContextTab';
@@ -17,6 +18,7 @@ import {
   TurnInfo,
 } from '../data/context';
 import { CallContext, ContextPiece, DataSource } from '../types';
+import { LOADING } from '../words';
 import { click, ev, flush, jsonl, render, openCall } from './helpers';
 
 // A piece as the API sends it. size is the json's length here; the API's
@@ -263,6 +265,35 @@ describe('Context tab', () => {
     await click(read());
     expect(calls).toEqual(['x:false', 'x:true', 'x:true']);
     expect(r.container.querySelector('.ctx-err')).toBeNull();
+    expect(r.container.querySelector('.msg-new')!.textContent).toContain('a short question');
+    r.unmount();
+  });
+
+  it.each(['fails', 'succeeds'])('a newer read stays pending when an older read of the same call %s', async (outcome) => {
+    const call = ctx([user('a short question')], { size: 5_000_000 });
+    const { load: outline } = loader({ x: call, y: { ...call, exchange: 'y' } });
+    const reads: { resolve: (ctx: CallContext) => void; reject: (err: Error) => void }[] = [];
+    const load: typeof outline = (turn, exchange, full) =>
+      full ? new Promise<CallContext>((resolve, reject) => reads.push({ resolve, reject })) : outline(turn, exchange, false);
+    const tab = (exchange: string) => <ContextTab turn="T1" exchange={exchange} load={load} />;
+    const r = await render(tab('x'));
+    const read = () => r.container.querySelector('.ctx-sum .ctx-more');
+
+    await click(read());
+    await act(async () => r.root.render(tab('y')));
+    await act(async () => r.root.render(tab('x')));
+    await click(read());
+    expect(reads).toHaveLength(2);
+
+    await act(async () => {
+      if (outcome === 'fails') reads[0].reject(new Error('late failure'));
+      else reads[0].resolve(call);
+    });
+    expect(read()).toBeNull();
+    expect(r.container.querySelector('.ctx-err')).toBeNull();
+    expect(r.container.querySelector('.ctx-sum')!.textContent).toContain(LOADING);
+
+    await act(async () => reads[1].resolve(call));
     expect(r.container.querySelector('.msg-new')!.textContent).toContain('a short question');
     r.unmount();
   });
