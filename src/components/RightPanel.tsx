@@ -652,6 +652,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
               {detail.events.map((e) => {
                 const isOpen = expandedEventId === e.id;
                 const isDenied = e.tool_error;
+                const time = formatTime(e.time);
+                const label = e.tool_name ? `${e.kind} ${e.tool_name}` : e.kind;
                 return (
                   <React.Fragment key={e.id}>
                     <tr
@@ -663,7 +665,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                           type="button"
                           className="row-open"
                           aria-expanded={isOpen}
-                          aria-label={`${e.kind}${e.tool_name ? ` ${e.tool_name}` : ''} at ${formatTime(e.time)}`}
+                          aria-label={time ? `${label} at ${time}` : label}
                           onClick={(ev) => {
                             ev.stopPropagation();
                             toggleEventDetail(e.id);
@@ -672,7 +674,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                           {isOpen ? <DownIcon /> : <ChevIcon />}
                         </button>
                       </td>
-                      <td className="t">{formatTime(e.time)}</td>
+                      <td className="t">{time}</td>
                       <td>
                         <code className="ty">{e.kind}</code>
                       </td>
