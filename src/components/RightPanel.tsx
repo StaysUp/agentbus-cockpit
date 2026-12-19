@@ -375,7 +375,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           <span>
             {callFailed(e) && <span className="bad">{STATE.failed} · </span>}
             <code>{e.stop_reason || 'stop'}</code>
-            {e.usage?.output_tokens ? ` · ${e.usage.output_tokens} out` : ''}
+            {typeof e.usage?.output_tokens === 'number' ? ` · ${e.usage.output_tokens} out` : ''}
           </span>
         );
       case 'tool.requested':

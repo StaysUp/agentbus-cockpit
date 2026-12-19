@@ -348,6 +348,24 @@ describe('the turn panel', () => {
     expect(a.q('#d-body .tcall')!.textContent).toBe(expected);
     a.r.unmount();
   });
+
+  // 0 output tokens is a count, not a missing one: the Model calls table already shows 0.
+  it.each([
+    [40, 'call 1 · 40 out · $0.25 · 2.1s', ' · 40 out'],
+    [0, 'call 1 · 0 out · $0.25 · 2.1s', ' · 0 out'],
+    [null, 'call 1 · $0.25 · 2.1s', null],
+  ])('a reply with %s output tokens says so in the Tools call line and the Events row', async (out, line, row) => {
+    // null: the reply carries no usage at all, so there is no count to show.
+    const record = events().map((e) => e.seq === 4 ? { ...e, usage: out === null ? undefined : { input_tokens: 1200, output_tokens: out } } : e);
+    const a = await app(new ReplayDataSource(jsonl(record)));
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Tools'));
+    expect(a.q('#d-body .tcall')!.textContent).toBe(line);
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Events'));
+    const replied = a.qa('#d-body tr.ev').find((r) => r.textContent!.includes('tool_use'))!;
+    if (row === null) expect(replied.textContent).not.toContain(' out');
+    else expect(replied.textContent).toContain(row);
+    a.r.unmount();
+  });
 });
 
 describe('the model call panel', () => {
