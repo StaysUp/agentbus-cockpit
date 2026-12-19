@@ -1284,6 +1284,7 @@ code { border-radius: 0.375rem; }
 
 /* A finding or a refusal reads in the red box; a waiting one in amber. */
 .form-error, .form-warn { border-radius: 0.625rem; padding: 0.5rem 0.75rem; }
+.c-delivery-refusal { margin: 0 -0.25rem 1rem; overflow-wrap: anywhere; }
 .sw.on { background: var(--green-dot); }
 
 /* Visible keyboard focus on everything: a 2px blue ring. */
