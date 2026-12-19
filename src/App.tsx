@@ -33,6 +33,8 @@ import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
 import { workspaceTasks } from './data/workspaceTasks';
+import { addDeliveryRefusal, deliveryRefusal } from './data/deliveryRefusals';
+import type { DeliveryRefusal } from './types';
 import { keepRows, turnTotal } from './data/turnRows';
 import { runningAsks, startedByPerson, workTree } from './data/tree';
 import { turnAtWork, turnOver } from './data/turnState';
@@ -826,6 +828,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           if (typeof event.runner === 'string' && event.runner) runnerReportedRef.current(event.runner);
           return;
         }
+        const refusal = deliveryRefusal(event);
+        if (refusal) {
+          setRefusalsBySession((m) => {
+            const next = addDeliveryRefusal(m[refusal.sessionId], refusal);
+            return next === m[refusal.sessionId] ? m : { ...m, [refusal.sessionId]: next };
+          });
+          return;
+        }
         if (event.kind === 'events.dropped') setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
         const live = addLiveEvent(liveTurnsRef.current, event);
         if (live.next !== liveTurnsRef.current) {
@@ -1501,6 +1511,25 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       active = false;
     };
   }, [dataSource, selectedSessionId, reloadKey, mayHoldCommands]);
+  const [refusalsBySession, setRefusalsBySession] = useState<Record<string, DeliveryRefusal[]>>({});
+  useEffect(() => {
+    if (selectedSessionId === null || !dataSource.getDeliveryRefusals) return;
+    let active = true;
+    const id = selectedSessionId;
+    dataSource
+      .getDeliveryRefusals(id)
+      .then((refusals) => {
+        if (!active) return;
+        setRefusalsBySession((m) => {
+          const next = refusals.reduce((list, r) => addDeliveryRefusal(list, r), m[id] ?? []);
+          return next === m[id] ? m : { ...m, [id]: next };
+        });
+      })
+      .catch((err) => console.warn(`Reading delivery refusals of ${id} failed:`, err));
+    return () => {
+      active = false;
+    };
+  }, [dataSource, selectedSessionId, reloadKey]);
   // The messages sent from each session that are not turns yet, kept here so
   // they outlive a switch to another session and back.
   const [pendingBySession, setPendingBySession] = useState<Record<string, Pending[]>>({});
@@ -2178,6 +2207,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           onExport={exportSession}
           hidden={columns.narrow && columns.column !== 'convo'}
           commands={commandsBySession[sessionView.id]}
+          deliveryRefusals={refusalsBySession[sessionView.id]}
           approvals={<ApprovalsPanel dataSource={dataSource} sessionId={sessionView.id} />}
           onBack={() => columns.back('convo')}
         />

@@ -4,6 +4,8 @@ import type { FolderInfo } from './data/folders';
 import type { FolderListing } from './data/folderBrowse';
 import type { TurnState } from './data/turnState';
 import type { MessageState, Sent } from './data/steer';
+import type { DeliveryRefusal } from './data/deliveryRefusals';
+export type { DeliveryRefusal } from './data/deliveryRefusals';
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
@@ -1095,6 +1097,8 @@ export interface DataSource {
   // from before AgentBus 0.5, oldest first, each as a ShellRun in the state
   // that event says. Rejects with an Error in the API's own words.
   getCommands?(sessionId: string): Promise<ShellRun[]>;
+  // One session's session-level delivery.refused events, oldest first.
+  getDeliveryRefusals?(sessionId: string): Promise<DeliveryRefusal[]>;
   // A source that can name sessions has this: a new title for one. Rejects
   // with an Error in the API's own words.
   renameSession?(sessionId: string, title: string): Promise<void>;

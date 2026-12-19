@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
-import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnOrigin, WorkspaceMode } from '../types';
+import { CockpitEvent, DeliveryRefusal, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnOrigin, WorkspaceMode } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
 import { clip, formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
@@ -24,6 +24,7 @@ import { Notice } from './Notice';
 import { PRODUCT, SESSION, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
 import { commandsAfter } from '../data/shell';
+import { refusalsAfter } from '../data/deliveryRefusals';
 import { BackButton } from './BackButton';
 import { TOO_BIG } from './Changes';
 import { endTop, followsEnd, replyStartTop } from '../utils/autoscroll';
@@ -163,6 +164,8 @@ interface ConvoColumnProps {
   // read-only between its turns. A "!" message now runs its line as a turn
   // of the shell agent in this session, shown as a command.
   commands?: ShellRun[];
+  // Session-level delivery.refused events (e.g. cost cap stopped a reply).
+  deliveryRefusals?: DeliveryRefusal[];
   // Back to the Sessions column, on a narrow screen (src/columns.ts).
   onBack?: () => void;
   // True when the session is archived (hidden from the default list). Only a
@@ -829,6 +832,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   applyBar,
   approvals,
   commands,
+  deliveryRefusals,
   onBack,
   archived,
   onArchiveSession,
@@ -1580,6 +1584,13 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 
   // Each "!" command goes after the turn that started before it.
   const placed = commandsAfter(session.turnsList, commands ?? []);
+  // Session-level delivery refusals sit after the turn that started before them.
+  const placedRefusals = refusalsAfter(session.turnsList, deliveryRefusals ?? []);
+  const refusalRow = (r: DeliveryRefusal) => (
+    <Notice key={r.id} kind="warn" role="status" className="c-delivery-refusal">
+      <span data-delivery-refusal={r.id}>{r.error}</span>
+    </Notice>
+  );
 
   // Waiting on: the commands this session's turns handed to AgentBus on a
   // service where a command is not yet an asked session (GET
@@ -1723,6 +1734,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             <>
               {/* What came before the first turn, once the first turn is held. */}
               {placed.get(-1)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+              {placedRefusals.get(-1)?.map(refusalRow)}
               {refusedAfter(0).map(pendingRow)}
             </>
           )}
@@ -1736,6 +1748,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               return (
                 <React.Fragment key={turn.id}>
                   {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+                  {placedRefusals.get(ti)?.map(refusalRow)}
                   {(agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
                     <CommandLine key={c.id} c={c} onStop={onStopCommand} />
                   ))}
@@ -1774,6 +1787,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   register={registerTurn}
                 />
                 {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
+                {placedRefusals.get(ti)?.map(refusalRow)}
                 {!shell &&
                   (agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
                     <CommandLine key={c.id} c={c} onStop={onStopCommand} />
