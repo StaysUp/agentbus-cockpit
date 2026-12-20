@@ -215,10 +215,17 @@ function agentNamed(keys: unknown, id: string): boolean {
   return Array.isArray(keys) && keys.some((k) => k === id || (typeof k === 'string' && k.startsWith(`${id}.`)));
 }
 
+// The sessions an events.dropped says lost events: every one, or those it lists.
+function droppedSessions(event: CockpitEvent): 'all' | string[] {
+  if (event.all_sessions === true) return 'all';
+  return Array.isArray(event.sessions) ? (event.sessions as unknown[]).filter((s): s is string => typeof s === 'string') : [];
+}
+
 // Whether a streamed event changes the turn list of `session`.
 function changesTurns(event: CockpitEvent, session: string): boolean {
   if (event.kind === 'events.dropped') {
-    return event.all_sessions === true || (Array.isArray(event.sessions) && (event.sessions as unknown[]).includes(session));
+    const lost = droppedSessions(event);
+    return lost === 'all' || lost.includes(session);
   }
   return event.session === session && TURN_LIST_KINDS.has(event.kind);
 }
@@ -517,6 +524,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const shownRef = useRef<Shown | null>(null);
   // Reads the apply preview of a session again (readPreview, below), for the stream.
   const readPreviewRef = useRef<(sessionId: string, fresh?: boolean) => void>(() => {});
+  // Reads again what missed events would have (readMissed, below).
+  const readMissedRef = useRef<(sessions: 'all' | string[]) => void>(() => {});
   shownRef.current = shown;
   // Events of the selected session that arrive while its turns load.
   const streamedRef = useRef<CockpitEvent[] | null>(null);
@@ -826,7 +835,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           if (typeof event.runner === 'string' && event.runner) runnerReportedRef.current(event.runner);
           return;
         }
-        if (event.kind === 'events.dropped') setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
+        if (event.kind === 'events.dropped') readMissedRef.current(droppedSessions(event));
         const live = addLiveEvent(liveTurnsRef.current, event);
         if (live.next !== liveTurnsRef.current) {
           liveTurnsRef.current = live.next;
@@ -945,6 +954,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         setLiveTurns({});
         loadOpenTurns.current(snapshot);
         setReloadKey((k) => k + 1);
+        // Any start after the first follows a gap: the tab gave its stream
+        // back while hidden, a page without the stream was open, or the
+        // service could not resume. The gap's events never come.
+        if (snapshotGen.current > 1) readMissedRef.current('all');
       },
       (up) => {
         setStreamUp(up);
@@ -1070,8 +1083,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // after it. A reply for a session no longer on screen is dropped.
   const [preview, setPreview] = useState<{ session: string; p: ApplyPreview | null; error: string | null } | null>(null);
   const previewReads = useRef(new Map<string, { again: boolean; fresh: boolean }>());
-  // Counts the shown session's turn.ended events: an apply refused because the
-  // turn was not ready comes back on the next one.
+  // Counts the shown session's turn.ended events, and the gaps that may hold
+  // one: an apply refused because the turn was not ready comes back on the
+  // next one.
   const [turnEnds, setTurnEnds] = useState(0);
   // Turns a Discard dropped, learned live from workspace.discarded events (and
   // from a discard this cockpit made). The conversation marks them "Discarded".
@@ -1126,6 +1140,19 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     [dataSource]
   );
   readPreviewRef.current = readPreview;
+  // Events were missed: the stream started again from a new snapshot, or the
+  // service dropped some (events.dropped). Whatever they would have read again
+  // is read now. The list and the shown session's turns have their own paths
+  // (the snapshot, reloadKey, changesTurns). This reads the settings (the
+  // agents among them) and, when the shown session may have lost events, its
+  // Changes bar, and frees Apply if it was waiting for a turn.ended.
+  readMissedRef.current = (sessions: 'all' | string[]) => {
+    setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
+    const shownId = shownRef.current?.session.id;
+    if (!shownId || (sessions !== 'all' && !sessions.includes(shownId))) return;
+    readPreview(shownId);
+    setTurnEnds((n) => n + 1);
+  };
   // The right panel shows the apply preview instead of a turn.
   const [applyOpen, setApplyOpen] = useState(false);
   // The turn panel's chosen tabs, kept here so they outlive the panel while
