@@ -165,11 +165,10 @@ export const PlanUsage: React.FC<{ usage: PlanReading[] | undefined; now?: Date 
     <>
       <span
         className={`quota${left === undefined ? ' unknown' : tone}`}
-        role="meter"
-        aria-valuemin={0}
-        aria-valuemax={100}
+        role={left === undefined ? 'img' : 'meter'}
+        aria-valuemin={left === undefined ? undefined : 0}
+        aria-valuemax={left === undefined ? undefined : 100}
         aria-valuenow={left}
-        aria-valuetext={left === undefined ? 'unknown' : undefined}
         aria-label={words}
         title={words}
       >

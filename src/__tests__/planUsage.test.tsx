@@ -207,6 +207,14 @@ describe('the Agents column', () => {
     expect(barOf(row).getAttribute('title')).toMatch(/^Weekly limit · 25% left/);
     expect(row.querySelector('.plan-line')).toBeNull();
   });
+  it('keeps a known 0% left as a meter', async () => {
+    const r = await render(
+      <AgentsColumn agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([{ ...weekly, used_percent: 100 }])} />
+    );
+    const bar = barOf(rowOf(r.container, 'claude'));
+    expect(bar.getAttribute('role')).toBe('meter');
+    expect(bar.getAttribute('aria-valuenow')).toBe('0');
+  });
   it('shows one window on the bar only, its words on hover', async () => {
     const r = await render(
       <AgentsColumn agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([weekly])} />
@@ -231,7 +239,8 @@ describe('the Agents column', () => {
     const bar = barOf(rowOf(r.container, 'claude'));
     expect(bar.classList.contains('unknown')).toBe(true);
     expect(bar.hasAttribute('aria-valuenow')).toBe(false);
-    expect(bar.getAttribute('aria-valuetext')).toBe('unknown');
+    expect(bar.getAttribute('role')).toBe('img');
+    expect(bar.getAttribute('aria-label')).toBe(bar.getAttribute('title'));
     expect(bar.querySelector('i')).toBeNull();
     expect(bar.getAttribute('title')).toMatch(/^Weekly limit · unknown/);
     expect(bar.getAttribute('title')).not.toMatch(/100% left/);
@@ -244,6 +253,8 @@ describe('the Agents column', () => {
     const bar = barOf(rowOf(r.container, 'claude'));
     expect(bar.classList.contains('unknown')).toBe(true);
     expect(bar.hasAttribute('aria-valuenow')).toBe(false);
+    expect(bar.getAttribute('role')).toBe('img');
+    expect(bar.getAttribute('aria-label')).toMatch(/^Weekly limit · reset at /);
     expect(bar.querySelector('i')).toBeNull();
   });
   it('colours the bar by the known windows only', async () => {
