@@ -177,6 +177,16 @@ export const WorkspacesTable: React.FC<{
 }> = ({ rows, taskOf, folders = [], close, closing, stalled, onClosing, outcome, onClosed }) => {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<{ id: string; text: string } | null>(null);
+  // While mounted, a close's outcome follow keeps reading; after, it stops.
+  const mounted = useRef(true);
+  // Latest follow per workspace, so a newer Close supersedes any earlier one.
+  const followGen = useRef(new Map<string, number>());
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   if (rows.length === 0) return null;
   const doClose = (id: string) => {
     if (!close) return;
@@ -184,6 +194,7 @@ export const WorkspacesTable: React.FC<{
     setErr(null);
     close(id).then(
       (st) => {
+        if (!mounted.current) return;
         setBusy(null);
         if (st.state === 'failed') {
           setErr({ id, text: failedWords('close', st) });
@@ -194,7 +205,11 @@ export const WorkspacesTable: React.FC<{
         // route, the list read alone says so.
         onClosing(id);
         if (!st.event || !outcome) return;
-        followOutcome(st, (ev) => outcome(id, ev), { giveUpMs: CLOSE_STALL_MS }).then((o) => {
+        const mine = (followGen.current.get(id) ?? 0) + 1;
+        followGen.current.set(id, mine);
+        const active = () => mounted.current && followGen.current.get(id) === mine;
+        followOutcome(st, (ev) => outcome(id, ev), { giveUpMs: CLOSE_STALL_MS, active }).then((o) => {
+          if (o.state === 'gone' || !active()) return;
           if (o.state === 'closed') onClosed?.(id, true);
           else if (o.state === 'failed') {
             onClosed?.(id, false);
@@ -204,6 +219,7 @@ export const WorkspacesTable: React.FC<{
         });
       },
       (e: unknown) => {
+        if (!mounted.current) return;
         setBusy(null);
         setErr({ id, text: e instanceof Error ? e.message : String(e) });
       }

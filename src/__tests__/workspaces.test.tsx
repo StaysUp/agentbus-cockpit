@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLOSE_WAITING, hasUnapplied, UNAPPLIED, WorkspacesApi } from '../components/Workspaces';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { CloseState, RunnerInfo, WorkspaceRow } from '../types';
-import type { WorkspaceOutcome } from '../data/outcome';
+import { OUTCOME_POLL_MS, type WorkspaceOutcome } from '../data/outcome';
 import { click, flush, render, unmountAll, MachinesView } from './helpers';
 
 const now = Date.now();
@@ -232,6 +233,94 @@ describe('workspaces on a runner’s page', () => {
   it('shows no workspaces for a source without them', async () => {
     const r = await render(<MachinesView runners={runners} error={null} onBack={() => {}} />);
     expect(table(r.container)).toBeNull();
+  });
+
+  it('stops polling a close outcome when switching machines or leaving the page', async () => {
+    vi.useFakeTimers();
+    try {
+      const a = api();
+      const r = await page(a);
+      await click(row(r.container, 'ws_old').querySelector('.ws-close'));
+      await flush();
+      expect(a.outcome).toHaveBeenCalledTimes(1);
+
+      // Switching to another machine unmounts this runner's WorkspacesTable.
+      await pick(r.container, 'run_b');
+      await flush();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OUTCOME_POLL_MS * 3);
+      });
+      await flush();
+      expect(a.outcome).toHaveBeenCalledTimes(1);
+
+      // Starting another close on the second machine and unmounting the whole page stops it too.
+      await click(row(r.container, 'ws_two').querySelector('.ws-close'));
+      await flush();
+      expect(a.outcome).toHaveBeenCalledTimes(2);
+
+      r.unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OUTCOME_POLL_MS * 3);
+      });
+      await flush();
+      expect(a.outcome).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not start polling a close outcome if the table unmounts before Close answers', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveClose!: (v: CloseState) => void;
+      const close = vi.fn(() => new Promise<CloseState>((res) => (resolveClose = res)));
+      const a = api(close);
+      const r = await page(a);
+      await click(row(r.container, 'ws_old').querySelector('.ws-close'));
+      r.unmount();
+
+      resolveClose({ state: 'queued', event: 'ev_ws_old' });
+      await flush();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OUTCOME_POLL_MS * 2);
+      });
+      await flush();
+      expect(a.outcome).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops polling an earlier close outcome when a newer Close returns another event', async () => {
+    vi.useFakeTimers();
+    try {
+      const close = vi
+        .fn<(id: string) => Promise<CloseState>>()
+        .mockResolvedValueOnce({ state: 'queued', event: 'ev_first' })
+        .mockResolvedValueOnce({ state: 'queued', event: 'ev_second' });
+      const outcome = vi.fn(async (_id: string, _event: string): Promise<WorkspaceOutcome> => ({ state: 'queued' }));
+      const a: WorkspacesApi = { list: vi.fn(async () => rows), close, outcome };
+      const r = await page(a);
+
+      await click(row(r.container, 'ws_old').querySelector('.ws-close'));
+      await flush();
+      expect(outcome).toHaveBeenCalledWith('ws_old', 'ev_first');
+
+      await click(row(r.container, 'ws_old').querySelector('.ws-close'));
+      await flush();
+      expect(outcome).toHaveBeenCalledWith('ws_old', 'ev_second');
+
+      outcome.mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OUTCOME_POLL_MS * 2);
+      });
+      await flush();
+      expect(outcome.mock.calls.length).toBeGreaterThan(0);
+      expect(outcome.mock.calls.every(([, ev]) => ev === 'ev_second')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
