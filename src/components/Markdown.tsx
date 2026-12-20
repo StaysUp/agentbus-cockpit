@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { CopyButton } from './Icons';
+import { CopyButton, TickIcon } from './Icons';
 
 // A small markdown renderer for an agent's reply in the chat. It reads the
 // common subset agents write: fenced code, inline code, GitHub tables, lists,
@@ -655,9 +655,22 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
       case 'quote':
         return <blockquote key={k} dir={dir}>{renderBlocks(b.blocks, k, false, end)}</blockquote>;
       case 'list': {
-        const items = b.items.map((item, j) => (
-          <li key={j}>{renderBlocks(item, `${k}.${j}`, b.tight, j === b.items.length - 1 ? end : undefined)}</li>
-        ));
+        const items = b.items.map((item, j) => {
+          const first = item[0];
+          const task = first?.t === 'p' ? first.text.match(/^\[([ xX])\]\s+/) : null;
+          const body = task && first?.t === 'p' ? [{ ...first, text: first.text.slice(task[0].length) }, ...item.slice(1)] : item;
+          const checked = task?.[1].toLowerCase() === 'x';
+          return (
+            <li key={j} className={task ? 'md-task' : undefined}>
+              {task && (
+                <span className="md-task-mark" role="img" aria-label={checked ? 'Completed task' : 'Incomplete task'}>
+                  {checked && <TickIcon />}
+                </span>
+              )}
+              {renderBlocks(body, `${k}.${j}`, b.tight, j === b.items.length - 1 ? end : undefined)}
+            </li>
+          );
+        });
         return b.ordered ? (
           <ol key={k} dir={dir} start={b.start === 1 ? undefined : b.start}>
             {items}

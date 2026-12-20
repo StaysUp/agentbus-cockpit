@@ -90,6 +90,18 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('shows task-list status marks and leaves ordinary items alone', async () => {
+    const r = await md('- [x] **Done**\n- [ ] Next\n  - [X] Nested\n- [ ]\n  Continued\n- [label] Ordinary\n- \\[x] Literal');
+    const marks = Array.from(r.container.querySelectorAll('.md-task-mark'));
+    expect(marks.map((mark) => [mark.getAttribute('aria-label'), !!mark.querySelector('svg')])).toEqual([
+      ['Completed task', true], ['Incomplete task', false], ['Completed task', true], ['Incomplete task', false],
+    ]);
+    expect(r.container.querySelector('li strong')?.textContent).toBe('Done');
+    expect(r.container.textContent).toContain('[label] Ordinary');
+    expect(r.container.textContent).toContain('[x] Literal');
+    r.unmount();
+  });
+
   it('a year at the start of a line does not start a list inside a paragraph', async () => {
     const r = await md('It was\n2024. A good year.');
     expect(r.container.querySelector('ol')).toBeNull();
