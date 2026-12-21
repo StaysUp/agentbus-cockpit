@@ -24,7 +24,7 @@ import { LoadContext } from './ContextTab';
 import { ChevIcon, CopyButton, DownIcon } from './Icons';
 import { PanelHead } from './PanelHead';
 import { ToolsTab } from './ToolsTab';
-import { formatElapsed, liveStatus } from '../data/liveStatus';
+import { formatElapsed, liveStatus, toolResult } from '../data/liveStatus';
 import { useNow } from '../utils/useNow';
 import { SessionPanel } from './SessionPanel';
 import { folderLabel, useFolders } from '../data/folders';
@@ -899,7 +899,7 @@ export const TabSum: React.FC<{ tab: TabKey; turn: Turn; detail: TurnDetail }> =
     }
     case 'tools': {
       head = plural(detail.toolCalls.length, 'tool call');
-      const failed = detail.toolCalls.filter((p) => p.completed?.tool_error).length;
+      const failed = detail.toolCalls.filter((p) => p.completed && toolResult(p.requested, p.completed).failed).length;
       if (failed) facts.push(<span className="bad">{failed} failed</span>);
       break;
     }
