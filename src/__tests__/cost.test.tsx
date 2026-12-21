@@ -524,4 +524,19 @@ describe('cost rendering', () => {
     r.unmount();
   });
 
+  // The session and call strips read "—" for a cost no event carries. The
+  // turn strip read an empty box under "Cost" instead.
+  it('the turn strip reads — when no call carries a cost', async () => {
+    const events = oneTurn([{ usage: { input_tokens: 10, output_tokens: 5 } }]);
+    const r = await render(<App dataSource={new ReplayDataSource(jsonl(events))} />);
+    await flush();
+    await flush();
+    await click(r.container.querySelector('#convo .tb'));
+    await flush();
+    const cell = Array.from(r.container.querySelectorAll('#d-head .strip > div')).find(
+      (d) => d.querySelector('span')?.textContent === 'Cost'
+    );
+    expect(cell?.querySelector('b')?.textContent).toBe('—');
+    r.unmount();
+  });
 });

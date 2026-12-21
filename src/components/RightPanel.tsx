@@ -305,6 +305,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                     </span>
                   ) : null}
                 </>
+              ) : turn.costUsd === null || turn.costUsd === undefined ? (
+                '—'
               ) : (
                 <Cost usd={turn.costUsd} complete={turn.costComplete} />
               )}
