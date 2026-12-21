@@ -116,6 +116,7 @@ interface TurnPage {
 // The rows of a session's turns read so far, newest first, with the newest
 // page's cursor, and the before of the next older page (null: none is left).
 interface KeptTurns {
+  read: number;
   store: string;
   seq: number;
   rows: ApiTurn[];
@@ -323,6 +324,7 @@ export class LiveDataSource implements DataSource {
   // since) or comes from another store. A service whose rows carry no number
   // is read whole, every page, as before paging: the cockpit could not
   // number a part of the list.
+  private turnRead = 0;
   private kept = new Map<string, KeptTurns>();
 
   private async turnPage(sessionId: string, before: number | null): Promise<TurnPage> {
@@ -334,12 +336,30 @@ export class LiveDataSource implements DataSource {
   }
 
   private turnList(sessionId: string, k: KeptTurns): TurnList {
+    // A refresh can await several pages. Compare at publication, after its last await.
+    const held = this.kept.get(sessionId);
+    if (held?.store === k.store) {
+      const sameHead = held.seq === k.seq &&
+        held.rows.find((row) => row.started_seq)?.id === k.rows.find((row) => row.started_seq)?.id;
+      // For the same head, a smaller before reaches farther back. Null means
+      // the full history is loaded. Keep the rows and their cursor together.
+      const heldReachesFurther = held.next === null || (k.next !== null && held.next < k.next);
+      const keepHeld = held.seq > k.seq || (held.seq === k.seq &&
+        (sameHead && held.next !== k.next ? heldReachesFurther : held.read > k.read));
+      const read = Math.max(k.read, held.read);
+      if (keepHeld) k = held;
+      k.read = read;
+    } else if (held && held.read > k.read) {
+      // Store sequences are independent. Use read order across stores.
+      k = held;
+    }
     this.kept.set(sessionId, k);
     const rows = [...k.rows].reverse().map((t, i) => turnRow(t, i + 1));
     return { store: k.store, seq: k.seq, turns: rows, older: k.next !== null };
   }
 
   async getTurns(sessionId: string): Promise<TurnList> {
+    const read = ++this.turnRead;
     for (let attempt = 0; attempt < 2; attempt++) {
       const first = await this.turnPage(sessionId, null);
       // Two reads can be in flight at once. One that answers after a newer
@@ -348,7 +368,7 @@ export class LiveDataSource implements DataSource {
       if (held && held.store === first.store && held.seq > first.seq) return this.turnList(sessionId, held);
       const rows = started(first.turns);
       let next = first.next_before ?? null;
-      const base = { store: first.store, seq: first.seq };
+      const base = { read, store: first.store, seq: first.seq };
       // A newest page of queued turns only: read on until a turn that started,
       // so the running turn is in the list.
       let restart = false;
@@ -361,10 +381,7 @@ export class LiveDataSource implements DataSource {
         rows.push(...started(data.turns));
         next = data.next_before ?? null;
       }
-      if (restart) {
-        this.kept.delete(sessionId);
-        continue;
-      }
+      if (restart) continue;
       if (next === null) return this.turnList(sessionId, { ...base, rows, next: null });
       const kept = this.kept.get(sessionId);
       const onFirst = new Set(rows.map((t) => t.id));
@@ -383,10 +400,7 @@ export class LiveDataSource implements DataSource {
         rows.push(...started(data.turns));
         before = data.next_before ?? null;
       }
-      if (restart) {
-        this.kept.delete(sessionId);
-        continue;
-      }
+      if (restart) continue;
       return this.turnList(sessionId, { ...base, rows, next: null });
     }
     throw new Error(`Store changed while reading the turns of ${sessionId}; try again`);
@@ -397,16 +411,18 @@ export class LiveDataSource implements DataSource {
     if (!kept) return this.getTurns(sessionId);
     if (kept.next === null) return this.turnList(sessionId, kept);
     const data = await this.turnPage(sessionId, kept.next);
+    const now = this.kept.get(sessionId);
+    if (!now) return this.getTurns(sessionId);
+    if (now.store !== kept.store) return this.turnList(sessionId, now);
     if (data.store !== kept.store) {
       // The store changed: what is kept belongs to the old one.
-      this.kept.delete(sessionId);
+      if (now === kept) this.kept.delete(sessionId);
       throw new Error(`Store changed while reading the turns of ${sessionId}; try again`);
     }
     // A read of the newest page may have changed what is kept meanwhile. The
     // page joins what is kept now only if that still ends where the page
     // starts; otherwise what is kept now is the answer.
-    const now = this.kept.get(sessionId) ?? kept;
-    if (now.store !== kept.store || now.next !== kept.next) return this.turnList(sessionId, now);
+    if (now.next !== kept.next) return this.turnList(sessionId, now);
     const have = new Set(now.rows.map((t) => t.id));
     const rows = [...now.rows, ...started(data.turns).filter((t) => !have.has(t.id))];
     return this.turnList(sessionId, { ...now, rows, next: data.next_before ?? null });
