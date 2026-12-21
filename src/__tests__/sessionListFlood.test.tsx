@@ -32,13 +32,13 @@ function fakeService() {
   const enc = new TextEncoder();
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
   let seq = 100;
-  const state = { hold: false, fail: false, inFlight: 0, maxInFlight: 0, total: 0 };
+  const state = { hold: false, fail: false, inFlight: 0, maxInFlight: 0, total: 0, title: 'Busy one' };
   const waiting: (() => void)[] = [];
   const sessions = () =>
     json({
       store: 'st',
       seq,
-      sessions: [{ id: 's1', agent: 'claude', folder: '/w', title: 'Busy one', started: '2026-12-18T10:00:00Z', last: '2026-12-18T10:00:00Z', open: true, turns: 1, resumable: true }],
+      sessions: [{ id: 's1', agent: 'claude', folder: '/w', title: state.title, started: '2026-12-18T10:00:00Z', last: '2026-12-18T10:00:00Z', open: true, turns: 1, resumable: true }],
       next_before: null,
     });
   const fn = vi.fn(async (input: string, init?: RequestInit) => {
@@ -95,7 +95,14 @@ function fakeService() {
       await settle();
     }
   };
-  return { fn, state, burst, release, streams: () => streams.length };
+  // Lets the one held read answer while keeping hold on for any queued read.
+  const releaseOne = async () => {
+    await act(async () => {
+      waiting.shift()?.();
+    });
+    await settle();
+  };
+  return { fn, state, burst, release, releaseOne, streams: () => streams.length };
 }
 
 // Node's process, for its unhandledRejection event; the project has no Node types.
@@ -129,6 +136,23 @@ describe('the session list under a busy stream', () => {
     await svc.release();
     expect(svc.state.maxInFlight).toBe(1);
     expect(svc.state.total - before).toBeLessThanOrEqual(3);
+  });
+
+  it('shows a read that finishes while a newer refresh is already waiting', async () => {
+    const svc = fakeService();
+    vi.stubGlobal('fetch', svc.fn);
+    const r = await mount(new LiveDataSource({ baseUrl: BASE, token: 't' }));
+
+    svc.state.hold = true;
+    svc.state.title = 'Renamed one';
+    await svc.burst(1);
+    await svc.burst(1);
+    // Read #1 finishes while the second event already bumped listKey (and its
+    // queued read is still held).
+    await svc.releaseOne();
+    expect(r.container.textContent).toContain('Renamed one');
+
+    await svc.release();
   });
 
   it('does not add readers across remounts', async () => {
