@@ -1,0 +1,253 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
+import { ApplyPanel, TURN_FINISHING } from '../components/Changes';
+import { LiveDataSource } from '../data/LiveDataSource';
+import { ReplayDataSource } from '../data/ReplayDataSource';
+import { STREAM_HIDDEN_MS } from '../data/useTabShown';
+import { ApplyPreview, CockpitEvent, DataSource, SavedAgent } from '../types';
+import { click, ev, flushTurns, jsonl, render, unmountAll } from './helpers';
+
+const notReady = () => Object.assign(new Error('the turn is not ready; ask again once it ends (turn.ended)'), { status: 409 });
+const timeout = "the folder's machine did not answer in time, so no preview was made; nothing was written: ask again";
+const preview: ApplyPreview = {
+  session: 'c1', isolated: true, unapplied: true, turn: 'T1', turns: ['T1'], count: 1,
+  files: [{ path: 'a.txt', change: 'added', added: 1, removed: 0 }], conflicts: [],
+};
+const working = [
+  ev({ session: 'c1', kind: 'session.registered', agent: 'claude', folder: '/w' }),
+  ev({ session: 'c1', kind: 'turn.started', turn: 'T1', exchange: 'x1', text: 'edit a.txt' }),
+  ev({ session: 'c1', kind: 'model.requested', turn: 'T1', exchange: 'x1' }),
+];
+
+// A stream that really stops delivering when unsubscribed. The recording
+// still advances, so a new snapshot can show a turn whose end was missed.
+function service(extra: Partial<DataSource> = {}) {
+  let events = [...working];
+  let replay = new ReplayDataSource(jsonl(events));
+  let listener: ((e: CockpitEvent) => void) | undefined;
+  let snapshot: Parameters<NonNullable<DataSource['subscribe']>>[1];
+  const getSessions = async () => (await replay.getSessions()).map((s) => ({ ...s, workspace: `ws_${s.id}`, sandbox: true }));
+  const source: DataSource = {
+    getSessions,
+    getTurns: (id) => replay.getTurns(id),
+    getTurn: (s, t) => replay.getTurn(s, t),
+    readRunners: async () => ({ runners: [], pending: [] }),
+    listApps: async () => [],
+    getApp: vi.fn(),
+    addApp: vi.fn(),
+    removeApp: vi.fn(),
+    subscribe: vi.fn((cb, snap) => {
+      listener = cb;
+      snapshot = snap;
+      void getSessions().then((list) => snap?.(list));
+      return () => { listener = undefined; };
+    }),
+    ...extra,
+  };
+  return {
+    source,
+    push(e: CockpitEvent, deliver = true) {
+      events.push(e);
+      replay = new ReplayDataSource(jsonl(events));
+      if (deliver) listener?.(e);
+    },
+    async snapshot() { snapshot?.(await getSessions()); },
+  };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+});
+afterEach(() => {
+  unmountAll();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  document.body.innerHTML = '';
+  window.history.replaceState(null, '', '/');
+});
+
+async function visibility(state: DocumentVisibilityState) {
+  await act(async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+}
+async function navigate(path: string) {
+  await act(async () => {
+    window.history.pushState(null, '', path);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+}
+const bar = (c: HTMLElement) => c.querySelector('#c-reply .apply-bar');
+const button = (c: ParentNode, text: string) => [...c.querySelectorAll('button')].find((b) => b.textContent === text);
+
+describe('Changes after a stream gap (#127)', () => {
+  for (const gap of ['hidden tab', 'Machines', 'Apps', 'new snapshot', 'dropped session events', 'dropped all events']) {
+    it(`reads the preview after ${gap}`, async () => {
+      let ended = false;
+      const getWorkspaceChanges = vi.fn(async () => { if (!ended) throw notReady(); return preview; });
+      const live = service({ getWorkspaceChanges });
+      const r = await render(<App dataSource={live.source} />);
+      await flushTurns();
+      expect(getWorkspaceChanges).toHaveBeenCalledTimes(1);
+      expect(bar(r.container)).toBeNull();
+      expect(r.container.querySelector('#c-reply .form-error')).toBeNull();
+      if (gap === 'hidden tab') {
+        await visibility('hidden');
+        await act(async () => { await vi.advanceTimersByTimeAsync(STREAM_HIDDEN_MS + 1); });
+      } else if (gap === 'Machines' || gap === 'Apps') await navigate(`/${gap.toLowerCase()}`);
+      ended = true;
+      live.push(ev({ session: 'c1', kind: 'turn.completed', turn: 'T1', outcome: 'finished' }), false);
+      if (gap === 'hidden tab') await visibility('visible');
+      else if (gap === 'Machines' || gap === 'Apps') await navigate('/');
+      else if (gap === 'new snapshot') await act(() => live.snapshot());
+      else await act(async () => live.push(ev({
+        session: '', kind: 'events.dropped', sessions: ['c1'], all_sessions: gap === 'dropped all events',
+      })));
+      await flushTurns();
+      expect(bar(r.container)?.textContent).toContain('1 file changed, not applied');
+      expect(getWorkspaceChanges).toHaveBeenCalledTimes(2);
+    });
+  }
+
+  it('does not read this preview for a gap in another session', async () => {
+    const getWorkspaceChanges = vi.fn(async () => preview);
+    const live = service({ getWorkspaceChanges });
+    await render(<App dataSource={live.source} />);
+    await flushTurns();
+    await act(async () => live.push(ev({ session: '', kind: 'events.dropped', sessions: ['elsewhere'] })));
+    await flushTurns();
+    expect(getWorkspaceChanges).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows a gap with one new read when the old read is still in flight', async () => {
+    let reject: (e: Error) => void = () => {};
+    const getWorkspaceChanges = vi.fn<NonNullable<DataSource['getWorkspaceChanges']>>()
+      .mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }))
+      .mockResolvedValue(preview);
+    const live = service({ getWorkspaceChanges });
+    const r = await render(<App dataSource={live.source} />);
+    await flushTurns();
+    await act(() => live.snapshot());
+    expect(getWorkspaceChanges).toHaveBeenCalledTimes(1);
+    await act(async () => reject(notReady()));
+    await flushTurns();
+    expect(getWorkspaceChanges).toHaveBeenCalledTimes(2);
+    expect(bar(r.container)?.textContent).toContain('1 file changed, not applied');
+  });
+
+  it('frees Apply when the turn ended in a gap', async () => {
+    const applyWorkspace = vi.fn(async () => { throw notReady(); });
+    const live = service({ getWorkspaceChanges: async () => preview, applyWorkspace });
+    const r = await render(<App dataSource={live.source} />);
+    await flushTurns();
+    await click(r.container.querySelector('.ab-review'));
+    await flushTurns();
+    await click(button(r.container, 'Apply'));
+    expect(r.container.textContent).toContain(TURN_FINISHING);
+    await act(() => live.snapshot());
+    await flushTurns();
+    expect(r.container.textContent).not.toContain(TURN_FINISHING);
+    expect(button(r.container, 'Apply')?.disabled).toBe(false);
+  });
+
+  it('reads renamed agents again after a hidden tab returns', async () => {
+    let agents: SavedAgent[] = [{ id: 'a1', name: 'Before', harness: 'claude', access: 'subscription' }];
+    const listAgents = vi.fn(async () => agents);
+    const live = service({ listAgents });
+    const r = await render(<App dataSource={live.source} />);
+    await flushTurns();
+    expect(r.container.querySelector('#agents')?.textContent).toContain('Before');
+    await visibility('hidden');
+    await act(async () => { await vi.advanceTimersByTimeAsync(STREAM_HIDDEN_MS + 1); });
+    agents = [{ ...agents[0], name: 'After' }];
+    await visibility('visible');
+    await flushTurns();
+    expect(r.container.querySelector('#agents')?.textContent).toContain('After');
+    expect(listAgents).toHaveBeenCalledTimes(2);
+  });
+
+
+});
+
+describe('A failed Changes read (#127)', () => {
+  for (const status of [503, 504]) {
+    it(`preserves the API's words and status on a ${status} read`, async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: timeout }), { status })));
+      const source = new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 'test' });
+      await expect(source.getWorkspaceChanges('ws_c1')).rejects.toMatchObject({ message: timeout, status });
+    });
+  }
+
+  it('shows the failure without an earlier preview and retries once, fresh, without a reload', async () => {
+    let resolve: (p: ApplyPreview) => void = () => {};
+    const getWorkspaceChanges = vi.fn<NonNullable<DataSource['getWorkspaceChanges']>>()
+      .mockRejectedValueOnce(new Error(timeout))
+      .mockImplementation(() => new Promise((r) => { resolve = r; }));
+    const live = service({ getWorkspaceChanges });
+    const r = await render(<App dataSource={live.source} />);
+    await flushTurns();
+    expect(r.container.querySelector('#c-reply')?.textContent).toContain(timeout);
+    await click(button(r.container, 'Try again'));
+    expect(getWorkspaceChanges).toHaveBeenLastCalledWith('ws_c1', true);
+    expect(button(r.container, 'Reading…')?.disabled).toBe(true);
+    await click(button(r.container, 'Reading…'));
+    expect(getWorkspaceChanges).toHaveBeenCalledTimes(2);
+    await act(async () => resolve(preview));
+    await flushTurns();
+    expect(r.container.textContent).not.toContain(timeout);
+    expect(bar(r.container)?.textContent).toContain('1 file changed, not applied');
+  });
+
+  it('keeps the known files alongside an error and clears both after a successful empty preview', async () => {
+    const getWorkspaceChanges = vi.fn<NonNullable<DataSource['getWorkspaceChanges']>>()
+      .mockResolvedValueOnce(preview)
+      .mockRejectedValueOnce(new Error(timeout))
+      .mockResolvedValue({ ...preview, unapplied: false, count: 0, files: [] });
+    const live = service({ getWorkspaceChanges });
+    const r = await render(<App dataSource={live.source} />);
+    await flushTurns();
+    await act(async () => live.push(ev({ session: 'c1', kind: 'turn.changed', turn: 'T1' })));
+    await flushTurns();
+    expect(bar(r.container)?.textContent).toContain('1 file changed, not applied');
+    expect(r.container.querySelector('#c-reply')?.textContent).toContain(timeout);
+    await click(button(r.container, 'Try again'));
+    await flushTurns();
+    expect(r.container.textContent).not.toContain(timeout);
+    expect(bar(r.container)).toBeNull();
+  });
+
+  it('offers a retry in the Changes panel even when no preview has arrived', async () => {
+    const onRefresh = vi.fn();
+    const r = await render(<ApplyPanel preview={null} error={timeout} onRefresh={onRefresh} />);
+    expect(r.container.textContent).toContain(timeout);
+    await click(button(r.container, 'Try again'));
+    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(r.container.textContent).not.toContain('Nothing to apply');
+  });
+
+  it('ignores an old read and its queued retry after switching sessions', async () => {
+    let reject: (e: Error) => void = () => {};
+    const getWorkspaceChanges = vi.fn<NonNullable<DataSource['getWorkspaceChanges']>>()
+      .mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }))
+      .mockResolvedValue({ ...preview, session: 'c2', count: 2 });
+    const live = service({ getWorkspaceChanges });
+    const r = await render(<App dataSource={live.source} />);
+    await flushTurns();
+    await act(() => live.snapshot()); // Queue a read for c1 behind the pending one.
+    await act(async () => live.push(ev({ session: 'c2', kind: 'session.registered', agent: 'claude', folder: '/other' })));
+    await flushTurns();
+    await click(r.container.querySelector('#sessions [data-session="c2"]'));
+    await flushTurns();
+    expect(bar(r.container)?.textContent).toContain('2 files changed, not applied');
+    await act(async () => reject(new Error(timeout)));
+    await flushTurns();
+    expect(r.container.textContent).not.toContain(timeout);
+    expect(bar(r.container)?.textContent).toContain('2 files changed, not applied');
+    expect(getWorkspaceChanges).toHaveBeenCalledTimes(2);
+  });
+});

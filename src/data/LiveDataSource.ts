@@ -1185,8 +1185,8 @@ export class LiveDataSource implements DataSource {
   }
 
   // GET /api/v0/workspaces/<id>/changes: the apply preview, on the session's
-  // workspace. The runner answers within 30 s. A machine that is offline or
-  // does not answer is said plainly; other refusals are in the API's words.
+  // workspace. The runner answers within 30 s. A failed read keeps the API's
+  // words, including whether nothing was written and how to retry.
   // 409 while the workspace's turn job has not ended (the turn is not ready).
   async getWorkspaceChanges(workspace: string, fresh?: boolean): Promise<ApplyPreview> {
     const path = `${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/changes`;
@@ -1194,8 +1194,6 @@ export class LiveDataSource implements DataSource {
     if (fresh) q.set('fresh', 'true');
     const res = await this.request(`${path}?${q.toString()}`, { headers: this.headers() });
     if (!res.ok) {
-      if (res.status === 503) throw new Error('The machine with this folder is offline.');
-      if (res.status === 504) throw new Error('The machine with this folder did not answer in 30 seconds.');
       // A 409 keeps its status: the turn may not have ended yet (turnNotReady).
       throw statusError(await apiError(res), res.status);
     }

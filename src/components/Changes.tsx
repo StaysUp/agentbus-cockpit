@@ -300,6 +300,7 @@ interface ApplyPanelProps {
   // The conversation's preview: null while it is read the first time.
   preview: ApplyPreview | null;
   error?: string | null;
+  reading?: boolean;
   // Applies the workspace's changes up to this turn (POST
   // /api/v0/workspaces/<id>/apply). Absent when the source cannot apply.
   apply?: (turn: string) => Promise<ApplyState>;
@@ -309,8 +310,8 @@ interface ApplyPanelProps {
   readOutcome?: (event: string) => Promise<WorkspaceOutcome>;
   // Told when an apply ends, applied or not, so the preview is read again.
   onApplyEnded?: () => void;
-  // Counts the session's turn.ended events. An apply refused because the turn
-  // was not ready holds Apply until this moves.
+  // Counts the session's turn.ended events and gaps that may hold one. An
+  // apply refused because the turn was not ready holds Apply until this moves.
   turnEnds?: number;
   // Take a fresh preview (the folder may have changed outside a turn).
   onRefresh?: () => void;
@@ -364,7 +365,7 @@ interface ApplyPanelProps {
 // file applying would write, its diff against the person's folder now, any
 // file the person changed since (which the apply would refuse), and one
 // "Apply to my folder" for the turn the preview names.
-export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, readOutcome, onApplyEnded, turnEnds, onRefresh, onClose, pollMs = 2000, review, discard, onDiscarded, update, lastUpdate, folders }) => {
+export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, reading, apply, readOutcome, onApplyEnded, turnEnds, onRefresh, onClose, pollMs = 2000, review, discard, onDiscarded, update, lastUpdate, folders }) => {
   // The apply this panel asked for: its turn, and its state as last read.
   const [asked, setAsked] = useState<{ turn: string; state: ApplyState | null } | null>(null);
   // The reviewer the small picker shows; empty follows review.defaultAgent.
@@ -658,7 +659,16 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
           </Notice>
         ) : (
           <>
-            {error && <Notice kind="error">{error}</Notice>}
+            {error && (
+              <Notice kind="error" role="alert">
+                {error}
+                {onRefresh && (
+                  <>{' '}<Button kind="link" small disabled={reading} onClick={() => { noteEvent(); onRefresh(); }}>
+                    {reading ? 'Reading…' : 'Try again'}
+                  </Button></>
+                )}
+              </Notice>
+            )}
             {(!preview || (!has && !empty && !pending)) && !error && !applied && <Loading />}
             {applied ? (
               <p className="nd-note ok" role="status">Applied. Your folder matches this {SESSION}.</p>
@@ -684,7 +694,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
                       {onRefresh && (
                         <>
                           {' · '}
-                          <Button kind="link" small onClick={() => { noteEvent(); onRefresh(); }}>
+                          <Button kind="link" small disabled={reading} onClick={() => { noteEvent(); onRefresh(); }}>
                             Refresh
                           </Button>
                         </>

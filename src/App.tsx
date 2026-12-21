@@ -944,6 +944,16 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     if (!dataSource.subscribe || !streamOn) return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let streamDropped = false;
+    // A new snapshot or events.dropped skips events that will never be
+    // replayed. Refresh their readers too, including Apply waiting for an
+    // end that may have been in the gap. A scoped gap leaves other sessions.
+    const readMissed = (event?: CockpitEvent) => {
+      setAgentsChanges((n) => n + 1);
+      const s = shownRef.current;
+      if (!s || (event && !changesTurns(event, s.session.id))) return;
+      readPreviewRef.current(s.session.id);
+      setTurnEnds((n) => n + 1);
+    };
     const unsubscribe = dataSource.subscribe(
       (event) => {
         noteEventTime(event.time);
@@ -959,7 +969,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         }
         // A machine changed: the feed reads the runners again (useRunners).
         if (event.kind !== 'events.dropped' && listsOf(event).includes('runners')) return;
-        if (event.kind === 'events.dropped') setAgentsChanges((n) => n + 1);
+        if (event.kind === 'events.dropped') readMissed(event);
         // An event with no session (turn.asked, turn.ended) is in no session's
         // live turn.
         if (event.session) {
@@ -1087,6 +1097,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         setLiveTurns({});
         loadOpenTurns.current(snapshot);
         setReloadKey((k) => k + 1);
+        // The first snapshot has no gap to recover; later ones follow a
+        // hidden tab, a page without a stream, or a cursor that could not resume.
+        if (snapshotGen.current > 1) readMissed();
       },
       (up) => {
         setStreamUp(up);
@@ -1216,10 +1229,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // Each read is a job on the runner that may wait up to 30 s, so one read
   // runs at a time per session: asks that come meanwhile make one more read
   // after it. A reply for a session no longer on screen is dropped.
-  const [preview, setPreview] = useState<{ session: string; p: ApplyPreview | null; error: string | null } | null>(null);
+  const [preview, setPreview] = useState<{ session: string; p: ApplyPreview | null; error: string | null; reading: boolean } | null>(null);
   const previewReads = useRef(new Map<string, { again: boolean; fresh: boolean }>());
-  // Counts the shown session's turn.ended events: an apply refused because the
-  // turn was not ready comes back on the next one.
+  // Counts the shown session's turn.ended events and gaps that may hold one:
+  // an apply refused because the turn was not ready comes back on the next one.
   const [turnEnds, setTurnEnds] = useState(0);
   // Turns a Discard dropped, learned live from workspace.discarded events (and
   // from a discard this cockpit made). The conversation marks them "Discarded".
@@ -1238,7 +1251,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   markDiscardedRef.current = markDiscarded;
   const readPreview = useCallback(
     (sessionId: string, fresh?: boolean) => {
-      if (!dataSource.getWorkspaceChanges) return;
+      if (!dataSource.getWorkspaceChanges || selectedSessionRef.current !== sessionId) return;
       // The preview is of the session's workspace, which GET /sessions folds in.
       const workspace = allSessionsRef.current?.find((x) => x.id === sessionId)?.workspace;
       if (!workspace) return;
@@ -1253,6 +1266,12 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         return;
       }
       reads.set(sessionId, { again: false, fresh: false });
+      setPreview((cur) => ({
+        session: sessionId,
+        p: cur?.session === sessionId ? cur.p : null,
+        error: cur?.session === sessionId ? cur.error : null,
+        reading: true,
+      }));
       const done = (next: (cur: typeof preview) => typeof preview) => {
         if (selectedSessionRef.current === sessionId) setPreview(next);
         const st = reads.get(sessionId);
@@ -1260,7 +1279,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         if (st?.again) readPreviewRef.current(sessionId, st.fresh);
       };
       dataSource.getWorkspaceChanges(workspace, fresh).then(
-        (p) => done(() => ({ session: sessionId, p, error: null })),
+        (p) => done(() => ({ session: sessionId, p, error: null, reading: false })),
         (err) =>
           done((cur) => ({
             session: sessionId,
@@ -1268,6 +1287,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
             // The turn is not ready: its changes are still coming. No error;
             // what was shown stays, and the turn's turn.ended reads again.
             error: turnNotReady(err) ? null : (err as Error).message,
+            reading: false,
           }))
       );
     },
@@ -2472,6 +2492,11 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           onStopAsked={cancelQueued}
           onOpenSession={openSession}
           onRename={renameSession}
+          changesError={
+            shownPreview?.error && !previewTooBig
+              ? { message: shownPreview.error, reading: shownPreview.reading, retry: () => readPreview(sessionView.id, true) }
+              : null
+          }
           applyBar={
             previewTooBig
               ? { count: 0, onReview: openApply, tooBig: true }
@@ -2530,6 +2555,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           key={previewSession}
           preview={shownPreview?.p ?? null}
           error={shownPreview?.error}
+          reading={shownPreview?.reading}
           apply={
             dataSource.applyWorkspace && sessionView?.workspace
               ? (turn: string) => dataSource.applyWorkspace!(sessionView.workspace!, turn)
