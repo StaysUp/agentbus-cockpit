@@ -125,7 +125,8 @@ export function toolInputSummary(input: unknown, max?: number): string {
     if (typeof obj.command === 'string') return cut(obj.command);
     if (typeof obj.file_path === 'string') {
       const tail = ` ${obj.new_string ? '(edit)' : ''}`;
-      return `${max === undefined ? obj.file_path : pathEnd(obj.file_path, max - tail.length)}${tail}`;
+      const path = max === undefined ? obj.file_path : pathEnd(obj.file_path, max - tail.length);
+      return max === undefined ? `${path}${tail}` : cut(`${path}${tail}`);
     }
     return cut(JSON.stringify(input));
   }
