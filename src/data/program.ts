@@ -19,14 +19,42 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 // Leading `cd <path>` segments, each joined to the rest by && or ;.
 const LEADING_CD = /^\s*cd(?:\s+(?:"[^"]*"|'[^']*'|[^\s;&]+))?\s*(?:&&|;)\s*/;
 
+const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-S', '-P', '-a', '--unset', '--chdir', '--split-string', '--argv0']);
+
+function skipEnv(words: string[], start: number): number {
+  let i = start + 1;
+  let parsingFlags = true;
+  while (i < words.length) {
+    const w = words[i];
+    if (ASSIGNMENT.test(w)) {
+      i++;
+      continue;
+    }
+    if (parsingFlags && w === '--') {
+      parsingFlags = false;
+      i++;
+      continue;
+    }
+    if (parsingFlags && ENV_VALUE_FLAGS.has(w)) {
+      i += 2;
+      continue;
+    }
+    if (parsingFlags && w.startsWith('-')) {
+      i++;
+      continue;
+    }
+    return i;
+  }
+  return -1;
+}
+
 export function programOf(line: string): Program {
   let rest = line.split('\n')[0] ?? '';
   for (let m = LEADING_CD.exec(rest); m; m = LEADING_CD.exec(rest)) rest = rest.slice(m[0].length);
   const first = rest.match(WORD) ?? [];
   let at = first.findIndex((w) => !ASSIGNMENT.test(w));
-  // env VAR=1 prog: the program after `env` and its assignments.
   const base = (w: string) => w.replace(/^["']|["']$/g, '').split('/').filter(Boolean).pop() ?? '';
-  if (at >= 0 && base(first[at]) === 'env') at = first.findIndex((w, i) => i > at && !ASSIGNMENT.test(w) && !w.startsWith('-'));
+  if (at >= 0 && base(first[at]) === 'env') at = skipEnv(first, at);
   const word = at >= 0 ? first[at] : undefined;
   const file = base(word ?? '');
   if (file === '') return { name: 'command', verb: 'running' };
