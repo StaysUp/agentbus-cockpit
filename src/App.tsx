@@ -594,8 +594,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const [reloadKey, setReloadKey] = useState(0);
   // Bumped when a session's summary changed: fetch the sessions again.
   const [listKey, setListKey] = useState(0);
-  // Bumped on every snapshot the stream starts from; a list read begun before
-  // it is older than the stream's cursor and is dropped.
+  // Bumped on every snapshot the stream starts from and after a local rename;
+  // a list read begun before it is dropped so it cannot replace a newer
+  // snapshot's cursor or undo the rename.
   const snapshotGen = useRef(0);
 
   const selectedSessionRef = useRef<string | null>(null);
@@ -1819,6 +1820,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     ? async (id: string, title: string) => {
         await dataSource.renameSession!(id, title);
         const t = title.trim();
+        snapshotGen.current++;
         setAllSessions((list) => list && list.map((row) => (row.id === id ? { ...row, title: t } : row)));
         setListKey((k) => k + 1);
       }

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { CockpitEvent } from '../types';
-import { flush, render, unmountAll, until } from './helpers';
+import { click, flush, render, unmountAll, until } from './helpers';
 
 const BASE = 'http://svc.test';
 
@@ -34,25 +34,31 @@ function fakeService() {
   let seq = 100;
   const state = { hold: false, fail: false, inFlight: 0, maxInFlight: 0, total: 0, title: 'Busy one' };
   const waiting: (() => void)[] = [];
-  const sessions = () =>
+  const sessions = (title = state.title) =>
     json({
       store: 'st',
       seq,
-      sessions: [{ id: 's1', agent: 'claude', folder: '/w', title: state.title, started: '2026-12-18T10:00:00Z', last: '2026-12-18T10:00:00Z', open: true, turns: 1, resumable: true }],
+      sessions: [{ id: 's1', agent: 'claude', folder: '/w', title, started: '2026-12-18T10:00:00Z', last: '2026-12-18T10:00:00Z', open: true, turns: 1, resumable: true }],
       next_before: null,
     });
   const fn = vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     const p = url.pathname;
+    if (p === '/api/v0/sessions/s1' && init?.method === 'PATCH') {
+      const body = JSON.parse(String(init.body)) as { title: string };
+      state.title = body.title;
+      return json({ id: 's1', title: state.title });
+    }
     if (p === '/api/v0/sessions') {
       state.total++;
       state.inFlight++;
       state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
       const failThis = state.fail;
+      const titleAtStart = state.title;
       try {
         if (state.hold) await new Promise<void>((r) => waiting.push(r));
         if (failThis) throw new TypeError('Failed to fetch');
-        return sessions();
+        return sessions(titleAtStart);
       } finally {
         state.inFlight--;
       }
@@ -153,6 +159,35 @@ describe('the session list under a busy stream', () => {
     expect(r.container.textContent).toContain('Renamed one');
 
     await svc.release();
+  });
+
+  it('keeps a local rename when a read started before it finishes', async () => {
+    const svc = fakeService();
+    vi.stubGlobal('fetch', svc.fn);
+    const r = await mount(new LiveDataSource({ baseUrl: BASE, token: 't' }));
+
+    svc.state.hold = true;
+    await svc.burst(1);
+
+    await click(r.container.querySelector('#sessions .s-rename'));
+    const box = r.container.querySelector('#sessions .title-edit input') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'Local rename');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await settle();
+    expect(r.container.textContent).toContain('Local rename');
+
+    // Read #1 captured the old title before the PATCH; it must not undo it.
+    await svc.releaseOne();
+    expect(r.container.textContent).toContain('Local rename');
+    expect(r.container.textContent).not.toContain('Busy one');
+
+    await svc.release();
+    expect(r.container.textContent).toContain('Local rename');
   });
 
   it('does not add readers across remounts', async () => {
