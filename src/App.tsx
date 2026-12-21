@@ -1113,27 +1113,41 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     };
   }, [dataSource, streamOn, feed.hear, feed.restarted, feed.connected]);
 
+  // Keep reads valid across listKey bumps so a busy stream never drops every
+  // finished list; only unmount, a dataSource swap, a newer snapshot, or a
+  // newer applied read discards one.
+  const listSourceRef = useRef<DataSource | null>(null);
+  const listReqSeq = useRef(0);
+  const listAppliedSeq = useRef(0);
+  useEffect(() => {
+    listSourceRef.current = dataSource;
+    listAppliedSeq.current = 0;
+    return () => {
+      listSourceRef.current = null;
+    };
+  }, [dataSource]);
+
   // Read the session list. A source that streams hands its first list over
   // with the stream's snapshot, so this only runs for later refreshes there.
   const readSessions = useCallback(
     async (wanted: () => boolean) => {
       const gen = snapshotGen.current;
+      const req = ++listReqSeq.current;
       const list: SessionList = dataSource.getSessionList ? await dataSource.getSessionList() : { sessions: await dataSource.getSessions() };
-      if (wanted() && gen === snapshotGen.current) takeList(list, false);
+      if (!wanted() || listSourceRef.current !== dataSource || gen !== snapshotGen.current) return;
+      if (req < listAppliedSeq.current) return;
+      listAppliedSeq.current = req;
+      takeList(list, false);
     },
     [dataSource]
   );
   useEffect(() => {
     if (dataSource.subscribe && listKey === 0) return;
-    let active = true;
     // A failed read keeps the list shown; the next event or reconnect reads
     // again.
-    readSessions(() => active).catch((err) => {
+    readSessions(() => true).catch((err) => {
       if (!isUnauthorized(err)) console.warn('Reading the sessions again failed:', err);
     });
-    return () => {
-      active = false;
-    };
   }, [dataSource, listKey, readSessions]);
   // While the turns are polled with no stream connected, no event says a
   // session is new: the list is read too, so a turn's session has its title.
