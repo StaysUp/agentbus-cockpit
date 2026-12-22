@@ -156,6 +156,14 @@ describe('a recorded turn with no folder of its own', () => {
           tool_name: 'Bash',
           tool_input: { command },
         }),
+        ev({
+          kind: 'tool.requested',
+          session: 's1',
+          exchange: 'x1',
+          tool_id: 't2',
+          tool_name: 'Edit',
+          tool_input: { file_path: `${copy}/Makefile`, old_string: 'a', new_string: 'b' },
+        }),
       ])
     );
     const session = (await openSession(src, 's1'))!;
@@ -170,6 +178,8 @@ describe('a recorded turn with no folder of its own', () => {
     await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent === 'Tools'));
     const run = Array.from(r.container.querySelectorAll('#d-body .tcard')).find((c) => c.querySelector('.k')!.textContent === 'Run')!;
     expect(run.querySelector('.t')!.textContent).toBe(command);
+    const edit = Array.from(r.container.querySelectorAll('#d-body .tcard')).find((c) => c.querySelector('.k')!.textContent === 'Edit')!;
+    expect(edit.querySelector('.t')!.textContent).toBe(`${copy}/Makefile`);
     await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent === 'Events'));
     const bash = Array.from(r.container.querySelectorAll('#d-body td.sm')).find((td) => td.textContent!.startsWith('Bash'))!;
     expect(bash.textContent).toBe(`Bash ${command}`);
@@ -211,7 +221,7 @@ describe('a recorded turn with no folder of its own', () => {
       return <RightPanel turn={turn} session={session} totalTurns={2} selection={sel} onSelectEvent={setSel} />;
     };
     const r = await render(<Harness />);
-    expect(Array.from(r.container.querySelectorAll('#d-body span')).some((s) => s.textContent === 'Folder')).toBe(false);
+    expect(Array.from(r.container.querySelectorAll('#d-head span')).some((s) => s.textContent === 'Folder')).toBe(false);
     await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent === 'Tools'));
     const cards = Array.from(r.container.querySelectorAll('#d-body .tcard')).map((c) => [
       c.querySelector('.k')!.textContent,
@@ -283,6 +293,45 @@ describe('a recorded turn with no folder of its own', () => {
     expect(run.querySelector('.t')!.textContent).toBe('cd /repo-b && git log');
     const edit = Array.from(r.container.querySelectorAll('#d-body .tcard')).find((c) => c.querySelector('.k')!.textContent === 'Edit')!;
     expect(edit.querySelector('.t')!.textContent).toBe('/repo-b/b.go');
+    r.unmount();
+  });
+
+  it('does not shorten a turn whose path leaves the guessed folder', async () => {
+    const src = new ReplayDataSource(
+      jsonl([
+        ev({ kind: 'turn.started', session: 's1', exchange: 'x1', text: 'build' }),
+        ev({
+          kind: 'tool.requested',
+          session: 's1',
+          exchange: 'x1',
+          tool_id: 't1',
+          tool_name: 'Bash',
+          tool_input: { command: 'cd /repo && make' },
+        }),
+        ev({
+          kind: 'tool.requested',
+          session: 's1',
+          exchange: 'x1',
+          tool_id: 't2',
+          tool_name: 'Edit',
+          tool_input: { file_path: '/repo/../other/a.ts', old_string: 'a', new_string: 'b' },
+        }),
+      ])
+    );
+    const session = (await openSession(src, 's1'))!;
+    expect(session.folder).toBe('/repo');
+    const turn = session.turnsList[0];
+    expect(turn.folder).toBeUndefined();
+    const Harness = () => {
+      const [sel, setSel] = useSelection(null);
+      return <RightPanel turn={turn} session={session} totalTurns={1} selection={sel} onSelectEvent={setSel} />;
+    };
+    const r = await render(<Harness />);
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent === 'Tools'));
+    const run = Array.from(r.container.querySelectorAll('#d-body .tcard')).find((c) => c.querySelector('.k')!.textContent === 'Run')!;
+    expect(run.querySelector('.t')!.textContent).toBe('cd /repo && make');
+    const edit = Array.from(r.container.querySelectorAll('#d-body .tcard')).find((c) => c.querySelector('.k')!.textContent === 'Edit')!;
+    expect(edit.querySelector('.t')!.textContent).toBe('/repo/../other/a.ts');
     r.unmount();
   });
 

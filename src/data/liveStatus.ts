@@ -175,6 +175,9 @@ function sameFolder(a: string, b: string): boolean {
 }
 
 function inFolder(path: string, folder: string): boolean {
+  // A prefix check treats /repo/../other as inside /repo. A path that walks
+  // up is not confirmation that this turn worked in the guessed folder.
+  if (path.split('/').includes('..')) return false;
   if (shortPath(path.replace(/\/+$/, '') + '/x', folder) === 'x') return true;
   return shortPath(path, folder) !== path;
 }
