@@ -119,7 +119,7 @@ describe('live status on screen', () => {
       },
       queuedTurn: async (_session, turn) => {
         reads.push(turn);
-        return { ended: jobEnded, failed: false };
+        return { ended: jobEnded, failed: false, working: false };
       },
     };
     const live = liveReplay(events.slice(0, cut), extra);
