@@ -192,7 +192,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
   const [err, setErr] = useState<string | null>(null);
   // A newer read moves the number while nothing is typed; an unsaved edit is
   // kept and notes that the stored value changed. The number saved here, read
-  // back, is no news: saved holds it until the next read that moves the number.
+  // back, is no news: saved holds it until the first read after the save.
   const [base, setBase] = useState(cap);
   const [storedChanged, setStoredChanged] = useState(false);
   const saved = useRef<number | null>(null);
@@ -206,9 +206,12 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
       } else {
         setStoredChanged(cap !== saved.current);
       }
-      saved.current = null;
     }
   }, [cap, base, text]);
+  // Each read brings a new row, with or without a new number.
+  useEffect(() => {
+    saved.current = null;
+  }, [r]);
   if (cap === undefined) return <span className="dim">—</span>;
   if (!set) {
     return <span className="t">{cap}</span>;

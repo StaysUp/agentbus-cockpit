@@ -156,16 +156,16 @@ describe('turns at once on each machine row', () => {
   });
 
   // The row with n stored. Rendered again with another n: the list was read again.
-  const stored = (n: number) => <MachinesView runners={[m({ capacity: n, capacity_set: true })]} error={null} setTurnsAtOnce={async () => ({})} />;
+  const stored = (n: number, set: () => Promise<unknown> = async () => ({})) => <MachinesView runners={[m({ capacity: n, capacity_set: true })]} error={null} setTurnsAtOnce={set} />;
   // A row that held 5, with 6 saved on it and not read back yet.
-  async function savedSix() {
-    const r = await render(stored(5));
+  async function savedSix(set?: () => Promise<unknown>) {
+    const r = await render(stored(5, set));
     const row = r.container.querySelector('[data-runner="run_a"]')!;
     const input = row.querySelector('input[aria-label="Turns at once on mac"]') as HTMLInputElement;
     await type(input, '6');
     await click(row.querySelector('.rn-atonce-save'));
     await flush();
-    return { row, input, read: (n: number) => act(async () => r.root.render(stored(n))) };
+    return { row, input, read: (n: number) => act(async () => r.root.render(stored(n, set))) };
   }
 
   it('the number saved here, read back, is no change made elsewhere', async () => {
@@ -192,6 +192,19 @@ describe('turns at once on each machine row', () => {
     expect(row.textContent).toContain('Stored value changed (9).');
     // Only the first read of 6 was this row's save: 6 set again elsewhere is told.
     await read(6);
+    expect(row.textContent).toContain('Stored value changed (6).');
+  });
+
+  it('a save answered after 9 replaced its 6 does not hide a 6 set again elsewhere', async () => {
+    let answer = (_: unknown) => {};
+    const { row, input, read } = await savedSix(() => new Promise((done) => (answer = done)));
+    await read(6);
+    await read(9);
+    await act(async () => answer({}));
+    await read(9); // the read a save asks for
+    await type(input, '7');
+    await read(6);
+    expect(input.value).toBe('7');
     expect(row.textContent).toContain('Stored value changed (6).');
   });
 
