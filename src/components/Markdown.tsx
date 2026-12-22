@@ -365,7 +365,12 @@ function closeBracket(s: string, open: number): number {
   return -1;
 }
 
-const BARE_URL = /^https?:\/\/[^\s<>]+/i;
+// Marks that end a sentence or clause in Ethiopic, Arabic and Urdu, Devanagari,
+// and Chinese and Japanese. The first one ends a bare url, since Chinese and
+// Japanese go on after it with no space; a url copied from a browser holds
+// such a mark percent-encoded.
+const MARKS = '\u1362-\u1368\u060c\u061b\u061f\u06d4\u0964\u0965\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f';
+const BARE_URL = new RegExp(`^https?://[^\\s<>${MARKS}]+`, 'i');
 
 // A bare url stops before trailing punctuation, an ellipsis, and a ")" or "]"
 // it did not open.

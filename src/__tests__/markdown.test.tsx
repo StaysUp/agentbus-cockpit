@@ -335,6 +335,24 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a bare url ends before a sentence mark of another script, with or without a space after it', async () => {
+    for (const rest of ['።', '፣ ', '፤ቀጥሎ', '،', '؟ ', '۔', '।', '。', '，然后点击', '！', '？次に']) {
+      const r = await md(`(https://example.com/docs${rest}`);
+      expect(Array.from(r.container.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual(['https://example.com/docs']);
+      expect(r.container.textContent).toBe(`(https://example.com/docs${rest}`.trim());
+      r.unmount();
+    }
+  });
+
+  it('a bare url keeps letters of other scripts and an encoded mark', async () => {
+    for (const url of ['https://am.wikipedia.org/wiki/ኢትዮጵያ', 'https://zh.wikipedia.org/wiki/%E4%BD%A0%E5%A5%BD%EF%BC%8C%E6%9D%8E']) {
+      const r = await md(`${url}。`);
+      expect(r.container.querySelector('a')?.textContent).toBe(url);
+      expect(r.container.textContent).toBe(`${url}。`);
+      r.unmount();
+    }
+  });
+
   it('a single newline is a line break, a blank line a new paragraph, and escapes keep marks', async () => {
     const r = await md('one\ntwo\n\nthree \\*not\\* em');
     const ps = r.container.querySelectorAll('p');
