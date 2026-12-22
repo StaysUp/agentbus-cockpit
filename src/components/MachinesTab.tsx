@@ -191,11 +191,11 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A newer read moves the number while nothing is typed; an unsaved edit is
-  // kept and notes that the stored value changed. The number saved here, read
-  // back, is no news: saved holds it until the first read after the save.
+  // kept and notes that the stored value changed. base is the number a read is
+  // compared with: the last one read, or the one in the box at a save's answer.
   const [base, setBase] = useState(cap);
   const [storedChanged, setStoredChanged] = useState(false);
-  const saved = useRef<number | null>(null);
+  const box = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (cap !== base) {
       const clean = text.trim() === String(base ?? '');
@@ -204,13 +204,11 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
         setText(cap === undefined ? '' : String(cap));
         setStoredChanged(false);
       } else {
-        setStoredChanged(cap !== saved.current);
+        setStoredChanged(true);
       }
     }
-  }, [cap, base, text]);
-  // Each read brings a new row, with or without a new number.
-  useEffect(() => {
-    saved.current = null;
+    // Each read brings a new r. Not on base: from a save's answer to the next
+    // read, cap is still the old number.
   }, [r]);
   if (cap === undefined) return <span className="dim">—</span>;
   if (!set) {
@@ -224,7 +222,9 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
     setErr(null);
     set(r.id, v).then(
       () => {
-        saved.current = v;
+        // Locked during the save, the box shows the number saved, or a newer
+        // one read meanwhile. text here is still the one from the click.
+        setBase(Number(box.current?.value));
         setBusy(false);
         setStoredChanged(false);
         onSet?.();
@@ -236,13 +236,14 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
     );
   };
   const reset = () => {
-    setText(String(cap));
+    setText(String(base));
     setErr(null);
     setStoredChanged(false);
   };
   return (
     <span className="rn-atonce">
       <input
+        ref={box}
         type="text"
         inputMode="numeric"
         className="pg-num"

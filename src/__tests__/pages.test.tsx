@@ -195,17 +195,35 @@ describe('turns at once on each machine row', () => {
     expect(row.textContent).toContain('Stored value changed (6).');
   });
 
-  it('a save answered after 9 replaced its 6 does not hide a 6 set again elsewhere', async () => {
+  it('a number set elsewhere before the first read moves the box while nothing is typed', async () => {
+    const { row, input, read } = await savedSix();
+    await read(9);
+    expect(input.value).toBe('9');
+    expect(row.textContent).not.toContain('Stored value changed');
+  });
+
+  // 9 replaces the 6 before the save is answered, then 6 is set again elsewhere.
+  it.each<[string, number[]]>([
+    ['the first read after the answer', []],
+    ['a later read', [9]],
+  ])('a save answered late does not hide a number set again elsewhere, in %s', async (_, before) => {
     let answer = (_: unknown) => {};
     const { row, input, read } = await savedSix(() => new Promise((done) => (answer = done)));
     await read(6);
     await read(9);
     await act(async () => answer({}));
-    await read(9); // the read a save asks for
+    for (const n of before) await read(n);
     await type(input, '7');
     await read(6);
     expect(input.value).toBe('7');
     expect(row.textContent).toContain('Stored value changed (6).');
+  });
+
+  it('Reset before the read does not leave the old number in the box', async () => {
+    const { row, input, read } = await savedSix();
+    await click(row.querySelector('.rn-atonce-reset'));
+    await read(6);
+    expect(input.value).toBe('6');
   });
 
   it('shows the API’s words when the PUT is refused', async () => {
