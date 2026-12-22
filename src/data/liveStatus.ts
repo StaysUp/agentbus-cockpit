@@ -8,7 +8,8 @@
 // codex `steps` / `step_results` (the commands inside one exec script). Both
 // slot into the places marked below; until then a model call reads "Waiting on
 // the model" and a codex script is shown as code.
-import { CockpitEvent, ToolCallPair, TurnDetail } from '../types';
+import { CockpitEvent, ToolCallPair, Turn, TurnDetail } from '../types';
+import { isAgentBusCopy } from './folders';
 import { callFailed, pairModelCalls, pairToolCalls, turnCost } from './turns';
 import { formatCost, formatDuration } from '../utils/format';
 import { harnessName, STATE, TOOL_STATE } from '../words';
@@ -128,6 +129,73 @@ function shortCommand(cmd: string, folder?: string): string {
   const m = one.match(/^cd\s+("?)([^"\s&;]+)\1\s*&&\s*([\s\S]+)$/);
   if (m && folder && shortPath(m[2] + '/x', folder) === 'x') return m[3];
   return one;
+}
+
+// The input a one-line summary reads. A command that starts by changing into
+// folder loses that leading cd, as a Tools card does. No folder, or a command
+// that goes somewhere else, is returned as it was given.
+export function shortenCommandInput(input: unknown, folder?: string): unknown {
+  if (!folder || !input || typeof input !== 'object' || Array.isArray(input)) return input;
+  const cmd = (input as { command?: unknown }).command;
+  if (typeof cmd !== 'string') return input;
+  const short = shortCommand(cmd, folder);
+  if (short === cmd.trim()) return input;
+  return { ...(input as Record<string, unknown>), command: short };
+}
+
+// The folder a command is shortened against. The turn's own folder, when it
+// names one. The session's folder only when that is this turn's folder too:
+// no loaded turn names a different one, no older turn is still unread, and
+// the folder is not an AgentBus copy. A session folder guessed from a cd is
+// used only when this turn's own cds and file paths sit in it, and there are
+// at least two of them. One cd is not enough.
+export function commandFolder(
+  turn: Pick<Turn, 'folder' | 'detail'>,
+  session?: { folder?: string; turnsList: { folder?: string }[] } | null,
+  older?: boolean
+): string | undefined {
+  if (turn.folder) return turn.folder;
+  const folder = session?.folder;
+  if (!folder || older || isAgentBusCopy(folder)) return undefined;
+  const turns = session.turnsList;
+  if (turns.some((t) => t.folder && !sameFolder(t.folder, folder))) return undefined;
+  // A turn that names a folder is that turn's. An earlier turn with no folder
+  // does not borrow the latest turn's folder: its Folder row stays blank, and
+  // a cd into the later folder has to stay on the line.
+  if (turns.some((t) => t.folder)) return undefined;
+  const paths = turnPaths(turn.detail);
+  if (paths.length < 2 || paths.some((p) => !inFolder(p, folder))) return undefined;
+  return folder;
+}
+
+function sameFolder(a: string, b: string): boolean {
+  const left = a.replace(/\/+$/, '');
+  const right = b.replace(/\/+$/, '');
+  return shortPath(left + '/x', right) === 'x' || shortPath(right + '/x', left) === 'x';
+}
+
+function inFolder(path: string, folder: string): boolean {
+  // A prefix check treats /repo/../other as inside /repo. A path that walks
+  // up is not confirmation that this turn worked in the guessed folder.
+  if (path.split('/').includes('..')) return false;
+  if (shortPath(path.replace(/\/+$/, '') + '/x', folder) === 'x') return true;
+  return shortPath(path, folder) !== path;
+}
+
+// The cd targets and file paths of one turn, in event order.
+function turnPaths(detail?: TurnDetail): string[] {
+  const paths: string[] = [];
+  for (const e of detail?.events ?? []) {
+    if (e.kind !== 'tool.requested' || !e.tool_input || typeof e.tool_input !== 'object') continue;
+    const inp = e.tool_input as Record<string, unknown>;
+    if (typeof inp.command === 'string') {
+      const m = inp.command.match(/cd\s+("?)([^"\s&;]+)\1/);
+      if (m) paths.push(m[2]);
+    }
+    if (typeof inp.file_path === 'string') paths.push(inp.file_path);
+    else if (typeof inp.notebook_path === 'string') paths.push(inp.notebook_path);
+  }
+  return paths;
 }
 
 function input(e: CockpitEvent): Record<string, unknown> {
