@@ -8,7 +8,7 @@
 // codex `steps` / `step_results` (the commands inside one exec script). Both
 // slot into the places marked below; until then a model call reads "Waiting on
 // the model" and a codex script is shown as code.
-import { CockpitEvent, ToolCallPair, TurnDetail } from '../types';
+import { CockpitEvent, ToolCallPair, Turn, TurnDetail } from '../types';
 import { isAgentBusCopy } from './folders';
 import { callFailed, pairModelCalls, pairToolCalls, turnCost } from './turns';
 import { formatCost, formatDuration } from '../utils/format';
@@ -143,14 +143,56 @@ export function shortenCommandInput(input: unknown, folder?: string): unknown {
   return { ...(input as Record<string, unknown>), command: short };
 }
 
-// The folder a command is shortened against: the turn's own, or the session's
-// when the turn names none. A session folder that is an AgentBus copy is not
-// used. guessFolder can read it off a leading cd into that copy, and that
-// destination stays on the line.
-export function commandFolder(turnFolder?: string, sessionFolder?: string): string | undefined {
-  if (turnFolder) return turnFolder;
-  if (sessionFolder && !isAgentBusCopy(sessionFolder)) return sessionFolder;
-  return undefined;
+// The folder a command is shortened against. The turn's own folder, when it
+// names one. The session's folder only when that is this turn's folder too:
+// no loaded turn names a different one, no older turn is still unread, and
+// the folder is not an AgentBus copy. A session folder guessed from a cd is
+// used only when this turn's own cds and file paths sit in it, and there are
+// at least two of them. One cd is not enough.
+export function commandFolder(
+  turn: Pick<Turn, 'folder' | 'detail'>,
+  session?: { folder?: string; turnsList: { folder?: string }[] } | null,
+  older?: boolean
+): string | undefined {
+  if (turn.folder) return turn.folder;
+  const folder = session?.folder;
+  if (!folder || older || isAgentBusCopy(folder)) return undefined;
+  const turns = session.turnsList;
+  if (turns.some((t) => t.folder && !sameFolder(t.folder, folder))) return undefined;
+  // A turn that names a folder is that turn's. An earlier turn with no folder
+  // does not borrow the latest turn's folder: its Folder row stays blank, and
+  // a cd into the later folder has to stay on the line.
+  if (turns.some((t) => t.folder)) return undefined;
+  const paths = turnPaths(turn.detail);
+  if (paths.length < 2 || paths.some((p) => !inFolder(p, folder))) return undefined;
+  return folder;
+}
+
+function sameFolder(a: string, b: string): boolean {
+  const left = a.replace(/\/+$/, '');
+  const right = b.replace(/\/+$/, '');
+  return shortPath(left + '/x', right) === 'x' || shortPath(right + '/x', left) === 'x';
+}
+
+function inFolder(path: string, folder: string): boolean {
+  if (shortPath(path.replace(/\/+$/, '') + '/x', folder) === 'x') return true;
+  return shortPath(path, folder) !== path;
+}
+
+// The cd targets and file paths of one turn, in event order.
+function turnPaths(detail?: TurnDetail): string[] {
+  const paths: string[] = [];
+  for (const e of detail?.events ?? []) {
+    if (e.kind !== 'tool.requested' || !e.tool_input || typeof e.tool_input !== 'object') continue;
+    const inp = e.tool_input as Record<string, unknown>;
+    if (typeof inp.command === 'string') {
+      const m = inp.command.match(/cd\s+("?)([^"\s&;]+)\1/);
+      if (m) paths.push(m[2]);
+    }
+    if (typeof inp.file_path === 'string') paths.push(inp.file_path);
+    else if (typeof inp.notebook_path === 'string') paths.push(inp.notebook_path);
+  }
+  return paths;
 }
 
 function input(e: CockpitEvent): Record<string, unknown> {

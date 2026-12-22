@@ -144,7 +144,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         loadContext={props.loadContext}
         loadTurn={props.loadTurn}
         turns={session?.turnsList}
-        folder={commandFolder(turn.folder, session?.folder)}
+        folder={commandFolder(turn, session, props.older)}
         onClose={props.onClose}
       />
     );
@@ -192,6 +192,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   openRow,
   setOpenRow,
   live,
+  older,
   loadDiff,
   loadChanges,
   loadTurnContext,
@@ -265,11 +266,10 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
 
   // The Folder row is the turn's own folder, from its turn.started. The
   // session's folder is its latest run's, so an earlier turn does not show it.
-  // A tool path is shortened by the turn's folder, or by the session's when
-  // the turn names none. A session folder that is an AgentBus copy is left
-  // out, so a cd into that copy stays on the line.
+  // A tool path is shortened by the turn's folder, or by the session's only
+  // when that folder is this turn's too.
   const folder = folderLabel(turn.folder, turn.folderRef, folders);
-  const toolFolder = commandFolder(turn.folder, session?.folder);
+  const toolFolder = commandFolder(turn, session, older);
 
   // How the turn continued, from its turn.started: the chat no longer shows it.
   const continued = continuedLine(turn.detail, session?.turnsList ?? []);
