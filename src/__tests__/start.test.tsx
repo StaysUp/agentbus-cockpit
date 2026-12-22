@@ -1267,6 +1267,63 @@ describe('New session: name, no first message, folders', () => {
     r.unmount();
   });
 
+  it('what is typed while a new session starts stays in the box, with the focus and the cursor, and in that session after', async () => {
+    const svc = fakeService({ sessions: [row('s1', { resumable: true })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+    const { r, dialog } = await openDialog(svc);
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await submitForm(dialog);
+    await settle();
+    const box = () => r.container.querySelector('#c-reply textarea') as HTMLTextAreaElement;
+    await setValue(box(), 'read the README');
+    await submitForm(r.container.querySelector('#c-reply form'));
+    await settle();
+    // The next message, half typed, with the cursor inside it.
+    await setValue(box(), 'then fix the login');
+    box().focus();
+    box().setSelectionRange(5, 5);
+    const typing = box();
+
+    svc.state.sessions = [row('new1', { open: true, resumable: true, last: '2026-11-05T10:00:00Z' }), row('s1', { resumable: true })];
+    await svc.push(ev({ session: 'new1', kind: 'session.registered', agent: 'claude', folder: '/Users/ana/x' }));
+    await svc.push(ev({ session: 'new1', kind: 'turn.started', turn: 'Tn', exchange: 'xn', text: 'read the README' }));
+    await settle();
+    expect(shownSession(r.container)).toBe('new1');
+    expect(box().value).toBe('then fix the login');
+    // The same box, so the next key goes where the person is typing.
+    expect(box()).toBe(typing);
+    expect(document.activeElement).toBe(typing);
+    expect(typing.selectionStart).toBe(5);
+
+    // From here on it is that session's text, as in any session.
+    await setValue(box(), 'then fix the login page');
+    await click(r.container.querySelector('#sessions [data-session="s1"]'));
+    await settle();
+    expect(box().value).toBe('');
+    await click(r.container.querySelector('#sessions [data-session="new1"]'));
+    await settle();
+    expect(box().value).toBe('then fix the login page');
+    r.unmount();
+  });
+
+  it('a first message half typed is still there after a look at another page', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+    const { r, dialog } = await openDialog(svc);
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await submitForm(dialog);
+    await settle();
+    const box = () => r.container.querySelector('#c-reply textarea') as HTMLTextAreaElement;
+    await setValue(box(), 'a long first message');
+    await click(r.container.querySelector('#sessions .list-map'));
+    await settle();
+    expect(box()).toBeNull();
+    await click(r.container.querySelector('.map-close'));
+    await settle();
+    expect(r.container.querySelector('#c-head .colhead-title')?.textContent).toBe('New session');
+    expect(box().value).toBe('a long first message');
+    expect(posts(svc)).toEqual([]);
+    r.unmount();
+  });
+
   it('picking a session drops the draft', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
     const { r, dialog } = await openDialog(svc);

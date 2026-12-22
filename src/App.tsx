@@ -108,7 +108,8 @@ interface Draft {
   // when the first message is sent.
   workspace?: string;
 }
-// The pending list of a draft, before it has a session.
+// A draft's own key, before it has a session: for its pending list, what is
+// typed in its box, and its column.
 const draftKey = (id: number) => `draft-${id}`;
 
 // One yes-or-no the service's OpenAPI description answers (steer, the
@@ -1531,11 +1532,13 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const [pendingBySession, setPendingBySession] = useState<Record<string, Pending[]>>({});
   // A session started from a draft keeps the draft's messages: its pending
   // list is the draft's (draftKey), so the first message, still queued, does
-  // not leave the screen when the session replaces the draft.
+  // not leave the screen when the session replaces the draft. What is typed in
+  // the draft's box is kept the same way.
   const [pendingAlias, setPendingAlias] = useState<Record<string, string>>({});
   const pendingKey = (session: string) => pendingAlias[session] ?? session;
-  // What the person had typed in each session's box, so a switch to another
-  // session and back shows it again. Read once, when the session is shown.
+  // What the person had typed in each session's box, and in a draft's, so a
+  // switch to another session or page and back shows it again. Read once, when
+  // the session is shown.
   const draftsRef = useRef(new Map<string, string>());
   const onDraftChange = useCallback((id: string, text: string) => {
     if (text === '') draftsRef.current.delete(id);
@@ -2142,9 +2145,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
 
       {draft ? (
         <ConvoColumn
-          key={`draft-${draft.id}`}
+          key={draftKey(draft.id)}
           session={{
-            ...emptyRow(`draft-${draft.id}`),
+            ...emptyRow(draftKey(draft.id)),
             agent: draft.req.agent,
             title: draft.title || 'New session',
             folder: draft.req.folder,
@@ -2156,6 +2159,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           resumable
           focusOnOpen
           onSend={sendDraft}
+          savedDraft={draftsRef.current.get(draftKey(draft.id))}
+          onDraftChange={onDraftChange}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
           onCancelQueued={cancelQueued}
@@ -2173,7 +2178,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         />
       ) : sessionView ? (
         <ConvoColumn
-          key={sessionView.id}
+          // A session started from a draft keeps the draft's column, so the box
+          // the person may be typing in stays, with its text, focus and cursor.
+          key={pendingKey(sessionView.id)}
           session={sessionView}
           resumable={sessionView.resumable}
           archived={sessionView.archived}
@@ -2185,8 +2192,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           sessionOf={sessionOf}
           prefill={prefill}
           onPrefillTaken={() => setPrefill(null)}
-          savedDraft={draftsRef.current.get(sessionView.id)}
-          onDraftChange={onDraftChange}
+          savedDraft={draftsRef.current.get(pendingKey(sessionView.id))}
+          onDraftChange={(id, text) => onDraftChange(pendingKey(id), text)}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
           pending={pendingBySession[pendingKey(sessionView.id)] ?? NO_PENDING}
