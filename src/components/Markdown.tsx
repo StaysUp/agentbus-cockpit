@@ -342,16 +342,30 @@ function linkDest(s: string, open: number): { url: string; end: number } | undef
   return s[j] === ')' ? { url, end: j + 1 } : undefined;
 }
 
-// The "]" that closes a link's text opening at `open`, or -1.
+// The "]" that closes a link's text opening at `open`, skipping escapes and
+// code spans; -1 when it never closes.
 function closeBracket(s: string, open: number): number {
   let depth = 0;
-  for (let j = open + 1; j < s.length; j++) {
-    if (s[j] === '\\') j++;
-    else if (s[j] === '[') depth++;
-    else if (s[j] === ']') {
+  let j = open + 1;
+  while (j < s.length) {
+    const c = s[j];
+    if (c === '\\') {
+      j += 2;
+      continue;
+    }
+    if (c === '`') {
+      let e = j;
+      while (s[e] === '`') e++;
+      const k = closeTicks(s, e, e - j);
+      j = k < 0 ? e : k + (e - j);
+      continue;
+    }
+    if (c === '[') depth++;
+    else if (c === ']') {
       if (depth === 0) return j;
       depth--;
     }
+    j++;
   }
   return -1;
 }
