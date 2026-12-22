@@ -279,11 +279,15 @@ export const SecretsList: React.FC<{ api: SecretsApi; known: Known[]; prefix: st
       alive.current = false;
     };
   }, []);
+  // Writes on different rows can finish close together, starting overlapping
+  // list reads. Only the latest read may replace the statuses or show an error.
+  const asked = useRef(0);
   const reload = useCallback(() => {
+    const n = ++asked.current;
     setError(null);
     return api.list().then(
-      (l) => alive.current && setList(l),
-      (e: Error) => alive.current && setError(e.message),
+      (l) => alive.current && n === asked.current && setList(l),
+      (e: Error) => alive.current && n === asked.current && setError(e.message),
     );
   }, [api]);
   useEffect(() => {
