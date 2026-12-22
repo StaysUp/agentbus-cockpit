@@ -19,6 +19,28 @@ describe('toolInputSummary', () => {
     expect(s.length).toBeLessThanOrEqual(80);
     expect(s).toBe('…/63d2ec21-7c6e-4476-86d0-83fe1e490ac8/scratchpad/recordings/work/calc.go (edit)');
   });
+  it('an edited path stays within a very small limit', () => {
+    const summary = toolInputSummary({ file_path: 'x', new_string: 'x' }, 7);
+    expect(summary.length).toBeLessThanOrEqual(7);
+  });
+  it('a path summary stays within every small nonnegative limit', () => {
+    const paths = [
+      { file_path: 'x' },
+      { file_path: '/repo/src/a.ts', new_string: 'x' },
+      { file_path: `${DIR}/calc_test.go` },
+      { file_path: `${DIR}/calc.go`, new_string: 'b' },
+    ];
+    for (const max of Array.from({ length: 21 }, (_, i) => i)) {
+      for (const input of paths) {
+        expect(toolInputSummary(input, max).length).toBeLessThanOrEqual(max);
+      }
+    }
+  });
+  it('keeps the usual edited-path output at max 80', () => {
+    expect(toolInputSummary({ file_path: `${DIR}/calc.go`, new_string: 'b' }, 80))
+      .toBe('…/63d2ec21-7c6e-4476-86d0-83fe1e490ac8/scratchpad/recordings/work/calc.go (edit)');
+  });
+
   it('a file name longer than the room is cut from the front too', () => {
     const name = `${'x'.repeat(100)}.go`;
     const s = toolInputSummary({ file_path: `/a/${name}` }, 80);
