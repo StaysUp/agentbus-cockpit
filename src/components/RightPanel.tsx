@@ -144,6 +144,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         loadContext={props.loadContext}
         loadTurn={props.loadTurn}
         turns={session?.turnsList}
+        workspace={session?.workspace}
         onClose={props.onClose}
       />
     );
@@ -614,7 +615,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             {(turn.answers ?? detail.answers ?? []).slice(0, -1).map((a, i) => (
               <React.Fragment key={i}>
                 <div className="m-agent md-reply result-md earlier">
-                  <Markdown text={a.text} files={{ session: turn.sessionId, folder: turn.folder }} />
+                  <Markdown text={a.text} files={{ session: turn.sessionId, workspace: session?.workspace, folder: turn.folder }} />
                 </div>
                 <div className="tb-foot">
                   <span className="tb-stat">
@@ -628,7 +629,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             {(turn.reply ?? detail.agentResponse) ? (
               // Formatted as the chat shows it.
               <div className="m-agent md-reply result-md">
-                <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ session: turn.sessionId, folder: turn.folder }} />
+                <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ session: turn.sessionId, workspace: session?.workspace, folder: turn.folder }} />
               </div>
             ) : (
               <p className="dim">No reply yet.</p>

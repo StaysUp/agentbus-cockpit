@@ -25,6 +25,8 @@ interface CallPanelProps {
   turns?: { id: string; turnNumber: number; detail?: TurnDetail }[];
   // Reads one turn's events (of this turn's session), for the Context tab.
   loadTurn?: (sessionId: string, turnId: string) => Promise<TurnDetail | null>;
+  // The session's workspace, which names its copy in a reply's file links.
+  workspace?: string;
   onClose?: () => void;
 }
 
@@ -32,7 +34,7 @@ const n = (v: number | undefined) => (v ?? 0).toLocaleString();
 
 // The model call level: one request and its reply, from the call's
 // model.requested and model.responded pair.
-export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, onLevel, onOpenEvent, loadContext, turns, loadTurn, onClose }) => {
+export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, onLevel, onOpenEvent, loadContext, turns, loadTurn, workspace, onClose }) => {
   const req = call.pair.requested;
   const res = call.pair.responded;
   const usage = res?.usage;
@@ -118,7 +120,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                 <div className="sub-h first">Text</div>
                 {typeof res.text === 'string' && res.text !== '' ? (
                   <div className="m-agent md-reply result-md">
-                    <Markdown text={res.text} files={{ session: turn.sessionId, folder: turn.folder }} />
+                    <Markdown text={res.text} files={{ session: turn.sessionId, workspace, folder: turn.folder }} />
                   </div>
                 ) : (
                   <p className="dim">No text yet.</p>

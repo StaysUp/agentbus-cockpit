@@ -290,7 +290,7 @@ const OriginLine: React.FC<{ turn: Turn; agents?: SavedAgent[]; onOpenSession?: 
 const ReplyCard: React.FC<{
   turn: Turn;
   agents?: SavedAgent[];
-  files: { session: string; folder?: string };
+  files: { session: string; workspace?: string; folder?: string };
   ask?: string;
   onOpenSession?: (id: string) => void;
 }> = ({ turn, agents, files, ask, onOpenSession }) => {
@@ -517,7 +517,7 @@ interface TurnBlockProps {
   mark: string;
   agents?: SavedAgent[];
   // Where a reply's file links point: the session and its folder.
-  files: { session: string; folder?: string };
+  files: { session: string; workspace?: string; folder?: string };
   // The turn's folder, given only when it is not the session's.
   folder?: string;
   // Whether the source streams (ConvoColumn's live is set).
@@ -919,7 +919,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     else turnEls.current.delete(id);
   }, []);
   // Where a reply's file links point, one object while the session is the same.
-  const files = useMemo(() => ({ session: session.id, folder: session.folder }), [session.id, session.folder]);
+  const files = useMemo(
+    () => ({ session: session.id, workspace: session.workspace, folder: session.folder }),
+    [session.id, session.workspace, session.folder]
+  );
   // The turns' callbacks, each one function for the column's life. The
   // caller may pass new ones on each of its renders; these call the latest,
   // so a caller's render that leaves the turns as they were renders none of

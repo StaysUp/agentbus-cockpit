@@ -191,6 +191,66 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a link into the session\'s copy, a folder named by its workspace, shows the path from the copy', async () => {
+    const at = (dir: string) => `/Users/test/.local/share/${dir}/ws_0123456789abcdef/cmd/main.go:69`;
+    const dirs = ['agentbus-runner/work/copies', 'agentbus-copies', 'agentbus/sessions'];
+    const r = await render(
+      <Markdown
+        text={dirs.map((d) => `[main](${at(d)})`).join(' ')}
+        files={{ session: '14b92fbf510e8dce', workspace: 'ws_0123456789abcdef', folder: '/home/me/proj' }}
+      />,
+    );
+    const refs = Array.from(r.container.querySelectorAll('.md-file'));
+    expect(refs.map((f) => f.textContent)).toEqual(dirs.map(() => 'main cmd/main.go:69'));
+    expect(refs.map((f) => f.getAttribute('title'))).toEqual(dirs.map(at));
+    r.unmount();
+  });
+
+  it('a link into another workspace\'s copy, or a folder kept beside the copies, keeps its whole path', async () => {
+    const paths = [
+      '/data/agentbus-runner/work/copies/ws_fedcba9876543210/main.go',
+      '/data/agentbus-runner/work/copies/.temps/ws_0123456789abcdef/s_a/main.go',
+      '/home/me/ws_0123456789abcdef/main.go',
+    ];
+    const r = await render(
+      <Markdown text={paths.map((p) => `[x](${p})`).join(' ')} files={{ session: 's1', workspace: 'ws_0123456789abcdef' }} />,
+    );
+    const refs = Array.from(r.container.querySelectorAll('.md-file'));
+    expect(refs.map((f) => f.textContent)).toEqual(paths.map((p) => `x ${p}`));
+    r.unmount();
+  });
+
+  it('the chat, the Result tab and a model call all show a file link from the session\'s copy', async () => {
+    const full = '/data/agentbus-runner/work/copies/ws_0123456789abcdef/src/a.ts:3';
+    const text = `See [the fix](${full}).`;
+    const src = new ReplayDataSource(
+      jsonl([
+        ev({ kind: 'turn.started', session: 's1', exchange: 'x1', text: 'fix it' }),
+        ev({ kind: 'model.requested', session: 's1', exchange: 'x1', model: 'm' }),
+        ev({ kind: 'model.responded', session: 's1', exchange: 'x1', status: 200, stop_reason: 'end_turn', text }),
+        ev({ kind: 'turn.completed', session: 's1', exchange: 'x1', text }),
+      ]),
+    );
+    const session = { ...(await openSession(src, 's1'))!, workspace: 'ws_0123456789abcdef' };
+    const turn = session.turnsList[0];
+    const panel = { turn, session, totalTurns: 1, selection: null, onSelectEvent: () => {} };
+    const views = [
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} />,
+      <RightPanel {...panel} />,
+      <RightPanel {...panel} level="call" callId={turn.detail!.modelCalls[0].requested.id} />,
+    ];
+    for (const view of views) {
+      const r = await render(view);
+      // A model call opens on what was sent; its reply is the Reply tab.
+      const reply = Array.from(r.container.querySelectorAll('.tab')).find((t) => t.textContent === 'Reply');
+      if (reply) await click(reply);
+      const ref = r.container.querySelector('.md-file')!;
+      expect(ref.textContent).toBe('the fix src/a.ts:3');
+      expect(ref.getAttribute('title')).toBe(full);
+      r.unmount();
+    }
+  });
+
   it('a link inside a link text is not nested', async () => {
     const r = await md('[https://a.com](https://b.com)');
     const links = r.container.querySelectorAll('a');
