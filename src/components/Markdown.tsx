@@ -215,7 +215,10 @@ function parseBlocks(src: string, depth = 0): Block[] {
       i += 2;
       const rows: string[][] = [];
       while (i < lines.length && !blank(lines[i]) && lines[i].includes('|')) {
-        const row = cells(lines[i]).slice(0, head.length);
+        // A new block ends the table even if its text contains a pipe.
+        const l = lines[i];
+        if (FENCE.test(l) || HEADING.test(l) || RULE.test(l) || QUOTE.test(l) || ITEM.test(l)) break;
+        const row = cells(l).slice(0, head.length);
         while (row.length < head.length) row.push('');
         rows.push(row);
         i++;
