@@ -37,7 +37,7 @@ export function loadSaved(): Saved {
   const address = get(ADDRESS_KEY);
   const token = get(TOKEN_KEY);
   if (!address || !token) return null;
-  return { mode: 'live', connection: { address, token } };
+  return { mode: 'live', connection: { address: normalizeAddress(address), token } };
 }
 
 export function saveConnection(c: Connection): void {
@@ -73,13 +73,45 @@ export function clearSaved(): void {
   }
 }
 
-// An address typed as host:port has no scheme. fetch would read "localhost:"
-// as one, or treat 127.0.0.1:8787 as a path on the cockpit's own origin.
+const NEEDS_SCHEME = 'Start the address with http:// or https://.';
+const NEEDS_ADDRESS = 'Enter the AgentBus address, such as http://127.0.0.1:8787.';
+
+// "ftp:8080" reads like host:port, so these words count as a scheme even before a number.
+const KNOWN_SCHEME = /^(https?|wss?|ftp|file|javascript|data|blob|about|mailto):/i;
+
+// The token goes to whatever this returns, so it is built from the parsed URL
+// and never from the typed text: fetch reads "http:/host" as a path on the
+// cockpit's own origin, where new URL reads it as a host.
+function readAddress(typed: string): { address: string } | { problem: string } {
+  const a = typed.trim();
+  // A scheme is a known one, or a word and a colon not followed by a port number.
+  const hasScheme = KNOWN_SCHEME.test(a) || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(a);
+  if (hasScheme && !/^https?:\/\//i.test(a)) return { problem: NEEDS_SCHEME };
+  // URL parsing drops tabs and line breaks, which can turn a scheme into a host.
+  // A search or a hash would break the /api/v0/ requests.
+  if (/[\s\p{Cc}\\?#]/u.test(a)) return { problem: NEEDS_ADDRESS };
+  const full = hasScheme ? a : `http://${a}`;
+  // Credentials, or a host spelled with %-escapes.
+  if (/^https?:\/\/[^/]*[@%]/i.test(full)) return { problem: NEEDS_ADDRESS };
+  // new URL skips extra slashes, so "/api" would become a host named "api", and
+  // it reads a bare number as an IP address: "8787" would become 0.0.34.83.
+  if (!/^https?:\/\/(?!\d+([:/]|$))[^/]/i.test(full)) return { problem: NEEDS_ADDRESS };
+  let url: URL;
+  try {
+    url = new URL(full);
+  } catch {
+    return { problem: NEEDS_ADDRESS };
+  }
+  // "http//host" and "http://http://host" name a host called "http".
+  if (/^https?$/.test(url.hostname)) return { problem: NEEDS_SCHEME };
+  return { address: (url.origin + url.pathname).replace(/\/+$/, '') };
+}
+
+// The address every request uses. One that cannot be read stays as typed, for
+// checkConnection to refuse.
 export function normalizeAddress(address: string): string {
-  const a = address.trim();
-  // A scheme is a word and a colon not followed by a port number: "ftp://", "file:/x".
-  const withScheme = /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(a) ? a : `http://${a}`;
-  return withScheme.replace(/\/+$/, '');
+  const read = readAddress(address);
+  return 'address' in read ? read.address : address.trim();
 }
 
 export const CHECK_TIMEOUT_MS = 10_000;
@@ -105,14 +137,11 @@ export async function checkConnection(c: Connection, pageOrigin: string): Promis
 }
 
 async function check(c: Connection, pageOrigin: string, signal: AbortSignal): Promise<string | null> {
-  // The token goes only to an http or https host the person typed: an empty
-  // address would otherwise become http:// and reach a host named "api".
-  if (!URL.canParse(c.address)) return 'Enter the AgentBus address, such as http://127.0.0.1:8787.';
-  const { protocol } = new URL(c.address);
-  if (protocol !== 'http:' && protocol !== 'https:') return 'Start the address with http:// or https://.';
+  const read = readAddress(c.address);
+  if ('problem' in read) return read.problem;
   let res: Response;
   try {
-    res = await fetch(`${c.address}/api/v0/sessions`, {
+    res = await fetch(`${read.address}/api/v0/sessions`, {
       headers: { Accept: 'application/json', Authorization: `Bearer ${c.token}` },
       signal,
     });
