@@ -155,6 +155,46 @@ describe('turns at once on each machine row', () => {
     expect(set).toHaveBeenLastCalledWith('run_a', null);
   });
 
+  // The row with n stored. Rendered again with another n: the list was read again.
+  const stored = (n: number) => <MachinesView runners={[m({ capacity: n, capacity_set: true })]} error={null} setTurnsAtOnce={async () => ({})} />;
+  // A row that held 5, with 6 saved on it and not read back yet.
+  async function savedSix() {
+    const r = await render(stored(5));
+    const row = r.container.querySelector('[data-runner="run_a"]')!;
+    const input = row.querySelector('input[aria-label="Turns at once on mac"]') as HTMLInputElement;
+    await type(input, '6');
+    await click(row.querySelector('.rn-atonce-save'));
+    await flush();
+    return { row, input, read: (n: number) => act(async () => r.root.render(stored(n))) };
+  }
+
+  it('the number saved here, read back, is no change made elsewhere', async () => {
+    const { row, input, read } = await savedSix();
+    await read(6);
+    await type(input, '7');
+    expect(row.textContent).not.toContain('Stored value changed');
+  });
+
+  it('nor is it when the next edit began before the read', async () => {
+    const { row, input, read } = await savedSix();
+    await type(input, '7');
+    await read(6);
+    expect(input.value).toBe('7');
+    expect(row.textContent).not.toContain('Stored value changed');
+  });
+
+  it('a number changed elsewhere during an edit is told, and the edit is kept', async () => {
+    const { row, input, read } = await savedSix();
+    await read(6);
+    await type(input, '7');
+    await read(9);
+    expect(input.value).toBe('7');
+    expect(row.textContent).toContain('Stored value changed (9).');
+    // Only the first read of 6 was this row's save: 6 set again elsewhere is told.
+    await read(6);
+    expect(row.textContent).toContain('Stored value changed (6).');
+  });
+
   it('shows the API’s words when the PUT is refused', async () => {
     const set = vi.fn(async () => {
       throw new Error('turns_at_once must be 1 to 64, or null');

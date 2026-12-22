@@ -3,7 +3,7 @@ import { commandEnded } from '../data/commands';
 import { ApiCommand, ApiTurn } from '../data/jobs';
 import { turnAtWork } from '../data/turnState';
 import type { WorkspaceOutcome } from '../data/outcome';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CloseState, PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
 import { formatAgo } from '../utils/format';
 import { ColHead } from './PageFrame';
@@ -191,9 +191,11 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A newer read moves the number while nothing is typed; an unsaved edit is
-  // kept and notes that the stored value changed.
+  // kept and notes that the stored value changed. The number saved here, read
+  // back, is no news: saved holds it until the next read that moves the number.
   const [base, setBase] = useState(cap);
   const [storedChanged, setStoredChanged] = useState(false);
+  const saved = useRef<number | null>(null);
   useEffect(() => {
     if (cap !== base) {
       const clean = text.trim() === String(base ?? '');
@@ -202,8 +204,9 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
         setText(cap === undefined ? '' : String(cap));
         setStoredChanged(false);
       } else {
-        setStoredChanged(true);
+        setStoredChanged(cap !== saved.current);
       }
+      saved.current = null;
     }
   }, [cap, base, text]);
   if (cap === undefined) return <span className="dim">—</span>;
@@ -218,6 +221,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
     setErr(null);
     set(r.id, v).then(
       () => {
+        saved.current = v;
         setBusy(false);
         setStoredChanged(false);
         onSet?.();
