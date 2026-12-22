@@ -871,6 +871,9 @@ export interface SubscriptionState {
 export interface PlanReading {
   // The vendor's name for it: 5h or 7d (claude), primary or secondary (codex).
   window: string;
+  // The runner it was read from, by its id in GET /api/v0/runners. That
+  // runner may be retired since. Absent from an older service.
+  runner?: string;
   // Its length, such as 300 or 10080. Absent when the vendor did not say.
   window_minutes?: number;
   // 0 to 100; it can pass 100 over the limit.

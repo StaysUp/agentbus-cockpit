@@ -40,7 +40,7 @@ interface AgentsColumnProps {
   // on a key. onOpenSignIn opens where the agent's key or login is.
   secrets?: SecretStatus[] | null;
   // The machines and what each reports of its CLIs' own sign-ins, for the
-  // dot of an agent on a plan.
+  // dot of an agent on a plan, and for which plan readings still count.
   machines?: RunnerInfo[] | null;
   onOpenSignIn?: (agent: SavedAgent) => void;
 }
@@ -100,7 +100,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
                   {agentMode(a) && <ModeIcon mode={agentMode(a)!} label={MODE_WORD[agentMode(a)!]} title={modeTitle(a)} />}
                 </b>
                 <span className="q-l">{savedLine(a)}</span>
-                <PlanUsage usage={usageOf(a, subscriptions)} />
+                <PlanUsage usage={usageOf(a, subscriptions, machines)} />
               </span>
             </>
           );
