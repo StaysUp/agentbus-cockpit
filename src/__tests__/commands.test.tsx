@@ -7,6 +7,7 @@ import { COMMAND_ENDED, CommandLine, OUTPUT_KEPT } from '../components/CommandLi
 import { ConvoColumn } from '../components/ConvoColumn';
 import { WorkspacesApi } from '../components/Workspaces';
 import { commandEnd, commandIds, CommandsView, shortLine, useCommands } from '../data/commands';
+import { useQueue } from '../data/useJobs';
 import { runningAsks, workTree } from '../data/tree';
 import { ApiCommand, ApiOn, ApiTurn, QueueSource, TurnsClient } from '../data/jobs';
 import { buildTurns, createEmptyUsage } from '../data/turns';
@@ -374,5 +375,61 @@ describe('Stop on a command the service answers 410 for', () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(svc.calls.length).toBe(n);
+  });
+});
+
+describe('switching to a new command source', () => {
+  it('clears previous commands immediately on render, isolates useQueue ons, retries prior 404 ids, and ignores a late stop from the old source', async () => {
+    vi.useFakeTimers({ now });
+    let resolveStopA!: (v: 'stopping') => void;
+    const stopA = new Promise<'stopping'>((resolve) => {
+      resolveStopA = resolve;
+    });
+    const srcA: QueueSource = {
+      address: 'http://a',
+      listTurns: async () => [],
+      listOns: async () => [
+        { id: 'on_1', event: 'turn.completed', turn: 'c_old', session: 's1' },
+        { id: 'on_2', event: 'turn.completed', turn: 'c_shared', session: 's1' },
+      ],
+      stop: async () => {},
+      getCommand: vi.fn(async (id: string) => (id === 'c_old' ? cmd('c_old', { state: 'working' }) : null)),
+      stopCommand: vi.fn(() => stopA),
+    };
+    const srcB: QueueSource = {
+      address: 'http://b',
+      listTurns: async () => [],
+      listOns: async () => [{ id: 'on_3', event: 'turn.completed', turn: 'c_shared', session: 's2' }],
+      stop: async () => {},
+      getCommand: vi.fn(async (id: string) => cmd(id, { line: 'new server cmd', state: 'completed', exit_code: 0 })),
+      stopCommand: vi.fn(async () => 'stopping' as const),
+    };
+    let view: CommandsView | undefined;
+    const seenOnB: string[][] = [];
+    const Probe = ({ src }: { src: QueueSource }) => {
+      const q = useQueue(src);
+      view = useCommands(src, q?.ons);
+      if (src === srcB) seenOnB.push(view?.all.map((c) => c.id) ?? []);
+      return null;
+    };
+    const r = await render(<Probe src={srcA} />);
+    await flush();
+    expect(view!.all.map((c) => c.id)).toEqual(['c_old']);
+    // Start a Stop on srcA that will resolve only after switching to srcB.
+    const pendingStop = view!.stop!('c_old');
+    await act(async () => r.root.render(<Probe src={srcB} />));
+    await flush();
+    // Never flashed c_old on any render with srcB (not even the first render before effects).
+    expect(seenOnB.some((ids) => ids.includes('c_old'))).toBe(false);
+    expect((srcB.getCommand as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['c_shared']);
+    expect(view!.all.map((c) => [c.id, c.line])).toEqual([['c_shared', 'new server cmd']]);
+    // Resolving the old source's Stop must not re-kick srcB.
+    resolveStopA('stopping');
+    await pendingStop;
+    await flush();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect((srcB.getCommand as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
   });
 });
