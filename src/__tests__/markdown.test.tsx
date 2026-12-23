@@ -191,6 +191,28 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a backslash escape in a web link address is dropped, and an escaped parenthesis need not balance', async () => {
+    const r = await md(
+      '[wiki](https://en.wikipedia.org/wiki/Foo_\\(bar\\)) [open](https://e.com/a\\(b) [close](https://e.com/a\\)b) [angle](<https://e.com/a\\(b\\)>)',
+    );
+    const links = Array.from(r.container.querySelectorAll('a'));
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'https://en.wikipedia.org/wiki/Foo_(bar)',
+      'https://e.com/a(b',
+      'https://e.com/a)b',
+      'https://e.com/a(b)',
+    ]);
+    expect(r.container.textContent).toBe('wiki open close angle');
+    r.unmount();
+  });
+
+  it('a backslash escape in a file link path is dropped, and a backslash before a letter stays', async () => {
+    const r = await md('[page](src/app/\\(shop\\)/page.tsx) [win](src\\app\\page.tsx)');
+    const refs = Array.from(r.container.querySelectorAll('.md-file'));
+    expect(refs.map((f) => f.getAttribute('title'))).toEqual(['src/app/(shop)/page.tsx', 'src\\app\\page.tsx']);
+    r.unmount();
+  });
+
   it('a link inside a link text is not nested', async () => {
     const r = await md('[https://a.com](https://b.com)');
     const links = r.container.querySelectorAll('a');

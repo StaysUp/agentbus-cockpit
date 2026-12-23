@@ -310,7 +310,8 @@ function closeDelim(s: string, from: number, delim: string): number {
 }
 
 // The end of a link's destination "(url)" or "(url "title")" opening at `open`,
-// with its url; parentheses inside the url must balance.
+// with its url; parentheses inside the url must balance. A backslash before
+// punctuation is dropped, and a parenthesis it escapes is not counted.
 function linkDest(s: string, open: number): { url: string; end: number } | undefined {
   let j = open + 1;
   while (s[j] === ' ') j++;
@@ -319,12 +320,13 @@ function linkDest(s: string, open: number): { url: string; end: number } | undef
   if (s[j] === '<') {
     const k = s.indexOf('>', j);
     if (k < 0) return undefined;
-    url = s.slice(j + 1, k);
+    url = s.slice(j + 1, k).replace(new RegExp(`\\\\(${PUNCT.source})`, 'g'), '$1');
     j = k + 1;
   } else {
     while (j < s.length && !/\s/.test(s[j])) {
-      if (s[j] === '(') depth++;
-      if (s[j] === ')') {
+      if (s[j] === '\\' && PUNCT.test(s[j + 1] ?? '')) j++;
+      else if (s[j] === '(') depth++;
+      else if (s[j] === ')') {
         if (depth === 0) break;
         depth--;
       }
