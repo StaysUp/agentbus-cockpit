@@ -28,9 +28,9 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, know
   useEffect(() => {
     if (!active) return;
     let alive = true;
-    const last = new Map<string, { state: string; turns: number }>();
-    for (const k of knownRef.current ?? []) if (k.state) last.set(k.id, { state: k.state, turns: k.turns });
-    let first = last.size === 0;
+    const last = new Map<string, { state: SessionSummary['state']; turns: number }>();
+    for (const k of knownRef.current ?? []) last.set(k.id, { state: k.state, turns: k.turns });
+    let polled = false;
     let reading = false;
     // One read at a time, so an older answer cannot arrive after a newer one.
     const read = async () => {
@@ -41,12 +41,18 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, know
         if (!alive) return;
         for (const r of rows) {
           const before = last.get(r.id);
-          if (!first && before && r.state && ENDED.has(r.state) && (RUNNING.has(before.state) || r.turns > before.turns)) {
+          // Only count a previously unseen session once a poll has established
+          // what was already on the server.
+          const endedSince = before
+            ? (before.state !== undefined && RUNNING.has(before.state)) || r.turns > before.turns
+            : polled && r.turns > 0;
+          if (r.state && ENDED.has(r.state) && endedSince) {
             noteAttention();
           }
-          if (r.state) last.set(r.id, { state: r.state, turns: r.turns });
+          // A snapshot without a state must not erase the last known state.
+          if (r.state !== undefined || !before) last.set(r.id, { state: r.state, turns: r.turns });
         }
-        first = false;
+        polled = true;
       } catch {
         // The next read tries again.
       } finally {

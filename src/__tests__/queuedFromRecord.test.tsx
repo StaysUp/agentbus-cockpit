@@ -8,6 +8,7 @@ import { App } from '../App';
 import { ConvoColumn, Pending, TOO_LATE } from '../components/ConvoColumn';
 import { createEmptyUsage, neverStarted } from '../data/turns';
 import { ApiTurn, QueueSource } from '../data/jobs';
+import { queueView } from '../data/useJobs';
 import { SavedAgent, SessionDetail } from '../types';
 import { CockpitEvent } from '../types';
 import { click, ev, flush, liveReplay, render, shownSession, untilAdvanced } from './helpers';
@@ -226,6 +227,27 @@ describe('queued turns from the record', () => {
     r.unmount();
   });
 
+  it('queued turns show in the order they were asked, to the nanosecond, whichever order the list sends them in', async () => {
+    vi.useFakeTimers();
+    const lr = twoSessions({ getTurnText: async (_s: string, id: string) => ({ prompt: `text of ${id}` }) });
+    // AgentBus drops trailing zeros: .1Z, .12Z, .1200001Z is oldest to newest. The ids sort the other way.
+    const q = (id: string, asked: string, ahead: number): ApiTurn => ({ id, session: 'p', agent: 'claude', agent_id: 'claude', folder: '/w', state: 'submitted', ahead, asked });
+    // The list sends queued turns newest first.
+    let list = [q('Qa', '2026-12-21T12:00:00.1200001Z', 3), q('Qb', '2026-12-21T12:00:00.12Z', 2), q('Qc', '2026-12-21T12:00:00.1Z', 1)];
+    const queue: QueueSource = { address: 'http://cockpit.test', pollMs: 10, listTurns: async () => list.map((t) => ({ ...t })), stop: async () => {} };
+    const r = await render(<App dataSource={lr.source} queue={queue} />);
+    const oldestFirst = ['text of Qc', 'text of Qb', 'text of Qa'];
+    await wait(() => !!r.container.querySelector('#sessions [data-session="p"]'), 'the session row');
+    await click(r.container.querySelector('#sessions [data-session="p"]'));
+    await wait(() => shownSession(r.container) === 'p' && oldestFirst.every((t) => prompts(r.container).includes(t)), 'the three queued prompts');
+    expect(prompts(r.container)).toEqual(oldestFirst);
+    // A later read sends them oldest first, and Qa's place in line has moved.
+    list = [q('Qc', '2026-12-21T12:00:00.1Z', 1), q('Qb', '2026-12-21T12:00:00.12Z', 2), q('Qa', '2026-12-21T12:00:00.1200001Z', 4)];
+    await wait(() => rows(r.container).some((row) => row.querySelector('.tb-state')?.textContent === 'submitted · runs after 4 turns'), 'the second read on screen');
+    expect(prompts(r.container)).toEqual(oldestFirst);
+    r.unmount();
+  });
+
   // A turn the record lists as stopped, as the session's turn list carries it.
   const turnRow = (id: string, n: number, extra: Record<string, unknown> = {}) =>
     ({ id, turnNumber: n, sessionId: 'p', startedAt: '', prompt: 'same words', state: 'canceled', stopped: true, modelCalls: 0, agent: 'claude', usage: null, costUsd: null, costComplete: true, ...extra });
@@ -333,5 +355,48 @@ describe('queued turns from the record', () => {
     );
     expect(Array.from(r.container.querySelectorAll('.tb.pending .bubble')).map((b) => b.textContent)).toEqual(['first in queue', 'second', 'just sent']);
     r.unmount();
+  });
+
+  it('queueView puts each session oldest first to the nanosecond, ties by id, and leaves its input alone', () => {
+    const t = (session: string, id: string, times: { asked?: string; started?: string } = {}): ApiTurn => ({ id, session, agent: 'claude', agent_id: 'claude', folder: '/w', state: 'submitted', ...times });
+    const at = (s: string) => `2026-12-21T12:00:${s}`;
+    // Sessions interleaved, each one's later turn first. In micro and ninth the later turn's id sorts first.
+    const input = [
+      t('whole', 'w_b', { asked: at('00.5Z') }),
+      t('tenths', 'd_b', { asked: at('00.12Z') }),
+      t('micro', 'm_a', { asked: at('00.1234567Z') }),
+      t('ninth', 'n_a', { asked: at('00.123456789Z') }),
+      t('tie', 'e_b', { asked: at('00.1Z') }),
+      t('both', 'b_a', { asked: at('00.2Z'), started: at('00.05Z') }),
+      t('none', 'u_t', { asked: at('00Z') }),
+      t('whole', 'w_a', { asked: at('00Z') }),
+      t('tenths', 'd_a', { asked: at('00.1Z') }),
+      t('micro', 'm_z', { asked: at('00.123456Z') }),
+      t('ninth', 'n_z', { started: at('00.123456788Z') }),
+      t('none', 'u_b'),
+      t('tie', 'e_a', { asked: at('00.100Z') }),
+      t('both', 'b_z', { asked: at('00.1Z') }),
+      t('none', 'u_a', { asked: '' }),
+    ];
+    const before = [...input];
+    const view = queueView(input, null, () => {});
+    const ids = (s: string) => view.ofSession(s).map((x) => x.id);
+    expect(Object.fromEntries(['whole', 'tenths', 'micro', 'ninth', 'tie', 'both', 'none', 'nobody'].map((s) => [s, ids(s)]))).toEqual({
+      whole: ['w_a', 'w_b'],
+      tenths: ['d_a', 'd_b'],
+      micro: ['m_z', 'm_a'],
+      // No asked: placed by started.
+      ninth: ['n_z', 'n_a'],
+      // The same instant: by id.
+      tie: ['e_a', 'e_b'],
+      // Asked, not started, places a turn that has both.
+      both: ['b_z', 'b_a'],
+      // No time first, then by id.
+      none: ['u_a', 'u_b', 'u_t'],
+      nobody: [],
+    });
+    expect(view.turns).toBe(input);
+    expect(input.length).toBe(before.length);
+    expect(input.every((x, i) => x === before[i])).toBe(true);
   });
 });

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from 'react';
 import { describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { ContextTab, LONG_CHARS } from '../components/ContextTab';
@@ -17,6 +18,7 @@ import {
   TurnInfo,
 } from '../data/context';
 import { CallContext, ContextPiece, DataSource } from '../types';
+import { LOADING } from '../words';
 import { click, ev, flush, jsonl, render, openCall } from './helpers';
 
 // A piece as the API sends it. size is the json's length here; the API's
@@ -204,6 +206,19 @@ describe('Context tab', () => {
     r.unmount();
   });
 
+  it('a tool result with no content is empty, not the word "undefined"', async () => {
+    // The Messages API lets a tool_result leave content out.
+    const call = ctx([user([{ type: 'tool_result', tool_use_id: 't' }])]);
+    const { load } = loader({ x: call });
+    const r = await render(<ContextTab turn="T1" exchange="x" load={load} />);
+    await flush();
+    await flush();
+    const fresh = r.container.querySelector('.ctx-fold.msg-new')!;
+    expect(fresh.querySelector('.ctx-blocks .ctx-meta')!.textContent).toBe('0 chars');
+    expect(fresh.textContent).not.toContain('undefined');
+    r.unmount();
+  });
+
   it('a large block opens cut, and shows the rest in pages', async () => {
     const big = 'line of output\n'.repeat(20_000); // 300,000 chars
     const call = ctx([user([{ type: 'tool_result', tool_use_id: 't', content: big }])]);
@@ -227,6 +242,29 @@ describe('Context tab', () => {
     r.unmount();
   });
 
+  it('a cut never ends in half an emoji, at the start or at a page end', async () => {
+    const half = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const big = `${'a'.repeat(599)}🚀${'b'.repeat(99_998)}🚀${'c'.repeat(2_000)}`;
+    const call = ctx([user([{ type: 'tool_result', tool_use_id: 't', content: big }])]);
+    const { load } = loader({ x: call });
+    const r = await render(<ContextTab turn="T1" exchange="x" load={load} />);
+    await flush();
+    await flush();
+    const fresh = r.container.querySelector('.ctx-fold.msg-new')!;
+    const pre = () => fresh.querySelector('.ctx-text')!.textContent!;
+    const more = () => fresh.querySelector('.ctx-more') as HTMLElement | null;
+    expect(half.test(pre())).toBe(false);
+    expect(pre()).toBe(`${'a'.repeat(599)}…`);
+    expect(more()!.textContent).toContain(`${(big.length - 599).toLocaleString()} left`);
+    await click(more());
+    expect(half.test(pre())).toBe(false);
+    expect(pre().endsWith(`${'b'.repeat(10)}…`)).toBe(true);
+    await click(more());
+    expect(pre()).toBe(big);
+    expect(more()).toBeNull();
+    r.unmount();
+  });
+
   it('a large request waits for a click before reading its text', async () => {
     const call = ctx([user('a short question')]);
     call.size = 5_000_000;
@@ -242,6 +280,57 @@ describe('Context tab', () => {
     await flush();
     expect(calls).toEqual(['x:false', 'x:true']);
     expect(fresh().textContent).toContain('a short question');
+    r.unmount();
+  });
+
+  it.each(['.ctx-sum', '.msg-new'])('Read the text in %s retries after a failed read', async (row) => {
+    const call = ctx([user('a short question')], { size: 5_000_000 });
+    const answers: Record<string, CallContext | Error> = { x: call };
+    const { load, calls } = loader(answers);
+    const r = await render(<ContextTab turn="T1" exchange="x" load={load} />);
+    await flush();
+    const read = () => r.container.querySelector(`${row} .ctx-more`);
+
+    answers.x = new Error('503: temporarily unavailable');
+    await click(read());
+    expect(calls).toEqual(['x:false', 'x:true']);
+    expect(r.container.textContent).toContain('The text could not be read: 503: temporarily unavailable');
+    expect(read()?.textContent).toContain('Read the text');
+
+    answers.x = call;
+    await click(read());
+    expect(calls).toEqual(['x:false', 'x:true', 'x:true']);
+    expect(r.container.querySelector('.ctx-err')).toBeNull();
+    expect(r.container.querySelector('.msg-new')!.textContent).toContain('a short question');
+    r.unmount();
+  });
+
+  it.each(['fails', 'succeeds'])('a newer read stays pending when an older read of the same call %s', async (outcome) => {
+    const call = ctx([user('a short question')], { size: 5_000_000 });
+    const { load: outline } = loader({ x: call, y: { ...call, exchange: 'y' } });
+    const reads: { resolve: (ctx: CallContext) => void; reject: (err: Error) => void }[] = [];
+    const load: typeof outline = (turn, exchange, full) =>
+      full ? new Promise<CallContext>((resolve, reject) => reads.push({ resolve, reject })) : outline(turn, exchange, false);
+    const tab = (exchange: string) => <ContextTab turn="T1" exchange={exchange} load={load} />;
+    const r = await render(tab('x'));
+    const read = () => r.container.querySelector('.ctx-sum .ctx-more');
+
+    await click(read());
+    await act(async () => r.root.render(tab('y')));
+    await act(async () => r.root.render(tab('x')));
+    await click(read());
+    expect(reads).toHaveLength(2);
+
+    await act(async () => {
+      if (outcome === 'fails') reads[0].reject(new Error('late failure'));
+      else reads[0].resolve(call);
+    });
+    expect(read()).toBeNull();
+    expect(r.container.querySelector('.ctx-err')).toBeNull();
+    expect(r.container.querySelector('.ctx-sum')!.textContent).toContain(LOADING);
+
+    await act(async () => reads[1].resolve(call));
+    expect(r.container.querySelector('.msg-new')!.textContent).toContain('a short question');
     r.unmount();
   });
 

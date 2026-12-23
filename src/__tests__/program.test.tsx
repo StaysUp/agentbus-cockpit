@@ -32,6 +32,27 @@ describe('the program a line runs', () => {
     expect(programOf('constructor')).toEqual({ name: 'constructor', verb: 'running' });
     expect(programOf('toString --x')).toEqual({ name: 'toString', verb: 'running' });
   });
+  it('skips env flags that take a separate argument', () => {
+    expect(programOf('env -u FOO npm test').name).toBe('npm');
+    expect(programOf('env -u FOO -C /repo coderabbit review')).toEqual({ name: 'coderabbit', verb: 'reviewing' });
+    expect(programOf('env --unset FOO --chdir /tmp go test ./...').name).toBe('go');
+    expect(programOf('env -i -a custom ./scripts/check.sh').name).toBe('check.sh');
+    expect(programOf('env -iu FOO npm test').name).toBe('npm');
+    expect(programOf('env -uS npm test').name).toBe('npm');
+    expect(programOf('env -uFOO --unset=BAR make gate').name).toBe('make');
+    expect(programOf('env -- ./scripts/check.sh').name).toBe('check.sh');
+    expect(programOf('env -u').name).toBe('command');
+  });
+  it('expands env split-string options instead of discarding them', () => {
+    expect(programOf('env -S npm test').name).toBe('npm');
+    expect(programOf("env -S 'npm test'").name).toBe('npm');
+    expect(programOf('env -Snpm test').name).toBe('npm');
+    expect(programOf("env -S'npm test'").name).toBe('npm');
+    expect(programOf("env -iS 'FOO=1 -u BAR coderabbit review'")).toEqual({ name: 'coderabbit', verb: 'reviewing' });
+    expect(programOf("env --split-string 'npm test'").name).toBe('npm');
+    expect(programOf("env --split-string='FOO=1 go test ./...'").name).toBe('go');
+    expect(programOf('env -S').name).toBe('command');
+  });
   it('skips leading cd segments joined by && or ;', () => {
     expect(programOf('cd /x && make gate > log; tail log')).toEqual({ name: 'make', verb: 'running' });
     expect(programOf('cd "/a b/c"; cd sub && CI=1 npm test').name).toBe('npm');

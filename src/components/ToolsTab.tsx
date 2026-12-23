@@ -63,7 +63,7 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({ detail, folder, now, running
 const CallLine: React.FC<{ group: ToolGroup; pair?: ModelCallPair }> = ({ group, pair }) => {
   const res = pair?.responded;
   const facts: string[] = [group.call ? `call ${group.call}` : 'call'];
-  if (res?.usage?.output_tokens) facts.push(`${res.usage.output_tokens} out`);
+  if (typeof res?.usage?.output_tokens === 'number') facts.push(`${res.usage.output_tokens} out`);
   const c = formatCost(res?.cost_usd as number | undefined, res?.cost_complete === true);
   if (c) facts.push(c);
   const took = formatDuration(res?.latency_ms);

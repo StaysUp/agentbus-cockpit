@@ -7,10 +7,12 @@ import { App, TURN_END_POLL_MS } from '../App';
 import { NEAR_BATCH_MS, TOO_LATE } from '../components/ConvoColumn';
 import { checkConnection } from '../data/connection';
 import { isAgentBusCopy } from '../data/folders';
+import { SETTLE_MS } from '../data/listEvents';
 import { FOLDER_CHECK_POLL_MS, LiveDataSource } from '../data/LiveDataSource';
+import { resetClock } from '../data/liveStatus';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent } from '../types';
-import { choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, panelOpen, render, rowSession, selectIn, shownSession } from './helpers';
+import { choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, panelOpen, render, rowSession, selectIn, shownSession, untilAdvanced } from './helpers';
 
 const BASE = 'http://cockpit.test';
 
@@ -353,7 +355,14 @@ const SAVED = [
   { id: 'codex', name: 'Codex', harness: 'codex', access: 'subscription' },
 ];
 
-beforeEach(() => localStorage.clear());
+// The clock is the test's: a poll of the lists, the stream's idle limit, or a
+// minute on a running line does not come however slow the run. The offset
+// learned from an earlier test's events is dropped, so no line counts its time.
+beforeEach(() => {
+  vi.useFakeTimers();
+  resetClock();
+  localStorage.clear();
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -576,6 +585,27 @@ describe('New session', () => {
     expect(r.container.querySelector('#sessions .colhead button.new-session')).not.toBeNull();
     expect(r.container.querySelector('#convo .form-hint')?.textContent).toContain('Start a session: pick a folder and send a first message.');
     r.unmount();
+  });
+
+  it.each([
+    { state: 'no sessions', sessions: [] },
+    { state: 'only archived sessions', sessions: [row('archived', { archived: true })] },
+  ])('opens the new agent dialog from the narrow Sessions list with $state', async ({ sessions }) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 900px)',
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const r = await mount(fakeService({ sessions, agents: AGENTS, saved: [] }));
+    try {
+      expect(r.container.querySelector('#app')?.getAttribute('data-column')).toBe('sessions');
+      const addAgent = r.container.querySelector('#sessions .next-step-go');
+      expect(addAgent?.textContent).toBe('Add agent');
+      await click(addAgent);
+      expect(document.querySelector('.agents-dialog')).not.toBeNull();
+    } finally {
+      r.unmount();
+    }
   });
 
   it('with no agent saved, New waits and the chat says to add one first', async () => {
@@ -1016,6 +1046,41 @@ describe('New session: name, no first message, folders', () => {
     r.unmount();
   });
 
+  it('the next message being typed stays in the box when the session replaces the draft', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS });
+    const { r, dialog } = await openDialog(svc);
+    const box = () => r.container.querySelector('#c-reply textarea') as HTMLTextAreaElement;
+    const card = (id: string) => r.container.querySelector(`#sessions .sess[data-session="${id}"]`);
+    await setValue(dialog.querySelector('input[name="folder"]'), '/Users/ana/x');
+    await submitForm(dialog);
+    await settle();
+    await setValue(box(), 'read the README');
+    await submitForm(r.container.querySelector('#c-reply form'));
+    await settle();
+
+    // Typed, not sent, while the first message starts the session.
+    await act(async () => box().focus());
+    await setValue(box(), 'then fix the login test');
+    svc.state.sessions = [row('new1', { open: true, last: '2026-11-05T10:00:00Z' }), row('s1')];
+    await svc.push(ev({ session: 'new1', kind: 'session.registered', agent: 'claude', folder: '/Users/ana/x' }));
+    await svc.push(ev({ session: 'new1', kind: 'turn.started', turn: 'Tn', exchange: 'xn', text: 'read the README' }));
+    await settle();
+    expect(shownSession(r.container)).toBe('new1');
+    expect(box().value).toBe('then fix the login test');
+    expect(document.activeElement).toBe(box());
+
+    // It is the session's own text now: a switch away and back shows it again.
+    await click(card('s1'));
+    await settle();
+    expect(shownSession(r.container)).toBe('s1');
+    expect(box().value).toBe('');
+    await click(card('new1'));
+    await settle();
+    expect(shownSession(r.container)).toBe('new1');
+    expect(box().value).toBe('then fix the login test');
+    r.unmount();
+  });
+
   const workspacePosts = (svc: { reqs: Req[] }) => svc.reqs.filter((q) => q.method === 'POST' && q.path === '/api/v0/workspaces');
 
   it('a bad folder for an empty-draft session is refused at the form: the dialog stays with the input and the refusal, and nothing is created', async () => {
@@ -1303,6 +1368,10 @@ describe('New session: name, no first message, folders', () => {
     const answers = [
       'folder must be an absolute path to an existing directory, at most 4096 bytes',
       'this server has no folders of its own: name folder_ref and machine from GET /api/v0/folders, which lists the folders its runners own',
+      'the folder does not exist on the chosen machine',
+      'the folder is a file, not a directory',
+      'folder must be an absolute path or start with ~/, at most 4096 bytes',
+      'the store is busy',
     ];
     const svc = fakeService({
       sessions: [row('s1', { folder: undefined })],
@@ -1320,10 +1389,61 @@ describe('New session: name, no first message, folders', () => {
     await submitForm(dialog);
     await settle();
     expect(dialog.querySelector('.form-error')?.textContent).toBe('This service cannot use that folder. Pick one of the folders listed under the field.');
+    for (const words of [
+      'That folder does not exist.',
+      // The path is there, but it is a file.
+      'That is a file, not a folder.',
+      // The typed path is a full one, so this refusal is about its length,
+      // which the service's words name.
+      'folder must be an absolute path or start with ~/, at most 4096 bytes',
+      // A refusal that is not about the folder keeps the service's words.
+      'the store is busy',
+    ]) {
+      await submitForm(dialog);
+      await settle();
+      expect(dialog.querySelector('.form-error')?.textContent).toBe(words);
+    }
     // One field: a typed path, with the listed folders under it.
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('/config/Sites/');
     expect(Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent)).toEqual(['app']);
     expect(dialog.textContent).not.toContain('-folder');
+    r.unmount();
+  });
+
+  it('a relative path is refused as one, never as a folder that does not exist', async () => {
+    const svc = fakeService({
+      sessions: [row('s1')],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      workspaces: () => json({ error: 'folder must be an absolute path or start with ~/, at most 4096 bytes' }, 400),
+    });
+    const { r, dialog } = await openDialog(svc);
+    await setValue(dialog.querySelector('input[name="folder"]'), 'agentbus-playground');
+    await submitForm(dialog);
+    await settle();
+    expect(dialog.querySelector('.form-error')?.textContent).toBe('That is not a full path. Type one that starts with / or ~/.');
+    expect(Array.from(dialog.querySelectorAll('.form-error code')).map((c) => c.textContent)).toEqual(['/', '~/']);
+    expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('agentbus-playground');
+    expect(sessionBody(svc)).toBeUndefined();
+    r.unmount();
+  });
+
+  it('a full path over 4096 bytes keeps the service words, which name the limit', async () => {
+    const refusal = 'folder must be an absolute path or start with ~/, at most 4096 bytes';
+    const svc = fakeService({
+      sessions: [row('s1')],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      workspaces: () => json({ error: refusal }, 400),
+    });
+    const { r, dialog } = await openDialog(svc);
+    for (const long of [`/Users/ana/${'a'.repeat(4096)}`, `~/${'a'.repeat(4096)}`]) {
+      await setValue(dialog.querySelector('input[name="folder"]'), long);
+      await submitForm(dialog);
+      await settle();
+      expect(dialog.querySelector('.form-error')?.textContent).toBe(refusal);
+    }
+    expect(sessionBody(svc)).toBeUndefined();
     r.unmount();
   });
 });
@@ -2304,10 +2424,6 @@ describe('Failures in a turn', () => {
 // The Sessions column lists every session, newest first, whatever agent is
 // selected; a session is renamed from its row or the conversation's header.
 describe('The sessions list and rename', () => {
-  beforeEach(() => {
-    vi.useRealTimers();
-  });
-
   const titles = (c: HTMLElement) => Array.from(c.querySelectorAll('#sessions .sess')).map((b) => rowSession(b));
 
   it('lists every session newest first, and picking an agent filters nothing', async () => {
@@ -2570,20 +2686,20 @@ describe('New session: the machine, then a folder on it', () => {
   });
 
   it('a runner.reported event reads the machines again, once', async () => {
-    vi.useFakeTimers();
     const machines = [...MACHINES];
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: FOLDERS, runners: machines });
     const { r, dialog } = await openDialog(svc);
     expect((await optionsOf(dialog, 'machine')).find((o) => o[0] === 'con_b')).toEqual(['con_b', 'box', true]);
     const lists = () => svc.reqs.filter((q) => q.method === 'GET' && q.path === '/api/v0/runners').length;
-    // The read the stream's start asks for is over first.
-    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
     const before = lists();
     // box has come online since the list was read: a new report.
     machines[2] = machine('box', 'con_b', true);
     await svc.send({ id: 'evt_rr', kind: 'runner.reported', time: '2026-11-12T08:01:00Z', session: '', runner: 'con_b' } as CockpitEvent);
-    // Well before the poll of this service, which tells no kinds, is due.
-    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+    await untilAdvanced(() => lists() > before, 'the machines read again', SETTLE_MS);
+    // Time for a second read, had the event asked for one.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2 * SETTLE_MS);
+    });
     await settle();
     expect(lists()).toBe(before + 1);
     expect((await optionsOf(dialog, 'machine')).find((o) => o[0] === 'con_b')).toEqual(['con_b', 'box', false]);

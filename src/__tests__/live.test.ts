@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isClosed, LiveDataSource, turnError } from '../data/LiveDataSource';
+import { isArchived, LiveDataSource, turnError } from '../data/LiveDataSource';
 import { CockpitEvent, SessionSummary } from '../types';
 import { ev, flush, until, untilAdvanced } from './helpers';
 
@@ -221,6 +221,111 @@ describe('LiveDataSource', () => {
     const late = await src.getTurns('abc');
     expect(late.seq).toBe(95);
     expect(late.turns.map((t) => t.id)).toEqual(['T2', 'T3']);
+  });
+
+  it.each([
+    ['st_1', 95],
+    ['replacement', 1],
+  ] as const)('keeps a concurrent refresh and its pagination cursor (%s, seq %i)', async (store, seq) => {
+    let answer!: (response: Response) => void;
+    const olderPage = new Promise<Response>((resolve) => { answer = resolve; });
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce(json({ store: 'st_1', seq: 90, turns: [apiTurn('stopped', 0, { state: 'canceled' })], next_before: 20 }))
+      .mockReturnValueOnce(olderPage)
+      .mockResolvedValueOnce(json({ store, seq, turns: [apiTurn('new', 30, { number: 3 })], next_before: 30 }))
+      .mockResolvedValueOnce(json({ store, seq, turns: [apiTurn('earlier', 10, { number: 1 })], next_before: null }));
+    vi.stubGlobal('fetch', fetchPage);
+    const src = new LiveDataSource({ baseUrl: BASE });
+    const late = src.getTurns('abc');
+    await until(() => fetchPage.mock.calls.length === 2, 'older page requested');
+    const fresh = await src.getTurns('abc');
+    answer(json({ store: 'st_1', seq: 90, turns: [], next_before: null }));
+    expect(await late).toEqual(fresh);
+    const older = await src.getOlderTurns('abc');
+    expect(older.turns.map((t) => t.id)).toEqual(['earlier', 'new']);
+    expect(fetchPage.mock.calls[3][0]).toContain('before=30');
+  });
+
+  it('keeps the full history when a read with the same head finishes after a partial refresh', async () => {
+    let sendSeed!: (response: Response) => void;
+    const seedPage = new Promise<Response>((resolve) => { sendSeed = resolve; });
+    let sendTail!: (response: Response) => void;
+    const tailPage = new Promise<Response>((resolve) => { sendTail = resolve; });
+    const t2 = apiTurn('T2', 2, { number: 2 });
+    const canceled = { id: 'stopped', session: 'abc', state: 'canceled' };
+    const head = () => json({ store: 'S', seq: 200, turns: [canceled, t2], next_before: 2 });
+    const fetchPage = vi.fn()
+      .mockReturnValueOnce(seedPage)
+      .mockResolvedValueOnce(head())
+      .mockReturnValueOnce(tailPage)
+      .mockResolvedValueOnce(head());
+    vi.stubGlobal('fetch', fetchPage);
+    const src = new LiveDataSource({ baseUrl: BASE });
+
+    const seed = src.getTurns('abc');
+    const full = src.getTurns('abc');
+    await until(() => fetchPage.mock.calls.length === 3, 'the full read waiting at before=2');
+    sendSeed(json({ store: 'S', seq: 199, turns: [t2], next_before: 2 }));
+    await seed;
+    const partial = await src.getTurns('abc');
+    expect(partial.turns.map((t) => t.id)).toEqual(['T2', 'stopped']);
+    expect(partial.older).toBe(true);
+
+    const tail = () => json({ store: 'S', seq: 200, turns: [apiTurn('T1', 1, { number: 1 })], next_before: null });
+    fetchPage.mockImplementation(async () => tail());
+    sendTail(tail());
+    const finished = await full;
+    const cached = await src.getOlderTurns('abc');
+    const beforeTwo = fetchPage.mock.calls.filter(([url]) => new URL(url).searchParams.get('before') === '2');
+    expect({
+      ids: finished.turns.map((t) => t.id),
+      older: finished.older,
+      tailRequests: beforeTwo.length,
+      requests: fetchPage.mock.calls.length,
+    }).toEqual({ ids: ['T1', 'T2', 'stopped'], older: false, tailRequests: 1, requests: 4 });
+    expect(cached).toEqual(finished);
+  });
+
+  it('keeps the end of history when a same-head refresh finishes after loading older turns', async () => {
+    const t2 = apiTurn('T2', 2, { number: 2 });
+    const head = () => json({ store: 'S', seq: 200, turns: [t2], next_before: 2 });
+    let sendHead!: (response: Response) => void;
+    const pendingHead = new Promise<Response>((resolve) => { sendHead = resolve; });
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce(head())
+      .mockReturnValueOnce(pendingHead)
+      .mockResolvedValueOnce(json({ store: 'S', seq: 200, turns: [apiTurn('T1', 1, { number: 1 })], next_before: null }));
+    vi.stubGlobal('fetch', fetchPage);
+    const src = new LiveDataSource({ baseUrl: BASE });
+
+    await src.getTurns('abc');
+    const refresh = src.getTurns('abc');
+    const full = await src.getOlderTurns('abc');
+    sendHead(head());
+
+    expect(full.turns.map((t) => t.id)).toEqual(['T1', 'T2']);
+    expect(full.older).toBe(false);
+    expect(await refresh).toEqual(full);
+    expect(await src.getOlderTurns('abc')).toEqual(full);
+    expect(fetchPage).toHaveBeenCalledTimes(3);
+  });
+
+  it('an older-page request finishing after a store change leaves the replacement history intact', async () => {
+    let answer!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { answer = resolve; });
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce(json({ store: 'first', seq: 100, turns: [apiTurn('old', 10, { number: 2 })], next_before: 10 }))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(json({ store: 'second', seq: 1, turns: [apiTurn('new', 1, { number: 1 })], next_before: null }));
+    vi.stubGlobal('fetch', fetchPage);
+    const src = new LiveDataSource({ baseUrl: BASE });
+    await src.getTurns('abc');
+    const older = src.getOlderTurns('abc');
+    const replacement = await src.getTurns('abc');
+    answer(json({ store: 'second', seq: 1, turns: [], next_before: null }));
+    expect(await older).toEqual(replacement);
+    expect(await src.getOlderTurns('abc')).toEqual(replacement);
+    expect(fetchPage).toHaveBeenCalledTimes(3);
   });
 
   it('getTurns reads the list again when a page comes from another store, and fails on a second change', async () => {
@@ -541,7 +646,7 @@ describe('LiveDataSource', () => {
   });
 });
 
-describe('closed and error fields, read before and after the service gives them', () => {
+describe('archived and error fields, read before and after the service gives them', () => {
   it('turnError takes a string or an object with a message, and nothing else', () => {
     expect(turnError('the relay refused')).toBe('the relay refused');
     expect(turnError({ message: 'quota reached', code: 429 })).toBe('quota reached');
@@ -551,12 +656,12 @@ describe('closed and error fields, read before and after the service gives them'
     expect(turnError(null)).toBeUndefined();
   });
 
-  it('isClosed takes true or a time', () => {
-    expect(isClosed(true)).toBe(true);
-    expect(isClosed('2026-11-11T09:00:00Z')).toBe(true);
-    expect(isClosed(false)).toBe(false);
-    expect(isClosed('')).toBe(false);
-    expect(isClosed(undefined)).toBe(false);
+  it('isArchived takes true or a time', () => {
+    expect(isArchived(true)).toBe(true);
+    expect(isArchived('2026-11-11T09:00:00Z')).toBe(true);
+    expect(isArchived(false)).toBe(false);
+    expect(isArchived('')).toBe(false);
+    expect(isArchived(undefined)).toBe(false);
   });
 });
 

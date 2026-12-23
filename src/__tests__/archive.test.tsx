@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Archiving a conversation (PATCH archived: true|false, a direct toggle, no
-// confirm: archive is only a view and removes nothing) and Export (every
+// Archiving a conversation on a service from before 0.7.2 (PATCH archived:
+// true|false, a direct toggle, no confirm: archive is only a view there and
+// removes nothing; lifecycle.test.tsx has the later one) and Export (every
 // event, saved as one .jsonl).
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';

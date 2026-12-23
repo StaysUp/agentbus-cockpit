@@ -113,6 +113,8 @@ interface Group {
   controls: Control[];
   // "How it applies": what the tab is about and how its settings apply.
   side: string[];
+  // A line of it only for a service whose policy holds key.
+  sideIf?: { key: string; line: string };
 }
 
 // The history budget's one line, under its control on Context.
@@ -124,7 +126,12 @@ export const BUDGET_LINE =
 // long; it goes only if nothing used it since and nothing in it is still not
 // applied.
 export const PUT_AWAY_LINE =
-  "Removes a copy once all its changes are applied or discarded and it has been quiet this long. A copy with changes not applied is always kept. 0 keeps every copy.";
+  "Removes a copy once all its changes are applied or discarded and it has been quiet this long. A copy with changes not applied is never put away. 0 turns it off.";
+
+// Retention's one line, under its control on Limits (jobs/lifecycle.go in the
+// framework).
+export const ARCHIVE_IDLE_LINE =
+  "Archives a session with no turn or message for this long, which removes its home and its copy. 0 is never.";
 
 const GROUPS: Group[] = [
   {
@@ -175,12 +182,18 @@ const GROUPS: Group[] = [
         line: "The most all the work from one of your turns may cost, at any depth. Past it, the next request is refused. 0 is off." },
       { key: "workspaces.put_away_after_minutes", name: "Put a copy away after", kind: { t: "number", whole: true }, unit: "minutes", optional: true, dflt: 30,
         line: PUT_AWAY_LINE },
+      { key: "workspaces.archive_idle_days", name: "Archive an idle session after", kind: { t: "number", whole: true }, unit: "days", optional: true, dflt: 7,
+        line: ARCHIVE_IDLE_LINE },
     ],
     side: [
       "How much a turn may cost, and how long a finished copy is kept.",
       "The cost counts every model call of your turn and of the work it asks for. A change applies from the next request.",
       "A copy with changes not applied is never put away.",
     ],
+    sideIf: {
+      key: "workspaces.archive_idle_days",
+      line: "Idle sessions are looked for once a day. A message brings an archived session back.",
+    },
   },
   {
     id: "context",
@@ -921,7 +934,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         </div>
       </>
     );
-    side = sidePanel(group.side);
+    side = sidePanel(group.sideIf && group.sideIf.key in flatRead ? [...group.side, group.sideIf.line] : group.side);
   } else {
     main = (
       <>

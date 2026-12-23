@@ -24,7 +24,7 @@ import { LoadContext } from './ContextTab';
 import { ChevIcon, CopyButton, DownIcon } from './Icons';
 import { PanelHead } from './PanelHead';
 import { ToolsTab } from './ToolsTab';
-import { formatElapsed, liveStatus } from '../data/liveStatus';
+import { formatElapsed, liveStatus, toolResult } from '../data/liveStatus';
 import { useNow } from '../utils/useNow';
 import { SessionPanel } from './SessionPanel';
 import { folderLabel, useFolders } from '../data/folders';
@@ -144,6 +144,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         loadContext={props.loadContext}
         loadTurn={props.loadTurn}
         turns={session?.turnsList}
+        workspace={session?.workspace}
         onClose={props.onClose}
       />
     );
@@ -305,6 +306,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                     </span>
                   ) : null}
                 </>
+              ) : turn.costUsd === null || turn.costUsd === undefined ? (
+                '—'
               ) : (
                 <Cost usd={turn.costUsd} complete={turn.costComplete} />
               )}
@@ -375,7 +378,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           <span>
             {callFailed(e) && <span className="bad">{STATE.failed} · </span>}
             <code>{e.stop_reason || 'stop'}</code>
-            {e.usage?.output_tokens ? ` · ${e.usage.output_tokens} out` : ''}
+            {typeof e.usage?.output_tokens === 'number' ? ` · ${e.usage.output_tokens} out` : ''}
           </span>
         );
       case 'tool.requested':
@@ -389,7 +392,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           <span>
             <span className={toolStateClass(e)}>{toolStateLabel(e)}</span>
             {' · '}
-            {(e.tool_output || '').slice(0, 80).replace(/\n/g, ' ')}
+            {clip(e.tool_output || '', 80).replace(/\n/g, ' ')}
           </span>
         );
       case 'turn.completed':
@@ -402,10 +405,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   };
 
   const renderEventDuration = (e: CockpitEvent) => {
-    if (e.kind === 'model.responded' && e.latency_ms) {
-      return formatDuration(e.latency_ms);
-    }
-    return '';
+    // A recorded 0 shows as 0ms; formatDuration gives '' when there is none.
+    return e.kind === 'model.responded' ? formatDuration(e.latency_ms) : '';
   };
 
   // With merge (the Events tab, one row per event), a request shows its paired
@@ -505,7 +506,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             </>
           ) : null}
 
-          {latency ? (
+          {formatDuration(latency) ? (
             <>
               <span>Latency</span>
               <span>{formatDuration(latency)}</span>
@@ -614,7 +615,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             {(turn.answers ?? detail.answers ?? []).slice(0, -1).map((a, i) => (
               <React.Fragment key={i}>
                 <div className="m-agent md-reply result-md earlier">
-                  <Markdown text={a.text} files={{ session: turn.sessionId, folder: turn.folder }} />
+                  <Markdown text={a.text} files={{ session: turn.sessionId, workspace: session?.workspace, folder: turn.folder }} />
                 </div>
                 <div className="tb-foot">
                   <span className="tb-stat">
@@ -628,7 +629,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             {(turn.reply ?? detail.agentResponse) ? (
               // Formatted as the chat shows it.
               <div className="m-agent md-reply result-md">
-                <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ session: turn.sessionId, folder: turn.folder }} />
+                <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ session: turn.sessionId, workspace: session?.workspace, folder: turn.folder }} />
               </div>
             ) : (
               <p className="dim">No reply yet.</p>
@@ -652,6 +653,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
               {detail.events.map((e) => {
                 const isOpen = expandedEventId === e.id;
                 const isDenied = e.tool_error;
+                const time = formatTime(e.time);
+                const label = e.tool_name ? `${e.kind} ${e.tool_name}` : e.kind;
                 return (
                   <React.Fragment key={e.id}>
                     <tr
@@ -663,7 +666,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                           type="button"
                           className="row-open"
                           aria-expanded={isOpen}
-                          aria-label={`${e.kind}${e.tool_name ? ` ${e.tool_name}` : ''} at ${formatTime(e.time)}`}
+                          aria-label={time ? `${label} at ${time}` : label}
                           onClick={(ev) => {
                             ev.stopPropagation();
                             toggleEventDetail(e.id);
@@ -672,7 +675,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                           {isOpen ? <DownIcon /> : <ChevIcon />}
                         </button>
                       </td>
-                      <td className="t">{formatTime(e.time)}</td>
+                      <td className="t">{time}</td>
                       <td>
                         <code className="ty">{e.kind}</code>
                       </td>
@@ -899,7 +902,7 @@ export const TabSum: React.FC<{ tab: TabKey; turn: Turn; detail: TurnDetail }> =
     }
     case 'tools': {
       head = plural(detail.toolCalls.length, 'tool call');
-      const failed = detail.toolCalls.filter((p) => p.completed?.tool_error).length;
+      const failed = detail.toolCalls.filter((p) => p.completed && toolResult(p.requested, p.completed).failed).length;
       if (failed) facts.push(<span className="bad">{failed} failed</span>);
       break;
     }

@@ -19,7 +19,7 @@ type Block =
 
 type Align = 'left' | 'center' | 'right' | undefined;
 
-const FENCE = /^([ \t]*)(`{3,}|~{3,})[ \t]*([^\s`]*)[^`]*$/;
+const FENCE = /^([ \t]*)(`{3,}|~{3,})(?=[^`]*$)[ \t]*([^\s`]*)/;
 const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}> ?(.*)$/;
@@ -90,10 +90,19 @@ function itemInterrupts(l: string): boolean {
   return !!m && !blank(m[4] ?? '') && (!/\d/.test(m[2]) || parseInt(m[2], 10) === 1);
 }
 
-// True when the line begins a block other than a paragraph, so it ends one.
+// A new block can end a paragraph or a table, even when it contains a pipe.
+function startsBlock(l: string): boolean {
+  return FENCE.test(l) || HEADING.test(l) || RULE.test(l) || QUOTE.test(l) || itemInterrupts(l);
+}
+
+// Any list item ends a table, whatever its number: step 2 may follow one. A
+// line indented four or more stays a row, so its cells are never lost.
+function endsTable(l: string): boolean {
+  return indentOf(l) < 4 && (startsBlock(l) || ITEM.test(l));
+}
+
 function interrupts(lines: string[], i: number): boolean {
-  const l = lines[i];
-  return FENCE.test(l) || HEADING.test(l) || RULE.test(l) || QUOTE.test(l) || itemInterrupts(l) || tableStarts(lines, i);
+  return startsBlock(lines[i]) || tableStarts(lines, i);
 }
 
 // How deep quotes and lists nest before the rest is shown as text: a reply
@@ -214,7 +223,7 @@ function parseBlocks(src: string, depth = 0): Block[] {
       });
       i += 2;
       const rows: string[][] = [];
-      while (i < lines.length && !blank(lines[i]) && lines[i].includes('|')) {
+      while (i < lines.length && !blank(lines[i]) && lines[i].includes('|') && !endsTable(lines[i])) {
         const row = cells(lines[i]).slice(0, head.length);
         while (row.length < head.length) row.push('');
         rows.push(row);
@@ -383,11 +392,15 @@ function trimUrl(u: string): string {
   }
 }
 
-// Where a reply's local paths are read from: the session (its copy is
-// <runner data>/sessions/<session id>, or worktrees/<id> before 0.5) and the
-// person's folder. A path inside either is shown relative to it.
+// Where a reply's local paths are read from: the session's copy and the
+// person's folder. A path inside either is shown relative to it. A copy is a
+// folder named by its workspace in the runner's copies folder
+// (agentbus-runner/work/copies/<workspace id>). Before 0.7.1 that folder was
+// the data folder's name and "-copies", such as agentbus-copies. An older one
+// is in sessions/ or worktrees/, named by its workspace or its session.
 export interface FileBase {
   session?: string;
+  workspace?: string;
   folder?: string;
 }
 const FileBaseContext = createContext<FileBase>({});
@@ -418,7 +431,8 @@ export function fileRef(path: string, base: FileBase): { rel: string; full: stri
   const m = path.match(/^(.*?)(?:#L(\d+)(?:-L?\d+)?)?$/);
   const full = m && m[2] ? `${m[1]}:${m[2]}` : path;
   let rel = full;
-  const copy = base.session ? full.match(new RegExp(`/(?:sessions|worktrees)/${base.session.replace(/[^\w-]/g, '')}/(.+)$`)) : null;
+  const ids = [base.workspace, base.session].map((id) => id?.replace(/[^\w-]/g, '')).filter(Boolean);
+  const copy = ids.length > 0 ? full.match(new RegExp(`/(?:sessions|worktrees|(?:[^/]*-)?copies)/(?:${ids.join('|')})/(.+)$`)) : null;
   const folder = base.folder?.replace(/\/+$/, '');
   if (copy) rel = copy[1];
   else if (folder && full.startsWith(`${folder}/`)) rel = full.slice(folder.length + 1);
@@ -433,11 +447,11 @@ function FileLink({ path, label, children }: { path: string; label: string; chil
   const noPath = said === rel || said === full || said === '';
   return (
     <span className="md-file" title={full}>
-      {noPath ? <code>{rel}</code> : children}
+      {noPath ? <code dir="ltr">{rel}</code> : children}
       {!noPath && (
         <>
           {' '}
-          <code className="md-file-path">{rel}</code>
+          <code dir="ltr" className="md-file-path">{rel}</code>
         </>
       )}
     </span>
@@ -494,7 +508,7 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
       }
       let code = s.slice(e, close).replace(/\n/g, ' ');
       if (code.length > 2 && code.startsWith(' ') && code.endsWith(' ') && code.trim() !== '') code = code.slice(1, -1);
-      push(<code key={k()}>{code}</code>);
+      push(<code key={k()} dir="ltr">{code}</code>);
       i = close + (e - i);
       continue;
     }
@@ -594,9 +608,17 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
   return out;
 }
 
+// The key of the blocks that are inside no other block.
+const TOP = 'b';
+
 // `tail` goes at the end of the last block: the mark that says a preview was
 // cut. It is added after parsing, so it never becomes part of a link or code.
+// A block at the top takes its direction from its own text, so an Arabic or
+// Hebrew paragraph reads right to left. What is inside it follows it: the
+// browser skips an element that has its own dir when it works out dir="auto".
+// Code has its own, so it reads left to right and never decides a block's.
 function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.ReactNode): React.ReactNode[] {
+  const dir = key === TOP ? 'auto' : undefined;
   return blocks.map((b, i) => {
     const k = `${key}.${i}`;
     const end = i === blocks.length - 1 ? tail : undefined;
@@ -617,7 +639,7 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
             {end}
           </React.Fragment>
         ) : (
-          <p key={k}>
+          <p key={k} dir={dir}>
             {inline(b.text, k)}
             {end}
           </p>
@@ -625,7 +647,7 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
       case 'h': {
         const Tag = `h${b.level}` as 'h1';
         return (
-          <Tag key={k} className={`md-h md-h${b.level}`}>
+          <Tag key={k} dir={dir} className={`md-h md-h${b.level}`}>
             {inline(b.text, k)}
             {end}
           </Tag>
@@ -633,7 +655,7 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
       }
       case 'code':
         return after(
-          <div key={k} className="md-code">
+          <div key={k} dir="ltr" className="md-code">
             <div className="md-code-h">
               <span className="md-lang">{b.lang}</span>
               <CopyButton text={b.code} />
@@ -646,22 +668,22 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
       case 'hr':
         return after(<hr key={k} />);
       case 'quote':
-        return <blockquote key={k}>{renderBlocks(b.blocks, k, false, end)}</blockquote>;
+        return <blockquote key={k} dir={dir}>{renderBlocks(b.blocks, k, false, end)}</blockquote>;
       case 'list': {
         const items = b.items.map((item, j) => (
           <li key={j}>{renderBlocks(item, `${k}.${j}`, b.tight, j === b.items.length - 1 ? end : undefined)}</li>
         ));
         return b.ordered ? (
-          <ol key={k} start={b.start === 1 ? undefined : b.start}>
+          <ol key={k} dir={dir} start={b.start === 1 ? undefined : b.start}>
             {items}
           </ol>
         ) : (
-          <ul key={k}>{items}</ul>
+          <ul key={k} dir={dir}>{items}</ul>
         );
       }
       case 'table':
         return after(
-          <div key={k} className="md-table">
+          <div key={k} dir={dir} className="md-table">
             <table>
               <thead>
                 <tr>
@@ -695,6 +717,6 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
 export function Markdown({ text, cut = false, files }: { text: string; cut?: boolean; files?: FileBase }) {
   const blocks = parseBlocks(text);
   if (cut && blocks.length === 0) return <p className="md-cut">…</p>;
-  const out = <>{renderBlocks(blocks, 'b', false, cut ? '…' : undefined)}</>;
+  const out = <>{renderBlocks(blocks, TOP, false, cut ? '…' : undefined)}</>;
   return files ? <FileBaseContext.Provider value={files}>{out}</FileBaseContext.Provider> : out;
 }

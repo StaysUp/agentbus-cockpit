@@ -202,6 +202,43 @@ describe('the Secrets page', () => {
     expect(c.textContent).not.toContain('key_0123456789abcdef');
   });
 
+  it.each(['returns old statuses', 'fails'] as const)('ignores an earlier list read that %s after a later write', async (outcome) => {
+    const { api, kept } = fakeControl();
+    const snapshot = () => [...kept.values()].map((s) => ({ ...s }));
+    let finishEarlier!: () => void;
+    const read = vi.fn(async () => snapshot());
+    api.list = read;
+    const c = await page(api);
+
+    // The first successful write starts a list read that does not finish yet.
+    read.mockImplementationOnce(() => {
+      const old = snapshot();
+      return new Promise<SecretStatus[]>((resolve, reject) => {
+        finishEarlier = () => outcome === 'fails' ? reject(new Error('old list failed')) : resolve(old);
+      });
+    });
+    await click(row(c, 'model/anthropic')!.querySelector('.key-set'));
+    await type(field(c)!, FAKE);
+    await click(c.querySelector('.key-save'));
+    await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+
+    // A second write succeeds and the newer read sees both secrets.
+    await click(row(c, 'model/openrouter')!.querySelector('.key-set'));
+    await type(field(c)!, FAKE2);
+    await click(c.querySelector('.key-save'));
+    await flush();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(state(c, 'model/anthropic')).toBe('set');
+    expect(state(c, 'model/openrouter')).toBe('set');
+
+    // An earlier response must not undo either row or add a stale error.
+    await act(async () => finishEarlier());
+    expect(state(c, 'model/anthropic')).toBe('set');
+    expect(state(c, 'model/openrouter')).toBe('set');
+    expect(c.textContent).not.toContain('old list failed');
+  });
+
   it('says so on a service that keeps no secrets', async () => {
     const c = await page({ list: async () => null, put: vi.fn(), remove: vi.fn() });
     expect(c.textContent).toContain('This service keeps no secrets.');
