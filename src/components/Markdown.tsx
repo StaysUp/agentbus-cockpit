@@ -363,7 +363,7 @@ const BARE_URL = /^https?:\/\/[^\s<>]+/i;
 function trimUrl(u: string, beforeUrl: string | undefined): string {
   const count = (s: string, c: string) => s.split(c).length - 1;
   let url = u;
-  for (;;) {
+  for (; ;) {
     const before = url;
     url = url.replace(/[.,;:!?'"*_~\u2026]+$/u, '');
     if (url.endsWith(')') && count(url, '(') < count(url, ')')) url = url.slice(0, -1);
@@ -541,7 +541,7 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
       if (m) {
         const url = trimUrl(m[0], s[i - 1]);
         const href = safeHref(url);
-        if (href && url.length > 'https://'.length) {
+        if (href) {
           push(
             <Link key={k()} href={href}>
               {url}
