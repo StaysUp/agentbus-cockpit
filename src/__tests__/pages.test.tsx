@@ -219,11 +219,16 @@ describe('turns at once on each machine row', () => {
     expect(row.textContent).toContain('Stored value changed (6).');
   });
 
-  it('Reset before the read does not leave the old number in the box', async () => {
-    const { row, input, read } = await savedSix();
+  it('Save and Reset go by the number saved, before the next read too', async () => {
+    const { row, input } = await savedSix();
+    expect(row.querySelector('.save-reset')).toBeNull();
+    await type(input, '7');
     await click(row.querySelector('.rn-atonce-reset'));
-    await read(6);
     expect(input.value).toBe('6');
+    expect(row.querySelector('.save-reset')).toBeNull();
+    // The number from before the save is a new edit now.
+    await type(input, '5');
+    expect(row.querySelector('.rn-atonce-save')).not.toBeNull();
   });
 
   it.each(['after the answer', 'with the answer'])('a read that left before the save and lands %s does not bring the old number back', async (when) => {

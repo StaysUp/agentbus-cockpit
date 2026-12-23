@@ -193,8 +193,9 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A newer read moves the number while nothing is typed; an unsaved edit is
-  // kept and notes that the stored value changed. base is the number a read is
-  // compared with: the last one read, or the one in the box at a save's answer.
+  // kept and notes that the stored value changed. base is the number taken as
+  // stored: the last one read, or the one in the box at a save's answer. The
+  // box and the next read are compared with it.
   const [base, setBase] = useState(cap);
   const [storedChanged, setStoredChanged] = useState(false);
   const box = useRef<HTMLInputElement>(null);
@@ -218,7 +219,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
   }
   const n = Number(text.trim());
   const bad = !/^\d+$/.test(text.trim()) || n < 1 || n > 64;
-  const changed = text.trim() !== String(cap);
+  const changed = text.trim() !== String(base);
   const send = (v: number | null) => {
     setBusy(true);
     setErr(null);
@@ -256,7 +257,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
         onChange={(e) => {
           setText(e.target.value);
           setErr(null);
-          if (e.target.value.trim() === String(cap)) setStoredChanged(false);
+          if (e.target.value.trim() === String(base)) setStoredChanged(false);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && changed && !bad) send(n);
