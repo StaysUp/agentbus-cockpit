@@ -38,6 +38,13 @@ describe('narrow.css', () => {
     expect(under).toMatch(/#right \.grid th\.wrap\s*\{\s*white-space:\s*normal/);
   });
 
+  it('a turn panel table scrolls sideways in its own box at every width, not only under 1200px', () => {
+    const appCss = readFileSync(new URL('../styles/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    // Outside every media query: drop the @media blocks, then look for the rule.
+    const topLevel = appCss.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g, '');
+    expect(topLevel).toMatch(/#right \.grid-scroll\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*auto/);
+  });
+
   it('no rule above 1200px', () => {
     expect(css).not.toMatch(/min-width:\s*(1[2-9]\d\d|[2-9]\d\d\d)px/);
   });
