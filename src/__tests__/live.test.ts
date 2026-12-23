@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isClosed, LiveDataSource, turnError } from '../data/LiveDataSource';
+import { isArchived, LiveDataSource, turnError } from '../data/LiveDataSource';
 import { CockpitEvent, SessionSummary } from '../types';
 import { ev, flush, until, untilAdvanced } from './helpers';
 
@@ -541,7 +541,7 @@ describe('LiveDataSource', () => {
   });
 });
 
-describe('closed and error fields, read before and after the service gives them', () => {
+describe('archived and error fields, read before and after the service gives them', () => {
   it('turnError takes a string or an object with a message, and nothing else', () => {
     expect(turnError('the relay refused')).toBe('the relay refused');
     expect(turnError({ message: 'quota reached', code: 429 })).toBe('quota reached');
@@ -551,12 +551,12 @@ describe('closed and error fields, read before and after the service gives them'
     expect(turnError(null)).toBeUndefined();
   });
 
-  it('isClosed takes true or a time', () => {
-    expect(isClosed(true)).toBe(true);
-    expect(isClosed('2026-11-11T09:00:00Z')).toBe(true);
-    expect(isClosed(false)).toBe(false);
-    expect(isClosed('')).toBe(false);
-    expect(isClosed(undefined)).toBe(false);
+  it('isArchived takes true or a time', () => {
+    expect(isArchived(true)).toBe(true);
+    expect(isArchived('2026-11-11T09:00:00Z')).toBe(true);
+    expect(isArchived(false)).toBe(false);
+    expect(isArchived('')).toBe(false);
+    expect(isArchived(undefined)).toBe(false);
   });
 });
 

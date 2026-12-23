@@ -235,6 +235,33 @@ describe('New agent from a package', () => {
     expect(posts(calls)[0].body).toEqual({ from: { package: 'test_lead' }, with: { harness: 'claude' }, description: role, home: 'person' });
   });
 
+  it('the description is held to 16384 bytes, not characters, and says what is left only when it is close', async () => {
+    const { src, calls } = live('ok');
+    await dialog(src);
+    const box = document.querySelector('.agent-form [name="description"]') as HTMLTextAreaElement;
+    const type = (text: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text);
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    const left = () => box.closest('label')!.querySelector('[role="status"]')?.textContent;
+    await type('a'.repeat(8192));
+    expect(left()).toBeUndefined();
+    // Half the limit in characters, one letter over it in bytes.
+    await type('я'.repeat(8193));
+    expect(left()).toBe('2 bytes too long');
+    await submit();
+    expect(posts(calls)).toHaveLength(0);
+    expect(document.querySelector('.agents-dialog')?.textContent).toContain('The description is 2 bytes too long.');
+    // At the limit; the line break at the end is not sent, so not counted.
+    const fits = 'я'.repeat(8192);
+    await type(`${fits}\n`);
+    expect(left()).toBe('0 bytes left');
+    await submit();
+    expect(posts(calls)).toHaveLength(1);
+    expect(posts(calls)[0].body).toMatchObject({ description: fits });
+  });
+
   it('picking a package keeps the Setup the person chose, and Create sends it', async () => {
     const { src, calls } = live('ok');
     await dialog(src);

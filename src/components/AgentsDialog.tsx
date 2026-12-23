@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Combo, ComboChoice, FieldLabel, Seg, Select } from "./Controls";
+import { Button, buttonClass, Combo, ComboChoice, FieldLabel, Seg, Select } from "./Controls";
 import { Dialog, DialogActions } from "./Dialog";
 import { Loading, Notice } from "./Notice";
 import { accessLabel, harnessName, MODE_NOTE, PRODUCT } from "../words";
 import { agentMode, DEFAULT_AGENT_MODE } from "../data/agentMode";
 import { agentHome, DEFAULT_AGENT_HOME, HOME_WORD } from "../data/agentHome";
-import { AccessOption, AgentFields, AgentHome, Harness, ModelList, RunnerInfo, SavedAgent, WorkspaceMode } from "../types";
+import { AccessOption, AgentFields, AgentHome, Harness, ModelList, RunnerInfo, SavedAgent, SecretStatus, WorkspaceMode } from "../types";
 import { CardHead } from "./ConnectStep";
-import { APIKey, KeysApi, OpenRouterKey, vendorKeys } from "./OpenRouterKey";
+import { MODEL_KEYS, modelSecret } from "./SecretsPage";
+import { follow, PAGE_PATHS } from "../page";
 import { ineligibleWords, ownSignIn, usesOwnLogin } from "./SignInDot";
 import { OPENROUTER_EMPTY, orderModels } from "../data/openRouterModels";
 import { AgentCreate, AgentPackage, fromPackageBody, given, modeOf, PackageSummary, startsOf } from "../data/packages";
@@ -31,9 +32,11 @@ interface AgentsDialogProps {
   edit?: SavedAgent;
   // Called after a save, so other screens can list the agents again.
   onChanged?: () => void;
-  // The keys control keeps: the key row of an agent on OpenRouter or a
-  // vendor's API key.
-  subscriptions?: KeysApi;
+  // The secrets control keeps (GET /api/v0/secrets): whether the key of an
+  // agent on OpenRouter or a vendor's API key is set. onOpenSecrets opens
+  // the Secrets page, where it is set. Absent: no key card.
+  secrets?: SecretStatus[] | null;
+  onOpenSecrets?: () => void;
   // The machines and what each reports of its CLIs' own sign-ins: an agent
   // on a plan uses its tool's own sign-in on the machine that runs the turn.
   machines?: RunnerInfo[];
@@ -92,6 +95,18 @@ const usable = (h: Harness) =>
 const accessesOf = (h?: Harness): AccessOption[] => h?.access ?? [];
 const firstAccess = (h?: Harness) => accessesOf(h).find((x) => !x.disabled);
 
+// The service's limit on a description, in UTF-8 bytes. A Cyrillic letter is
+// two, most CJK characters three.
+const DESCRIPTION_MAX = 16384;
+// How few bytes left are worth saying.
+const DESCRIPTION_CLOSE = 512;
+// The bytes left for a description, as it is sent (trimmed). Below zero: over.
+const descriptionLeft = (text: string) => DESCRIPTION_MAX - new TextEncoder().encode(text.trim()).length;
+const leftWords = (left: number) => {
+  const n = Math.abs(left);
+  return `${n} ${n === 1 ? "byte" : "bytes"} ${left < 0 ? "too long" : "left"}`;
+};
+
 function autoName(f: FormState, harnesses: Harness[]): string {
   const label = harnessName(f.harness, harnesses.find((h) => h.name === f.harness)?.label);
   return f.model ? `${label} · ${f.model}` : label;
@@ -142,7 +157,7 @@ function formOf(a: SavedAgent): FormState {
 }
 
 // The vendor whose list-models call a key's list comes from, by the key's
-// name in Settings.
+// vendor.
 const vendorOf: Record<string, string> = { anthropic: "Anthropic's", openai: "OpenAI's", gemini: "the Gemini API's" };
 
 // sourceText says where a list of models came from; keyName is the API key
@@ -176,7 +191,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   onClose,
   edit,
   onChanged,
-  subscriptions,
+  secrets,
+  onOpenSecrets,
   machines,
   stale,
   loadModels,
@@ -352,6 +368,11 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       setError("Give the agent a name.");
       return;
     }
+    const left = descriptionLeft(form.description);
+    if (left < 0) {
+      setError(`The description is ${leftWords(left)}.`);
+      return;
+    }
     setBusy(true);
     setError(null);
     let saved = false;
@@ -379,7 +400,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     if (m.label) modelLabels[m.id] = m.label;
   }
   const openRouter = form?.access === "openrouter";
-  // A key set in Settings that the access uses: the vendor's (access "api")
+  // A key set in Secrets that the access uses: the vendor's (access "api")
   // or a provider's, such as xAI's (access "xai"). The service names it.
   const apiKey = form?.access === "api" || (!openRouter && !!access?.key_name);
   // Suggested ids from the harness, then the rest of the AgentBus catalogue.
@@ -433,16 +454,19 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
               <label>
                 <FieldLabel name="Description" optional />
                 {/* Several lines: a package's role is a first line, a blank
-                    line, then more. 16 KiB, the framework's limit. */}
+                    line, then more. The service's limit is in bytes, which
+                    maxLength cannot count, so the box says what is left. */}
                 <textarea
                   name="description"
                   rows={4}
                   value={form.description}
                   onChange={(e) => update({ description: e.target.value })}
-                  maxLength={16384}
                   placeholder="What it is for, in a few words"
                   autoComplete="off"
                 />
+                {descriptionLeft(form.description) <= DESCRIPTION_CLOSE && (
+                  <span className="nd-note" role="status">{leftWords(descriptionLeft(form.description))}</span>
+                )}
               </label>
               <div className="nd-field">
                 <FieldLabel name="Mode" />
@@ -512,7 +536,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   {openRouter
                     ? `${PRODUCT} adds your OpenRouter key to each call.`
                     : apiKey
-                      ? `${PRODUCT} adds your ${vendorKeys[access?.key_name ?? ""]?.label ?? access?.label ?? "API key"} to each call.`
+                      ? `${PRODUCT} adds your ${MODEL_KEYS[access?.key_name ?? ""]?.label ?? access?.label ?? "API key"} to each call.`
                       : `Uses ${hName}'s own sign-in on the machine that runs the turn.`}
                 </span>
               </div>
@@ -524,10 +548,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   keysOffered={accessesOf(harness).some((x) => x.kind !== "subscription" && !x.disabled)}
                 />
               )}
-              {subscriptions && openRouter && <OpenRouterKey api={subscriptions} />}
-              {subscriptions && apiKey && access?.key_name && (
-                <APIKey key={access.key_name} api={subscriptions} name={access.key_name} onChange={() => readModels(true)} />
-              )}
+              {secrets && openRouter && <KeyCard vendor="openrouter" secrets={secrets} onOpen={onOpenSecrets} />}
+              {secrets && apiKey && access?.key_name && <KeyCard vendor={access.key_name} secrets={secrets} onOpen={onOpenSecrets} />}
               <label>
                 <FieldLabel name="Model" optional />
                 {access?.any_model ? (
@@ -655,6 +677,27 @@ const OwnSignInCard: React.FC<{
             : `Sign in to ${name}${ineligible ? " with an eligible account" : ""} on the machine that runs the turn${keysOffered ? ", or pick a key under Access" : ""}.`}
         </span>
       )}
+    </div>
+  );
+};
+
+// KeyCard is the key an agent on a key uses, laid out as the sign-in card:
+// set or not, and a link to Secrets, where it is set. The value is never
+// typed here.
+const KeyCard: React.FC<{ vendor: string; secrets: SecretStatus[]; onOpen?: () => void }> = ({ vendor, secrets, onOpen }) => {
+  const label = MODEL_KEYS[vendor]?.label ?? `${vendor} API key`;
+  const st = secrets.find((x) => x.name === modelSecret(vendor));
+  const ok = !!st?.set && !st.unusable;
+  return (
+    <div className="connect-step key-row" data-harness={vendor} data-phase={ok ? "connected" : "not-connected"}>
+      <CardHead name={label} ok={ok} state={st?.set && st.unusable ? "set it again" : st?.set ? "set" : "not set"}>
+        {onOpen && (
+          <a className={buttonClass("secondary", true, "key-open")} href={PAGE_PATHS.secrets} onClick={follow(onOpen)}>
+            Open Secrets
+          </a>
+        )}
+      </CardHead>
+      {!ok && <span className="nd-note">Set it in Secrets.</span>}
     </div>
   );
 };

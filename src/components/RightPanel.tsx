@@ -389,7 +389,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           <span>
             <span className={toolStateClass(e)}>{toolStateLabel(e)}</span>
             {' · '}
-            {(e.tool_output || '').slice(0, 80).replace(/\n/g, ' ')}
+            {clip(e.tool_output || '', 80).replace(/\n/g, ' ')}
           </span>
         );
       case 'turn.completed':
@@ -402,10 +402,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   };
 
   const renderEventDuration = (e: CockpitEvent) => {
-    if (e.kind === 'model.responded' && e.latency_ms) {
-      return formatDuration(e.latency_ms);
-    }
-    return '';
+    // A recorded 0 shows as 0ms; formatDuration gives '' when there is none.
+    return e.kind === 'model.responded' ? formatDuration(e.latency_ms) : '';
   };
 
   // With merge (the Events tab, one row per event), a request shows its paired
@@ -505,7 +503,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             </>
           ) : null}
 
-          {latency ? (
+          {formatDuration(latency) ? (
             <>
               <span>Latency</span>
               <span>{formatDuration(latency)}</span>
@@ -652,6 +650,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
               {detail.events.map((e) => {
                 const isOpen = expandedEventId === e.id;
                 const isDenied = e.tool_error;
+                const time = formatTime(e.time);
+                const label = e.tool_name ? `${e.kind} ${e.tool_name}` : e.kind;
                 return (
                   <React.Fragment key={e.id}>
                     <tr
@@ -663,7 +663,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                           type="button"
                           className="row-open"
                           aria-expanded={isOpen}
-                          aria-label={`${e.kind}${e.tool_name ? ` ${e.tool_name}` : ''} at ${formatTime(e.time)}`}
+                          aria-label={time ? `${label} at ${time}` : label}
                           onClick={(ev) => {
                             ev.stopPropagation();
                             toggleEventDetail(e.id);
@@ -672,7 +672,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                           {isOpen ? <DownIcon /> : <ChevIcon />}
                         </button>
                       </td>
-                      <td className="t">{formatTime(e.time)}</td>
+                      <td className="t">{time}</td>
                       <td>
                         <code className="ty">{e.kind}</code>
                       </td>

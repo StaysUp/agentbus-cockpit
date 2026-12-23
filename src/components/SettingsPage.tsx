@@ -13,19 +13,15 @@ import {
 import { ColHead, PageFrame } from "./PageFrame";
 import { Button, SaveReset, Seg, Switch } from "./Controls";
 import { follow, setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
-import { APIKey, KeysApi, OpenRouterKey } from "./OpenRouterKey";
-import { SubscriptionList } from "../types";
 import { ConfirmDialog } from "./Dialog";
 import { Loading, Notice } from "./Notice";
-import { KEPT, PRODUCT } from "../words";
 
 // The Settings page (/settings): what a person sets, and only that. Nothing
 // live and nothing read-only: the machines and the queue are the Machines
-// page. Six tabs, each at its own address (/settings#keys): Agents, Limits,
-// Context, Keys, Sandbox and Advanced. Every setting of the policy is a plain
-// control on its tab; Context also holds the instructions every turn gets;
-// Keys the keys control holds; Advanced the whole policy
-// as JSON. The page shows one snapshot (the policy and the instructions, read
+// page, and the keys are the Secrets page. Five tabs, each at its own address
+// (/settings#sandbox): Agents, Limits, Context, Sandbox and Advanced. Every
+// setting of the policy is a plain control on its tab; Context also holds the
+// instructions every turn gets; Advanced the whole policy as JSON. The page shows one snapshot (the policy and the instructions, read
 // together) with the person's edits over it. With nothing unsaved, a change
 // made elsewhere reads the whole snapshot again; with edits, nothing from the
 // service touches the page and one line says it changed elsewhere. Each tab
@@ -46,6 +42,7 @@ interface SettingsPageProps {
   // the Feedback box. The Settings row is left out here (this is that page).
   onApps?: () => void;
   onMachines?: () => void;
+  onSecrets?: () => void;
   onSettings?: () => void;
   version?: string;
   // The AgentBus card at the foot, the same as the cockpit's.
@@ -53,9 +50,6 @@ interface SettingsPageProps {
   streamUp?: boolean;
   onDisconnect?: () => void;
   disconnectLabel?: string;
-  // The keys control holds. Absent: a service that
-  // keeps none, and the Keys tab says so.
-  keys?: KeysApi;
   // How many settings.changed events named each setting (permissions,
   // instructions), counted by the cockpit from its stream. A count that moves
   // is a change made elsewhere.
@@ -119,6 +113,8 @@ interface Group {
   controls: Control[];
   // "How it applies": what the tab is about and how its settings apply.
   side: string[];
+  // A line of it only for a service whose policy holds key.
+  sideIf?: { key: string; line: string };
 }
 
 // The history budget's one line, under its control on Context.
@@ -130,7 +126,12 @@ export const BUDGET_LINE =
 // long; it goes only if nothing used it since and nothing in it is still not
 // applied.
 export const PUT_AWAY_LINE =
-  "Removes a copy once all its changes are applied or discarded and it has been quiet this long. A copy with changes not applied is always kept. 0 keeps every copy.";
+  "Removes a copy once all its changes are applied or discarded and it has been quiet this long. A copy with changes not applied is never put away. 0 turns it off.";
+
+// Retention's one line, under its control on Limits (jobs/lifecycle.go in the
+// framework).
+export const ARCHIVE_IDLE_LINE =
+  "Archives a session with no turn or message for this long, which removes its home and its copy. 0 is never.";
 
 const GROUPS: Group[] = [
   {
@@ -181,12 +182,18 @@ const GROUPS: Group[] = [
         line: "The most all the work from one of your turns may cost, at any depth. Past it, the next request is refused. 0 is off." },
       { key: "workspaces.put_away_after_minutes", name: "Put a copy away after", kind: { t: "number", whole: true }, unit: "minutes", optional: true, dflt: 30,
         line: PUT_AWAY_LINE },
+      { key: "workspaces.archive_idle_days", name: "Archive an idle session after", kind: { t: "number", whole: true }, unit: "days", optional: true, dflt: 7,
+        line: ARCHIVE_IDLE_LINE },
     ],
     side: [
       "How much a turn may cost, and how long a finished copy is kept.",
       "The cost counts every model call of your turn and of the work it asks for. A change applies from the next request.",
       "A copy with changes not applied is never put away.",
     ],
+    sideIf: {
+      key: "workspaces.archive_idle_days",
+      line: "Idle sessions are looked for once a day. A message brings an archived session back.",
+    },
   },
   {
     id: "context",
@@ -203,11 +210,7 @@ const GROUPS: Group[] = [
   },
 ];
 
-// The right column of Keys and Advanced, which hold no controls of GROUPS.
-const KEYS_SIDE = (keptLine: string) => [
-  `${PRODUCT} adds each key to its agents' calls. No runner or agent holds it. ${keptLine}`,
-  "An agent on a plan needs no key here. It uses its tool's own sign-in, on the machine that runs the turn.",
-];
+// The right column of Advanced, which holds no controls of GROUPS.
 const ADVANCED_SIDE = [
   "The whole policy as JSON, with the keys that have no row of their own.",
   "Save sends only the keys you changed. A key you leave out keeps its value.",
@@ -312,7 +315,7 @@ const minVersion = (...vs: (number | undefined)[]): number | undefined => {
   return known.length ? Math.min(...known) : undefined;
 };
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel, keys, changes, settingsVersion }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps, onMachines, onSecrets, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel, changes, settingsVersion }) => {
   // The page shows one snapshot, and the person's edits over it. A read
   // replaces the whole snapshot, and only while nothing is unsaved (or right
   // after a save). Nothing is merged into an edit.
@@ -465,7 +468,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
   dirty.advanced = !!storedPolicy && advDraft !== null && advDraft.v !== json(storedPolicy);
   // Each key save and each Remove is done at once, so nothing waits to be
   // saved.
-  dirty.keys = false;
   const anyDirty = SETTINGS_TABS.some((k) => dirty[k]);
   dirtyRef.current = anyDirty;
 
@@ -665,7 +667,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     agents: "Agents",
     limits: "Limits",
     context: "Context",
-    keys: "Keys",
     sandbox: "Sandbox",
     advanced: "Advanced",
   };
@@ -933,17 +934,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         </div>
       </>
     );
-    side = sidePanel(group.side);
-  } else if (part === "keys") {
-    main = (
-      <>
-        {head("Keys")}
-        <div className="colbody pg-body">
-          {keys ? <KeysPart api={keys} /> : <p className="empty">This service keeps no keys.</p>}
-        </div>
-      </>
-    );
-    side = sidePanel(KEYS_SIDE(KEPT.replace("It stays", "Each key stays")));
+    side = sidePanel(group.sideIf && group.sideIf.key in flatRead ? [...group.side, group.sideIf.line] : group.side);
   } else {
     main = (
       <>
@@ -1009,6 +1000,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
       onBack={onBack}
       onApps={onApps}
       onMachines={onMachines}
+      onSecrets={onSecrets}
       onSettings={onSettings}
       version={version}
       sourceLabel={sourceLabel}
@@ -1028,51 +1020,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
 export const SETTINGS_CONTROLS = [...new Set(CONTROLS.map(pkey))];
 
 const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
-
-// KeysPart is the Keys tab: the keys control holds (OpenRouter, then each
-// vendor's), and each token file a Connect left on control before 0.6.11,
-// with Remove. A heading over each group only when there are two.
-const KeysPart: React.FC<{ api: KeysApi }> = ({ api }) => {
-  const [list, setList] = useState<SubscriptionList | null | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
-  // Read again after a failed read, and after a Remove.
-  const [reads, setReads] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    setError(null);
-    api.list().then(
-      (l) => alive && setList(l),
-      (e: Error) => alive && setError(e.message),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [api, reads]);
-  if (error)
-    return (
-      <Notice kind="error">
-        {error}{" "}
-        <Button kind="link" onClick={() => setReads((n) => n + 1)}>
-          Read again
-        </Button>
-      </Notice>
-    );
-  if (list === undefined) return <Loading />;
-  if (list === null) return <p className="empty">This service keeps no keys.</p>;
-  return (
-    <div className="subs-list">
-      {/* OpenRouter has its own card; its api_keys entry is shown there, not
-          again by the vendor-key loop below. */}
-      <OpenRouterKey api={api} />
-      {Object.keys(list.api_keys ?? {})
-        .filter((name) => name !== "openrouter")
-        .sort()
-        .map((name) => (
-          <APIKey key={name} api={api} name={name} />
-        ))}
-    </div>
-  );
-};
 
 // shortWhen is a date and time short enough for one line of the side column:
 // "16 Nov, 15:47" in the reader's own locale and clock.

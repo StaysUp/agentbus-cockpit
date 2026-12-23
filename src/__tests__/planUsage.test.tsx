@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AgentsColumn } from '../components/AgentsColumn';
 import { isReset, leftNow, planLine, shortLabel, shortLine, stale, usageOf, windowLabel } from '../components/PlanUsage';
-import { CockpitEvent, DataSource, PlanReading, SavedAgent, SubscriptionList } from '../types';
+import { CockpitEvent, DataSource, PlanReading, RunnerInfo, SavedAgent, SubscriptionList } from '../types';
 import { ev, flushTurns, liveReplay, render, unmountAll, until } from './helpers';
 
 // Local times, so the line reads the same in every time zone.
@@ -101,16 +101,64 @@ describe('a reading with no number', () => {
 describe('usageOf', () => {
   it('lists the readings shortest window first, one of unknown length last', () => {
     const odd = { ...fiveHour, window: 'primary', window_minutes: undefined };
-    expect(usageOf(claude, subs([weekly, odd, fiveHour]))?.map((p) => p.window)).toEqual(['5h', '7d', 'primary']);
+    expect(usageOf(claude, subs([weekly, odd, fiveHour]), null, now)?.map((p) => p.window)).toEqual(['5h', '7d', 'primary']);
   });
   it('is nothing before a reading, for a harness not connected, or for another access', () => {
-    expect(usageOf(claude, subs())).toBeUndefined();
-    expect(usageOf(claude, subs([]))).toBeUndefined();
-    expect(usageOf(codex, subs([fiveHour]))).toBeUndefined();
-    expect(usageOf(claude, undefined)).toBeUndefined();
-    expect(usageOf({ ...claude, access: 'api' }, subs([fiveHour]))).toBeUndefined();
+    expect(usageOf(claude, subs(), null, now)).toBeUndefined();
+    expect(usageOf(claude, subs([]), null, now)).toBeUndefined();
+    expect(usageOf(codex, subs([fiveHour]), null, now)).toBeUndefined();
+    expect(usageOf(claude, undefined, null, now)).toBeUndefined();
+    expect(usageOf({ ...claude, access: 'api' }, subs([fiveHour]), null, now)).toBeUndefined();
     const off: SubscriptionList = { subscriptions: [{ harness: 'claude', connected: false, expired: false, usage: [fiveHour] }] };
-    expect(usageOf(claude, off)).toBeUndefined();
+    expect(usageOf(claude, off, null, now)).toBeUndefined();
+  });
+});
+
+const runner = (id: string): RunnerInfo => ({ id, name: id, role: 'runner', online: true, last_seen: iso(now), labels: [], harnesses: [] });
+const on = (id: string, p: Partial<PlanReading>): PlanReading => ({ ...weekly, runner: id, ...p });
+const noNumber = { used_percent: undefined } as unknown as Partial<PlanReading>;
+
+describe('which readings show', () => {
+  const shown = (usage: PlanReading[], runners: RunnerInfo[] | null | undefined) =>
+    usageOf(claude, subs(usage), runners, now)?.map((p) => leftNow(p, now));
+  const both = (a: PlanReading, b: PlanReading) => [[a, b], [b, a]];
+
+  it('shows the least left of two windows of one length', () => {
+    for (const u of both(on('r1', { window: 'gemini-weekly', used_percent: 75 }), on('r1', { window: '3p-weekly', used_percent: 0 }))) {
+      expect(shown(u, [runner('r1')])).toEqual([25]);
+    }
+  });
+  it("never shows a retired runner's reading, even alone or the lowest", () => {
+    expect(shown([on('old', { used_percent: 99 })], [runner('r1')])).toBeUndefined();
+    expect(shown([on('old', { used_percent: 99 }), on('r1', { used_percent: 10 })], [runner('r1')])).toEqual([90]);
+  });
+  it("shows codex's 68% used on a current runner, not 36% on a retired one", () => {
+    for (const usage of both(on('old', { window: 'secondary', used_percent: 36 }), on('r1', { window: 'secondary', used_percent: 68 }))) {
+      const list: SubscriptionList = { subscriptions: [{ harness: 'codex', usage }] };
+      expect(usageOf(codex, list, [runner('r1')], now)?.map((p) => p.used_percent)).toEqual([68]);
+    }
+  });
+  it('shows the lower of two current runners', () => {
+    for (const u of both(on('r1', { used_percent: 40 }), on('r2', { used_percent: 60 }))) {
+      expect(shown(u, [runner('r1'), runner('r2')])).toEqual([40]);
+    }
+  });
+  it("keeps each runner's newest reading of a window, though an older one had less left", () => {
+    for (const u of both(on('r1', { used_percent: 90, read_at: iso(minutes(-60)) }), on('r1', { used_percent: 5 }))) {
+      expect(shown(u, [runner('r1')])).toEqual([95]);
+    }
+  });
+  it('lets an unknown reading neither hide a known one nor count as full', () => {
+    const known = on('r1', { used_percent: 75, read_at: iso(minutes(-60)) });
+    const reset = on('r2', { used_percent: 90, resets_at: iso(minutes(-1)) });
+    for (const other of [on('r1', noNumber), on('r2', noNumber), on('r1', { window: '3p-weekly', ...noNumber }), reset]) {
+      for (const u of both(known, other)) expect(shown(u, [runner('r1'), runner('r2')])).toEqual([25]);
+    }
+    expect(shown([on('r1', noNumber)], [runner('r1')])).toEqual([undefined]);
+  });
+  it('shows no reading that names a runner while the runner list is not known', () => {
+    expect(shown([on('r1', {})], undefined)).toBeUndefined();
+    expect(shown([on('r1', {})], null)).toBeUndefined();
   });
 });
 
@@ -142,6 +190,22 @@ describe('the Agents column', () => {
     const other = rowOf(r.container, 'codex');
     expect(other.querySelector('.quota')).toBeNull();
     expect(other.querySelector('.plan-line')).toBeNull();
+  });
+  it("reads the bar and its tooltip from the current runners' lowest reading", async () => {
+    const r = await render(
+      <AgentsColumn
+        agents={[claude]}
+        selectedAgentId={null}
+        onSelectAgent={() => undefined}
+        machines={[runner('r1')]}
+        subscriptions={subs([on('r1', { window: 'gemini-weekly', used_percent: 75 }), on('r1', { window: '3p-weekly', used_percent: 0 }), on('old', { used_percent: 99 })])}
+      />
+    );
+    const row = rowOf(r.container, 'claude');
+    expect(barOf(row).getAttribute('aria-valuenow')).toBe('25');
+    expect(barOf(row).className).toBe('quota');
+    expect(barOf(row).getAttribute('title')).toMatch(/^Weekly limit · 25% left/);
+    expect(row.querySelector('.plan-line')).toBeNull();
   });
   it('shows one window on the bar only, its words on hover', async () => {
     const r = await render(

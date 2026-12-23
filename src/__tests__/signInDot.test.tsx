@@ -2,13 +2,13 @@
 // A sign-in dot on each saved agent, and beside the picker near Send: green
 // when it can run, yellow when it cannot yet. An agent on a plan reads its
 // tool's own sign-in from what the machines report; one on a key reads the
-// keys. A click opens Machines for a plan, Keys for a key.
+// secrets. A click opens Machines for a plan, Secrets for a key.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { signInOf } from '../components/SignInDot';
-import { CockpitEvent, DataSource, Harness, RunnerInfo, SavedAgent, SubscriptionList } from '../types';
+import { CockpitEvent, DataSource, Harness, RunnerInfo, SavedAgent, SecretStatus, SubscriptionList } from '../types';
 import { click, ev, flush, liveReplay, render, unmountAll, until } from './helpers';
 
 const SAVED: SavedAgent[] = [
@@ -49,10 +49,15 @@ function events(): CockpitEvent[] {
   ];
 }
 
-function source(subs: SubscriptionList = SUBS, agents: () => SavedAgent[] = () => SAVED) {
+// No secret set.
+const NONE: SecretStatus[] = [];
+const OR_SET: SecretStatus[] = [{ name: 'model/openrouter', set: true, version: '1' }];
+
+function source(secrets: SecretStatus[] = NONE, agents: () => SavedAgent[] = () => SAVED) {
   const base = liveReplay(events());
   const resumable = <T extends { resumable?: boolean }>(list: T[]) => list.map((s) => ({ ...s, resumable: true }));
-  const listSubscriptions = vi.fn(async () => subs);
+  const listSubscriptions = vi.fn(async () => SUBS);
+  const listSecrets = vi.fn(async () => secrets);
   const src: DataSource = {
     ...base.source,
     getSessions: async () => resumable(await base.source.getSessions()),
@@ -60,6 +65,9 @@ function source(subs: SubscriptionList = SUBS, agents: () => SavedAgent[] = () =
     listAgents: async () => agents(),
     sendMessage: vi.fn(async (id: string) => ({ session: id, turn: 'Tnext', state: 'working' as const })),
     listSubscriptions,
+    listSecrets,
+    putSecret: vi.fn(),
+    removeSecret: vi.fn(),
     listRunners: async () => MACHINES,
     getSettings: async () => ({ value: { version: 1 } as never, etag: '"1"' }),
     getPolicy: async () => ({ value: {}, etag: '"1"' }),
@@ -67,7 +75,7 @@ function source(subs: SubscriptionList = SUBS, agents: () => SavedAgent[] = () =
     getInstructions: async () => ({ value: '', etag: '"1"' }),
     putInstructions: async (t) => ({ value: t, etag: '"1"' }),
   };
-  return { src, listSubscriptions };
+  return { src, listSubscriptions, listSecrets };
 }
 
 
@@ -85,10 +93,10 @@ describe('signInOf', () => {
   const claude = SAVED[0];
   const router = SAVED[2];
   it('is green when a machine reports the tool signed in, and names it', () => {
-    expect(signInOf(claude, SUBS, MACHINES)).toEqual({ ok: true, title: 'Claude Code is signed in on mac' });
+    expect(signInOf(claude, NONE, MACHINES)).toEqual({ ok: true, title: 'Claude Code is signed in on mac' });
   });
   it('does not mark a plan agent ready when its signed-in machine is offline', () => {
-    expect(signInOf(claude, SUBS, [{ ...MACHINES[0], online: false }])).toEqual({
+    expect(signInOf(claude, NONE, [{ ...MACHINES[0], online: false }])).toEqual({
       ok: false,
       title: 'Claude Code has no online signed-in machine; mac is offline',
     });
@@ -98,39 +106,43 @@ describe('signInOf', () => {
       { ...MACHINES[0], online: false },
       { ...MACHINES[0], id: 'r2', name: 'linux', harnesses: [{ name: 'claude', found: true, login: 'no' }] },
     ];
-    expect(signInOf(claude, SUBS, machines)).toEqual({ ok: false, title: 'Claude Code is not signed in on linux' });
+    expect(signInOf(claude, NONE, machines)).toEqual({ ok: false, title: 'Claude Code is not signed in on linux' });
   });
   it('keeps an online machine with an uncheckable login unknown', () => {
     const machines = [
       { ...MACHINES[0], online: false },
       { ...MACHINES[0], id: 'r2', name: 'linux', harnesses: [{ name: 'claude', found: true, login: 'unknown', reason: 'no_status_command' }] },
     ];
-    expect(signInOf(claude, SUBS, machines)).toBeUndefined();
+    expect(signInOf(claude, NONE, machines)).toBeUndefined();
   });
   it('is yellow when the machines report the tool not signed in, and never says connect', () => {
-    const no = signInOf(SAVED[1], SUBS, MACHINES);
+    const no = signInOf(SAVED[1], NONE, MACHINES);
     expect(no).toEqual({ ok: false, title: 'Codex is not signed in on mac' });
     expect(no!.title).not.toMatch(/connect/i);
   });
   it('shows nothing for a plan agent until the machines are read, when there are none, or none reports', () => {
-    expect(signInOf(claude, SUBS, undefined)).toBeUndefined();
-    expect(signInOf(claude, SUBS, null)).toBeUndefined();
-    expect(signInOf(claude, SUBS, [])).toBeUndefined();
+    expect(signInOf(claude, NONE, undefined)).toBeUndefined();
+    expect(signInOf(claude, NONE, null)).toBeUndefined();
+    expect(signInOf(claude, NONE, [])).toBeUndefined();
     const unknown = [{ ...MACHINES[0], harnesses: [{ name: 'claude', found: true, login: 'unknown' }] }];
-    expect(signInOf(claude, SUBS, unknown)).toBeUndefined();
+    expect(signInOf(claude, NONE, unknown)).toBeUndefined();
   });
-  it('is green for an OpenRouter agent with a key set in Settings or in its environment variable', () => {
-    expect(signInOf(router, SUBS)).toEqual({ ok: false, title: 'OpenRouter key is not set — open Settings to add it' });
-    expect(signInOf(router, { ...SUBS, api_keys: { openrouter: { set: true } } })).toEqual({ ok: true, title: 'OpenRouter key is set' });
-    // Its key_env being set where control runs shows it set, from env_keys.
-    expect(signInOf(router, { ...SUBS, env_keys: { OPENROUTER_API_KEY: true } })).toEqual({ ok: true, title: 'OpenRouter key is set' });
-    expect(signInOf(router, { ...SUBS, env_keys: { OPENROUTER_API_KEY: false } })?.ok).toBe(false);
+  it('is green for an OpenRouter agent with its key set in Secrets, and asks to set again one that cannot be used', () => {
+    expect(signInOf(router, NONE)).toEqual({ ok: false, title: 'OpenRouter key is not set — open Secrets to add it' });
+    expect(signInOf(router, OR_SET)).toEqual({ ok: true, title: 'OpenRouter key is set' });
+    expect(signInOf(router, [{ name: 'model/openrouter', set: true, unusable: true }])).toEqual({
+      ok: false,
+      title: 'OpenRouter key cannot be used — set it again in Secrets',
+    });
+    // Another secret is not its key.
+    expect(signInOf(router, [{ name: 'model/anthropic', set: true }])?.ok).toBe(false);
     expect(signInOf(router, undefined)).toBeUndefined();
+    expect(signInOf(router, null)).toBeUndefined();
   });
-  it('shows an api agent from its vendor key in subscriptions', () => {
+  it('shows an api agent from its vendor key in Secrets', () => {
     const api = { ...claude, access: 'api' };
-    expect(signInOf(api, SUBS)).toEqual({ ok: false, title: 'Anthropic API key is not set — open Settings to add it' });
-    expect(signInOf(api, { ...SUBS, api_keys: { anthropic: { set: true } } })).toEqual({ ok: true, title: 'Anthropic API key is set' });
+    expect(signInOf(api, NONE)).toEqual({ ok: false, title: 'Anthropic API key is not set — open Secrets to add it' });
+    expect(signInOf(api, [{ name: 'model/anthropic', set: true }])).toEqual({ ok: true, title: 'Anthropic API key is set' });
     expect(signInOf(api, undefined)).toBeUndefined();
   });
 });
@@ -162,53 +174,51 @@ describe('the sign-in dot in the cockpit', () => {
     expect([...r.container.querySelectorAll('#agents button')].some((b) => /connect/i.test(b.textContent ?? ''))).toBe(false);
   });
 
-  it('turns an OpenRouter agent green when a key is set in Settings', async () => {
-    const { src } = source({ ...SUBS, api_keys: { openrouter: { set: true } } });
+  it('turns an OpenRouter agent green when its key is set in Secrets', async () => {
+    const { src } = source(OR_SET);
     const r = await render(<App dataSource={src} />);
     await until(() => rowDot(r.container, 'or') !== null, 'the dot');
     expect(rowDot(r.container, 'or')!.getAttribute('data-signin')).toBe('ok');
     expect(rowDot(r.container, 'or')!.getAttribute('title')).toBe('OpenRouter key is set');
   });
 
-  it('opens Settings on Keys when clicked, without picking the agent', async () => {
-    const { src, listSubscriptions } = source();
+  it('opens Secrets when clicked, without picking the agent', async () => {
+    const { src, listSecrets } = source();
     const r = await render(<App dataSource={src} />);
     await until(() => rowDot(r.container, 'codex') !== null, 'the dots');
     // Codex is picked, as the newest session ran on it; the dot is clicked
     // on another agent's row.
     expect(r.container.querySelector('#agents [data-agent="codex"]')!.classList.contains('on')).toBe(true);
-    const reads = listSubscriptions.mock.calls.length;
+    const reads = listSecrets.mock.calls.length;
     await click(rowDot(r.container, 'or'));
     await flush();
-    expect(window.location.pathname).toBe('/settings');
-    // An OpenRouter agent's dot opens Keys, where its key is set.
-    expect(window.location.hash).toBe('#keys');
-    await until(() => r.container.querySelector('[data-part="keys"]') !== null, 'the Keys tab');
-    expect(r.container.querySelector('[data-part="keys"]')!.getAttribute('aria-current')).toBe('true');
-    expect(r.container.querySelector('.pg-main .colhead')!.textContent).toContain('Keys');
-    // Back on the cockpit, the subscriptions are read again.
+    // An OpenRouter agent's dot opens Secrets, where its key is set.
+    expect(window.location.pathname).toBe('/secrets');
+    await until(() => r.container.querySelector('[data-secret="model/openrouter"]') !== null, 'the Secrets page');
+    expect(r.container.querySelector('[data-part="models"]')!.getAttribute('aria-current')).toBe('true');
+    // Back on the cockpit, the secrets are read again.
     await act(async () => {
       window.history.replaceState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     await until(() => rowDot(r.container, 'codex') !== null, 'the cockpit again');
-    expect(listSubscriptions.mock.calls.length).toBeGreaterThan(reads);
+    expect(listSecrets.mock.calls.length).toBeGreaterThan(reads);
     expect(r.container.querySelector('#agents [data-agent="or"]')!.classList.contains('on')).toBe(false);
     expect(r.container.querySelector('#agents [data-agent="codex"]')!.classList.contains('on')).toBe(true);
   });
 
-  it('reads the agents again with the subscriptions on coming back, so a key set in Settings shows', async () => {
-    let subs: SubscriptionList = SUBS;
-    const { src } = source(SUBS);
-    src.listSubscriptions = async () => subs;
+  it('reads the secrets again on coming back, so a key set in Secrets shows', async () => {
+    let secrets: SecretStatus[] = NONE;
+    const { src } = source();
+    src.listSecrets = async () => secrets;
     const r = await render(<App dataSource={src} />);
     await until(() => rowDot(r.container, 'or') !== null, 'the dot');
     expect(rowDot(r.container, 'or')!.getAttribute('data-signin')).toBe('no');
     await click(rowDot(r.container, 'or'));
     await flush();
-    expect(window.location.pathname).toBe('/settings');
-    // The key is now set in Settings: the subscriptions read says so.
-    subs = { ...SUBS, api_keys: { openrouter: { set: true } } };
+    expect(window.location.pathname).toBe('/secrets');
+    // The key is now set in Secrets: the secrets read says so.
+    secrets = OR_SET;
     await act(async () => {
       window.history.replaceState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
@@ -217,7 +227,7 @@ describe('the sign-in dot in the cockpit', () => {
     // And removed: the read says so, and the dot turns yellow again.
     await click(rowDot(r.container, 'or'));
     await flush();
-    subs = SUBS;
+    secrets = NONE;
     await act(async () => {
       window.history.replaceState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));

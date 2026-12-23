@@ -1,86 +1,25 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SubscriptionApi } from '../components/ConnectStep';
-import { APIKey } from '../components/OpenRouterKey';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { signInOf } from '../components/SignInDot';
 import { LiveDataSource } from '../data/LiveDataSource';
-import { Harness, SubscriptionList } from '../types';
+import { Harness, SecretStatus } from '../types';
 import { click, flush, render } from './helpers';
 
 // Fake keys: no one's credential.
 const FAKE_ANTH = 'sk-ant-api03-fake0000111122223333';
 
-// A fake control that keeps each vendor's key and never sends one back.
-function fakeApi() {
-  const kept: Record<string, string> = {};
-  const list = async (): Promise<SubscriptionList> => ({
-    subscriptions: [],
-    api_keys: Object.fromEntries(['anthropic', 'gemini', 'openai', 'openrouter', 'xai'].map((n) => [n, kept[n] ? { set: true, set_at: '2026-11-13T10:00:00Z' } : { set: false }])),
-  });
-  const api: SubscriptionApi = {
-    list: vi.fn(list),
-    connect: vi.fn(),
-    get: vi.fn(),
-    input: vi.fn(),
-    setKey: vi.fn(),
-    removeKey: vi.fn(),
-    setAPIKey: vi.fn(async (n: string, k: string) => {
-      kept[n] = k;
-    }),
-    removeAPIKey: vi.fn(async (n: string) => {
-      delete kept[n];
-    }),
-  };
-  return { api, kept };
-}
+const NONE: SecretStatus[] = [];
+const ANTH_SET: SecretStatus[] = [{ name: 'model/anthropic', set: true, version: '3' }];
 
-async function type(input: HTMLInputElement, value: string) {
+// A link's click as a browser sends it: cancelable, so the cockpit's own
+// move replaces the browser's.
+async function follow(el: Element | null | undefined) {
   await act(async () => {
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-    set.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
+    el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
   });
 }
-
-describe('APIKey', () => {
-  it('sends the Anthropic key once by its name, then shows only that it is set, and removes it', async () => {
-    const f = fakeApi();
-    const { container } = await render(<APIKey api={f.api} name="anthropic" />);
-    await flush();
-    expect(container.textContent).toContain('Anthropic API key');
-    expect(container.textContent).toContain('Used by Claude Code agents on an API key.');
-    expect(container.querySelector('input[name="anthropic_key"]')).toBeNull();
-    await click(container.querySelector('.key-set'));
-    const input = container.querySelector('input[name="anthropic_key"]') as HTMLInputElement;
-    expect(input.type).toBe('password');
-    await type(input, ` ${FAKE_ANTH}\n`);
-    await click(container.querySelector('.key-save'));
-    await flush();
-    expect(f.api.setAPIKey).toHaveBeenCalledWith('anthropic', FAKE_ANTH);
-    expect(f.api.setKey).not.toHaveBeenCalled();
-    expect(container.querySelector('.cs-status')?.textContent).toBe('set');
-    expect(container.querySelector('input[name="anthropic_key"]')).toBeNull();
-    expect(container.innerHTML).not.toContain(FAKE_ANTH);
-    await click(container.querySelector('.key-remove'));
-    // Remove asks first.
-    await click(container.querySelector('.confirm-go'));
-    await flush();
-    expect(f.api.removeAPIKey).toHaveBeenCalledWith('anthropic');
-    expect(container.querySelector('.cs-status')?.textContent).toBe('not set');
-    expect(container.querySelector('.key-set')?.textContent).toBe('Set key');
-    expect(container.querySelector('input[name="anthropic_key"]')).toBeNull();
-  });
-
-  it('shows no row for a control too old to list the vendor keys', async () => {
-    const f = fakeApi();
-    f.api.list = vi.fn(async () => ({ subscriptions: [] }));
-    const { container } = await render(<APIKey api={f.api} name="anthropic" />);
-    await flush();
-    expect(container.querySelector('.key-row')).toBeNull();
-  });
-});
 
 describe('The API key agent form', () => {
   const harnesses: Harness[] = [
@@ -96,16 +35,30 @@ describe('The API key agent form', () => {
     } as Harness,
   ];
 
-  it('shows the Anthropic key row, starts with no model, and saves access api', async () => {
-    const f = fakeApi();
+  it('shows whether the Anthropic key is set, points to Secrets, starts with no model, and saves access api', async () => {
     const createAgent = vi.fn(async () => ({}) as never);
+    const onOpenSecrets = vi.fn();
     const { container } = await render(
-      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} subscriptions={f.api} />,
+      <AgentsDialog
+        loadHarnesses={async () => harnesses}
+        createAgent={createAgent}
+        updateAgent={vi.fn()}
+        onClose={() => undefined}
+        secrets={NONE}
+        onOpenSecrets={onOpenSecrets}
+      />,
     );
     await flush();
     await click(container.querySelector('[data-access="api"]'));
     await flush();
-    expect(container.querySelector('.key-row[data-harness="anthropic"]')).not.toBeNull();
+    const card = container.querySelector('.key-row[data-harness="anthropic"]');
+    expect(card?.querySelector('.cs-status')?.textContent).toBe('not set');
+    // No field for the key here: it is set in Secrets.
+    expect(container.querySelector('input[type="password"]')).toBeNull();
+    expect(card?.querySelector('.key-open')?.getAttribute('href')).toBe('/secrets');
+    await follow(card?.querySelector('.key-open'));
+    expect(onOpenSecrets).toHaveBeenCalledTimes(1);
+    expect(createAgent).not.toHaveBeenCalled();
     // The access choice reads only "API key"; the row and note say whose.
     expect(container.querySelector('[data-access="api"]')?.textContent).toBe('API key');
     expect(container.textContent).toContain('AgentBus adds your Anthropic API key');
@@ -118,79 +71,66 @@ describe('The API key agent form', () => {
   });
 });
 
-describe('The models of an API key agent', () => {
-  it("reads the vendor's list on access api, says where it came from, and reads it again once the key is saved", async () => {
-    const f = fakeApi();
-    const harnesses: Harness[] = [
-      {
-        name: 'claude',
-        label: 'Claude Code',
-        found: true,
-        runners: [],
-        access: [{ kind: 'api', label: 'Anthropic API key', models: [], any_model: true, key_name: 'anthropic' }],
-      } as Harness,
-    ];
-    const loadModels = vi.fn(async (harness: string, access: string) => ({
-      harness,
-      access,
-      source: 'api',
-      models: f.kept.anthropic ? [{ id: 'claude-opus-5-5', label: 'Claude Opus 5.5' }] : [],
-      ...(f.kept.anthropic ? { fetched_at: '2026-11-13T10:00:00Z' } : { error: 'set your Anthropic API key in Settings' }),
-    }));
-    const { container } = await render(
-      <AgentsDialog loadHarnesses={async () => harnesses} loadModels={loadModels} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} subscriptions={f.api} />,
-    );
-    await flush();
-    await click(container.querySelector('[data-access="api"]'));
-    await flush();
-    expect(loadModels).toHaveBeenCalledWith('claude', 'api', false);
-    await click(container.querySelector('.key-set'));
-    await type(container.querySelector('input[name="anthropic_key"]') as HTMLInputElement, FAKE_ANTH);
-    await click(container.querySelector('.key-save'));
-    await flush();
-    await flush();
-    expect(loadModels).toHaveBeenLastCalledWith('claude', 'api', true);
-    expect(container.querySelector('.ad-models')?.textContent).toContain('List updated');
-    expect(container.innerHTML).not.toContain(FAKE_ANTH);
-  });
-});
-
 describe('signInOf and API key agents', () => {
-  it('says whether the vendor key is set, from the subscriptions', () => {
+  it('says whether the vendor key is set, from the secrets', () => {
     const a = { id: 'a', name: 'x', harness: 'claude', access: 'api', created: '', updated: '' };
-    expect(signInOf(a as never, { subscriptions: [], api_keys: { anthropic: { set: true } } })?.ok).toBe(true);
-    expect(signInOf(a as never, { subscriptions: [], api_keys: { anthropic: { set: false } } })?.ok).toBe(false);
-    expect(signInOf(a as never, { subscriptions: [] })?.ok).toBe(false);
+    expect(signInOf(a as never, ANTH_SET)?.ok).toBe(true);
+    expect(signInOf(a as never, [{ name: 'model/anthropic', set: true, unusable: true }])?.ok).toBe(false);
+    expect(signInOf(a as never, NONE)?.ok).toBe(false);
     expect(signInOf(a as never, null)).toBeUndefined();
   });
 });
 
-describe('LiveDataSource and the vendor keys', () => {
+describe('LiveDataSource and the secrets', () => {
   afterEach(() => vi.unstubAllGlobals());
   const BASE = 'http://cockpit.test';
 
-  it('sends a vendor key in the body of a PUT to its own path only, and reads back only whether each is set', async () => {
-    const seen: { method: string; url: string; body?: string }[] = [];
+  it('sends a value in the body of a PUT only, with If-None-Match for a new one and If-Match to replace or remove', async () => {
+    const seen: { method: string; url: string; headers: Record<string, string>; body?: string }[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string, init?: RequestInit) => {
-        seen.push({ method: init?.method ?? 'GET', url: input, body: init?.body as string | undefined });
-        if (input.endsWith('/api/v0/subscriptions')) {
-          return new Response(JSON.stringify({ subscriptions: [], api_keys: { anthropic: { set: true, set_at: '2026-11-13T10:00:00Z' }, openai: { set: false }, bad: 'x' } }), {
-            status: 200,
-          });
+        seen.push({ method: init?.method ?? 'GET', url: input, headers: (init?.headers ?? {}) as Record<string, string>, body: init?.body as string | undefined });
+        if (input.endsWith('/api/v0/secrets')) {
+          return new Response(
+            JSON.stringify({ secrets: [{ name: 'model/anthropic', set: true, set_at: '2026-12-21T10:00:00Z', set_by: { kind: 'person', key_id: 'key_0123456789abcdef', key_name: 'first key' }, version: '3' }, { bad: 1 }] }),
+            { status: 200 },
+          );
         }
+        if (init?.method === 'PUT') return new Response(JSON.stringify({ name: 'model/anthropic', set: true }), { status: 200, headers: { ETag: '"4"' } });
         return new Response(null, { status: 204 });
       }),
     );
     const src = new LiveDataSource({ baseUrl: BASE });
-    await src.setAPIKey('anthropic', FAKE_ANTH);
-    await src.removeAPIKey('anthropic');
-    const list = await src.listSubscriptions();
-    expect(seen[0]).toEqual({ method: 'PUT', url: `${BASE}/api/v0/subscriptions/anthropic/key`, body: JSON.stringify({ key: FAKE_ANTH }) });
-    expect(seen[1]).toMatchObject({ method: 'DELETE', url: `${BASE}/api/v0/subscriptions/anthropic/key` });
-    expect(seen.every((s) => !s.url.includes(FAKE_ANTH))).toBe(true);
-    expect(list?.api_keys).toEqual({ anthropic: { set: true, set_at: '2026-11-13T10:00:00Z' }, openai: { set: false } });
+    const made = await src.putSecret('model/anthropic', FAKE_ANTH);
+    await src.putSecret('model/anthropic', FAKE_ANTH, '4');
+    await src.removeSecret('model/anthropic', '4');
+    const list = await src.listSecrets();
+    expect(seen[0]).toMatchObject({ method: 'PUT', url: `${BASE}/api/v0/secrets/model/anthropic`, body: JSON.stringify({ value: FAKE_ANTH }) });
+    expect(seen[0].headers['If-None-Match']).toBe('*');
+    expect(seen[0].headers['If-Match']).toBeUndefined();
+    // The new version, from the ETag.
+    expect(made.version).toBe('4');
+    expect(seen[1].headers['If-Match']).toBe('"4"');
+    expect(seen[1].headers['If-None-Match']).toBeUndefined();
+    expect(seen[2]).toMatchObject({ method: 'DELETE', url: `${BASE}/api/v0/secrets/model/anthropic` });
+    expect(seen[2].headers['If-Match']).toBe('"4"');
+    expect(seen.every((x) => !x.url.includes(FAKE_ANTH))).toBe(true);
+    expect(list).toEqual([{ name: 'model/anthropic', set: true, set_at: '2026-12-21T10:00:00Z', set_by: { kind: 'person', key_id: 'key_0123456789abcdef', key_name: 'first key' }, version: '3' }]);
+  });
+
+  it("throws the API's words with its status, and reads a 404 list as none", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) =>
+        input.endsWith('/api/v0/secrets')
+          ? new Response('', { status: 404 })
+          : new Response(JSON.stringify({ error: 'version changed' }), { status: 412 }),
+      ),
+    );
+    const src = new LiveDataSource({ baseUrl: BASE });
+    expect(await src.listSecrets()).toBeNull();
+    await expect(src.putSecret('model/openai', 'x', '1')).rejects.toMatchObject({ message: 'version changed', status: 412 });
   });
 });
 
@@ -208,16 +148,15 @@ describe('The provider agent form', () => {
     } as Harness,
   ];
 
-  it('shows the xAI key row, starts with its first model, and saves access xai', async () => {
-    const f = fakeApi();
+  it('shows the xAI key card, starts with its first model, and saves access xai', async () => {
     const createAgent = vi.fn(async () => ({}) as never);
     const { container } = await render(
-      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} subscriptions={f.api} />,
+      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} secrets={[{ name: 'model/xai', set: true }]} />,
     );
     await flush();
     await click(container.querySelector('[data-access="xai"]'));
     await flush();
-    expect(container.querySelector('.key-row[data-harness="xai"]')).not.toBeNull();
+    expect(container.querySelector('.key-row[data-harness="xai"] .cs-status')?.textContent).toBe('set');
     expect(container.textContent).toContain('xAI API key');
     expect(container.textContent).toContain('AgentBus adds your xAI API key');
     expect((container.querySelector('input[name="model"]') as HTMLInputElement).value).toBe('grok-4.7');

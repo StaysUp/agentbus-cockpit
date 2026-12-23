@@ -24,14 +24,6 @@ export interface SubscriptionApi {
   input: (harness: string, line: string) => Promise<void>;
   // Stops the running login. Absent: a service without it, and no Cancel.
   cancel?: (harness: string) => Promise<void>;
-  // Set and remove the OpenRouter key kept on control. Absent: a service
-  // without them, and no OpenRouter key row.
-  setKey?: (key: string) => Promise<void>;
-  removeKey?: () => Promise<void>;
-  // Set and remove a vendor's API key kept on control, by its name
-  // (anthropic, openai, gemini). Absent: no API key rows.
-  setAPIKey?: (name: string, key: string) => Promise<void>;
-  removeAPIKey?: (name: string) => Promise<void>;
 }
 
 // pollMs is how often a running login is read again.

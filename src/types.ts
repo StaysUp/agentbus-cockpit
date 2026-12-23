@@ -1,9 +1,11 @@
+import type { Told } from './data/listEvents';
 import type { WorkspaceOutcome } from './data/outcome';
 import type { Compaction, Policy, SettingsInfo, Versioned } from './data/settings';
 import type { FolderInfo } from './data/folders';
 import type { FolderListing } from './data/folderBrowse';
 import type { TurnState } from './data/turnState';
 import type { MessageState, Sent } from './data/steer';
+import type { IntegrationsApi } from './data/integrations';
 import type { AgentCreate, AgentPackage, MadeFrom, PackageSummary } from './data/packages';
 export interface Usage {
   input_tokens: number;
@@ -131,8 +133,12 @@ export interface Turn {
   // for, and the prompt is that result. kind asked: another session's turn
   // asked for this one. Absent for a turn the person started.
   origin?: TurnOrigin;
+  // AgentBus queued it to go on with a turn whose vendor could not be reached
+  // (origin kind retry).
+  retry?: boolean;
   state: TurnState;
-  // Why the turn failed, in the service's own words, when it says.
+  // Why the turn failed, or why a continue was dropped, in the service's own
+  // words, when it says.
   error?: string;
   // A turn of the shell agent (a "!" line), once it ended: its exit code,
   // how many bytes it wrote (from the list), and the end of what it wrote
@@ -267,8 +273,8 @@ export interface SessionSummary {
   // (POST /api/v0/turns with session).
   resumable?: boolean;
   // True when the session is archived (PATCH archived: true): hidden from the
-  // default list. Only a view -- the session keeps its copy and can still take
-  // a turn -- so the cockpit still offers Send. Reversible.
+  // default list. It can still take a turn, so the cockpit still offers Send.
+  // From 0.7.2 its home and its copy are removed (data/lifecycle.ts).
   archived?: boolean;
   // The origin of the session's first turn (GET /api/v0/sessions): kind asked
   // when an agent's turn asked for this session (ask_agent). Absent for a
@@ -306,9 +312,9 @@ export interface AccessOption {
   // subscription. A name the vendor refuses fails the turn in its words.
   any_model?: boolean;
   key_env?: string;
-  // For api: the key it uses, as Settings names it (anthropic, openai, gemini).
-  // Whether a key is set is on GET /api/v0/subscriptions (api_keys, env_keys),
-  // not here.
+  // For api: the key it uses, by its vendor (anthropic, openai, gemini). It
+  // is the secret model/<key_name>; whether it is set is on GET
+  // /api/v0/secrets, not here.
   key_name?: string;
 }
 
@@ -871,6 +877,9 @@ export interface SubscriptionState {
 export interface PlanReading {
   // The vendor's name for it: 5h or 7d (claude), primary or secondary (codex).
   window: string;
+  // The runner it was read from, by its id in GET /api/v0/runners. That
+  // runner may be retired since. Absent from an older service.
+  runner?: string;
   // Its length, such as 300 or 10080. Absent when the vendor did not say.
   window_minutes?: number;
   // 0 to 100; it can pass 100 over the limit.
@@ -884,14 +893,36 @@ export interface PlanReading {
 }
 export interface SubscriptionList {
   subscriptions: SubscriptionState[];
-  // Whether each vendor's key (anthropic, openai, gemini, openrouter) is set
-  // on control, by name. The one place a stored key's "is it set" is answered.
-  // Never a key. Absent: a control too old to keep them.
-  api_keys?: Record<string, { set: boolean; set_at?: string }>;
-  // Whether each environment variable a saved openrouter agent names in
-  // key_env is set where control runs, by name. Never a value. Absent: a
-  // control too old to report it.
-  env_keys?: Record<string, boolean>;
+}
+
+// Who set a secret, as the API's By type says it. kind is person (through
+// an API key) or agent (a turn's own token); agentbus is in the type for a
+// note's sender only. The key fields are absent before 0.6.15.
+export interface SecretSetter {
+  kind: string;
+  key_id?: string;
+  key_name?: string;
+  agent?: string;
+  session?: string;
+  turn?: string;
+}
+
+// One secret control keeps, as GET /api/v0/secrets lists it: never its value.
+// The list holds only what is set; a name it leaves out is not set.
+export interface SecretStatus {
+  // kind/name, such as model/anthropic or integration/github.
+  name: string;
+  set: boolean;
+  // Set, but control cannot read it (a key it can no longer open): set it
+  // again.
+  unusable?: boolean;
+  set_at?: string;
+  // Who set it (the API's By): kind person, through a key (key_id,
+  // key_name), or agent, a Direct agent's turn (agent, session, turn).
+  set_by?: SecretSetter;
+  source?: string;
+  // Sent back in If-Match to replace or remove it.
+  version?: string;
 }
 
 // One command (or several, from one reply) a person must allow or refuse, as
@@ -1017,9 +1048,6 @@ export interface DataSource {
   // it shows, refuse it, or remove an offline runner. Each rejects with the
   // API's own words.
   readRunners?(): Promise<RunnersRead | null>;
-  // One runner (GET /api/v0/runners/{id}), read again on its runner.reported
-  // event. null when the service does not know it.
-  getRunner?(id: string): Promise<RunnerInfo | null>;
   approveMachine?(id: string, code: string): Promise<void>;
   refuseMachine?(id: string): Promise<void>;
   removeRunner?(id: string): Promise<void>;
@@ -1043,6 +1071,11 @@ export interface DataSource {
   // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts),
   // from the same OpenAPI description. App reads it once, beside steers.
   takesSessionAgent?(): Promise<boolean>;
+  // Whether the stream says every change of the turn list, the ons and the
+  // runners, and what the Machines page needs besides
+  // (data/listEvents.ts), from the OpenAPI description of the build that
+  // answers now. Asked each time the stream starts or comes back.
+  tellsLists?(): Promise<Told>;
   // GET /api/v0/sessions/{id}/messages/{message}: where a message stands
   // (data/steer.ts). null for an answer the cockpit cannot read.
   getMessage?(session: string, message: string): Promise<MessageState | null>;
@@ -1067,13 +1100,15 @@ export interface DataSource {
   connectInput?(harness: string, line: string): Promise<void>;
   // DELETE /api/v0/subscriptions/<harness>/connect: stop a running login.
   cancelConnect?(harness: string): Promise<void>;
-  // PUT and DELETE /api/v0/subscriptions/openrouter/key: set the OpenRouter
-  // key on control, sent once and never read back, or remove it.
-  setOpenRouterKey?(key: string): Promise<void>;
-  // PUT and DELETE /api/v0/subscriptions/<name>/key for a vendor's API key.
-  setAPIKey?(name: string, key: string): Promise<void>;
-  removeAPIKey?(name: string): Promise<void>;
-  removeOpenRouterKey?(): Promise<void>;
+  // The secrets control keeps (/api/v0/secrets): null when the service keeps
+  // none (404). A value is sent once and never read back. putSecret sends
+  // If-None-Match: * without a version, If-Match with one; removeSecret
+  // sends If-Match. A refusal throws the API's words, with its status.
+  listSecrets?(): Promise<SecretStatus[] | null>;
+  putSecret?(name: string, value: string, version?: string): Promise<SecretStatus>;
+  removeSecret?(name: string, version: string): Promise<void>;
+  // The integrations (data/integrations.ts); null on a service without them.
+  integrations?(): Promise<IntegrationsApi | null>;
   // The settings routes (/api/v0/settings), for the Settings page.
   getSettings?(): Promise<Versioned<SettingsInfo>>;
   getPolicy?(): Promise<Versioned<Policy>>;
@@ -1120,12 +1155,19 @@ export interface DataSource {
   // A source that can name sessions has this: a new title for one. Rejects
   // with an Error in the API's own words.
   renameSession?(sessionId: string, title: string): Promise<void>;
-  // Archive a session (true) or un-archive it (false): only a view, so it
-  // hides the session from the default list and removes nothing; the session
-  // keeps its copy and can still take a turn. 'ok' when done, 'running' when
+  // Archive a session (true) or un-archive it (false). archiveRemoves says
+  // what an archive does. 'ok' when done, 'running' when
   // the session has not finished a turn on this service yet (so it has no
   // record to carry the flag). Rejects with the API's words.
   archiveSession?(sessionId: string, archived: boolean): Promise<'ok' | 'running'>;
+  // Whether an archive removes the session's home and copy
+  // (data/lifecycle.ts), from the OpenAPI description of the build that
+  // answers now. False: it only hides the session. Rejects when it is not
+  // known.
+  archiveRemoves?(): Promise<boolean>;
+  // The session's session.archived and files.removed events, oldest first.
+  // Rejects with the API's words.
+  getArchiveEvents?(sessionId: string): Promise<CockpitEvent[]>;
   // A source that keeps a record has this: every event of one session, oldest
   // first, as the API sends them. Rejects with the API's words. onProgress is
   // told how many events have been read after each page; aborting signal

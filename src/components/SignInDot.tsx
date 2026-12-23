@@ -1,5 +1,6 @@
 import React from 'react';
-import { RunnerInfo, RunnerHarness, SavedAgent, SubscriptionList } from '../types';
+import { RunnerInfo, RunnerHarness, SavedAgent, SecretStatus } from '../types';
+import { MODEL_KEYS, modelSecret } from './SecretsPage';
 import { harnessName } from '../words';
 
 // A saved agent's sign-in, as one dot: green when it can run, yellow when
@@ -8,18 +9,24 @@ import { harnessName } from '../words';
 //
 // An agent on a plan uses its tool's own sign-in on the machine that runs
 // the turn, so its dot reads what each machine reports of that tool (GET
-// /api/v0/runners, login). An agent on a key reads the keys control keeps
-// (GET /api/v0/subscriptions): api_keys, and the environment variables
-// agents name in key_env (env_keys).
+// /api/v0/runners, login). An agent on a key reads the secrets control keeps
+// (GET /api/v0/secrets): its vendor's model/<vendor>.
 export interface SignIn {
   ok: boolean;
   title: string;
 }
 
-// The key an agent on access "api" uses, by its harness: the label a person
-// reads, and the api_keys name it is stored under on subscriptions.
-const apiKeyLabel: Record<string, string> = { claude: 'Anthropic API key', codex: 'OpenAI API key', agy: 'Gemini API key' };
-const apiKeyName: Record<string, string> = { claude: 'anthropic', codex: 'openai', agy: 'gemini' };
+// The vendor whose key an agent on access "api" uses, by its harness.
+const apiKeyVendor: Record<string, string> = { claude: 'anthropic', codex: 'openai', agy: 'gemini' };
+
+// keyVendorOf is the vendor whose model key an agent on a key uses:
+// OpenRouter's, its harness's vendor on access "api", or a provider's own
+// (access "xai"). Undefined for an agent on a plan.
+export function keyVendorOf(agent: SavedAgent): string | undefined {
+  if (agent.access === 'subscription') return undefined;
+  if (agent.access === 'api') return apiKeyVendor[agent.harness];
+  return agent.access && MODEL_KEYS[agent.access] ? agent.access : undefined;
+}
 
 // loginOf is a CLI's own sign-in on its machine as one word: yes, no,
 // ineligible or unknown, from login, or from signed_in on a service before
@@ -101,11 +108,11 @@ export function ownSignIn(harness: string, machines: RunnerInfo[] | null | undef
 }
 
 // signInOf is the dot for agent, or undefined when nothing can say yet: the
-// machines or the keys are not read (or the service keeps none), or the
-// agent's access is none of subscription, openrouter or api.
+// machines or the secrets are not read (or the service keeps none), or the
+// agent's access is neither a plan nor a model key.
 export function signInOf(
   agent: SavedAgent,
-  subs: SubscriptionList | null | undefined,
+  secrets: SecretStatus[] | null | undefined,
   machines?: RunnerInfo[] | null,
 ): SignIn | undefined {
   if (agent.access === 'subscription') {
@@ -120,26 +127,17 @@ export function signInOf(
     // No machine says either way: nothing to say.
     return undefined;
   }
-  if (!subs) return undefined; // the one source; nothing to say until it is read
-  if (agent.access === 'openrouter') {
-    // A key set in Settings, or the environment variable the agent names.
-    const inSettings = subs.api_keys?.openrouter?.set;
-    const inEnv = agent.key_env ? subs.env_keys?.[agent.key_env] : undefined;
-    if (inSettings || inEnv) return { ok: true, title: 'OpenRouter key is set' };
-    return { ok: false, title: 'OpenRouter key is not set — open Settings to add it' };
-  }
-  if (agent.access === 'api') {
-    // The vendor's key set in Settings, by the name it is stored under.
-    const key = apiKeyLabel[agent.harness] ?? `${harnessName(agent.harness)}'s API key`;
-    return subs.api_keys?.[apiKeyName[agent.harness]]?.set
-      ? { ok: true, title: `${key} is set` }
-      : { ok: false, title: `${key} is not set — open Settings to add it` };
-  }
-  return undefined;
+  const vendor = keyVendorOf(agent);
+  if (!vendor || !secrets) return undefined; // the one source; nothing to say until it is read
+  const label = MODEL_KEYS[vendor].label;
+  const st = secrets.find((s) => s.name === modelSecret(vendor));
+  if (st?.set && st.unusable) return { ok: false, title: `${label} cannot be used — set it again in Secrets` };
+  if (st?.set) return { ok: true, title: `${label} is set` };
+  return { ok: false, title: `${label} is not set — open Secrets to add it` };
 }
 
 // SignInDot is the dot itself, in the Machines page's dot style. With onOpen
-// a click opens where to fix it: Machines for a plan, Settings → Keys for a
+// a click opens where to fix it: Machines for a plan, Secrets for a
 // key. It is a span with a button's role, as it sits inside an agent row that is itself a
 // button.
 export const SignInDot: React.FC<{ signIn: SignIn | undefined; onOpen?: () => void }> = ({ signIn, onOpen }) => {

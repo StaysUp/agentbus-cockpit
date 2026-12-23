@@ -3,12 +3,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextStep } from '../components/NextStep';
 import { nextStep } from '../data/nextStep';
-import { RunnerInfo, SavedAgent, SubscriptionList } from '../types';
+import { RunnerInfo, SavedAgent, SecretStatus } from '../types';
 import { click, render, unmountAll } from './helpers';
 
 const CLAUDE: SavedAgent = { id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' };
 const CODEX: SavedAgent = { id: 'codex', name: 'Codex', harness: 'codex', access: 'subscription' };
-const subs = (): SubscriptionList => ({ subscriptions: [] });
+const subs = (): SecretStatus[] => [];
 // One machine, and what it reports of each CLI's own sign-in.
 const machines = (claude: boolean, codex = false): RunnerInfo[] => [
   {

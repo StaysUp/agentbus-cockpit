@@ -12,6 +12,7 @@ interface ColumnFootProps {
   onCockpit?: () => void;
   onApps?: () => void;
   onMachines?: () => void;
+  onSecrets?: () => void;
   onSettings?: () => void;
   // The AgentBus card: its build, the live dot, where the data comes from, and
   // Disconnect.
@@ -32,6 +33,7 @@ export const ColumnFoot: React.FC<ColumnFootProps> = ({
   onCockpit,
   onApps,
   onMachines,
+  onSecrets,
   onSettings,
   version,
   sourceLabel = '',
@@ -45,6 +47,7 @@ export const ColumnFoot: React.FC<ColumnFootProps> = ({
       onCockpit={onCockpit}
       onApps={onApps}
       onMachines={onMachines}
+      onSecrets={onSecrets}
       onSettings={onSettings}
       version={version}
     />

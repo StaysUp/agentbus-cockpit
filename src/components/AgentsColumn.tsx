@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { RunnerInfo, SavedAgent, SubscriptionList } from '../types';
+import { RunnerInfo, SavedAgent, SecretStatus, SubscriptionList } from '../types';
 import { ColumnFoot } from './ColumnFoot';
 import { PlanUsage, usageOf } from './PlanUsage';
 import { SignInDot, signInOf } from './SignInDot';
 import { Button, FoldButton, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { ModeIcon } from './Icons';
+import { agentHome } from '../data/agentHome';
 import { agentMode, MODE_WORD } from '../data/agentMode';
 
 interface AgentsColumnProps {
@@ -24,20 +25,25 @@ interface AgentsColumnProps {
   onAddAgent?: () => void;
   onEditAgent?: (agent: SavedAgent) => void;
   onRemoveAgent?: (agentId: string) => Promise<void>;
+  // Removing an agent removes its own home too (data/lifecycle.ts).
+  removesHome?: boolean;
   // Given only when the source serves apps (GET /api/v0/tools): opens the Apps page.
   onApps?: () => void;
   // Given only when the source keeps settings: opens the Settings page.
   onMachines?: () => void;
+  onSecrets?: () => void;
   onSettings?: () => void;
   // The service's build, from GET /api/v0/version, shown on the AgentBus card.
   version?: string;
-  // The subscriptions control keeps (GET /api/v0/subscriptions), for each
-  // agent's sign-in dot and how much of its plan is left; undefined before
-  // the first read, null when the service keeps none. onOpenSignIn opens
-  // the Settings tab where the agent's key or login is.
+  // The subscriptions control keeps (GET /api/v0/subscriptions), for how
+  // much of each agent's plan is left; undefined before
+  // the first read, null when the service keeps none.
   subscriptions?: SubscriptionList | null;
+  // The secrets control keeps (GET /api/v0/secrets), for the dot of an agent
+  // on a key. onOpenSignIn opens where the agent's key or login is.
+  secrets?: SecretStatus[] | null;
   // The machines and what each reports of its CLIs' own sign-ins, for the
-  // dot of an agent on a plan.
+  // dot of an agent on a plan, and for which plan readings still count.
   machines?: RunnerInfo[] | null;
   onOpenSignIn?: (agent: SavedAgent) => void;
 }
@@ -57,11 +63,14 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
   onAddAgent,
   onEditAgent,
   onRemoveAgent,
+  removesHome,
   onApps,
   onMachines,
+  onSecrets,
   onSettings,
   version,
   subscriptions,
+  secrets,
   machines,
   onOpenSignIn,
 }) => {
@@ -87,7 +96,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
             <>
               <span className={`mark ${a.harness}`}>
                 {agentMark(a)}
-                <SignInDot signIn={signInOf(a, subscriptions, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />
+                <SignInDot signIn={signInOf(a, secrets, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />
               </span>
               <span className="ag-t">
                 <b>
@@ -95,7 +104,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
                   {agentMode(a) && <ModeIcon mode={agentMode(a)!} label={MODE_WORD[agentMode(a)!]} title={modeTitle(a)} />}
                 </b>
                 <span className="q-l">{savedLine(a)}</span>
-                <PlanUsage usage={usageOf(a, subscriptions)} />
+                <PlanUsage usage={usageOf(a, subscriptions, machines)} />
               </span>
             </>
           );
@@ -137,7 +146,11 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
         <ConfirmDialog
           className="ag-remove-ask"
           title={`Remove ${removing.name}?`}
-          line="Its sessions stay. You can add the agent again."
+          line={
+            removesHome && agentHome(removing) === 'agent'
+              ? 'Its sessions stay. Its own home is removed from every machine. You can add the agent again.'
+              : 'Its sessions stay. You can add the agent again.'
+          }
           action="Remove"
           busyAction="Removing…"
           onConfirm={() => onRemoveAgent(removing.id)}
@@ -152,6 +165,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
         current="cockpit"
         onApps={onApps}
         onMachines={onMachines}
+        onSecrets={onSecrets}
         onSettings={onSettings}
         version={version}
         sourceLabel={sourceLabel}

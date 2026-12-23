@@ -3,8 +3,8 @@ import React, { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { BUDGET_LINE, PUT_AWAY_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
-import { SETTINGS_TABS } from '../page';
+import { ARCHIVE_IDLE_LINE, BUDGET_LINE, PUT_AWAY_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
+import { pageOf, SETTINGS_TABS } from '../page';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { changeOf, flatPolicy, homeFilesOf, isEmpty, lines, nestPolicy, Policy, SettingsApi, SettingsInfo } from '../data/settings';
 import { click, ev, flush, jsonl, panelOpen, render, unmountAll, until } from './helpers';
@@ -20,7 +20,7 @@ function policy(): Policy {
     home_files: [],
     limits: { max_cost_usd_per_tree: 0 },
     agent_api: { apply: false },
-    workspaces: { put_away_after_minutes: 30 },
+    workspaces: { put_away_after_minutes: 30, archive_idle_days: 7 },
     context: { history_budget: 0.4 },
   };
 }
@@ -174,28 +174,11 @@ describe('the Settings page', () => {
   // the right column only where a rule needs explaining.
   it('holds only what you set: no lead line, nothing live or read-only, and no tab names another', async () => {
     const { api } = fakeApi();
-    const keys = {
-      list: vi.fn(async () => ({
-        subscriptions: [
-          {
-            harness: 'claude',
-            usage_known: true,
-            usage: [{ window: '5h', window_minutes: 300, used_percent: 40, read_at: new Date().toISOString() }],
-          },
-        ],
-        api_keys: {},
-        env_keys: {},
-      })),
-      setKey: vi.fn(),
-      removeKey: vi.fn(),
-      setAPIKey: vi.fn(),
-      removeAPIKey: vi.fn(),
-    };
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} keys={keys} />);
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     const names: Record<string, string> = {
       sandbox: 'Sandbox', agents: 'Agents', limits: 'Limits',
-      context: 'Context', keys: 'Keys', advanced: 'Advanced',
+      context: 'Context', advanced: 'Advanced',
     };
     const sides: string[] = [];
     for (const tab of SETTINGS_TABS) {
@@ -222,77 +205,13 @@ describe('the Settings page', () => {
     expect(sides).toEqual([...SETTINGS_TABS]);
   });
 
-  it('Keys shows the keys, no old token files, no plan usage, with no Connect', async () => {
+  it('holds no Keys tab: keys are the Secrets page, its own address', async () => {
     const { api } = fakeApi();
-    const keys = {
-      list: vi.fn(async () => ({
-        subscriptions: [
-          {
-            harness: 'claude',
-            // A token file left from before 0.6.11: the Keys tab never shows it.
-            left_at: '2026-11-20T10:00:00Z',
-            usage_known: true,
-            usage: [{ window: '5h', window_minutes: 300, used_percent: 40, read_at: new Date().toISOString() }],
-          },
-          { harness: 'codex', usage_known: false },
-        ],
-        api_keys: { anthropic: { set: true }, openrouter: { set: false } },
-        env_keys: {},
-      })),
-      setKey: vi.fn(),
-      removeKey: vi.fn(),
-      setAPIKey: vi.fn(),
-      removeAPIKey: vi.fn(),
-    };
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} keys={keys} />);
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
-    await pick(container, '[data-part="keys"]');
-    await flush();
-    await flush();
-    const text = container.textContent ?? '';
-    // The OpenRouter key once, then each vendor's.
-    expect([...text.matchAll(/OpenRouter key/g)]).toHaveLength(1);
-    expect(text).not.toContain('openrouter API key');
-    expect(text).toContain('Anthropic API key');
-    // No Connect anywhere.
-    expect(container.querySelector('.connect-step:not(.key-row)')).toBeNull();
-    expect([...container.querySelectorAll('button')].some((b) => /^connect/i.test(b.textContent ?? ''))).toBe(false);
-    // Plan usage is shown elsewhere, never here.
-    expect(container.querySelector('[aria-label="Plan usage"], [role="meter"]')).toBeNull();
-    // No old stored tokens: no group, no heading, no Remove.
-    expect(text).not.toContain('Old stored tokens');
-    expect(container.querySelector('[aria-label="Old stored tokens"]')).toBeNull();
-    // No line points at another tab.
-    expect(container.querySelector('.pg-main a')).toBeNull();
-    // One group: no heading.
-    expect(container.querySelector('.pg-main .pg-ctl-h')).toBeNull();
-  });
-
-  it('Keys says so on a service that keeps none, and a failed read says why and reads again', async () => {
-    const { api } = fakeApi();
-    const { container: none } = await render(<SettingsPage api={api} onBack={() => {}} />);
-    await flush();
-    await pick(none, '[data-part="keys"]');
-    expect(none.textContent).toContain('This service keeps no keys.');
-
-    const keys = {
-      list: vi
-        .fn()
-        .mockRejectedValueOnce(new Error('agentbus answered 502'))
-        .mockResolvedValue({ subscriptions: [], api_keys: { anthropic: { set: false } } }),
-      setAPIKey: vi.fn(),
-      removeAPIKey: vi.fn(),
-    };
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} keys={keys} />);
-    await flush();
-    await pick(container, '[data-part="keys"]');
-    await flush();
-    expect(container.textContent).toContain('agentbus answered 502');
-    await click(button(container, 'Read again'));
-    await flush();
-    await flush();
-    expect(container.textContent).not.toContain('agentbus answered 502');
-    expect(container.textContent).toContain('Anthropic API key');
+    expect(container.querySelector('[data-part="keys"]')).toBeNull();
+    expect(container.textContent).not.toMatch(/API key|OpenRouter key/);
+    expect(pageOf('/secrets')).toBe('secrets');
   });
 
   it('shows no versions, but when the settings last changed in the header', async () => {
@@ -318,10 +237,10 @@ describe('the Settings page', () => {
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     const parts = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => x.getAttribute('data-part'));
-    expect(parts).toEqual(['agents', 'limits', 'context', 'keys', 'sandbox', 'advanced']);
+    expect(parts).toEqual(['agents', 'limits', 'context', 'sandbox', 'advanced']);
     // Each tab by its name alone: no line under it.
     const heads = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => x.textContent);
-    expect(heads).toEqual(['Agents', 'Limits', 'Context', 'Keys', 'Sandbox', 'Advanced']);
+    expect(heads).toEqual(['Agents', 'Limits', 'Context', 'Sandbox', 'Advanced']);
     expect(container.querySelector('.pg-list .pr-m2')).toBeNull();
     // No OS differences anywhere on the page.
     for (const g of parts) {
@@ -340,7 +259,7 @@ describe('the Settings page', () => {
     const groups: Record<string, string[]> = {
       sandbox: ['allow', 'ask', 'forbid', 'allow.tool', 'ask.tool', 'forbid.tool'],
       agents: ['agent_api.apply'],
-      limits: ['limits.max_cost_usd_per_tree', 'workspaces.put_away_after_minutes'],
+      limits: ['limits.max_cost_usd_per_tree', 'workspaces.put_away_after_minutes', 'workspaces.archive_idle_days'],
       context: ['context.history_budget', 'instructions'],
     };
     for (const [g, keys] of Object.entries(groups)) {
@@ -382,6 +301,8 @@ describe('the Settings page', () => {
     expect(container.querySelector('textarea[name="instructions"]')).not.toBeNull();
     await pick(container, '[data-part="limits"]');
     expect(container.querySelector('[data-key="workspaces.put_away_after_minutes"]')).toBeNull();
+    expect(container.querySelector('[data-key="workspaces.archive_idle_days"]')).toBeNull();
+    expect(container.querySelector('.pg-side')!.textContent).not.toMatch(/archive/i);
   });
 
   it('puts Agents may apply on Agents, with one line, true in every mode', async () => {
@@ -514,12 +435,30 @@ describe('the Settings page', () => {
     expect(api.patchPolicy.mock.calls[0][0]).toEqual({ workspaces: { put_away_after_minutes: 45 } });
   });
 
+  it('sets how many idle days archive a session: 7 as read, 0 for never', async () => {
+    const { api } = fakeApi();
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    await pick(container, '[data-part="limits"]');
+    const at = 'workspaces.archive_idle_days';
+    const row = container.querySelector(`[data-key="${at}"]`)!;
+    expect(row.querySelector('.pg-note')!.textContent).toBe(ARCHIVE_IDLE_LINE);
+    expect(row.textContent).toContain('days');
+    expect((row.querySelector('input') as HTMLInputElement).value).toBe('7');
+    expect(container.querySelector('.pg-side')!.textContent).toContain('A message brings an archived session back.');
+    await setValue(container.querySelector(`input[name="${at}"]`), '0');
+    await click(button(container, 'Save'));
+    await flush();
+    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ workspaces: { archive_idle_days: 0 } });
+  });
+
   it('takes a number only as plain digits, in every number box', async () => {
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     const boxes = [
       { part: 'limits', key: 'workspaces.put_away_after_minutes', error: 'A whole number, 0 or more.', ok: ['45', '0'] },
+      { part: 'limits', key: 'workspaces.archive_idle_days', error: 'A whole number, 0 or more.', ok: ['30', '0'] },
       { part: 'limits', key: 'limits.max_cost_usd_per_tree', error: 'A number, 0 or more.', ok: ['2.5', '.5', '5.'] },
       { part: 'context', key: 'context.history_budget', error: 'A share from 1 to 100.', ok: ['30', '0.5', '.5', '100'] },
     ];
@@ -865,9 +804,9 @@ describe('the Settings page', () => {
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('limits');
-    await pick(container, '[data-part="keys"]');
-    expect(window.location.pathname + window.location.hash).toBe('/settings#keys');
-    expect(container.querySelector('.pg-list [data-part="keys"]')!.getAttribute('href')).toBe('/settings#keys');
+    await pick(container, '[data-part="sandbox"]');
+    expect(window.location.pathname + window.location.hash).toBe('/settings#sandbox');
+    expect(container.querySelector('.pg-list [data-part="sandbox"]')!.getAttribute('href')).toBe('/settings#sandbox');
     // A new hash opens its tab.
     await act(async () => {
       window.history.replaceState(null, '', '/settings#context');

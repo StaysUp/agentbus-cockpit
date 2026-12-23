@@ -16,6 +16,7 @@ interface PageFrameProps {
   onBack: () => void;
   onApps?: () => void;
   onMachines?: () => void;
+  onSecrets?: () => void;
   onSettings?: () => void;
   version?: string;
   sourceLabel?: string;
@@ -43,6 +44,7 @@ export const PageFrame: React.FC<PageFrameProps> = ({
   onBack,
   onApps,
   onMachines,
+  onSecrets,
   onSettings,
   version,
   sourceLabel,
@@ -67,6 +69,7 @@ export const PageFrame: React.FC<PageFrameProps> = ({
         onCockpit={onBack}
         onApps={onApps}
         onMachines={onMachines}
+        onSecrets={onSecrets}
         onSettings={onSettings}
         version={version}
         sourceLabel={sourceLabel}

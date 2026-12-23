@@ -27,6 +27,7 @@ interface AppsPageProps {
   onBack: () => void;
   // The foot nav targets, passed to PageFrame. The Apps row is left out here.
   onMachines?: () => void;
+  onSecrets?: () => void;
   onSettings?: () => void;
   version?: string;
   sourceLabel?: string;
@@ -55,6 +56,7 @@ export const AppsPage: React.FC<AppsPageProps> = ({
   api,
   onBack,
   onMachines,
+  onSecrets,
   onSettings,
   version,
   sourceLabel,
@@ -315,6 +317,7 @@ export const AppsPage: React.FC<AppsPageProps> = ({
         current="apps"
         onBack={onBack}
         onMachines={onMachines}
+        onSecrets={onSecrets}
         onSettings={onSettings}
         version={version}
         sourceLabel={sourceLabel}

@@ -1,23 +1,24 @@
 // The cockpit's pages, each at its own address: the cockpit at /, the apps
 // at /apps, the machines at /machines, the map of every session and what it
-// asked at /map, and the settings at /settings, each
+// asked at /map, the secrets at /secrets, and the settings at /settings, each
 // settings tab at its own hash (/settings#keys). A page is the path, so Back,
 // reload and a bookmark all work; vite serves index.html for each. The old
 // addresses /runners and /settings#machines open /machines.
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 
-export type Page = 'cockpit' | 'apps' | 'machines' | 'settings' | 'map';
+export type Page = 'cockpit' | 'apps' | 'machines' | 'secrets' | 'settings' | 'map';
 
 export const PAGE_PATHS: Record<Page, string> = {
   cockpit: '/',
   apps: '/apps',
   machines: '/machines',
+  secrets: '/secrets',
   settings: '/settings',
   map: '/map',
 };
 
 // The Settings tabs, in order; each is its own address, /settings#<tab>.
-export const SETTINGS_TABS = ['agents', 'limits', 'context', 'keys', 'sandbox', 'advanced'] as const;
+export const SETTINGS_TABS = ['agents', 'limits', 'context', 'sandbox', 'advanced'] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 // tabOf is the Settings tab a hash names; none, or a name not known, is
@@ -33,17 +34,21 @@ export function pageOf(path: string): Page {
   const p = path.replace(/\/+$/, '');
   if (p === '/apps') return 'apps';
   if (p === '/machines' || p === '/runners') return 'machines';
+  if (p === '/secrets') return 'secrets';
   if (p === '/settings') return 'settings';
   if (p === '/map') return 'map';
   return 'cockpit';
 }
 
 // An old link, /runners or /settings#machines (Machines was a Settings tab):
-// its address becomes /machines, in place.
+// its address becomes /machines, in place. /settings#keys (Keys was a
+// Settings tab) becomes /secrets.
 function movedMachines(): void {
   const p = window.location.pathname.replace(/\/+$/, '');
   if (p === '/runners' || (p === '/settings' && window.location.hash === '#machines')) {
     window.history.replaceState(null, '', '/machines');
+  } else if (p === '/settings' && window.location.hash === '#keys') {
+    window.history.replaceState(null, '', '/secrets');
   }
 }
 
@@ -100,6 +105,9 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
     // The old Settings tab for the machines is the Machines page.
     if (to === 'settings' && hash === '#machines') {
       to = 'machines';
+      hash = undefined;
+    } else if (to === 'settings' && hash === '#keys') {
+      to = 'secrets';
       hash = undefined;
     }
     const move = () => {

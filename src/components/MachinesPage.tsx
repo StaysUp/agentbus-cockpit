@@ -21,6 +21,7 @@ interface MachinesPageProps {
   machines?: MachinesProps;
   onBack: () => void;
   onApps?: () => void;
+  onSecrets?: () => void;
   onSettings?: () => void;
   version?: string;
   sourceLabel?: string;
@@ -29,7 +30,7 @@ interface MachinesPageProps {
   disconnectLabel?: string;
 }
 
-export const MachinesPage: React.FC<MachinesPageProps> = ({ machines, onBack, onApps, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel }) => {
+export const MachinesPage: React.FC<MachinesPageProps> = ({ machines, onBack, onApps, onSecrets, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel }) => {
   const [view, setViewState] = useState<View>(() => viewOf(window.location.hash));
   useEffect(() => {
     const onHash = () => setViewState(viewOf(window.location.hash));
@@ -92,6 +93,7 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ machines, onBack, on
       current="machines"
       onBack={onBack}
       onApps={onApps}
+      onSecrets={onSecrets}
       onSettings={onSettings}
       version={version}
       sourceLabel={sourceLabel}

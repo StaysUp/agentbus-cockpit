@@ -375,7 +375,15 @@ export const Combo: React.FC<{
             setActive(next);
           } else if (e.key === 'Tab') {
             setOpen(false);
-          } else if (e.key === 'Enter' && shown && active >= 0 && active < options.length) {
+          } else if (
+            // Enter that confirms an IME candidate (Safari reports it as keyCode 229) is the input method's.
+            e.key === 'Enter' &&
+            !e.nativeEvent.isComposing &&
+            e.nativeEvent.keyCode !== 229 &&
+            shown &&
+            active >= 0 &&
+            active < options.length
+          ) {
             e.preventDefault();
             onChange(options[active].value);
             setOpen(false);

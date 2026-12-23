@@ -10,7 +10,7 @@ import { Notice } from './Notice';
 export const NextStep: React.FC<{
   step: Step;
   onAddAgent?: () => void;
-  // Opens where the agent signs in: Machines for a plan, Keys for a key.
+  // Opens where the agent signs in: Machines for a plan, Secrets for a key.
   onSignIn?: (agentId: string) => void;
   onNewSession?: (agentId?: string) => void;
 }> = ({ step, onAddAgent, onSignIn, onNewSession }) => {
