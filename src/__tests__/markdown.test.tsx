@@ -141,6 +141,17 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('keeps curly quotes around a bare URL out of its destination', async () => {
+    const text = 'Open “https://example.com/docs”, then ‘https://example.com/it’s’.';
+    const r = await md(text);
+    expect(r.container.textContent).toBe(text);
+    expect(Array.from(r.container.querySelectorAll('a'), (a) => a.href)).toEqual([
+      'https://example.com/docs',
+      'https://example.com/it%E2%80%99s',
+    ]);
+    r.unmount();
+  });
+
   it('a web link opens in a new tab with noreferrer noopener', async () => {
     const r = await md('Read [the **docs**](https://example.com/a_(b) "t"), <http://x.org/y> or https://e.com/p?q=1.');
     const links = Array.from(r.container.querySelectorAll('a'));
