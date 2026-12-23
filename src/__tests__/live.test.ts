@@ -595,6 +595,8 @@ describe('a stream that goes silent', () => {
       return sse([ev({ seq: 22, session: 'abc', kind: 'model.requested', turn: 'T9' })], init?.signal);
     }));
 
+    // The stalled try is said, then the stream is opened again.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const src = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5, retryMaxMs: 20, idleMs: 40 });
     const stop = src.subscribe((e) => received.push(e));
     try {
@@ -608,6 +610,9 @@ describe('a stream that goes silent', () => {
       expect(streams[2].searchParams.get('store')).toBe('st_1');
       expect(streams[2].searchParams.get('after')).toBe('21');
       expect(received.map((e) => e.seq)).toEqual([21, 22]);
+      expect(warn.mock.calls.map((c) => [c[0], (c[1] as Error).message])).toEqual([
+        ['Event stream interrupted, reconnecting:', 'aborted'],
+      ]);
     } finally {
       stop();
     }
