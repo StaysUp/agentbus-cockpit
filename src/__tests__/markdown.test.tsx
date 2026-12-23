@@ -22,13 +22,7 @@ describe('Markdown: the agent reply in the chat', () => {
     expect(Array.from(r.container.querySelectorAll('p')).map((p) => p.textContent)).toEqual(['Before', 'After']);
     r.unmount();
   });
-  it('links a quoted single-letter HTTP host and skips incomplete URLs', async () => {
-    const r = await md('‘http://a’ “http://” “https://”');
-    expect(
-      Array.from(r.container.querySelectorAll('a'), (a) => a.href)
-    ).toEqual(['http://a/']);
-    r.unmount();
-  });
+
   it('a ```text block and an unclosed fence are code to their end', async () => {
     const r = await md('```text\n/Users/test/x\n**not bold**\n```\n\n~~~\nopen fence\n# not a heading');
     const codes = Array.from(r.container.querySelectorAll('pre > code')).map((c) => c.textContent);
@@ -147,6 +141,12 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('links a quoted single-letter HTTP host and skips incomplete URLs', async () => {
+    const r = await md('‘http://a’ “http://” “https://”');
+    expect(Array.from(r.container.querySelectorAll('a'), (a) => a.href)).toEqual(['http://a/']);
+    r.unmount();
+  });
+
   it('keeps curly quotes around a bare URL out of its destination', async () => {
     const text = 'Open “https://example.com/docs”, then ‘https://example.com/it’s’.';
     const r = await md(text);
@@ -155,6 +155,16 @@ describe('Markdown: the agent reply in the chat', () => {
       'https://example.com/docs',
       'https://example.com/it%E2%80%99s',
     ]);
+    r.unmount();
+  });
+
+  it.each([
+    ['“https://example.com/docs.”', 'https://example.com/docs'],
+    ['“https://example.com/x,”', 'https://example.com/x'],
+  ])('keeps punctuation inside the quotes out of the link in %s', async (text, href) => {
+    const r = await md(text);
+    expect(r.container.textContent).toBe(text);
+    expect(r.container.querySelector('a')?.href).toBe(href);
     r.unmount();
   });
 
@@ -302,7 +312,7 @@ describe('Markdown in the chat and raw in the turn panel', () => {
 
   it('the chat formats the agent reply and leaves the person message as typed', async () => {
     const s = await session();
-    const r = await render(<ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => { }} />);
+    const r = await render(<ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} />);
     const agent = r.container.querySelector('#convo .m-agent')!;
     expect(agent.querySelector('strong')!.textContent).toBe('Done.');
     expect(agent.querySelector('pre > code')!.textContent).toBe('/Users/test/a.txt');
@@ -316,7 +326,7 @@ describe('Markdown in the chat and raw in the turn panel', () => {
   it('the turn panel\'s Result tab formats the reply as the chat does', async () => {
     const s = await session();
     const turn = s.turnsList[0];
-    const r = await render(<RightPanel turn={turn} totalTurns={1} selection={null} onSelectEvent={() => { }} />);
+    const r = await render(<RightPanel turn={turn} totalTurns={1} selection={null} onSelectEvent={() => {}} />);
     const result = r.container.querySelector('#d-body .md-reply')!;
     expect(result.querySelector('strong')!.textContent).toBe('Done.');
     expect(result.querySelector('pre > code')!.textContent).toBe('/Users/test/a.txt');

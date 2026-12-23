@@ -363,18 +363,18 @@ const BARE_URL = /^https?:\/\/[^\s<>]+/i;
 function trimUrl(u: string, beforeUrl: string | undefined): string {
   const count = (s: string, c: string) => s.split(c).length - 1;
   let url = u;
-  for (; ;) {
+  for (;;) {
     const before = url;
     url = url.replace(/[.,;:!?'"*_~\u2026]+$/u, '');
     if (url.endsWith(')') && count(url, '(') < count(url, ')')) url = url.slice(0, -1);
     if (url.endsWith(']') && count(url, '[') < count(url, ']')) url = url.slice(0, -1);
-    if (url === before) break;
+    // Remove one matching quote, then trim any punctuation it enclosed.
+    if ((beforeUrl === '“' && url.endsWith('”')) || (beforeUrl === '‘' && url.endsWith('’'))) {
+      url = url.slice(0, -1);
+      beforeUrl = undefined;
+    }
+    if (url === before) return url;
   }
-  // Keep a closing quote in the prose only when its opener precedes the URL.
-  if ((beforeUrl === '“' && url.endsWith('”')) || (beforeUrl === '‘' && url.endsWith('’'))) {
-    return url.slice(0, -1);
-  }
-  return url;
 }
 
 // Where a reply's local paths are read from: the session (its copy is
