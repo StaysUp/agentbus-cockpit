@@ -250,6 +250,13 @@ export function safeHref(url: string): string | undefined {
 const PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 const WORD = /[\p{L}\p{N}]/u;
 
+// The text with the backslash before any punctuation dropped.
+const unescapeAll = (s: string) => s.replace(new RegExp(`\\\\(${PUNCT.source})`, 'g'), '$1');
+
+// A local path keeps its backslashes, which may be Windows separators
+// ("src\.hidden\a.ts"); only an escaped pair of parentheses is read as plain.
+const unescapeParens = (s: string) => s.replace(/\\\(([^()\\]*)\\\)/g, '($1)');
+
 // The end of a backtick run of the same length starting after `from`, or -1.
 function closeTicks(s: string, from: number, n: number): number {
   let j = from;
@@ -310,8 +317,9 @@ function closeDelim(s: string, from: number, delim: string): number {
 }
 
 // The end of a link's destination "(url)" or "(url "title")" opening at `open`,
-// with its url; parentheses inside the url must balance. A backslash before
-// punctuation is dropped, and a parenthesis it escapes is not counted.
+// with its url as written; parentheses inside the url must balance. In a web
+// address a parenthesis after a backslash is not counted. In a local path it
+// is, since the backslash may be a Windows separator ("src\(shop)\a.ts").
 function linkDest(s: string, open: number): { url: string; end: number } | undefined {
   let j = open + 1;
   while (s[j] === ' ') j++;
@@ -320,11 +328,12 @@ function linkDest(s: string, open: number): { url: string; end: number } | undef
   if (s[j] === '<') {
     const k = s.indexOf('>', j);
     if (k < 0) return undefined;
-    url = s.slice(j + 1, k).replace(new RegExp(`\\\\(${PUNCT.source})`, 'g'), '$1');
+    url = s.slice(j + 1, k);
     j = k + 1;
   } else {
+    const web = /^https?\\?:/i.test(s.slice(j, j + 8));
     while (j < s.length && !/\s/.test(s[j])) {
-      if (s[j] === '\\' && PUNCT.test(s[j + 1] ?? '')) j++;
+      if (web && s[j] === '\\' && PUNCT.test(s[j + 1] ?? '')) url += s[j++];
       else if (s[j] === '(') depth++;
       else if (s[j] === ')') {
         if (depth === 0) break;
@@ -420,7 +429,7 @@ export function fileRef(path: string, base: FileBase): { rel: string; full: stri
 // browser link; the full path shows on hover.
 function FileLink({ path, label, children }: { path: string; label: string; children: React.ReactNode }) {
   const { rel, full } = fileRef(path, useContext(FileBaseContext));
-  const said = label.trim();
+  const said = unescapeParens(label.trim());
   const noPath = said === rel || said === full || said === '';
   return (
     <span className="md-file" title={full}>
@@ -495,17 +504,21 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
       if (close > 0 && s[close + 1] === '(') {
         const dest = linkDest(s, close + 1);
         if (dest) {
-          const href = safeHref(dest.url);
+          // What the address is gets decided without its escapes, so
+          // "javascript\:" is not taken for a file.
+          const plain = unescapeAll(dest.url);
+          const href = safeHref(plain);
+          const path = localPath(plain) && localPath(unescapeParens(dest.url));
           if (href) {
             push(
               <Link key={k()} href={href}>
                 {inline(s.slice(i + 1, close), k(), false)}
               </Link>,
             );
-          } else if (localPath(dest.url)) {
+          } else if (path) {
             const label = s.slice(i + 1, close);
             push(
-              <FileLink key={k()} path={localPath(dest.url)!} label={label}>
+              <FileLink key={k()} path={path} label={label}>
                 {inline(label, k(), false)}
               </FileLink>,
             );
