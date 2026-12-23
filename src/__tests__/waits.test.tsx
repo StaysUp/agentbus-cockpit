@@ -133,6 +133,22 @@ describe('a stream that drops', () => {
     down.unmount();
   });
 
+  it('the cockpit shows the address alone until its stream first says', async () => {
+    const { source } = liveReplay([]);
+    let setUp: ((up: boolean) => void) | undefined;
+    const subscribe: DataSource['subscribe'] = (cb, onSnapshot, onState) => {
+      setUp = onState;
+      return source.subscribe!(cb, onSnapshot);
+    };
+    const r = await render(<App dataSource={{ ...source, subscribe }} sourceLabel="127.0.0.1:8787" />);
+    await flush();
+    const card = () => r.container.querySelector('.bc-addr')?.textContent;
+    expect(card()).toBe('127.0.0.1:8787');
+    await act(async () => setUp!(false));
+    expect(card()).toBe('Disconnected · reconnecting…');
+    r.unmount();
+  });
+
   it('back after a drop, the list and the shown session are read again', async () => {
     const lr = liveReplay([
       ev({ session: 's1', kind: 'turn.started', turn: 'T1', text: 'hi', agent: 'claude' }),

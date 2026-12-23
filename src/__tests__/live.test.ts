@@ -568,6 +568,23 @@ describe('LiveDataSource', () => {
     expect(streams.length).toBe(count);
   });
 
+  // The AgentBus card says nothing until the stream does, so a stream that
+  // fails to open the first time has to be said.
+  it('a stream that fails to open the first time is said to be down', async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (new URL(input).pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 20, sessions: [summary] });
+      tries++;
+      throw new TypeError('Failed to fetch');
+    }));
+    const states: boolean[] = [];
+    const stop = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5 }).subscribe(() => {}, undefined, (up) => states.push(up));
+    await untilAdvanced(() => tries > 1, 'the second try', 5);
+    stop();
+    expect(states[0]).toBe(false);
+  });
+
   it('R4#2 subscribe hands over the sessions of the snapshot it streams from', async () => {
     let seq = 10;
     const streams: string[] = [];
