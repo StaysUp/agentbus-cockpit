@@ -226,6 +226,33 @@ describe('turns at once on each machine row', () => {
     expect(input.value).toBe('6');
   });
 
+  it.each(['after the answer', 'with the answer'])('a read that left before the save and lands %s does not bring the old number back', async (when) => {
+    const reads: ((list: RunnerInfo[]) => void)[] = [];
+    const load = () => new Promise<RunnerInfo[]>((done) => reads.push(done));
+    const land = (n: number) => reads.shift()!([m({ capacity: n, capacity_set: true })]);
+    let answer = (_: unknown) => {};
+    const set = () => new Promise((done) => (answer = done));
+    const Page = () => <MachinesView {...useRunners(load, undefined, true)} setTurnsAtOnce={set} />;
+    const r = await render(<Page />);
+    await act(async () => land(5));
+    const input = r.container.querySelector('input[aria-label="Turns at once on mac"]') as HTMLInputElement;
+    // Coming back to the window starts a read, and 6 is saved before it lands.
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await type(input, '6');
+    await click(r.container.querySelector('.rn-atonce-save'));
+    if (when === 'after the answer') await act(async () => answer({}));
+    // In one act, so both are drawn together.
+    await act(async () => {
+      land(5);
+      answer({});
+    });
+    expect(input.value).toBe('6');
+    // The list is read again at once, and that answer is taken.
+    await act(async () => land(6));
+    expect(input.placeholder).toBe('6');
+    r.unmount();
+  });
+
   it('shows the API’s words when the PUT is refused', async () => {
     const set = vi.fn(async () => {
       throw new Error('turns_at_once must be 1 to 64, or null');
