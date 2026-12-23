@@ -363,7 +363,15 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
     onSelectEvent?.(next);
   };
 
-  const renderEventSummary = (e: CockpitEvent) => {
+  // Use the turn's pairs: a result can arrive in a later exchange.
+  const toolFailures = new Map<CockpitEvent, boolean>();
+  if (tab === 'events') {
+    for (const { requested, completed } of detail.toolCalls) {
+      if (completed) toolFailures.set(completed, toolResult(requested, completed).failed);
+    }
+  }
+
+  const renderEventSummary = (e: CockpitEvent, toolError?: boolean) => {
     switch (e.kind) {
       case 'turn.started':
         return <span>{STATE.starting}</span>;
@@ -387,14 +395,16 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             <code>{e.tool_name}</code> {toolInputSummary(e.tool_input, 80)}
           </span>
         );
-      case 'tool.completed':
+      case 'tool.completed': {
+        const state = { tool_error: toolError };
         return (
           <span>
-            <span className={toolStateClass(e)}>{toolStateLabel(e)}</span>
+            <span className={toolStateClass(state)}>{toolStateLabel(state)}</span>
             {' · '}
             {clip(e.tool_output || '', 80).replace(/\n/g, ' ')}
           </span>
         );
+      }
       case 'turn.completed':
         return (
           <span className="ok">{e.outcome || STATE.completed}</span>
@@ -652,7 +662,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             <tbody>
               {detail.events.map((e) => {
                 const isOpen = expandedEventId === e.id;
-                const isDenied = e.tool_error;
+                const isDenied = toolFailures.get(e) ?? e.tool_error;
                 const time = formatTime(e.time);
                 const label = e.tool_name ? `${e.kind} ${e.tool_name}` : e.kind;
                 return (
@@ -679,7 +689,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                       <td>
                         <code className="ty">{e.kind}</code>
                       </td>
-                      <td className="sm">{renderEventSummary(e)}</td>
+                      <td className="sm">{renderEventSummary(e, isDenied)}</td>
                       <td className="r">{renderEventDuration(e)}</td>
                     </tr>
                     {isOpen && (
