@@ -12,6 +12,8 @@
 //
 // Every API name this feature uses is here, so a change of shape is one edit.
 
+import { request } from './http';
+
 export const FOLDER_BROWSE_API = {
   actions: '/api/v0/machine-actions',
   action: (id: string) => `/api/v0/machine-actions/${encodeURIComponent(id)}`,
@@ -85,7 +87,7 @@ async function acted(
 ): Promise<Partial<FolderListing>> {
   const body: Record<string, unknown> = { kind, input };
   if (machine) body.machine = machine;
-  const res = await fetch(`${http.baseUrl}${FOLDER_BROWSE_API.actions}`, {
+  const res = await request(`${http.baseUrl}${FOLDER_BROWSE_API.actions}`, {
     method: 'POST',
     headers: { ...http.headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -95,7 +97,7 @@ async function acted(
   if (!id) throw new Error('the service named no machine action');
   const deadline = Date.now() + http.timeoutMs;
   for (;;) {
-    const r = await fetch(`${http.baseUrl}${FOLDER_BROWSE_API.action(id)}`, { headers: http.headers });
+    const r = await request(`${http.baseUrl}${FOLDER_BROWSE_API.action(id)}`, { headers: http.headers });
     if (!r.ok) throw new Error(await reasonOf(r));
     const a = (await r.json()) as Action;
     if (a.state !== FOLDER_BROWSE_API.queued) {

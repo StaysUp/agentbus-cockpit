@@ -9,6 +9,7 @@ import { App } from '../App';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { CockpitEvent } from '../types';
 import { flush, render, unmountAll, until } from './helpers';
+import { sessionEventsReply } from './fakeApi';
 
 const BASE = 'http://svc.test';
 
@@ -56,6 +57,8 @@ function fakeService() {
     if (p === '/api/v0/agents') return json({ agents: [] });
     if (p === '/api/v0/harnesses') return json({ harnesses: [] });
     if (p === '/api/v0/turns') return json({ store: 'st', seq, turns: [], next_before: null });
+    const se = p.match(/^\/api\/v0\/sessions\/([^/]+)\/events$/);
+    if (se) return json(sessionEventsReply(decodeURIComponent(se[1]), [], url.searchParams, 'st'));
     if (p === '/api/v0/events') {
       const stream = new ReadableStream<Uint8Array>({
         start(c) {

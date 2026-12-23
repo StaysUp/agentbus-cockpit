@@ -3,8 +3,7 @@ import { createRoot, Root } from 'react-dom/client';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { CockpitEvent, DataSource, EventSelection, SessionDetail } from '../types';
 import { MachinesProps, useMachines } from '../components/MachinesTab';
-import { onTestFailed, vi } from 'vitest';
-import { getCurrentTest } from 'vitest/suite';
+import { onTestFailed, TestRunner, vi } from 'vitest';
 
 let n = 0;
 // A minimal event. Time advances one second per call so durations are stable.
@@ -103,7 +102,7 @@ export async function until(check: () => boolean, what: string): Promise<void> {
 // The running test's own signal, which vitest aborts when the test is cut
 // off at its limit (or the run is stopped).
 function testSignal(): AbortSignal | undefined {
-  return getCurrentTest()?.context.signal;
+  return TestRunner.getCurrentTest()?.context.signal;
 }
 
 // waitFor runs step after each check that does not hold yet, until signal
@@ -204,7 +203,10 @@ export function liveReplay(base: CockpitEvent[], extra: Partial<DataSource> = {}
   const push = (e: CockpitEvent) => {
     events = [...events, e];
     replay = new ReplayDataSource(jsonl(events));
-    onEvent?.(e);
+    // The app hears it inside act, as it would hear it from a stream read.
+    act(() => {
+      onEvent?.(e);
+    });
   };
   return { source, push, unsubscribed: () => unsubscribed, replay: () => replay };
 }

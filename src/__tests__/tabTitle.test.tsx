@@ -86,13 +86,13 @@ describe('the approvals panel and the tab title', () => {
     await flush();
     setVisibility('hidden');
     // The first read only fills the list of those already waiting.
-    await vi.advanceTimersByTimeAsync(2100);
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
     expect(document.title).toBe('AgentBus');
     list = [ap('a1'), ap('a2')];
-    await vi.advanceTimersByTimeAsync(2100);
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
     expect(document.title).toBe('(1) AgentBus');
     // The same one read again is not counted twice.
-    await vi.advanceTimersByTimeAsync(4100);
+    await act(async () => vi.advanceTimersByTimeAsync(4100));
     expect(document.title).toBe('(1) AgentBus');
   });
 
@@ -103,7 +103,7 @@ describe('the approvals panel and the tab title', () => {
     await render(<ApprovalsPanel dataSource={ds as DataSource} />);
     await flush();
     list = [ap('a1')];
-    await vi.advanceTimersByTimeAsync(2100);
+    await act(async () => vi.advanceTimersByTimeAsync(2100));
     expect(document.title).toBe('AgentBus');
   });
 });
