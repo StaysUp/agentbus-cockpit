@@ -535,12 +535,13 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   useEffect(() => {
     if (!dataSource.getTurnText || !shownId || queuedIds === '') return;
     for (const id of queuedIds.split(',')) {
-      if (queuedRead.current.has(id)) continue;
-      queuedRead.current.add(id);
+      const key = `${shownId}\n${id}`;
+      if (queuedRead.current.has(key)) continue;
+      queuedRead.current.add(key);
       dataSource.getTurnText(shownId, id).then(
-        (t) => setQueuedTexts((m) => ({ ...m, [id]: t.prompt })),
+        (t) => setQueuedTexts((m) => ({ ...m, [key]: t.prompt })),
         () => {
-          queuedRead.current.delete(id);
+          queuedRead.current.delete(key);
           textTimer.current ??= setTimeout(() => {
             textTimer.current = null;
             setTextRetry((n) => n + 1);
@@ -550,7 +551,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     }
   }, [dataSource, shownId, queuedIds, textRetry]);
   const queuedRows: QueuedRow[] | undefined = queueView
-    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: queuedTexts[t.id], byOthers: !!t.origin }))
+    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: shownId ? queuedTexts[`${shownId}\n${t.id}`] : undefined, byOthers: !!t.origin }))
     : undefined;
   const loading = allSessions === null;
   // A session's title, from the sessions the cockpit holds (GET /sessions).
