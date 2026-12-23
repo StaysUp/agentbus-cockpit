@@ -66,29 +66,40 @@ export function useQueue(src: QueueSource | undefined): QueueView | undefined {
   useEffect(() => {
     if (!src) return;
     let active = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    const read = async () => {
+    let turnsTimer: ReturnType<typeof setTimeout> | null = null;
+    let onsTimer: ReturnType<typeof setTimeout> | null = null;
+    // The turns and ons serve different views. Each keeps polling even if
+    // the other route is slow or fails. Within a route, wait for the read
+    // to finish before asking again.
+    const readTurns = async () => {
       try {
-        // The ons are read with the turns; a failed ons read keeps the last
-        // ones and never hides the turn list.
-        const [list, onList] = await Promise.all([
-          src.listTurns(),
-          src.listOns ? src.listOns().catch(() => undefined) : Promise.resolve(null),
-        ]);
+        const list = await src.listTurns();
         if (!active) return;
         setTurns(list);
-        if (onList !== undefined) setOns(onList);
         setError(null);
       } catch (err) {
         if (active) setError((err as Error).message);
       } finally {
-        if (active) timer = setTimeout(read, pollMs);
+        if (active) turnsTimer = setTimeout(readTurns, pollMs);
       }
     };
-    read();
+    const readOns = async () => {
+      try {
+        const list = await src.listOns!();
+        if (active) setOns(list);
+      } catch {
+        // Keep the last ons; their failure does not hide the turn list.
+      } finally {
+        if (active) onsTimer = setTimeout(readOns, pollMs);
+      }
+    };
+    readTurns();
+    if (src.listOns) readOns();
+    else setOns(null);
     return () => {
       active = false;
-      if (timer) clearTimeout(timer);
+      if (turnsTimer) clearTimeout(turnsTimer);
+      if (onsTimer) clearTimeout(onsTimer);
     };
   }, [src, pollMs, tick]);
 
