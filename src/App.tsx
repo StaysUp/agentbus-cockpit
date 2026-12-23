@@ -2350,7 +2350,13 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
               ? { count: 0, onReview: openApply, tooBig: true }
               : shownPreview?.p?.unapplied
                 ? { count: shownPreview.p.count || shownPreview.p.files.length, onReview: openApply }
-                : null
+                : shownPreview?.error
+                  ? {
+                      count: 0,
+                      onReview: openApply,
+                      failed: { error: shownPreview.error, retry: () => readPreview(shownPreview.session, true) },
+                    }
+                  : null
           }
           onArchiveSession={archiveSession}
           archive={removes ? archive : undefined}
