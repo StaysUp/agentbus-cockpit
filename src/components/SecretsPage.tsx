@@ -106,6 +106,7 @@ interface RowProps {
   // Its status in the list; absent: not set.
   status?: SecretStatus;
   api: SecretsApi;
+  reading: boolean;
   // A write worked, or was refused as changed elsewhere (412): read the list
   // again.
   onWritten: () => void;
@@ -115,7 +116,7 @@ interface RowProps {
 // SecretRow is one secret, laid out as a sign-in card (ConnectStep): its
 // name, set or not, and its actions at the right; the field opens under it.
 // A plain row, not a form.
-const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale }) => {
+const SecretRow: React.FC<RowProps> = ({ known, status, api, reading, onWritten, onStale }) => {
   const [draft, setDraft] = useState<{ value: string; version?: string } | null>(null);
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
@@ -255,7 +256,7 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
             }}
             autoComplete="off"
             spellCheck={false}
-            disabled={busy}
+            disabled={busy || (draft === null && reading)}
           />
           <SaveReset
             dirty={!!value.trim()}
@@ -286,6 +287,7 @@ export const SecretsList: React.FC<{ api: SecretsApi; known: Known[]; prefix: st
   const [error, setError] = useState<string | null>(null);
   // Set when a write was refused as changed elsewhere (412).
   const [stale, setStale] = useState(false);
+  const [pendingReads, setPendingReads] = useState(0);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -304,16 +306,23 @@ export const SecretsList: React.FC<{ api: SecretsApi; known: Known[]; prefix: st
     reload();
   }, [reload]);
 
-  if (error && list === undefined)
-    return (
-      <Notice kind="error">
-        {error}{' '}
-        <Button kind="link" onClick={reload}>
-          Read again
-        </Button>
-      </Notice>
-    );
-  if (list === undefined) return <Loading />;
+  // Two rows can be recovering at once. The first read to finish must
+  // not unlock a retry that still needs its version.
+  const readAgain = () => {
+    setPendingReads((n) => n + 1);
+    return reload().finally(() => {
+      if (alive.current) setPendingReads((n) => n - 1);
+    });
+  };
+  const readError = error && (
+    <Notice kind="error">
+      {error}{' '}
+      <Button kind="link" onClick={readAgain}>
+        Read again
+      </Button>
+    </Notice>
+  );
+  if (list === undefined) return readError || <Loading />;
   if (list === null) return <p className="empty">This service keeps no secrets.</p>;
   const byName = new Map(list.map((s) => [s.name, s]));
   const rows: Known[] = [
@@ -324,25 +333,26 @@ export const SecretsList: React.FC<{ api: SecretsApi; known: Known[]; prefix: st
   ];
   return (
     <div className="subs-list">
-      {stale && (
+      {stale && !error && pendingReads === 0 && (
         <Notice kind="error" className="secrets-stale">
           It changed elsewhere. The list was read again.
         </Notice>
       )}
-      {error && <Notice kind="error">{error}</Notice>}
+      {readError}
       {rows.map((k) => (
         <SecretRow
           key={k.name}
           known={k}
           status={byName.get(k.name)}
           api={api}
+          reading={pendingReads > 0}
           onWritten={() => {
             setStale(false);
-            reload();
+            readAgain();
           }}
           onStale={() => {
             setStale(true);
-            reload();
+            readAgain();
           }}
         />
       ))}

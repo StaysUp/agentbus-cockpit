@@ -41,6 +41,14 @@ function fakeControl(start: SecretStatus[] = []) {
   return { api, kept };
 }
 
+function holdNextRead(api: SecretsApi) {
+  let finish!: (list: SecretStatus[]) => void;
+  vi.mocked(api.list).mockReturnValueOnce(new Promise((resolve) => {
+    finish = resolve;
+  }));
+  return finish;
+}
+
 async function type(input: HTMLInputElement, value: string) {
   await act(async () => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -146,10 +154,7 @@ describe('the Secrets page', () => {
     const other = row(c, 'model/openrouter')!;
     await click(other.querySelector('.key-set'));
     await type(field(c)!, FAKE2);
-    let finish!: (list: SecretStatus[]) => void;
-    vi.mocked(api.list).mockReturnValueOnce(new Promise((resolve) => {
-      finish = resolve;
-    }));
+    const finish = holdNextRead(api);
     await click(other.querySelector('.key-save'));
 
     const target = row(c, name)!;
@@ -187,14 +192,17 @@ describe('the Secrets page', () => {
     await click(row(c, 'model/anthropic')!.querySelector('.key-replace'));
     // Changed elsewhere meanwhile.
     f.kept.set('model/anthropic', { name: 'model/anthropic', set: true, set_by: OTHER, version: '2' });
-    const reads = (f.api.list as ReturnType<typeof vi.fn>).mock.calls.length;
+    const finish = holdNextRead(f.api);
     await type(field(c)!, FAKE);
     await click(c.querySelector('.key-save'));
-    await flush();
+    expect(field(c)?.disabled).toBe(true);
+    expect(field(c)?.value).toBe('');
+    expect(c.textContent).not.toContain('The list was read again.');
+    await act(async () => finish([...f.kept.values()]));
+    expect(field(c)?.disabled).toBe(false);
     expect(f.api.put).toHaveBeenCalledWith('model/anthropic', FAKE, '1');
     expect(row(c, 'model/anthropic')?.querySelector('.form-error')?.textContent).toContain('version changed');
     expect(c.querySelector('.secrets-stale')?.textContent).toBe('It changed elsewhere. The list was read again.');
-    expect((f.api.list as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(reads);
     expect(row(c, 'model/anthropic')?.querySelector('.cs-until')?.textContent).toBe('by laptop');
     // The typed value is gone from the field and the page.
     expect(field(c)?.value).toBe('');
@@ -206,6 +214,34 @@ describe('the Secrets page', () => {
     expect(f.api.put).toHaveBeenLastCalledWith('model/anthropic', FAKE, '2');
     expect(c.querySelector('.secrets-stale')).toBeNull();
     expect(c.innerHTML).not.toContain(FAKE);
+  });
+
+  it('lets a failed conflict refresh be read again without losing other edits', async () => {
+    const name = 'model/anthropic';
+    const { api, kept } = fakeControl([{ name, set: true, version: '1' }]);
+    const c = await page(api);
+    const other = row(c, 'model/openrouter')!;
+    await click(other.querySelector('.key-set'));
+    await type(field(c)!, FAKE2);
+    await click(row(c, name)!.querySelector('.key-replace'));
+    await type(field(c)!, FAKE);
+    kept.set(name, { name, set: true, version: '2' });
+    vi.mocked(api.list).mockRejectedValueOnce(new Error('Read failed'));
+    await click(row(c, name)!.querySelector('.key-save'));
+    expect(field(c)?.disabled).toBe(false);
+    expect(c.textContent).toContain('Read failed');
+    expect(c.textContent).not.toContain('The list was read again.');
+    const finish = holdNextRead(api);
+    await click([...c.querySelectorAll('button')].find((b) => b.textContent === 'Read again'));
+    expect(field(c)?.disabled).toBe(true);
+    expect(other.querySelector('input')?.disabled).toBe(false);
+    await act(async () => finish([...kept.values()]));
+    expect(field(c)?.disabled).toBe(false);
+    expect(other.querySelector('input')?.value).toBe(FAKE2);
+    await type(field(c)!, FAKE);
+    await click(row(c, name)!.querySelector('.key-save'));
+    expect(api.put).toHaveBeenLastCalledWith(name, FAKE, '2');
+    expect(c.textContent).not.toContain('Read failed');
   });
 
   it("shows a refused value in the API's words, with the field kept open and empty", async () => {
