@@ -431,6 +431,8 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .settings-dialog { width: 34rem; max-height: calc(100vh - 3rem); overflow-y: auto; }
 .agent-form { display: flex; flex-direction: column; gap: 0.625rem; }
 .ad-set { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 0.625rem; }
+.ad-role-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.ad-role-row > span { font-size: var(--fs-xs); color: var(--ink3); }
 .agent-form label > .nd-seg, .agent-form .nd-field > .nd-seg { margin-top: 1px; }
 .agent-form label > .nd-note, .agent-form .nd-field > .nd-note { margin-top: 0.125rem; }
 .nd-seg button:disabled { color: var(--ink3); opacity: 0.55; cursor: not-allowed; }
