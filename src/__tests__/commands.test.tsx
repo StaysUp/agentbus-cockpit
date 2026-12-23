@@ -3,7 +3,7 @@
 // read by id until they end, shown in the asking session and on the Runners page.
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { COMMAND_ENDED, CommandLine, OUTPUT_KEPT } from '../components/CommandLine';
+import { COMMAND_ENDED, CommandLine, CommandsTable, OUTPUT_KEPT } from '../components/CommandLine';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { WorkspacesApi } from '../components/Workspaces';
 import { commandEnd, commandIds, CommandsView, shortLine, useCommands } from '../data/commands';
@@ -119,10 +119,34 @@ describe('a command in the chat', () => {
     expect(r.container.querySelector('.cmd-stop')!.textContent).toBe('Stopping…');
   });
 
-  it('a Stop after it ended says so', async () => {
+  it('a Stop after it ended says so and re-enables the button', async () => {
     const r = await render(<CommandLine c={cmd('c_1')} onStop={async () => 'not-running'} />);
     await click(r.container.querySelector('.cmd-stop'));
     expect(r.container.textContent).toContain(COMMAND_ENDED);
+    const btn = r.container.querySelector('.cmd-stop') as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    expect(btn.textContent).toBe('Stop');
+  });
+
+  it('CommandsTable Stop after it ended says so and re-enables the button', async () => {
+    const r = await render(<CommandsTable commands={[cmd('c_1')]} onStop={async () => 'not-running'} />);
+    await click(r.container.querySelector('.cmd-stop'));
+    expect(r.container.textContent).toContain(COMMAND_ENDED);
+    const btn = r.container.querySelector('.cmd-stop') as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    expect(btn.textContent).toBe('Stop');
+  });
+
+  it('WaitRow Stop after it ended says so and re-enables the button', async () => {
+    const s = { id: 's1', title: 'S', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage() } as unknown as SessionDetail;
+    const r = await render(
+      <ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} agentCommands={[cmd('c_1')]} onStopCommand={async () => 'not-running'} />
+    );
+    await click(r.container.querySelector('.waiting-on .wait-stop'));
+    expect(r.container.textContent).toContain(COMMAND_ENDED);
+    const btn = r.container.querySelector('.waiting-on .wait-stop') as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    expect(btn.textContent).toBe('Stop');
   });
 
   it('once it ended: its exit code and how long it ran, and the end of its output folded', async () => {

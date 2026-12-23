@@ -37,7 +37,10 @@ export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Pro
     setStopping(true);
     setErr(null);
     try {
-      if ((await onStop(c.id)) === 'not-running') setErr(COMMAND_ENDED);
+      if ((await onStop(c.id)) === 'not-running') {
+        setStopping(false);
+        setErr(COMMAND_ENDED);
+      }
     } catch (e) {
       setStopping(false);
       setErr((e as Error).message);
@@ -125,18 +128,23 @@ export const CommandsTable: React.FC<{
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
   const [err, setErr] = useState<{ id: string; text: string } | null>(null);
   if (commands.length === 0) return null;
+  const clearStopping = (id: string) =>
+    setStopping((s) => {
+      const n = new Set(s);
+      n.delete(id);
+      return n;
+    });
   const stop = async (id: string) => {
     if (!onStop) return;
     setStopping((s) => new Set(s).add(id));
     setErr(null);
     try {
-      if ((await onStop(id)) === 'not-running') setErr({ id, text: COMMAND_ENDED });
+      if ((await onStop(id)) === 'not-running') {
+        clearStopping(id);
+        setErr({ id, text: COMMAND_ENDED });
+      }
     } catch (e) {
-      setStopping((s) => {
-        const n = new Set(s);
-        n.delete(id);
-        return n;
-      });
+      clearStopping(id);
       setErr({ id, text: (e as Error).message });
     }
   };
