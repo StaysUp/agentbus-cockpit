@@ -113,6 +113,21 @@ describe('steer', () => {
     expect(steerOf({ steers: true, running, agent: 'a_rev', command: false, text: 'hi' }).steer).toBe(false);
   });
 
+  it('the space around a message does not count toward a note, as the service trims it first', async () => {
+    // queue/notes.go noteText trims the message before it counts its bytes,
+    // so 2048 bytes and the newline a paste leaves after them make a note.
+    const running = { agent: 'claude', agentId: 'claude' };
+    const text = `${'x'.repeat(2048)}\n`;
+    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text }).steer).toBe(true);
+    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `  ${'x'.repeat(2048)}  \n\n` }).steer).toBe(true);
+    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `${'x'.repeat(2049)}\n` }).steer).toBe(false);
+    const r = await render(<ConvoColumn session={session([turn(1), turn(2, { state: 'working' })])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers />);
+    await type(r.container, text);
+    expect(goLabel(r.container)).toBe('Send');
+    expect(whyLine(r.container)).toBeNull();
+    r.unmount();
+  });
+
   it('a busy agy turn takes no note: the box queues and says why in one line, only on a service that steers', async () => {
     const turns = [turn(1, { agent: 'agy', agentId: 'agy' }), turn(2, { state: 'working', agent: 'agy', agentId: 'agy' })];
     const r = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers />);

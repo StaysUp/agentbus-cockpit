@@ -47,7 +47,8 @@ export const STEER_API = {
 } as const;
 
 // The longest message a note carries, in bytes (queue/notes.go). A longer
-// one runs from its queued copy.
+// one runs from its queued copy. The service counts them after it trims the
+// space around the message (noteText), so the cockpit does too.
 export const NOTE_BYTES = 2048;
 
 // The harnesses steer does not reach: the gateway has no note for their
@@ -77,7 +78,7 @@ export function steerOf(m: {
   const runOn = r.agentId ?? r.agent;
   if (!runOn || runOn !== m.agent) return { steer: false };
   if (r.agent && NO_STEER.has(r.agent)) return { steer: false, why: notSteeredLine(STEER_API.notSupported, r.agent) };
-  if (new TextEncoder().encode(m.text).length > NOTE_BYTES) return { steer: false, why: notSteeredLine(STEER_API.tooLong) };
+  if (new TextEncoder().encode(m.text.trim()).length > NOTE_BYTES) return { steer: false, why: notSteeredLine(STEER_API.tooLong) };
   return { steer: true };
 }
 
