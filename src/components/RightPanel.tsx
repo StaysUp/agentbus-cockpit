@@ -846,6 +846,7 @@ export function turnModels(turn: TurnDetail): string[] {
 export function continuedLine(detail: TurnDetail | undefined, turns: { id: string; turnNumber: number }[]): string | null {
   if (!detail) return null;
   const notes = turnNotes(detail);
+  if (notes.continuity === 'transcript') return 'Continued with a text transcript';
   const label = continuityLabel(notes, turns);
   if (!label) return null;
   if (notes.recovered) return label.charAt(0).toUpperCase() + label.slice(1);

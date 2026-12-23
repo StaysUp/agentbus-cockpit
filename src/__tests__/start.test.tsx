@@ -2241,6 +2241,55 @@ describe('How a turn continued', () => {
   );
 });
 
+
+describe('Recovery review gap', () => {
+  it('surfaces the recorded history gap and keeps its raw event in Events', async () => {
+    const gap = ev({ session: 's1', kind: 'history.missing', missing: ['T1-s1'],
+      text: "This turn did not get the whole history of its session: turn T1-s1 may be missing events (events were dropped, or the service could not confirm its calls were stored), so its history cannot be rebuilt. It got the earlier turns as text instead, each message the person sent and the agent's final reply." });
+    const { svc, r } = await openTurn2([...oneTurn('s1', 'first'), ...nextTurn('s1', { continuity: 'transcript' }, [gap])]);
+    const warning = r.container.querySelector('#convo .turn-history-gap');
+    expect(warning?.textContent).toContain('Earlier history was incomplete');
+    expect(warning?.textContent).toContain('received a text transcript');
+    expect(warning?.textContent).toContain('Verify the destination before repeating');
+    expect(warning?.querySelector('details p')?.textContent).toBe(gap.text);
+    expect(warning?.querySelector('details')?.hasAttribute('open')).toBe(false);
+    const requestsBeforeOpening = svc.reqs.length;
+    await click(warning?.querySelector('summary') ?? null);
+    await settle();
+    expect(warning?.querySelector('details')?.hasAttribute('open')).toBe(true);
+    expect(svc.reqs).toHaveLength(requestsBeforeOpening);
+    expect(continuedLine(r.container)).toBe('Continued with a text transcript');
+    const events = Array.from(r.container.querySelectorAll('#right button')).find((button) => button.textContent?.trim() === 'Events');
+    expect(events).toBeTruthy();
+    await click(events!);
+    await settle();
+    expect(r.container.querySelector('#right')?.textContent).toContain('history.missing');
+    r.unmount();
+  });
+});
+
+
+describe('Transcript continuity without a gap', () => {
+  it('labels ordinary transcript continuity without warning about missing history', async () => {
+    const { r } = await openTurn2([...oneTurn('s1', 'first'), ...nextTurn('s1', { continuity: 'transcript' })]);
+    expect(continuedLine(r.container)).toBe('Continued with a text transcript');
+    expect(r.container.querySelector('#convo .turn-history-gap')).toBeNull();
+    r.unmount();
+  });
+
+  it('shows a streamed gap on its own turn and keeps it after changing selection', async () => {
+    const { svc, r } = await openTurn2([...oneTurn('s1', 'first'), ...nextTurn('s1', { continuity: 'transcript' })]);
+    await svc.push(ev({ session: 's1', kind: 'history.missing', turn: 'T2-s1', missing: ['T1-s1'], text: 'Stored history was incomplete.' }));
+    await settle();
+    expect(r.container.querySelectorAll('#convo .turn-history-gap')).toHaveLength(1);
+    await click(r.container.querySelectorAll('.tb')[0]);
+    await settle();
+    expect(r.container.querySelectorAll('#convo .tb')[0].querySelector('.turn-history-gap')).toBeNull();
+    expect(r.container.querySelectorAll('#convo .tb')[1].querySelector('.turn-history-gap')?.textContent).toContain('Stored history was incomplete.');
+    r.unmount();
+  });
+});
+
 describe('Failures in a turn', () => {
   it('shows the error of a replay.failed event in the turn', async () => {
     const failed = ev({ session: 's1', kind: 'replay.failed', error: 'the request is not in the layout the gateway knows' });
