@@ -257,6 +257,32 @@ describe('Apply waiting for a turn to finish', () => {
     expect(panel().textContent).not.toContain(TURN_FINISHING);
     expect(button(panel(), 'Apply')!.disabled).toBe(false);
   });
+
+  it('stays held after a gap when the read again finds the turn still not ready', async () => {
+    let ready = true;
+    const getWorkspaceChanges = vi.fn(async (): Promise<ApplyPreview> => {
+      if (!ready) throw notReady();
+      return preview;
+    });
+    const applyWorkspace = vi.fn(async (): Promise<ApplyState> => {
+      throw notReady();
+    });
+    const svc = service(working, { getWorkspaceChanges, applyWorkspace });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#c-reply .apply-bar .ab-review'));
+    await settle();
+    const panel = () => r.container.querySelector('#right.apply-panel')!;
+    await click(button(panel(), 'Apply'));
+    await settle();
+    expect(panel().textContent).toContain(TURN_FINISHING);
+    // The gap holds no turn.ended: the turn is still finishing.
+    await hide();
+    ready = false;
+    const reads = getWorkspaceChanges.mock.calls.length;
+    await show();
+    expect(getWorkspaceChanges.mock.calls.length).toBeGreaterThan(reads);
+    expect(panel().textContent).toContain(TURN_FINISHING);
+  });
 });
 
 describe('Settings changed during a gap', () => {
