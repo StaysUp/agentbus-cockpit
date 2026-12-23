@@ -55,6 +55,8 @@ interface ConvoColumnProps {
   // message's idempotency_key, which its turn carries. A message sent while
   // a turn runs is queued behind it: the answer says queued.
   onSend?: (prompt: string, agent: string | undefined, key: string) => Promise<Started | undefined | void>;
+  // The diff can accept comments exactly when the message box can take them.
+  onCanSendChange?: (session: string | null) => void;
   // Opens a saved agent's dialog: the link on a send its mode refused.
   onOpenAgent?: (agent: SavedAgent) => void;
   // The service steers (data/steer.ts): a message to the agent of the running
@@ -158,6 +160,7 @@ interface ConvoColumnProps {
   onRename?: (sessionId: string, title: string) => Promise<void>;
   // While the conversation has work not yet in the person's folder: how many
   // files, and Review, which opens the apply preview in the right panel.
+  // A zero count keeps Changes reachable for comments after applying.
   // tooBig: the copy has too many files to track, so no count and no Review.
   applyBar?: { count: number; onReview: () => void; tooBig?: boolean } | null;
   // approvals, when set, is the commands of this session waiting for a person,
@@ -812,6 +815,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   resumable,
   open,
   onSend,
+  onCanSendChange,
   onOpenAgent,
   steers,
   getMessage,
@@ -1277,6 +1281,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const turnRunning = active > 0 || turnAtWork(lastState) || !!open;
   const why = !turnRunning && !resumable ? cannotContinue(session.turnsList) : null;
   const canSend = !!onSend && why === null;
+  useLayoutEffect(() => {
+    onCanSendChange?.(canSend ? session.id : null);
+  }, [onCanSendChange, canSend, session.id]);
   // Stop shows on the running turn whenever it can be stopped, whatever its
   // status line says (starting, working, waiting on a background command or
   // on its asks, holding for approval, no live events yet). One condition:
@@ -1898,13 +1905,15 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             </span>
             <span className="ab-text">{TOO_BIG}</span>
           </div>
-        ) : applyBar && applyBar.count > 0 && (
+        ) : applyBar && (
           <div className="apply-bar">
             <span className="ab-dot" aria-hidden="true">
               ●
             </span>
             <span className="ab-text">
-              {applyBar.count} {applyBar.count === 1 ? 'file' : 'files'} changed, not applied
+              {applyBar.count > 0
+                ? `${applyBar.count} ${applyBar.count === 1 ? 'file' : 'files'} changed, not applied`
+                : 'Draft comments'}
             </span>
             <Button kind="link" className="ab-review" onClick={applyBar.onReview}>
               Changes ▸

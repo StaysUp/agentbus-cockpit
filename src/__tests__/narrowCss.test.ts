@@ -33,6 +33,13 @@ describe('narrow.css', () => {
     expect(narrow).toMatch(/min-height:\s*40px/);
   });
 
+  it('lets the folder actions wrap below Review and fit the phone width', () => {
+    const narrow = block('@media (max-width: 900px)');
+    expect(narrow).toMatch(/\.ap-row\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(narrow).toMatch(/\.ap-right[^{}]*\{[^}]*max-width:\s*100%/);
+    expect(narrow).toMatch(/\.ap-update[^{}]*\{[^}]*white-space:\s*normal/);
+  });
+
   it('no rule above 1200px', () => {
     expect(css).not.toMatch(/min-width:\s*(1[2-9]\d\d|[2-9]\d\d\d)px/);
   });

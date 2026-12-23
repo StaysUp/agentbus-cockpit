@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { commentMessage, commentOn, commentPlace, countComments, DiffComment, DiffRow, isFilled, isShown, parseDiff, rowNumber, rowOf } from '../data/diffComments';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { commentMessage, commentPlace, DiffComment, DiffRow, parseDiff, sameLine } from '../data/diffComments';
+import { CommentBox, Commenting, Diff } from './Diff';
 import { failedWords, followOutcome, ongoing, stalledWords, WorkspaceOutcome } from '../data/outcome';
 import { turnNotReady } from '../data/turnNotReady';
 import { ApplyPreview, ApplyState, DiscardState, TurnChangesPage, TurnDiff, TurnDiffFile, UpdateState } from '../types';
@@ -16,6 +17,7 @@ interface ChangedFile {
   added?: number;
   removed?: number;
   diff?: string;
+  rows?: DiffRow[];
   diff_left_out?: boolean;
 }
 
@@ -45,178 +47,6 @@ export function turnTooBig(truncated: boolean | undefined, sessionTooBig?: boole
   return !!truncated && !!sessionTooBig;
 }
 
-// Commenting on the diff's lines: the comments so far, and what a line or a
-// box does with them. Absent: the diff is only read.
-interface Commenting {
-  comments: DiffComment[];
-  actions: CommentActions;
-}
-interface CommentActions {
-  add: (c: DiffComment) => void;
-  edit: (id: string, note: string) => void;
-  remove: (id: string) => void;
-  // The comment being written. Its box takes the focus when it appears, also
-  // when a new preview moves it to another place on the screen, with the
-  // caret (or the selection) where it was.
-  writing: React.RefObject<{ id: string; from?: number; to?: number } | null>;
-}
-
-// Takes the focus from a comment's box: Escape left it, or Remove is about to
-// take it off the screen.
-type LeaveBox = (box: HTMLTextAreaElement, how: 'escape' | 'remove') => void;
-
-// One comment's box, which is the comment: there is nothing to save.
-const CommentBox: React.FC<{ comment: DiffComment; actions: CommentActions; onLeave: LeaveBox }> = ({ comment: c, actions, onLeave }) => {
-  const box = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    const el = box.current!;
-    const { writing } = actions;
-    if (writing.current?.id === c.id) {
-      const { from = el.value.length, to = from } = writing.current;
-      // The box may be in a file that is folded.
-      const file = el.closest('details');
-      if (file) file.open = true;
-      el.focus();
-      el.setSelectionRange(from, to);
-    }
-    return () => {
-      if (writing.current?.id === c.id) writing.current = { id: c.id, from: el.selectionStart, to: el.selectionEnd };
-    };
-  }, [actions, c.id]);
-  return (
-    <span className="ch-note">
-      <textarea
-        ref={box}
-        rows={2}
-        aria-label={`Comment on ${commentPlace(c)}`}
-        placeholder="Comment"
-        value={c.note}
-        onChange={(e) => actions.edit(c.id, e.target.value)}
-        onFocus={() => {
-          actions.writing.current = { id: c.id };
-        }}
-        onBlur={() => {
-          actions.writing.current = null;
-        }}
-        onKeyDown={(e) => {
-          // App sees a key from a text box and leaves the panel open.
-          if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
-          onLeave(e.currentTarget, 'escape');
-        }}
-      />
-      <Button
-        kind="link"
-        small
-        aria-label={`Remove comment on ${commentPlace(c)}`}
-        onClick={() => {
-          onLeave(box.current!, 'remove');
-          actions.remove(c.id);
-        }}
-      >
-        Remove
-      </Button>
-    </span>
-  );
-};
-
-const rowKey = (r: DiffRow, i: number) => (r.side ? `${r.side}${rowNumber(r)}` : `i${i}`);
-
-const SIDE_WORD = { old: 'removed line', new: 'added line', ctx: 'line' };
-
-// One line of a diff. With onOpen, its number is before it, and is the button
-// that opens its comment. The number is drawn by the stylesheet (data-n), so
-// the line's text stays the diff's own.
-const DiffLine = React.memo<{
-  row: DiffRow;
-  index: number;
-  tabStop?: boolean;
-  comment?: DiffComment;
-  actions?: CommentActions;
-  onOpen?: (index: number) => void;
-  onStop?: (key: string) => void;
-}>(({ row, index, tabStop, comment, actions, onOpen, onStop }) => {
-  const line = useRef<HTMLSpanElement>(null);
-  const number = useRef<HTMLButtonElement>(null);
-  const n = rowNumber(row);
-  return (
-    <>
-      <span ref={line} className={`dl ${row.kind}`}>
-        {onOpen &&
-          (row.side ? (
-            <button
-              ref={number}
-              type="button"
-              className={`dl-n${comment ? ' on' : ''}`}
-              data-n={n}
-              tabIndex={tabStop ? 0 : -1}
-              aria-label={`Comment on ${SIDE_WORD[row.side]} ${n}`}
-              title="Comment on this line"
-              onFocus={() => onStop?.(rowKey(row, index))}
-              onClick={() => {
-                if (comment) line.current?.nextElementSibling?.querySelector('textarea')?.focus();
-                else onOpen(index);
-              }}
-            />
-          ) : (
-            <span className="dl-n" />
-          ))}
-        {row.text === '' ? ' ' : row.text}
-      </span>
-      {comment && actions && <CommentBox comment={comment} actions={actions} onLeave={() => number.current?.focus()} />}
-    </>
-  );
-});
-
-// A file's diff. The line numbers are one tab stop: Up and Down move between them.
-const DiffLines: React.FC<{ path: string; rows: DiffRow[]; commenting?: Commenting }> = ({ path, rows, commenting }) => {
-  const actions = commenting?.actions;
-  const [stop, setStop] = useState<string | null>(null);
-  const first = rows.findIndex((r) => r.side);
-  const stopAt = rows.findIndex((r, i) => r.side && rowKey(r, i) === stop);
-  const tabStop = stopAt >= 0 ? stopAt : first;
-  const open = useCallback(
-    (i: number) => {
-      const c = commentOn(path, rows, i);
-      if (c) actions?.add(c);
-    },
-    [path, rows, actions]
-  );
-  const numbered = !!actions && first >= 0;
-  // The number column is as wide as its largest number.
-  const digits = String(rows.reduce((max, r) => Math.max(max, rowNumber(r) ?? 0), 0)).length;
-  // Each comment by the row it is on.
-  const at = new Map((commenting?.comments ?? []).map((c) => [rowOf(c, rows), c]));
-  const onKeyDown = (e: React.KeyboardEvent<HTMLPreElement>) => {
-    if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (!(e.target instanceof HTMLButtonElement) || !e.target.matches('.dl-n')) return;
-    e.preventDefault();
-    const all = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button.dl-n'));
-    all[all.indexOf(e.target) + (e.key === 'ArrowDown' ? 1 : -1)]?.focus();
-  };
-  return (
-    <pre
-      className={`ch-diff${numbered ? ' numbered' : ''}`}
-      style={numbered ? ({ '--digits': digits } as React.CSSProperties) : undefined}
-      onKeyDown={numbered ? onKeyDown : undefined}
-    >
-      <span className="ch-lines">
-        {rows.map((r, i) => (
-          <DiffLine
-            key={rowKey(r, i)}
-            row={r}
-            index={i}
-            tabStop={numbered && i === tabStop}
-            comment={at.get(i)}
-            actions={actions}
-            onOpen={numbered ? open : undefined}
-            onStop={numbered ? setStop : undefined}
-          />
-        ))}
-      </span>
-    </pre>
-  );
-};
-
 // One changed file: its path, kind and line counts, and its diff, which
 // scrolls sideways in its own box. A file the person changed since is
 // marked: an apply would refuse it.
@@ -226,19 +56,12 @@ export const FileChange: React.FC<{ file: ChangedFile; open: boolean; conflict?:
   conflict,
   commenting,
 }) => {
-  const rows = useMemo(() => parseDiff(f.diff), [f.diff]);
+  const rows = f.rows ?? parseDiff(f.diff);
   const added = f.added ?? rows.filter((r) => r.kind === 'add').length;
   const removed = f.removed ?? rows.filter((r) => r.kind === 'del').length;
   const counted = !!f.diff || (f.added ?? 0) + (f.removed ?? 0) > 0;
-  // A file shown open stays open when more files come: a comment may be being
-  // written in it.
-  const opened = useRef(open);
-  opened.current ||= open;
-  // The comments on lines this diff shows; the rest are in the panel's list.
-  const shown = commenting && { ...commenting, comments: commenting.comments.filter((c) => c.path === f.path && isShown(c, rows)) };
-  const written = shown?.comments.filter(isFilled).length ?? 0;
   return (
-    <details className={`ch-file${conflict ? ' conflict' : ''}`} open={opened.current}>
+    <details className={`ch-file${conflict ? ' conflict' : ''}`} open={open}>
       <summary className="ch-path">
         <code>{f.path}</code> <span className={`ch-kind ${f.change}`}>{f.change}</span>
         {counted && (
@@ -246,7 +69,6 @@ export const FileChange: React.FC<{ file: ChangedFile; open: boolean; conflict?:
             <span className="ch-add">+{added}</span> <span className="ch-del">−{removed}</span>
           </span>
         )}
-        {written > 0 && <span className="ch-count ch-comments">{countComments(written)}</span>}
         {conflict && (
           <span className="ch-conflict" title={conflict}>
             {CONFLICT}
@@ -254,7 +76,7 @@ export const FileChange: React.FC<{ file: ChangedFile; open: boolean; conflict?:
         )}
       </summary>
       {f.diff ? (
-        <DiffLines path={f.path} rows={rows} commenting={shown} />
+        <Diff path={f.path} rows={rows} editing={commenting} />
       ) : f.diff_left_out ? (
         <div className="nd-note">No diff here: binary, too big, or its earlier content is not kept.</div>
       ) : null}
@@ -518,27 +340,16 @@ interface ApplyPanelProps {
   // The workspace's folder names, when it has several: the files are listed
   // under each folder.
   folders?: string[];
-  // Commenting on the diff's lines. saved is what was written here before the
-  // panel closed or another session was shown, onChange hands back each
-  // change, and onAdd puts the message the comments make in the message box;
-  // the person presses Send. Without onAdd the session takes no message now:
-  // no line can be commented on, and what was written is kept. added: they
-  // are in the message, not sent yet.
-  comments?: {
-    saved?: DiffComment[];
-    onChange: (comments: DiffComment[]) => void;
-    onAdd?: (text: string) => void;
-    added?: boolean;
-  };
+  savedComments?: DiffComment[];
+  onCommentsChange?: (comments: DiffComment[]) => void;
+  onAddComments?: (text: string) => void;
 }
-
-const NO_FILES: ChangedFile[] = [];
 
 // The right panel's apply preview for the conversation on screen: every
 // file applying would write, its diff against the person's folder now, any
 // file the person changed since (which the apply would refuse), and one
 // "Apply to my folder" for the turn the preview names.
-export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, readOutcome, onApplyEnded, turnEnds, onRefresh, onClose, pollMs = 2000, review, discard, onDiscarded, update, lastUpdate, folders, comments: commentsApi }) => {
+export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, readOutcome, onApplyEnded, turnEnds, onRefresh, onClose, pollMs = 2000, review, discard, onDiscarded, update, lastUpdate, folders, savedComments, onCommentsChange, onAddComments }) => {
   // The apply this panel asked for: its turn, and its state as last read.
   const [asked, setAsked] = useState<{ turn: string; state: ApplyState | null } | null>(null);
   // The reviewer the small picker shows; empty follows review.defaultAgent.
@@ -585,43 +396,12 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
     setUpdateMsg((m) => (m === MERGE_WAITING ? null : m));
   }, [previewKey]);
   const [merging, setMerging] = useState(false);
-  // The comments on the diff's lines, with any box still empty. An empty one
-  // is not kept past the panel.
-  const [comments, setComments] = useState<DiffComment[]>(() => (commentsApi?.saved ?? []).filter(isFilled));
-  useEffect(() => {
-    commentsApi?.onChange(comments);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [comments]);
-  const writing: CommentActions['writing'] = useRef(null);
-  const commentActions = useMemo<CommentActions>(
-    () => ({
-      add: (c) => {
-        writing.current = { id: c.id };
-        setComments((list) => (list.some((x) => x.id === c.id) ? list : [...list, c]));
-      },
-      edit: (id, note) => setComments((list) => list.map((x) => (x.id === id ? { ...x, note } : x))),
-      remove: (id) => setComments((list) => list.filter((x) => x.id !== id)),
-      writing,
-    }),
-    []
-  );
-  const commenting = commentsApi?.onAdd && { comments, actions: commentActions };
-  // Each commented file's diff as the preview has it now, read once per preview.
-  const previewFiles = preview?.files ?? NO_FILES;
-  const rowsOf = useMemo(() => {
-    const read = new Map<string, DiffRow[]>();
-    return (path: string) => {
-      const rows = read.get(path) ?? parseDiff(previewFiles.find((f) => f.path === path)?.diff);
-      read.set(path, rows);
-      return rows;
-    };
-  }, [previewFiles]);
-  const moved = commenting && preview ? comments.filter((c) => !isShown(c, rowsOf(c.path))) : [];
-  const written = comments.filter(isFilled).length;
-  const addComments = () => {
-    commentsApi?.onAdd?.(commentMessage(comments, rowsOf));
-    setComments([]);
+  const [comments, setComments] = useState(savedComments ?? []);
+  const change = (list: DiffComment[]) => {
+    setComments(list);
+    onCommentsChange?.(list.filter((c) => c.note.trim()));
   };
+  const commenting = onAddComments && { comments, change };
   const endedRef = useRef(onApplyEnded);
   endedRef.current = onApplyEnded;
   const refreshRef = useRef(onRefresh);
@@ -857,43 +637,28 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   // One already saved on a harness none of the authors used: pick it; none: add one.
   const otherSaved = reviewers.some((o) => !!o.harness && !review?.authorHarnesses?.includes(o.harness));
 
-  // A comment in that list has no line to go back to. Escape goes to its own
-  // Remove; Remove to the next comment there, or the one before, else to the
-  // first file, else to the panel.
-  const panel = useRef<HTMLElement>(null);
-  const leaveMoved: LeaveBox = (box, how) => {
-    if (how === 'escape') {
-      box.parentElement?.querySelector('button')?.focus();
-      return;
-    }
-    const all = Array.from(panel.current!.querySelectorAll<HTMLElement>('.ch-moved textarea'));
-    const i = all.indexOf(box);
-    (all[i + 1] ?? all[i - 1] ?? panel.current!.querySelector<HTMLElement>('.ch-path') ?? panel.current!).focus();
-  };
-  // The comments whose line the diff no longer has: still there to edit, remove and send.
-  const movedList = moved.length > 0 && (
-    <div className="ch-moved">
-      <div className="ch-kind">Lines that changed since</div>
-      {moved.map((c) => (
-        <div key={c.id} className="ch-moved-c">
-          <code>{commentPlace(c)}</code>
-          <pre className="ch-diff">
-            <span className="ch-lines">
-              <span className={`dl ${c.side === 'new' ? 'add' : c.side === 'old' ? 'del' : 'ctx'}`}>{c.text === '' ? ' ' : c.text}</span>
-            </span>
-          </pre>
-          <CommentBox comment={c} actions={commentActions} onLeave={leaveMoved} />
-        </div>
-      ))}
-    </div>
-  );
+  // Read each diff once per preview, including while a comment is being typed.
+  const previewFiles = useMemo(() => (preview?.files ?? []).map((f) => ({ ...f, rows: parseDiff(f.diff) })), [preview?.files]);
+  // TODO: Reattach comments when lines move. Until then keep the original quote.
+  const moved = comments.filter((c) => {
+    const file = previewFiles.find((f) => f.path === c.path);
+    return !has || applied || tooBig || !file?.rows.some((row) => sameLine(c.row, row));
+  });
+  const written = comments.filter((c) => c.note.trim()).length;
 
   return (
-    <section id="right" className="apply-panel" ref={panel} tabIndex={-1}>
+    <section id="right" className="apply-panel">
       <PanelHead up={[]} onClose={onClose}>
         {has && !applied ? 'Changes not applied' : 'Changes'}
       </PanelHead>
       <div id="d-body">
+        {commenting && moved.map((c) => (
+          <div className="ch-moved" key={JSON.stringify([c.path, c.row])}>
+            <code>{commentPlace(c)} · line changed</code>
+            <pre className="ch-diff">{c.row.text}</pre>
+            <CommentBox comment={c} editing={commenting} />
+          </div>
+        ))}
         {tooBig ? (
           <Notice kind="warn" className="too-big">
             {TOO_BIG}
@@ -903,10 +668,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
             {error && <Notice kind="error">{error}</Notice>}
             {(!preview || (!has && !empty && !pending)) && !error && !applied && <Loading />}
             {applied ? (
-              <>
-                <p className="nd-note ok" role="status">Applied. Your folder matches this {SESSION}.</p>
-                {movedList}
-              </>
+              <p className="nd-note ok" role="status">Applied. Your folder matches this {SESSION}.</p>
             ) : (
               preview &&
               (has || empty || pending) && (
@@ -961,9 +723,8 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
                       )}
                     </Notice>
                   )}
-                  {movedList}
                   {has && (
-                    <FileList files={preview.files} truncated={preview.truncated} diffsCut={preview.diffs_cut} conflicts={conflictOf} folders={folders} commenting={commenting} />
+                    <FileList files={previewFiles} truncated={preview.truncated} diffsCut={preview.diffs_cut} conflicts={conflictOf} folders={folders} commenting={commenting} />
                   )}
                   {preview.count > preview.files.length && (
                     <div className="nd-note ap-more">
@@ -1005,24 +766,21 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
           </>
         )}
       </div>
-      {commenting && preview && !tooBig && (written > 0 || commentsApi?.added) && (
+      {onAddComments && written > 0 && (
         <div className="ap-comments">
-          {written > 0 ? (
-            <>
-              <span>{countComments(written)}</span>
-              <Button kind="secondary" onClick={addComments}>
-                Add to message
-              </Button>
-            </>
-          ) : (
-            <span role="status">Added to your message. Press Send.</span>
-          )}
+          <span>{written} {written === 1 ? 'comment' : 'comments'}</span>
+          <Button kind="secondary" onClick={() => {
+            onAddComments(commentMessage(comments, moved));
+            change([]);
+          }}>
+            Add to message
+          </Button>
         </div>
       )}
       {/* The bar stays at the panel's foot; the list above it scrolls in #d-body. */}
       {!tooBig && !applied && has && (apply || canReview || discard || update) && (
         <div className="ap-actions">
-          {/* The buttons keep one line; the same-harness note goes under it. */}
+          {/* The buttons keep one line while they fit; the same-harness note goes under them. */}
           <div className="ap-row">
             {canReview && !confirming && (
               <span className="ap-review">

@@ -758,8 +758,6 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .apply-bar.too-big .ab-text { white-space: normal; }
 /* The apply preview in the right panel, and a turn's Changes tab. */
 .apply-panel .ap-conflicts { margin: 0 0 0.625rem; }
-/* The panel takes the focus only when nothing in it is left to take it. */
-.apply-panel:focus-visible { outline: none; }
 /* The bar is the panel's foot, outside #d-body, so the file list scrolls above it and never under it. */
 .apply-panel .ap-actions { flex: none; padding: 0.625rem 1.5rem; background: var(--panel); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.375rem; }
 /* Review controls, Discard and Apply on one line; the picker shrinks last. */
@@ -797,7 +795,6 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .ch-diff.numbered .dl { padding-left: 0; }
 .ch-diff .dl-n { display: inline-block; box-sizing: content-box; width: calc(var(--digits) * 1ch); height: 1rem; padding: 0 0.5rem; vertical-align: top; text-align: right; color: var(--ink2); }
 .ch-diff .dl-n::before { content: attr(data-n); }
-.ch-diff button.dl-n:hover, .ch-diff button.dl-n.on { color: var(--ink); font-weight: 650; }
 .ch-diff button.dl-n:hover { background: var(--row-hover); }
 .ch-diff button.dl-n:focus-visible { outline-offset: -2px; }
 /* A comment's box: as wide as the diff's own box, and it stays there while the lines scroll sideways. */
@@ -806,12 +803,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .ch-diff .ch-note { position: sticky; left: 0; box-sizing: border-box; width: 100cqw; padding: 0.375rem 0.5rem; background: var(--hover); }
 .ch-note textarea { display: block; box-sizing: border-box; width: 100%; min-height: 3.25rem; field-sizing: content; padding: 0.375rem 0.5rem; border: 1px solid var(--line2); border-radius: 0.625rem; background: var(--panel); color: var(--ink); font: inherit; font-size: var(--fs-s); line-height: 1.4; resize: vertical; }
 .ch-note textarea::placeholder { color: var(--ink3); }
-.ch-comments { color: var(--ink3); }
-/* The comments whose line the diff no longer has, above the files. */
-.ch-moved { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; margin: 0 0 0.75rem; }
-.ch-moved-c { min-width: 0; }
-.ch-moved-c > code { font-size: var(--fs-xs); overflow-wrap: anywhere; }
-.ch-moved-c .ch-note { margin-top: 0.375rem; }
+.ch-moved { font-size: var(--fs-xs); overflow-wrap: anywhere; margin-bottom: 0.75rem; }
 .apply-panel .ap-comments { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 1.5rem; background: var(--panel); border-top: 1px solid var(--line); font-size: var(--fs-s); color: var(--ink2); }
 .ch-cmds summary { font-size: var(--fs-xs); color: var(--ink3); cursor: pointer; }
 .ch-conflicts { margin: 0.25rem 0 0; padding-left: 1rem; }

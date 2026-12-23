@@ -16,7 +16,7 @@ import { NextStep as NextStepHint } from './components/NextStep';
 import { nextStep } from './data/nextStep';
 import { turnNotReady } from './data/turnNotReady';
 import { PRODUCT, SESSION, Sessions, SESSIONS } from './words';
-import { PANEL_COVERS_QUERY, useColumns, useMedia } from './columns';
+import { useColumns } from './columns';
 import { BackButton } from './components/BackButton';
 import { type SettingsApi } from './data/settings';
 import { useTabShown } from './data/useTabShown';
@@ -25,8 +25,7 @@ import { SecretsApi, SecretsPage } from './components/SecretsPage';
 import { SignInDot, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
 import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './components/Changes';
-import { countComments, DiffComment, isFilled, joinDraft } from './data/diffComments';
-import { Button } from './components/Controls';
+import { DiffComment, joinDraft } from './data/diffComments';
 import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
@@ -430,7 +429,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // Which column a narrow screen shows, and its moves (src/columns.ts).
   const columns = useColumns(panelOpen, setPanelOpen);
   const closePanel = () => columns.back('turn');
-  const panelCovers = useMedia(PANEL_COVERS_QUERY);
   const closePanelRef = useRef(closePanel);
   closePanelRef.current = closePanel;
   // The Agents column is a menu on a narrow screen: open or not.
@@ -1636,24 +1634,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // session and back shows it again. Read once, when the session is shown.
   const draftsRef = useRef(new Map<string, string>());
   const onDraftChange = useCallback((id: string, text: string) => {
-    if (text === '') {
-      draftsRef.current.delete(id);
-      // Sent, or cleared: the comments added to it are not in the box any more.
-      setCommentsAdded((s) => (s === id ? null : s));
-    } else draftsRef.current.set(id, text);
+    if (text === '') draftsRef.current.delete(id);
+    else draftsRef.current.set(id, text);
   }, []);
-  // The comments written on each session's diff and not yet in its message
-  // box, kept as the drafts are. Read once, when the apply panel opens.
-  const commentsRef = useRef(new Map<string, DiffComment[]>());
-  // How many of them each session has, for the way back to them.
-  const [commentCounts, setCommentCounts] = useState<Record<string, number>>({});
-  const keepComments = (id: string, list: DiffComment[]) => {
-    commentsRef.current.set(id, list);
-    const n = list.filter(isFilled).length;
-    setCommentCounts((m) => ((m[id] ?? 0) === n ? m : { ...m, [id]: n }));
-  };
-  // The session whose message box holds comments that were added and not sent.
-  const [commentsAdded, setCommentsAdded] = useState<string | null>(null);
   const shownSessionId = shownId;
   const onPending = useCallback(
     (update: PendingUpdate) => {
@@ -1933,8 +1916,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     if (previewSession) readPreview(previewSession, true);
   };
 
-  // A Review prefill for the message box: the Review button beside Apply
-  // fills it, the conversation takes it once, then it is cleared.
+  // Like drafts, keep notes in memory if the panel closes before Add to message.
+  const notes = useRef(new Map<string, DiffComment[]>());
+  const [sendableSession, setSendableSession] = useState<string | null>(null);
+  const applyCount = shownPreview?.p?.unapplied ? shownPreview.p.count || shownPreview.p.files.length : 0;
+  // Changes fills the message box once. Only Send submits it.
   const [prefill, setPrefill] = useState<{ session: string; text: string; agent?: string } | null>(null);
   // The harness (vendor) an agent reference belongs to: a saved agent's
   // harness, or the reference itself when it already names a harness.
@@ -1947,15 +1933,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     (a, b) => Number(a.harness === authorHarness) - Number(b.harness === authorHarness)
   );
   const defaultReviewer = reviewOptions.find((a) => a.harness !== authorHarness)?.id ?? reviewOptions[0]?.id ?? '';
-  // Puts a review or merge request in the message box and keeps what is there,
-  // which may be comments kept nowhere else. A request already in it is
-  // replaced: another reviewer, or Merge after Review, is one request.
-  const lastRequest = useRef('');
-  const askFor = (session: string, text: string, agent?: string) => {
-    const draft = draftsRef.current.get(session) ?? '';
-    const was = lastRequest.current;
-    lastRequest.current = text;
-    setPrefill({ session, text: was && draft.includes(was) ? draft.replace(was, () => text) : joinDraft(draft, text), agent });
+  // TODO: Replace the previous generated Review or Merge request when switching reviewers.
+  const appendToDraft = (session: string, text: string, agent?: string) => {
+    setPrefill({ session, text: joinDraft(draftsRef.current.get(session) ?? '', text), agent });
   };
   // Fills the message box with a review request for everything not yet
   // applied (the set Apply writes, across turns). The message runs on the
@@ -1965,38 +1945,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const reviewTurn = (agentId: string) => {
     if (!previewSession) return;
     const reviewer = savedAgents?.find((a) => a.id === agentId);
-    askFor(previewSession, reviewRequest(reviewer, author.id));
+    appendToDraft(previewSession, reviewRequest(reviewer, author.id));
   };
-  // Puts the comments written on the diff in the message box, with what is
-  // typed there already. The person presses Send, so a panel that covers the
-  // message box closes.
-  const addComments = (session: string, text: string) => {
-    keepComments(session, []);
-    setPrefill({ session, text: joinDraft(draftsRef.current.get(session) ?? '', text) });
-    setCommentsAdded(session);
-    if (panelCovers) closePanel();
-  };
-  // The session takes a next message, as its message box decides it
-  // (ConvoColumn's canSend): it can be continued, or something of it runs or waits.
-  const takesMessage =
-    !!sendMessage &&
-    !!sessionView &&
-    (!!sessionView.resumable ||
-      !!sessionView.open ||
-      turnAtWork(turns[turns.length - 1]?.state) ||
-      (queuedRows ?? []).length > 0 ||
-      (pendingBySession[pendingKey(sessionView.id)] ?? NO_PENDING).some((p) => p.state !== 'failed' && p.state !== 'delivered'));
-  // Comments written and not added, when the apply bar is not there to open
-  // the panel they are in (nothing is left to apply).
-  const applyCount = shownPreview?.p?.unapplied ? shownPreview.p.count || shownPreview.p.files.length : 0;
-  const commentsLeft =
-    takesMessage && shownPreview && !previewTooBig && applyCount === 0 ? (commentCounts[shownPreview.session] ?? 0) : 0;
   // Fills the message box with the goal-only merge request (Merge put both
   // sides in the files; the agent finds them), and switches the picker beside
   // Send to the agent. The person presses Send.
   const mergeTurn = (agentId: string, _files: string[]) => {
     if (!previewSession) return;
-    askFor(previewSession, MERGE_REQUEST, agentId);
+    appendToDraft(previewSession, MERGE_REQUEST, agentId);
   };
 
   // Load the events of a selected turn that has none yet. Events streamed
@@ -2326,6 +2282,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           archived={sessionView.archived}
           open={sessionView.open}
           onSend={sendMessage}
+          onCanSendChange={setSendableSession}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
           steers={steers}
           getMessage={getMessage}
@@ -2364,29 +2321,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           onOpenSession={openSession}
           onRename={renameSession}
           applyBar={
-            previewTooBig
-              ? { count: 0, onReview: openApply, tooBig: true }
-              : applyCount > 0
-                ? { count: applyCount, onReview: openApply }
-                : null
+            previewTooBig || applyCount > 0 || (!applyOpen && notes.current.has(sessionView.id) && sendableSession === sessionView.id)
+              ? { count: applyCount, onReview: openApply, tooBig: previewTooBig }
+              : null
           }
           onArchiveSession={archiveSession}
           onExport={exportSession}
           hidden={columns.narrow && columns.column !== 'convo'}
           commands={commandsBySession[sessionView.id]}
-          approvals={
-            <>
-              <ApprovalsPanel dataSource={dataSource} sessionId={sessionView.id} feed={feed} />
-              {commentsLeft > 0 && (
-                <div className="apply-bar">
-                  <span className="ab-text">{countComments(commentsLeft)} not sent</span>
-                  <Button kind="link" className="ab-review" onClick={openApply}>
-                    Changes ▸
-                  </Button>
-                </div>
-              )}
-            </>
-          }
+          approvals={<ApprovalsPanel dataSource={dataSource} sessionId={sessionView.id} feed={feed} />}
           onBack={() => columns.back('convo')}
         />
       ) : (
@@ -2480,12 +2423,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           }
           lastUpdate={sessionView?.workspace ? lastUpdates[sessionView.workspace] ?? null : null}
           folders={reviewFolders}
-          comments={{
-            saved: commentsRef.current.get(previewSession),
-            onChange: (list) => keepComments(previewSession, list),
-            onAdd: takesMessage ? (text) => addComments(previewSession, text) : undefined,
-            added: commentsAdded === previewSession,
+          savedComments={notes.current.get(previewSession)}
+          onCommentsChange={(list) => {
+            if (list.length) notes.current.set(previewSession, list);
+            else notes.current.delete(previewSession);
           }}
+          onAddComments={sendableSession === previewSession ? (text) => {
+            appendToDraft(previewSession, text);
+            closePanel();
+          } : undefined}
         />
       ) : (
       <RightPanel
