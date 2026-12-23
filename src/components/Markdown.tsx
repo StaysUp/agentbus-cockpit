@@ -657,7 +657,7 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
       case 'list': {
         const items = b.items.map((item, j) => {
           const first = item[0];
-          const task = first?.t === 'p' ? first.text.match(/^\[([ xX])\]\s+/) : null;
+          const task = first?.t === 'p' ? first.text.match(/^\[([ xX])\](?:\s+|$)/) : null;
           const body = task && first?.t === 'p' ? [{ ...first, text: first.text.slice(task[0].length) }, ...item.slice(1)] : item;
           const checked = task?.[1].toLowerCase() === 'x';
           return (
