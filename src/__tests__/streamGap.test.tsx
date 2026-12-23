@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // A gap in the event stream: the tab gives its stream back once it has been
-// hidden for STREAM_HIDDEN_MS, the Machines and Apps pages turn it off, and
-// the service drops events it cannot send in time (events.dropped). The gap's
+// hidden for STREAM_HIDDEN_MS, the Apps and Secrets pages turn it off, and so
+// does Machines on a service that does not say when machines change; the
+// service drops events it cannot send in time (events.dropped). The gap's
 // events never come, so what they would have read again is read once the
 // stream starts over. #457: a turn that ended in a gap left no "N files
 // changed" bar, and so no Apply, until a reload.
@@ -11,6 +12,7 @@ import { App } from '../App';
 import { TURN_FINISHING } from '../components/Changes';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { STREAM_HIDDEN_MS } from '../data/useTabShown';
+import { Policy, SettingsInfo } from '../data/settings';
 import { ApplyPreview, ApplyState, CockpitEvent, DataSource, SavedAgent } from '../types';
 import { click, ev, jsonl, render, unmountAll } from './helpers';
 
@@ -155,6 +157,7 @@ beforeEach(() => {
 afterEach(() => {
   unmountAll();
   setVisibility('visible');
+  window.history.replaceState(null, '', '/');
   vi.useRealTimers();
 });
 
@@ -270,5 +273,38 @@ describe('Settings changed during a gap', () => {
     svc.record(renamed as CockpitEvent);
     await show();
     expect(agents()).toContain('Reviewer');
+  });
+
+  it('the Settings page shows a rule changed while the tab was hidden, back in view', async () => {
+    // The settings as the service holds them; a change moves the version on.
+    const held = { version: 3, forbid: ['git push'] };
+    const policy = (): Policy => ({ allow: [], ask: [], forbid: [...held.forbid], isolation: 'auto' });
+    const versioned = <T,>(value: T, etag: string) => ({ value, etag, version: held.version });
+    const svc = service(working, {
+      getSettings: async () => versioned({ version: held.version } as SettingsInfo, `"${held.version}"`),
+      getPolicy: async () => versioned(policy(), `"p${held.version}"`),
+      patchPolicy: async () => versioned(policy(), `"p${held.version}"`),
+      getInstructions: async () => versioned('Be brief.', '"i"'),
+      putInstructions: async (t: string) => versioned(t, '"i"'),
+    });
+    const elsewhere = (forbid: string[]) => {
+      held.version++;
+      held.forbid = forbid;
+      const { session: _none, ...e } = ev({ seq: 6 + held.version, kind: 'settings.changed', setting: 'permissions', keys: ['forbid'], settings_version: held.version });
+      svc.record(e as CockpitEvent);
+    };
+    window.history.replaceState(null, '', '/settings#sandbox');
+    const r = await mount(svc);
+    const forbid = () => (r.container.querySelector('textarea[name="forbid"], input[name="forbid"]') as HTMLTextAreaElement | null)?.value;
+    expect(forbid()).toBe('git push');
+    // A change on the stream: the page reads it, and knows its version.
+    await act(async () => elsewhere(['git push', 'rm -rf']));
+    await settle();
+    expect(forbid()).toBe('git push\nrm -rf');
+    // One made while the tab is hidden: its settings.changed is never sent.
+    await hide();
+    elsewhere(['git push']);
+    await show();
+    expect(forbid()).toBe('git push');
   });
 });
