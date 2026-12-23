@@ -96,8 +96,7 @@ export const ModeIcon: React.FC<{ mode: WorkspaceMode; label: string; title?: st
   );
 };
 
-// LockIcon marks a closed or archived conversation: it takes no more messages,
-// or is hidden from the list.
+// LockIcon marks an archived session, hidden from the list.
 export const LockIcon: React.FC = () => <Lock size={14} strokeWidth={1.8} aria-hidden="true" />;
 
 // UnappliedIcon marks a workspace with changes not applied to the folder yet.
@@ -160,7 +159,7 @@ export const TurnStateIcon: React.FC<{ state: TurnState }> = ({ state }) => {
 
 // One slot for a session's status marks, right after its name, the same in the
 // list card and the conversation header: the running dot (as today), the
-// latest turn's state, and a lock when it is archived or closed. No mode: a
+// latest turn's state, and a lock when it is archived. No mode: a
 // session works the way its agent does, so the mode shows once, on the
 // agent's card (ModeIcon). Each has its own tooltip. Colour and size are
 // the muted tokens.

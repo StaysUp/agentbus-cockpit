@@ -158,7 +158,7 @@ export const DialogActions: React.FC<{ children?: React.ReactNode; cancel?: stri
   );
 };
 
-// A confirm before a change that lasts: closing a session, removing a
+// A confirm before a change that lasts: archiving a session, removing a
 // runner, a key or an agent. One line says what happens; Cancel has the
 // focus, so Enter never removes by accident. onConfirm resolves to nothing
 // when it worked (the dialog closes), or to a refusal to show; a rejection

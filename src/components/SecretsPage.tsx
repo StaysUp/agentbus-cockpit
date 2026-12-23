@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { SecretSetter, SecretStatus } from '../types';
+import { DataSource, SecretSetter, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
 import { CardHead } from './ConnectStep';
 import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { Loading, Notice } from './Notice';
 import { ColHead, PageFrame } from './PageFrame';
+import { INTEGRATIONS_SIDE, IntegrationsView, useIntegrations } from './IntegrationsView';
 import { follow } from '../page';
 import { harnessName, KEPT, PRODUCT } from '../words';
 
@@ -339,6 +340,8 @@ export const SecretsList: React.FC<{ api: SecretsApi; known: Known[]; prefix: st
 interface SecretsPageProps {
   // Absent: a source without the secrets routes.
   api?: SecretsApi;
+  // Where the integrations are read from, on a service that has them.
+  integrations?: Pick<DataSource, 'integrations'>;
   onBack: () => void;
   onApps?: () => void;
   onMachines?: () => void;
@@ -352,7 +355,7 @@ interface SecretsPageProps {
 
 // The page: Models (/secrets) and Integrations (/secrets#integrations), each
 // at its own address, as the Machines page's views are.
-export const SecretsPage: React.FC<SecretsPageProps> = ({ api, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel }) => {
+export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: source, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel }) => {
   const [view, setViewState] = useState<View>(() => viewOf(window.location.hash));
   useEffect(() => {
     const onHash = () => setViewState(viewOf(window.location.hash));
@@ -383,7 +386,18 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, onBack, onApps, o
   ));
   const [, title, known, prefix] = VIEWS.find(([v]) => v === view)!;
 
-  const main = (
+  // Null: a service without integrations, which shows the secrets alone.
+  const integrations = useIntegrations(source);
+  const added = view === 'integrations' && !!api && integrations !== null;
+
+  const main = added ? (
+    <IntegrationsView
+      title={title}
+      api={integrations}
+      secrets={api}
+      tokens={(a) => <SecretsList api={a} known={known} prefix={prefix} />}
+    />
+  ) : (
     <>
       <ColHead title={title} />
       <div className="colbody pg-body">
@@ -395,7 +409,7 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, onBack, onApps, o
     <>
       <ColHead title="How it applies" />
       <div className="colbody pg-body">
-        {SIDE.map((t, i) => (
+        {[...(added && integrations ? INTEGRATIONS_SIDE : []), ...SIDE].map((t, i) => (
           <p className="pg-note" key={i}>
             {t}
           </p>

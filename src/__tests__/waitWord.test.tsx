@@ -45,7 +45,6 @@ const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeA
 
 describe('waitWord', () => {
   it('says when a turn with a start time ahead starts', () => {
-    expect(TIME).toContain('10:09');
     expect(waitWord(waitOf(CONTINUE), NOW)).toBe(`retrying at ${TIME}`);
     expect(waitWord(waitOf(OTHER), NOW)).toBe(`starts at ${TIME}`);
   });

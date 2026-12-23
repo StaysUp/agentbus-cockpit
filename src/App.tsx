@@ -28,6 +28,7 @@ import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './compo
 import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
+import { ARCHIVE_KINDS, ARCHIVED, useArchive } from './data/lifecycle';
 import { FolderInfo, FoldersContext, recentFromSessions, rememberFolder, rememberMachine } from './data/folders';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
@@ -113,9 +114,10 @@ interface Draft {
 const draftKey = (id: number) => `draft-${id}`;
 
 // One yes-or-no the service's OpenAPI description answers (steer, the
-// session's agent, the agent's mode), read once per data source. A read that
+// session's agent, the agent's mode), read once per data source, and once more
+// each time again changes. A read that
 // fails, or a source that cannot ask, says no.
-function useServiceSays(source: DataSource, ask: 'steers' | 'takesSessionAgent' | 'opensOwnWorkspace'): boolean {
+function useServiceSays(source: DataSource, ask: 'steers' | 'takesSessionAgent' | 'opensOwnWorkspace' | 'archiveRemoves', again?: unknown): boolean {
   const [yes, setYes] = useState(false);
   useEffect(() => {
     if (!source[ask]) return;
@@ -127,7 +129,7 @@ function useServiceSays(source: DataSource, ask: 'steers' | 'takesSessionAgent' 
     return () => {
       live = false;
     };
-  }, [source, ask]);
+  }, [source, ask, again]);
   return yes;
 }
 
@@ -467,12 +469,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // Settings opens on Subscriptions when an agent's sign-in dot sent it.
   // An agent's name for a screen: a saved agent's, else its harness's.
   const nameOf = (id?: string) => (id ? agentNameOf(id, savedAgents) : undefined);
-  // Archive is a view the person toggles: hidden by default, shown with "Show
-  // archived". archivedOverride holds what an Archive/Unarchive click just did,
-  // so the row reflects it before the list is read again (the service is the
-  // source once it does).
+  // An archived session is hidden by default, shown with "Show archived".
+  // archivedOverride holds what an Archive/Unarchive click just did, so the
+  // row reflects it before the list is read again. A later session.archived
+  // (a message brought it back) replaces it.
   const [showArchived, setShowArchived] = useState(false);
   const [archivedOverride, setArchivedOverride] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  // Moves when an archive, or what a machine removed for one, is recorded.
+  const [archiveRev, setArchiveRev] = useState(0);
   const sessions = useMemo(
     () =>
       (allSessions ?? []).map((s) => {
@@ -589,11 +593,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const costBufferRef = useRef<StreamedCost[]>([]);
 
   // Show a list. One from the stream's snapshot always wins and starts the
-  // buffer over (the stream resends everything after it), and so does one that
-  // starts over from a new store. A refresh older than the shown list is
-  // ignored.
-  const takeList = (list: SessionList, startOver: boolean) => {
-    if (startOver) costBufferRef.current = [];
+  // buffer over (the stream resends everything after it). A refresh older than
+  // the shown list is ignored.
+  const takeList = (list: SessionList, fromStream: boolean) => {
+    if (fromStream) costBufferRef.current = [];
     else if (!isNewerList(listCursorRef.current, list)) return;
     listCursorRef.current = { store: list.store, seq: list.seq };
     const { sessions, buffer } = applyList(list, costBufferRef.current);
@@ -888,7 +891,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // the session list now and then, so the tab title can still count it.
   useHiddenTurnWatch(dataSource, !tabShown, allSessions, !feed.polled);
   // Whether the live stream is up, for the AgentBus card's dot. Undefined
-  // before it first says, and for a source that does not stream.
+  // before it first says, while the page on screen holds no stream (Apps,
+  // Secrets, and Machines on an older service), and for a source that does
+  // not stream: the card then shows the address and no dot.
   const [streamUp, setStreamUp] = useState<boolean | undefined>(undefined);
   const streamOn = feed.stream;
   useEffect(() => {
@@ -1009,13 +1014,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           if (c) costBufferRef.current.push(c);
           setAllSessions((list) => list && list.map((row) => addStreamedCost(row, event)));
         }
+        if (ARCHIVE_KINDS.includes(event.kind)) setArchiveRev((n) => n + 1);
+        if (event.kind === ARCHIVED) setArchivedOverride((m) => new Map(m).set(event.session, event.archived === true));
         // A turn's end, while the tab is hidden, counts in the tab title.
         if (event.kind === 'run.ended' && !event.probe) noteAttention();
         if (SUMMARY_KINDS.has(event.kind) || (event.session && !knownSessionsRef.current.has(event.session))) {
           if (event.session) knownSessionsRef.current.add(event.session);
           setListKey((k) => k + 1);
         } else {
-          if (event.session) setAllSessions((list) => list && list.map((row) => (row.id === event.session ? { ...row, last: event.time } : row)));
+          if (event.session && !ARCHIVE_KINDS.includes(event.kind)) setAllSessions((list) => list && list.map((row) => (row.id === event.session ? { ...row, last: event.time } : row)));
           // Fetch the rows again only when the event changes one, at most once
           // per LIST_REFRESH_MS however busy the stream is.
           if (ROW_KINDS.has(event.kind) && !refreshTimer) {
@@ -1032,6 +1039,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         snapshotGen.current++;
         feed.restarted();
         takeList({ sessions: snapshot, store: cursor?.store, seq: cursor?.seq }, true);
+        // It says which sessions are archived; a later archive is streamed again.
+        setArchivedOverride(new Map());
         // The stream starts over: the live turns are read again from it.
         liveTurnsRef.current = {};
         setLiveTurns({});
@@ -1056,6 +1065,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     );
     return () => {
       if (refreshTimer) clearTimeout(refreshTimer);
+      // Let go on purpose: no stream is not a dropped one.
+      setStreamUp(undefined);
       unsubscribe();
       feed.connected(false);
     };
@@ -1063,15 +1074,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
 
   // Read the session list. A source that streams hands its first list over
   // with the stream's snapshot, so this only runs for later refreshes there.
-  // newStore: the reply may bring another store than the list shown. Only the
-  // poll below may: no stream is there to hand over the new store's list, and
-  // it has one read out at a time, so its reply is never older than the store
-  // shown. Any other read that comes back late from the old store is ignored.
   const readSessions = useCallback(
-    async (wanted: () => boolean, newStore = false) => {
+    async (wanted: () => boolean) => {
       const gen = snapshotGen.current;
       const list: SessionList = dataSource.getSessionList ? await dataSource.getSessionList() : { sessions: await dataSource.getSessions() };
-      if (wanted() && gen === snapshotGen.current) takeList(list, newStore && list.store !== listCursorRef.current?.store);
+      if (wanted() && gen === snapshotGen.current) takeList(list, false);
     },
     [dataSource]
   );
@@ -1092,7 +1099,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const pollSessions = useCallback(
     async (wanted: () => boolean) => {
       const seen = () => document.visibilityState !== 'hidden';
-      if (seen()) await readSessions(() => wanted() && seen(), true);
+      if (seen()) await readSessions(() => wanted() && seen());
     },
     [readSessions]
   );
@@ -1279,10 +1286,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           : undefined,
     [dataSource]
   );
-  // The runners, with the machines waiting for approval. Settings, Apps and
-  // Secrets show nothing of them; the cockpit and the map have the sign-in dots.
-  const runnersShown = !pageShown || page === 'machines' || page === 'map';
-  const runners = useRunners(loadRunners, feed, page === 'machines', runnersShown);
+  // The runners, with the machines waiting for approval.
+  const runners = useRunners(loadRunners, feed, page === 'machines');
   const firstStep =
     canStart && allSessions
       ? nextStep(savedAgents, dataSource.listSecrets ? secrets : null, allSessions.length, runners.runners)
@@ -1474,6 +1479,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // Whether POST /api/v0/sessions picks the workspace from the agent's mode
   // (data/sessionStart.ts); an older service needs one made first.
   const ownWorkspace = useServiceSays(dataSource, 'opensOwnWorkspace') && !!dataSource.startSession;
+  // Whether an archive removes files (data/lifecycle.ts). Asked again when the
+  // stream comes back: the service may be another build.
+  const removes = useServiceSays(dataSource, 'archiveRemoves', streamUp);
   const [version, setVersion] = useState<VersionInfo | null>(null);
   useEffect(() => {
     if (!dataSource.getVersion) return;
@@ -1687,9 +1695,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       }
     : undefined;
 
-  // PATCH archived: true|false. Archive is only a view, so the row hides or
-  // shows at once (archivedOverride) and the list is read again; nothing is
-  // removed and the session can still take a turn.
+  // PATCH archived: true|false. The row hides or shows at once
+  // (archivedOverride) and the list is read again.
   const archiveSession = dataSource.archiveSession
     ? async (id: string, on: boolean) => {
         const r = await dataSource.archiveSession!(id, on);
@@ -1882,6 +1889,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       }
     : null;
 
+  const archive = useArchive(dataSource, removes && sessionView?.archived ? sessionView.id : null, `${archiveRev}/${reloadKey}`);
+
   // The conversation on screen's apply preview, read when it opens.
   const previewSession = sessionView?.id ?? null;
   useEffect(() => {
@@ -2028,7 +2037,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onSettings={settingsApi ? openSettings : undefined}
         version={version ? versionLabel(version) : undefined}
         sourceLabel={sourceLabel}
-        streamUp={dataSource.subscribe ? streamUp ?? false : undefined}
+        streamUp={streamUp}
         onDisconnect={onDisconnect}
         disconnectLabel={disconnectLabel}
       />
@@ -2045,7 +2054,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onSettings={settingsApi ? openSettings : undefined}
         version={version ? versionLabel(version) : undefined}
         sourceLabel={sourceLabel}
-        streamUp={dataSource.subscribe ? streamUp ?? false : undefined}
+        streamUp={streamUp}
         onDisconnect={onDisconnect}
         disconnectLabel={disconnectLabel}
         changes={settingsChanges}
@@ -2059,7 +2068,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       agents={savedAgents ?? []}
       selectedAgentId={selectedAgentId}
       sourceLabel={sourceLabel}
-      streamUp={dataSource.subscribe ? streamUp ?? false : undefined}
+      streamUp={streamUp}
       onDisconnect={onDisconnect}
       disconnectLabel={disconnectLabel}
       // Selecting an agent only marks it, for "+ Session": the session on
@@ -2071,6 +2080,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       onAddAgent={canKeepAgents ? () => setAgentsDialog({}) : undefined}
       onEditAgent={canKeepAgents && dataSource.updateAgent ? (a) => setAgentsDialog({ edit: a }) : undefined}
       onRemoveAgent={canKeepAgents && dataSource.removeAgent ? removeAgent : undefined}
+      removesHome={removes}
       version={version ? versionLabel(version) : undefined}
       onApps={openApps}
       onMachines={openMachines}
@@ -2128,13 +2138,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     return (
       <SecretsPage
         api={secretsApi}
+        integrations={dataSource}
         onBack={() => goPage('cockpit')}
         onApps={openApps}
         onMachines={openMachines}
         onSettings={settingsApi ? openSettings : undefined}
         version={version ? versionLabel(version) : undefined}
         sourceLabel={sourceLabel}
-        streamUp={dataSource.subscribe ? streamUp ?? false : undefined}
+        streamUp={streamUp}
         onDisconnect={onDisconnect}
         disconnectLabel={disconnectLabel}
       />
@@ -2149,7 +2160,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         onSettings={settingsApi ? openSettings : undefined}
         version={version ? versionLabel(version) : undefined}
         sourceLabel={sourceLabel}
-        streamUp={dataSource.subscribe ? streamUp ?? false : undefined}
+        streamUp={streamUp}
         onDisconnect={onDisconnect}
         disconnectLabel={disconnectLabel}
         machines={
@@ -2319,6 +2330,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
                 : null
           }
           onArchiveSession={archiveSession}
+          archive={removes ? archive : undefined}
+          archiveRemoves={dataSource.archiveRemoves ? () => dataSource.archiveRemoves!() : undefined}
+          machineName={(id) => runners.runners?.find((r) => r.id === id || r.machine === id)?.name ?? id}
           onExport={exportSession}
           hidden={columns.narrow && columns.column !== 'convo'}
           commands={commandsBySession[sessionView.id]}

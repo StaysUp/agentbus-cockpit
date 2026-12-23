@@ -21,6 +21,9 @@ import { Button, KindPill } from './Controls';
 import { waitWord } from '../data/waitWord';
 import { stateTone, stateWord, turnAtWork, turnState, TurnState } from '../data/turnState';
 import { deliveredResult, isReplyCard } from '../data/replies';
+import { ArchiveRead } from '../data/lifecycle';
+import { ArchivedNote } from './ArchivedNote';
+import { ConfirmDialog } from './Dialog';
 import { Notice } from './Notice';
 import { PRODUCT, SESSION, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
@@ -169,14 +172,21 @@ interface ConvoColumnProps {
   commands?: ShellRun[];
   // Back to the Sessions column, on a narrow screen (src/columns.ts).
   onBack?: () => void;
-  // True when the session is archived (hidden from the default list). Only a
-  // view: the convo still works and still takes a turn.
+  // True when the session is archived (hidden from the default list). The
+  // convo still works and still takes a turn.
   archived?: boolean;
   // Given when the source can archive a session: Archive hides it from the
-  // list, Unarchive shows it again. Removes nothing, reversible. 'running'
-  // when the session has not finished a turn on this service yet. Rejects
-  // with the API's words.
+  // list, Unarchive shows it again. 'running' when the session has not
+  // finished a turn on an older service yet. Rejects with the API's words.
   onArchiveSession?: (sessionId: string, archived: boolean) => Promise<'ok' | 'running'>;
+  // What an archive does on this service (data/lifecycle.ts). Absent on one
+  // where it only hides the session.
+  archive?: ArchiveRead;
+  // Asked at the click, so a service replaced since is not taken for the one
+  // before it: true when an archive removes files, and Archive asks first.
+  archiveRemoves?: () => Promise<boolean>;
+  // A machine's name, by its con_ id.
+  machineName?: (id: string) => string;
   // Given when the source keeps a record: Export saves the session's events
   // as one .jsonl file, reporting progress and stopping when the signal is
   // aborted. Rejects with the API's words.
@@ -189,6 +199,25 @@ interface ConvoColumnProps {
 
 // Why an archive could not be done: the session has no record yet.
 export const ARCHIVE_RUNNING = 'This session has not finished a turn yet, so it cannot be archived. Try once a turn has ended.';
+
+// What an archive does, in the one sentence its confirm says. Only the service
+// knows, when it archives, whether another open session shares the copy, so the
+// sentence is true either way. A Direct
+// session runs in the person's folder, so it has no copy; it has a home of its
+// own only in some cases (on a key, on a machine that is not Personal).
+export const archiveLine = (direct: boolean) =>
+  direct
+    ? `This removes the ${SESSION}'s own home, if it has one, from every machine; its history stays.`
+    : `This removes the ${SESSION}'s own home, and its copy unless another open ${SESSION} shares it, from every machine; its history stays.`;
+
+// What Archive or Unarchive does, on hover. An archive from before 0.7.2
+// (facts null) removed nothing, so its session comes back as it was; so does
+// one whose copy stayed.
+function archiveTip(archived: boolean, direct: boolean, archive?: ArchiveRead): string {
+  if (!archived) return archive ? archiveLine(direct) : `Hide this ${SESSION} from the list (nothing is removed)`;
+  const same = !archive || direct || archive.facts === null || archive.facts?.machines.some((m) => m.kept || m.error);
+  return same ? `Show this ${SESSION} in the list again` : `Bring this ${SESSION} back with a fresh copy`;
+}
 
 // The name of the agent that ran a turn: its saved agent's, else its
 // harness's. Empty when the turn names none.
@@ -852,6 +881,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onBack,
   archived,
   onArchiveSession,
+  archive,
+  archiveRemoves,
+  machineName = (id) => id,
   onExport,
   hidden = false,
 }) => {
@@ -882,14 +914,20 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   }, [hidden]);
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
-  // Archive is only a view and reversible, so it is a direct toggle: no
-  // confirmation. 'running' means the session has no record to carry the flag
-  // yet, shown inline.
+  const [askArchive, setAskArchive] = useState(false);
+  const direct = modeOf(session) === 'direct';
+  // Where an archive removes files it asks once first. Unarchive, and an
+  // archive that only hides the session, are direct toggles. 'running' means
+  // the session has no record to carry the flag yet, shown inline.
   const doArchive = async () => {
     if (!onArchiveSession || archiving) return;
     setArchiving(true);
     setArchiveError(null);
     try {
+      if (!archived && (await archiveRemoves?.())) {
+        setAskArchive(true);
+        return;
+      }
       const r = await onArchiveSession(session.id, !archived);
       if (r === 'running') setArchiveError(ARCHIVE_RUNNING);
     } catch (err) {
@@ -1617,6 +1655,17 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 
   return (
     <main id="convo" data-session={session.id}>
+      {askArchive && onArchiveSession && (
+        <ConfirmDialog
+          className="archive-ask"
+          title={`Archive this ${SESSION}?`}
+          line={archiveLine(direct)}
+          action="Archive"
+          busyAction="Archiving…"
+          onConfirm={async () => ((await onArchiveSession(session.id, true)) === 'running' ? ARCHIVE_RUNNING : undefined)}
+          onClose={() => setAskArchive(false)}
+        />
+      )}
       <header id="c-head" className="colhead">
         {onBack && <BackButton label="Sessions" onClick={onBack} />}
         {renaming && onRename ? (
@@ -1708,14 +1757,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   </Button>
                 )}
                 {onArchiveSession && (
-                  // Archive hides the session from the list; it removes nothing
-                  // and the convo keeps working. Reversible, so a direct toggle.
                   <Button
                     kind="quiet"
                     small
                     className="c-archive"
                     disabled={archiving}
-                    title={archived ? `Show this ${SESSION} in the list again` : `Hide this ${SESSION} from the list (nothing is removed)`}
+                    title={archiveTip(!!archived, direct, archive)}
                     onClick={doArchive}
                   >
                     {archived ? 'Unarchive' : 'Archive'}
@@ -1819,6 +1866,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               <CommandLine key={c.id} c={c} onStop={onStopCommand} />
             ))}
           {shownPending.filter((p) => !(p.state === 'failed' && p.turnsAtSend < turnCount)).map(pendingRow)}
+          {archived && archive && <ArchivedNote archive={archive} last={session.last} direct={direct} machineName={machineName} />}
         </div>
       </div>
 
