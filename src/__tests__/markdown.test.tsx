@@ -193,7 +193,7 @@ describe('Markdown: the agent reply in the chat', () => {
 
   it('a link into the session\'s copy, a folder named by its workspace, shows the path from the copy', async () => {
     const at = (dir: string) => `/Users/test/.local/share/${dir}/ws_0123456789abcdef/cmd/main.go:69`;
-    const dirs = ['agentbus-runner/work/copies', 'agentbus-copies', 'agentbus/sessions'];
+    const dirs = ['agentbus-runner/work/copies', 'agentbus-copies', 'agentbus-mac-copies', 'agentbus/sessions'];
     const r = await render(
       <Markdown
         text={dirs.map((d) => `[main](${at(d)})`).join(' ')}

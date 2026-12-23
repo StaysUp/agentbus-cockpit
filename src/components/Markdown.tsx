@@ -375,9 +375,9 @@ function trimUrl(u: string): string {
 // Where a reply's local paths are read from: the session's copy and the
 // person's folder. A path inside either is shown relative to it. A copy is a
 // folder named by its workspace in the runner's copies folder
-// (agentbus-runner/work/copies/<workspace id>, agentbus-copies/<workspace id>
-// before 0.7.1). An older one is in sessions/ or worktrees/, named by its
-// workspace or its session.
+// (agentbus-runner/work/copies/<workspace id>). Before 0.7.1 that folder was
+// the data folder's name and "-copies", such as agentbus-copies. An older one
+// is in sessions/ or worktrees/, named by its workspace or its session.
 export interface FileBase {
   session?: string;
   workspace?: string;
