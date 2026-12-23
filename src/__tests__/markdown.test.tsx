@@ -158,6 +158,33 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('links a quoted single-letter HTTP host and skips incomplete URLs', async () => {
+    const r = await md('‘http://a’ “http://” “https://”');
+    expect(Array.from(r.container.querySelectorAll('a'), (a) => a.href)).toEqual(['http://a/']);
+    r.unmount();
+  });
+
+  it('keeps curly quotes around a bare URL out of its destination', async () => {
+    const text = 'Open “https://example.com/docs”, then ‘https://example.com/it’s’.';
+    const r = await md(text);
+    expect(r.container.textContent).toBe(text);
+    expect(Array.from(r.container.querySelectorAll('a'), (a) => a.href)).toEqual([
+      'https://example.com/docs',
+      'https://example.com/it%E2%80%99s',
+    ]);
+    r.unmount();
+  });
+
+  it.each([
+    ['“https://example.com/docs.”', 'https://example.com/docs'],
+    ['“https://example.com/x,”', 'https://example.com/x'],
+  ])('keeps punctuation inside the quotes out of the link in %s', async (text, href) => {
+    const r = await md(text);
+    expect(r.container.textContent).toBe(text);
+    expect(r.container.querySelector('a')?.href).toBe(href);
+    r.unmount();
+  });
+
   it('a web link opens in a new tab with noreferrer noopener', async () => {
     const r = await md('Read [the **docs**](https://example.com/a_(b) "t"), <http://x.org/y> or https://e.com/p?q=1.');
     const links = Array.from(r.container.querySelectorAll('a'));

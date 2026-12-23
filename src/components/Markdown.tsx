@@ -369,7 +369,7 @@ const BARE_URL = /^https?:\/\/[^\s<>]+/i;
 
 // A bare url stops before trailing punctuation, an ellipsis, and a ")" or "]"
 // it did not open.
-function trimUrl(u: string): string {
+function trimUrl(u: string, beforeUrl: string | undefined): string {
   const count = (s: string, c: string) => s.split(c).length - 1;
   let url = u;
   for (;;) {
@@ -377,6 +377,11 @@ function trimUrl(u: string): string {
     url = url.replace(/[.,;:!?'"*_~\u2026]+$/u, '');
     if (url.endsWith(')') && count(url, '(') < count(url, ')')) url = url.slice(0, -1);
     if (url.endsWith(']') && count(url, '[') < count(url, ']')) url = url.slice(0, -1);
+    // Remove one matching quote, then trim any punctuation it enclosed.
+    if ((beforeUrl === '“' && url.endsWith('”')) || (beforeUrl === '‘' && url.endsWith('’'))) {
+      url = url.slice(0, -1);
+      beforeUrl = undefined;
+    }
     if (url === before) return url;
   }
 }
@@ -548,9 +553,9 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
     if ((c === 'h' || c === 'H') && links && (i === 0 || !WORD.test(s[i - 1]))) {
       const m = s.slice(i).match(BARE_URL);
       if (m) {
-        const url = trimUrl(m[0]);
+        const url = trimUrl(m[0], s[i - 1]);
         const href = safeHref(url);
-        if (href && url.length > 'https://'.length) {
+        if (href) {
           push(
             <Link key={k()} href={href}>
               {url}
