@@ -42,15 +42,31 @@ export interface CommandsView {
   stop?(id: string): Promise<'stopping' | 'not-running'>;
 }
 
+const EMPTY_COMMANDS: ReadonlyMap<string, ApiCommand> = new Map();
+
 export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | undefined): CommandsView | undefined {
   const can = !!src?.getCommand;
-  const [byId, setById] = useState<ReadonlyMap<string, ApiCommand>>(new Map());
+  const [held, setHeld] = useState<{ src: QueueSource | undefined; byId: ReadonlyMap<string, ApiCommand> }>({
+    src,
+    byId: EMPTY_COMMANDS,
+  });
+  const byId = held.src === src ? held.byId : EMPTY_COMMANDS;
   const known = useRef<Set<string>>(new Set());
   const gone = useRef<Set<string>>(new Set());
   const [kick, setKick] = useState(0);
   const ids = commandIds(ons).join(',');
-  const latest = useRef(byId);
-  latest.current = byId;
+  const latest = useRef<ReadonlyMap<string, ApiCommand>>(EMPTY_COMMANDS);
+  const prevSrc = useRef(src);
+  // A new source starts clean so old commands are never shown or polled on it,
+  // and ids that returned 404/410 on the previous source can be read again.
+  useEffect(() => {
+    if (prevSrc.current === src) return;
+    prevSrc.current = src;
+    known.current = new Set();
+    gone.current = new Set();
+    latest.current = EMPTY_COMMANDS;
+    setHeld({ src, byId: EMPTY_COMMANDS });
+  }, [src]);
   useEffect(() => {
     if (!can || !src) return;
     // Only a command not known to have ended is read.
@@ -64,20 +80,18 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
     const read = async () => {
       const got = await Promise.all(open().map((id) => src.getCommand!(id).then((c) => [id, c] as const, () => [id, undefined] as const)));
       if (!active) return;
-      setById((cur) => {
-        const next = new Map(cur);
-        for (const [id, c] of got) {
-          if (c === null) {
-            // No such command (404), or the route is gone (410): forget it,
-            // for good.
-            known.current.delete(id);
-            gone.current.add(id);
-            next.delete(id);
-          } else if (c) next.set(id, c);
-        }
-        latest.current = next;
-        return next;
-      });
+      const next = new Map(latest.current);
+      for (const [id, c] of got) {
+        if (c === null) {
+          // No such command (404), or the route is gone (410): forget it,
+          // for good.
+          known.current.delete(id);
+          gone.current.add(id);
+          next.delete(id);
+        } else if (c) next.set(id, c);
+      }
+      latest.current = next;
+      setHeld({ src, byId: next });
       if (open().length > 0) timer = setTimeout(read, src.pollMs ? Math.min(src.pollMs, COMMAND_POLL_MS) : COMMAND_POLL_MS);
     };
     void read();
@@ -90,17 +104,18 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
   // reading effect above, so a new id is read once, not twice. An id the
   // service said it does not have (gone) is never taken up again.
   useEffect(() => {
+    if (!can) return;
     let added = false;
     for (const id of ids.split(',')) if (id && !known.current.has(id) && !gone.current.has(id)) {
       known.current.add(id);
       added = true;
     }
     if (added) setKick((k) => k + 1);
-  }, [ids]);
+  }, [src, can, ids]);
   const stop = useCallback(
     async (id: string) => {
       const r = await src!.stopCommand!(id);
-      setKick((k) => k + 1);
+      if (prevSrc.current === src) setKick((k) => k + 1);
       return r;
     },
     [src]

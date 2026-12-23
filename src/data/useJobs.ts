@@ -55,13 +55,21 @@ export function queueView(turns: ApiTurn[], error: string | null, refresh: () =>
   };
 }
 
+const EMPTY_TURNS: ApiTurn[] = [];
+
 // The turns and the ons, each read again when the feed says it changed
 // (data/listEvents.ts), and every POLL_MS from a service that does not say.
 export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueView | undefined {
   const pollMs = src?.pollMs ?? POLL_MS;
-  const [turns, setTurns] = useState<ApiTurn[]>([]);
-  const [ons, setOns] = useState<ApiOn[] | null | undefined>(undefined);
-  const [error, setError] = useState<string | null>(null);
+  const [held, setHeld] = useState<{
+    src: QueueSource | undefined;
+    turns: ApiTurn[];
+    ons: ApiOn[] | null | undefined;
+    error: string | null;
+  }>({ src, turns: EMPTY_TURNS, ons: undefined, error: null });
+  const turns = held.src === src ? held.turns : EMPTY_TURNS;
+  const ons = held.src === src ? held.ons : undefined;
+  const error = held.src === src ? held.error : null;
 
   const readTurns = useMemo(
     () =>
@@ -70,10 +78,22 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
         try {
           const list = await src.listTurns();
           if (!wanted()) return;
-          setTurns(list);
-          setError(null);
+          setHeld((cur) => ({
+            src,
+            turns: list,
+            ons: cur.src === src ? cur.ons : undefined,
+            error: null,
+          }));
         } catch (err) {
-          if (wanted()) setError((err as Error).message);
+          if (wanted()) {
+            const msg = (err as Error).message;
+            setHeld((cur) => ({
+              src,
+              turns: cur.src === src ? cur.turns : EMPTY_TURNS,
+              ons: cur.src === src ? cur.ons : undefined,
+              error: msg,
+            }));
+          }
           throw err;
         }
       }),
@@ -85,7 +105,13 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
       src &&
       (async (wanted: () => boolean) => {
         const list = src.listOns ? await src.listOns() : null;
-        if (wanted()) setOns(list);
+        if (!wanted()) return;
+        setHeld((cur) => ({
+          src,
+          turns: cur.src === src ? cur.turns : EMPTY_TURNS,
+          ons: list,
+          error: cur.src === src ? cur.error : null,
+        }));
       }),
     [src]
   );
