@@ -250,16 +250,44 @@ export function safeHref(url: string): string | undefined {
 const PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 const WORD = /[\p{L}\p{N}]/u;
 
+// Per-string memo of positions from which no backtick run of length `n` exists.
+// Bounded so cached strings do not accumulate across renders.
+const TICK_CACHE_LIMIT = 16;
+const tickDeadCache = new Map<string, Map<number, number>>();
+
+function deadTicksFor(s: string): Map<number, number> {
+  let map = tickDeadCache.get(s);
+  if (map) {
+    tickDeadCache.delete(s);
+    tickDeadCache.set(s, map);
+    return map;
+  }
+  if (tickDeadCache.size >= TICK_CACHE_LIMIT) {
+    tickDeadCache.delete(tickDeadCache.keys().next().value!);
+  }
+  map = new Map();
+  tickDeadCache.set(s, map);
+  return map;
+}
+
 // The end of a backtick run of the same length starting after `from`, or -1.
 function closeTicks(s: string, from: number, n: number): number {
+  const canCache = from >= 0 && (from >= s.length || s[from] !== '`');
+  const dead = canCache ? deadTicksFor(s) : undefined;
+  const knownDead = dead?.get(n);
+  if (knownDead !== undefined && from >= knownDead) return -1;
+  const limit = knownDead ?? s.length;
   let j = from;
-  while (j < s.length) {
+  while (j < limit) {
     const k = s.indexOf('`', j);
-    if (k < 0) return -1;
+    if (k < 0 || k >= limit) break;
     let e = k;
     while (s[e] === '`') e++;
     if (e - k === n) return k;
     j = e;
+  }
+  if (dead && (knownDead === undefined || from < knownDead)) {
+    dead.set(n, from);
   }
   return -1;
 }

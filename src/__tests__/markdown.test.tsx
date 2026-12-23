@@ -223,6 +223,20 @@ describe('Markdown: the agent reply in the chat', () => {
     r2.unmount();
   });
 
+  it('unmatched brackets followed by distinct backtick runs stay fast', async () => {
+    const src = '['.repeat(1000) + Array.from({ length: 100 }, (_, i) => '`'.repeat(i + 1)).join('a');
+    const start = Date.now();
+    const r = await md(src);
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(r.container.querySelector('a, code')).toBeNull();
+    expect(r.container.textContent).toBe(src);
+    r.unmount();
+    // A trailing unmatched backtick must not hide an earlier matched code span.
+    const r2 = await md('[ `ok` `');
+    expect(r2.container.querySelector('code')!.textContent).toBe('ok');
+    r2.unmount();
+  });
+
   it('a <script> or other HTML tag shows as text and is never made an element', async () => {
     const src = '<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n<b>bold?</b> &amp;';
     const r = await md(src);
