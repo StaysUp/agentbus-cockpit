@@ -116,9 +116,9 @@ interface RowProps {
 // name, set or not, and its actions at the right; the field opens under it.
 // A plain row, not a form.
 const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale }) => {
-  const [value, setValue] = useState('');
+  const [draft, setDraft] = useState<{ value: string; version?: string } | null>(null);
   const [open, setOpen] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const busyRef = useRef(false);
@@ -134,10 +134,23 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
   const unusable = set && !!status?.unusable;
   const slug = known.name.replace('/', '-');
 
+  // Another row can refresh the list mid-edit. Keep even an absent version
+  // (Set) through Reset. Only a 412 asks us to retry from the new list.
+  const empty = { value: '', version: set ? status?.version : undefined };
+  const { value, version } = draft ?? empty;
+  const edit = () => {
+    setDraft(empty);
+    setOpen(true);
+  };
+  const clear = () => setDraft({ value: '', version });
+
   const refused = (e: unknown) => {
     if (!alive.current) return;
     setError((e as Error).message);
-    if (statusOf(e) === 412) onStale();
+    if (statusOf(e) === 412) {
+      setDraft(null);
+      onStale();
+    }
   };
 
   // One send at a time. The field clears whatever the answer: a value is
@@ -148,9 +161,9 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
     busyRef.current = true;
     setBusy(true);
     setError(null);
-    setValue('');
+    clear();
     api
-      .put(known.name, v, set ? status?.version : undefined)
+      .put(known.name, v, version)
       .then(
         () => {
           if (!alive.current) return;
@@ -164,14 +177,15 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
         if (alive.current) setBusy(false);
       });
   };
-  // Remove, after the confirm: a refusal shows in the confirm; a 412 also
-  // reads the list again.
-  const forget = async () => {
+  // A newer version needs a fresh confirmation. Show that refusal on the
+  // row and close the dialog. Other errors stay in the dialog.
+  const forget = async (confirmedVersion: string) => {
     try {
-      await api.remove(known.name, status?.version ?? '');
+      await api.remove(known.name, confirmedVersion);
     } catch (e) {
-      if (statusOf(e) === 412) onStale();
-      throw e;
+      if (statusOf(e) !== 412) throw e;
+      refused(e);
+      return;
     }
     if (!alive.current) return;
     setError(null);
@@ -179,7 +193,7 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
   };
   const cancel = () => {
     setOpen(false);
-    setValue('');
+    setDraft(null);
   };
 
   return (
@@ -200,28 +214,28 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
           </Button>
         ) : set ? (
           <>
-            <Button kind="secondary" small className="key-replace" onClick={() => setOpen(true)} disabled={busy}>
+            <Button kind="secondary" small className="key-replace" onClick={edit} disabled={busy}>
               {unusable ? 'Set again' : 'Replace'}
             </Button>
-            <Button kind="secondary" small className="key-remove" onClick={() => setAsking(true)} disabled={busy}>
+            <Button kind="secondary" small className="key-remove" onClick={() => setRemoving(status?.version ?? '')} disabled={busy}>
               Remove
             </Button>
           </>
         ) : (
-          <Button kind="secondary" small className="key-set" onClick={() => setOpen(true)} disabled={busy}>
+          <Button kind="secondary" small className="key-set" onClick={edit} disabled={busy}>
             Set
           </Button>
         )}
       </CardHead>
-      {asking && (
+      {removing !== null && (
         <ConfirmDialog
           className="key-remove-ask"
           title={`Remove the ${known.label}?`}
           line="Agents that use it cannot run until it is set again."
           action="Remove"
           busyAction="Removing…"
-          onConfirm={forget}
-          onClose={() => setAsking(false)}
+          onConfirm={() => forget(removing)}
+          onClose={() => setRemoving(null)}
         />
       )}
       {open && (
@@ -232,7 +246,7 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
             aria-label={known.label}
             placeholder={known.placeholder}
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => setDraft({ value: e.target.value, version })}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
@@ -247,7 +261,7 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
             dirty={!!value.trim()}
             saving={busy}
             onSave={save}
-            onReset={() => setValue('')}
+            onReset={clear}
             small
             saveClassName="key-save"
             resetClassName="key-reset"

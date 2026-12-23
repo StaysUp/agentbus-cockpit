@@ -136,6 +136,51 @@ describe('the Secrets page', () => {
     expect(state(c, 'model/gemini')).toBe('not set');
   });
 
+  it.each(['set', 'replace', 'remove'])('keeps the version seen at %s when another row refreshes the list', async (action) => {
+    const name = 'model/anthropic';
+    const version = action === 'set' ? undefined : '1';
+    const { api, kept } = fakeControl(version ? [{ name, set: true, version }] : []);
+    const c = await page(api);
+
+    // Save a different row, but let its list read finish after the action opens.
+    const other = row(c, 'model/openrouter')!;
+    await click(other.querySelector('.key-set'));
+    await type(field(c)!, FAKE2);
+    let finish!: (list: SecretStatus[]) => void;
+    vi.mocked(api.list).mockReturnValueOnce(new Promise((resolve) => {
+      finish = resolve;
+    }));
+    await click(other.querySelector('.key-save'));
+
+    const target = row(c, name)!;
+    await click(target.querySelector(`.key-${action}`));
+    if (action === 'replace') await type(field(c)!, FAKE);
+    kept.set(name, { name, set: true, version: '2', set_by: OTHER });
+    await act(async () => finish([...kept.values()]));
+    expect(target.querySelector('.cs-until')?.textContent).toBe('by laptop');
+
+    if (action === 'remove') {
+      await click(target.querySelector('.confirm-go'));
+      expect(api.remove).toHaveBeenCalledWith(name, version);
+    } else {
+      if (action === 'replace') await click(target.querySelector('.key-reset'));
+      await type(field(c)!, FAKE);
+      await click(target.querySelector('.key-save'));
+      expect(api.put).toHaveBeenLastCalledWith(name, FAKE, version);
+    }
+    expect(kept.get(name)?.version).toBe('2');
+    expect(c.querySelector('.secrets-stale')).not.toBeNull();
+
+    if (action === 'remove') {
+      expect(target.querySelector('.confirm-go')).toBeNull();
+      expect(target.querySelector('.form-error')?.textContent).toContain('version changed');
+      await click(target.querySelector('.key-remove'));
+      await click(target.querySelector('.confirm-go'));
+      expect(api.remove).toHaveBeenLastCalledWith(name, '2');
+      expect(kept.has(name)).toBe(false);
+    }
+  });
+
   it('on a 412 shows the API words, says it changed elsewhere, reads the list again, and clears the field', async () => {
     const f = fakeControl([{ name: 'model/anthropic', set: true, version: '1' }]);
     const c = await page(f.api);
