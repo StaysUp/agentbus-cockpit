@@ -52,6 +52,14 @@ describe('one look', () => {
     expect(missing).toEqual([]);
   });
 
+  it('task marks leave room in empty items and sit at the logical start', () => {
+    const task = all.find(([sel]) => sel === '.md-reply li.md-task')?.[1] ?? '';
+    const mark = all.find(([sel]) => sel === '.md-reply .md-task-mark')?.[1] ?? '';
+    expect(task).toMatch(/min-height:\s*1\.25em/);
+    expect(mark).toMatch(/position:\s*absolute/);
+    expect(mark).toMatch(/inset-inline-start:\s*-1\.125rem/);
+  });
+
   it('no button has a look of its own', () => {
     const oneOff = /\.(connect-go|rn-btn|cs-btn|cs-open|rb-go|rb-fix|head-btn|pg-save|new-session|add-agent|ag-(edit|remove|yes|keep))\b/;
     const styled = all
