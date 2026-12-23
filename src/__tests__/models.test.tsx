@@ -6,7 +6,9 @@ import { AgentsDialog } from '../components/AgentsDialog';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { OPENROUTER_EMPTY, OPENROUTER_LOAD_ERROR } from '../data/openRouterModels';
 import { Harness, ModelList, ModelOption } from '../types';
-import { click, flush, render } from './helpers';
+import { click, flush, render, unmountAll } from './helpers';
+
+afterEach(unmountAll);
 
 const menu = () => document.querySelector('[role="listbox"]');
 
@@ -81,37 +83,115 @@ describe('The agent form and the list of models', () => {
     unmount();
   });
 
-  it('offers the list read for the harness and access, reads it again on Refresh and on a new harness, and saves a typed name or none', async () => {
+  async function renderNewAgent(loadModels: (harness: string) => Promise<ModelList>) {
+    const createAgent = vi.fn();
+    const { container } = await render(
+      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
+    );
+    return { container, createAgent, input: container.querySelector<HTMLInputElement>('input[name="model"]')! };
+  }
+
+  it('picks the first Codex model on switch and saves it even if Refresh changes the order', async () => {
     const lists: Record<string, ModelList> = {
       claude: { harness: 'claude', access: 'subscription', models: [{ id: 'sonnet' }, { id: 'opus' }, { id: 'haiku' }], source: 'fixed' },
       codex: { harness: 'codex', access: 'subscription', models: [{ id: 'gpt-6.1-sol' }, { id: 'gpt-6-luna' }], source: 'runner', fetched_at: '2026-11-13T10:00:00Z' },
     };
     const loadModels = vi.fn(async (h: string) => lists[h]);
-    const createAgent = vi.fn(async () => ({}) as never);
-    const { container } = await render(
-      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
-    );
+    const { container, createAgent, input } = await renderNewAgent(loadModels);
     await flush();
     expect(loadModels).toHaveBeenCalledWith('claude', 'subscription', false);
     // The default is said once, in the placeholder; the line under the list says no count.
     expect(container.querySelector('.ad-models')?.textContent).not.toMatch(/models|default/);
     expect(container.querySelector('.ad-models-refresh')).toBeNull();
+    await focus(input);
+    await click(menu()!.querySelector('[data-value="sonnet"]'));
+    expect(input.value).toBe('sonnet');
     await click(container.querySelector('[data-harness="codex"]'));
     await flush();
     expect(loadModels).toHaveBeenLastCalledWith('codex', 'subscription', false);
     expect(container.querySelector('.ad-models')?.textContent).not.toMatch(/models|default/);
-    const input = container.querySelector('input[name="model"]') as HTMLInputElement;
-    expect(input.value).toBe('');
-    await focus(input);
+    expect(input.value).toBe('gpt-6.1-sol');
+    await click(input);
     expect([...menu()!.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('data-value'))).toEqual(['gpt-6.1-sol', 'gpt-6-luna']);
+    lists.codex = { ...lists.codex, models: [...lists.codex.models].reverse() };
     await click(container.querySelector('.ad-models-refresh'));
     await flush();
     expect(loadModels).toHaveBeenLastCalledWith('codex', 'subscription', true);
-    // No model: the tool's default.
+    expect(input.value).toBe('gpt-6.1-sol');
     await act(async () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();
     });
     await flush();
+    expect(createAgent).toHaveBeenCalledWith({ name: 'Codex · gpt-6.1-sol', harness: 'codex', model: 'gpt-6.1-sol', access: 'subscription', mode: 'direct', home: 'person' });
+  });
+
+  it.each([
+    { access: 'subscription', model: 'gpt-6.1-sol', expected: 'sonnet' },
+    { access: 'api', model: 'gpt-6.1-sol', expected: 'first' },
+    { access: 'api', model: 'shared', expected: 'shared' },
+    { access: 'api', model: ' shared ', expected: 'shared' },
+    { access: 'openrouter', model: 'custom/typed', expected: 'custom/typed' },
+    { access: 'openrouter', model: ' ', expected: 'a/b' },
+  ])('switches a saved agent from Codex to Claude Code on $access with $model', async ({ access, model, expected }) => {
+    const choices = harnesses.map((h) => ({
+      ...h,
+      access: [
+        ...h.access!,
+        { kind: 'api', label: 'API key', models: ['first', 'shared'], any_model: true, key_name: h.name === 'codex' ? 'openai' : 'anthropic' },
+        { kind: 'openrouter', label: 'OpenRouter key', models: ['a/b'], any_model: true },
+      ],
+    }));
+    const edit = { id: 'a', name: 'Reviewer', harness: 'codex', access, model, mode: 'direct' as const };
+    const updateAgent = vi.fn();
+    const { container } = await render(
+      <AgentsDialog loadHarnesses={async () => choices} edit={edit} createAgent={vi.fn()} updateAgent={updateAgent} onClose={() => undefined} />,
+    );
+    const input = container.querySelector<HTMLInputElement>('input[name="model"]')!;
+    await click(container.querySelector('[data-harness="codex"]'));
+    expect(input.value).toBe(model);
+    await click(container.querySelector('[data-harness="claude"]'));
+    expect(input.value).toBe(expected);
+    await act(async () => container.querySelector<HTMLFormElement>('form.agent-form')!.requestSubmit());
+    expect(updateAgent).toHaveBeenCalledWith(edit.id, { name: 'Reviewer', harness: 'claude', access, model: expected, mode: 'direct', description: '' });
+  });
+
+  it.each([
+    { action: 'left alone', edits: [], expected: 'first' },
+    { action: 'edited', edits: ['new-id'], expected: 'new-id' },
+    { action: 'cleared', edits: ['new-id', ''], expected: '' },
+  ])('handles a late model list with the field $action after a switch', async ({ edits, expected }) => {
+    let finish!: (list: ModelList) => void;
+    const codex = new Promise<ModelList>((resolve) => (finish = resolve));
+    const loadModels = async (h: string): Promise<ModelList> =>
+      h === 'codex' ? codex : { harness: h, access: 'subscription', models: [], source: 'fixed' };
+    const { container, createAgent, input } = await renderNewAgent(loadModels);
+    const save = container.querySelector<HTMLButtonElement>('.ad-save')!;
+    await typeIn(input, 'shared');
+    await click(container.querySelector('[data-harness="codex"]'));
+    expect(input.value).toBe('');
+    expect(input.placeholder).not.toContain('default');
+    expect(save.disabled).toBe(true);
+    await act(async () => container.querySelector('form')!.requestSubmit());
+    expect(createAgent).not.toHaveBeenCalled();
+    for (const value of edits) await typeIn(input, value);
+    expect(save.disabled).toBe(edits.length === 0);
+    await act(async () => finish({ harness: 'codex', access: 'subscription', models: [{ id: 'first' }, { id: 'shared' }], source: 'runner' }));
+    expect(save.disabled).toBe(false);
+    expect(container.querySelector('.ad-models')?.getAttribute('data-source')).toBe('runner');
+    expect(input.value).toBe(expected);
+    expect(container.querySelector<HTMLInputElement>('input[name="name"]')!.value).toBe(expected ? `Codex · ${expected}` : 'Codex');
+  });
+
+  it.each(['empty', 'error'])('leaves the default available after a switch with an %s model list', async (result) => {
+    const loadModels = async (harness: string): Promise<ModelList> => {
+      if (harness === 'codex' && result === 'error') throw new Error('offline');
+      return { harness, access: 'subscription', models: [], source: 'runner' };
+    };
+    const { container, createAgent, input } = await renderNewAgent(loadModels);
+    await click(container.querySelector('[data-harness="codex"]'));
+    expect(input.value).toBe('');
+    expect(input.placeholder).toBe("Codex's default");
+    await click(container.querySelector('.ad-save'));
     expect(createAgent).toHaveBeenCalledWith({ name: 'Codex', harness: 'codex', access: 'subscription', mode: 'direct', home: 'person' });
   });
 
@@ -247,6 +327,7 @@ describe('OpenRouter model picker', () => {
     await focus(sub);
     expect([...latestMenu()!.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('data-value'))).toEqual(['sonnet', 'opus']);
     expect(latestMenu()!.querySelector('.menu-g')).toBeNull();
+    await typeIn(sub, 'sonnet');
 
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();

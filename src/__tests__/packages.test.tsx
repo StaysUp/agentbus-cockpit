@@ -59,7 +59,7 @@ const GET_REPLY = {
 const sub = (label: string) => ({ kind: 'subscription', label, models: ['opus'], any_model: true });
 const HARNESSES = [
   { name: 'claude', label: 'Claude Code', found: true, runners: [], access: [sub('Claude subscription')] },
-  { name: 'codex', label: 'Codex', found: true, runners: [], access: [sub('ChatGPT subscription')] },
+  { name: 'codex', label: 'Codex', found: true, runners: [], access: [{ ...sub('ChatGPT subscription'), models: [] }] },
 ] as unknown as Harness[];
 
 afterEach(() => {
@@ -200,6 +200,20 @@ describe('New agent from a package', () => {
     await submit();
     expect(posts(calls)).toHaveLength(1);
     expect(posts(calls)[0].body).toEqual({ from: { package: 'test_lead' }, with: { harness: 'claude' }, home: 'person' });
+  });
+
+  it('overrides a package input default when a harness switch clears the model', async () => {
+    const { src, calls } = live('ok');
+    const pkg = await src.getAgentPackage('test_lead');
+    pkg.inputs!.properties!.model.default = 'sonnet';
+    vi.spyOn(src, 'getAgentPackage').mockResolvedValue(pkg);
+    await dialog(src);
+    await choose(document, 'package', 'test_lead');
+    expect(inputValue('model')).toBe('sonnet');
+    await act(async () => (document.querySelector('.agent-form [data-harness="codex"]') as HTMLElement).click());
+    expect(inputValue('model')).toBe('');
+    await submit();
+    expect(posts(calls)[0].body).toEqual({ from: { package: 'test_lead' }, with: { harness: 'codex' }, model: '', home: 'person' });
   });
 
   it('a field the person changes is sent over the package’s; an input goes in with', async () => {

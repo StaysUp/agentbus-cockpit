@@ -169,6 +169,9 @@ export function fromPackageBody(p: AgentPackage, fields: AgentFields): AgentFrom
     const input = inputName(p.spec[k]);
     if (input) {
       if (now) inputs[input] = now;
+      // Omitting the input would bring back the package's default model.
+      // An explicit override leaves the choice to the new harness.
+      else if (k === 'model' && given(p, k)) body.model = '';
       continue;
     }
     // The form sends trimmed text; a role from YAML ends in a newline.

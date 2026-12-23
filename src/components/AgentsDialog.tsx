@@ -74,6 +74,8 @@ interface FormState {
   harness: string;
   access: string;
   model: string;
+  // Only a harness switch without built-in choices waits for the first suggestion.
+  pickingModel?: boolean;
   keyEnv: string;
   name: string;
   // The person typed a name: it no longer follows harness and model.
@@ -245,6 +247,15 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     const [h, a] = [form.harness, form.access];
     const mine = ++modelsSeq.current;
     const stillMine = () => mine === modelsSeq.current;
+    const finishPick = (model = "") => {
+      if (!form.pickingModel) return;
+      setForm((cur) => {
+        if (!cur?.pickingModel || cur.harness !== h || cur.access !== a) return cur;
+        const next = { ...cur, model, pickingModel: false };
+        if (!next.named) next.name = autoName(next, hs);
+        return next;
+      });
+    };
     setModelsBusy(true);
     setModelsError(null);
     loadModels(h, a, refresh)
@@ -253,11 +264,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
           if (!stillMine()) return;
           setModels(l);
           setModelsError(null);
+          finishPick(l.harness === h && l.access === a ? l.models[0]?.id : undefined);
         },
         (err: Error) => {
           if (!stillMine()) return;
           // A refresh that fails keeps the list already shown. Keep the API's words.
           setModelsError(err.message);
+          finishPick();
         },
       )
       .finally(() => {
@@ -296,12 +309,19 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
         acc = firstAccess(h);
         f.access = acc?.kind ?? "";
       }
+      const switched = cur.harness !== f.harness;
+      if (switched) f.model = f.model.trim();
+      if ("model" in patch || switched || cur.access !== f.access) f.pickingModel = false;
       if ("harness" in patch || "access" in patch) {
-        // A model typed for OpenRouter stays when only the harness changes.
-        const keep =
-          acc?.any_model && cur.access === f.access && f.model !== "";
-        if (acc && !keep && !acc.models.includes(f.model))
-          f.model = startModel(acc);
+        // Only OpenRouter shares its catalogue across harnesses. For a
+        // subscription or vendor key, the new harness must offer the id.
+        const sameAccess = cur.access === f.access;
+        const sameCatalogue = sameAccess && (!switched || f.access === "openrouter");
+        const keep = sameCatalogue && acc?.any_model && f.model !== "";
+        if (acc && !keep && !acc.models.includes(f.model)) {
+          f.model = switched ? acc.models[0] ?? "" : startModel(acc);
+          if (switched && !f.model && acc.any_model && loadModels) f.pickingModel = true;
+        }
       }
       if (!f.named) f.name = autoName(f, hs);
       return f;
@@ -364,9 +384,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     return out;
   };
 
+  const savePending = busy || readingPkg || form?.pickingModel;
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form || busy || readingPkg) return;
+    if (!form || savePending) return;
     if (!form.name.trim()) {
       setError("Give the agent a name.");
       return;
@@ -573,7 +594,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                         ? "an OpenRouter model id"
                         : access.kind !== "api" && access.key_name
                           ? "a model id"
-                          : `${hName}'s default`
+                          : form.pickingModel ? "" : `${hName}'s default`
                     }
                     suggestions={offered}
                     labels={modelLabels}
@@ -635,7 +656,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
               )}
               {error && <Notice kind="error">{error}</Notice>}
               <DialogActions>
-                <Button kind="primary" type="submit" className="ad-save" disabled={busy || readingPkg || !form.harness || !form.access}>
+                <Button kind="primary" type="submit" className="ad-save" disabled={savePending || !form.harness || !form.access}>
                   {busy ? "Saving…" : editing ? "Save" : "Create agent"}
                 </Button>
               </DialogActions>
