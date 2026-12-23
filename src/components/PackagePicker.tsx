@@ -15,13 +15,17 @@ export const PackagePicker: React.FC<{
   // The package the form was filled from; null for Blank.
   picked: AgentPackage | null;
   onPick: (p: AgentPackage | null) => void;
+  // Told when a package read starts or settles, so the form can hold Create.
+  onReading?: (reading: boolean) => void;
   disabled?: boolean;
-}> = ({ load, read, picked, onPick, disabled }) => {
+}> = ({ load, read, picked, onPick, onReading, disabled }) => {
   const [list, setList] = useState<PackageSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState<string | null>(null);
   // Only the newest pick may fill the form.
   const seq = useRef(0);
+  const onReadingRef = useRef(onReading);
+  onReadingRef.current = onReading;
 
   useEffect(() => {
     let active = true;
@@ -32,6 +36,8 @@ export const PackagePicker: React.FC<{
     return () => {
       active = false;
       seq.current++;
+      setReading(null);
+      onReadingRef.current?.(false);
     };
   }, [load]);
 
@@ -42,19 +48,23 @@ export const PackagePicker: React.FC<{
     setError(null);
     if (!name) {
       setReading(null);
+      onReadingRef.current?.(false);
       onPick(null);
       return;
     }
     setReading(name);
+    onReadingRef.current?.(true);
     read(name).then(
       (p) => {
         if (mine !== seq.current) return;
         setReading(null);
         onPick(p);
+        onReadingRef.current?.(false);
       },
       (err: Error) => {
         if (mine !== seq.current) return;
         setReading(null);
+        onReadingRef.current?.(false);
         setError(err.message);
       },
     );
