@@ -141,6 +141,22 @@ describe('a command in the chat', () => {
     expect(r.container.querySelector('.sh-note')!.textContent).toBe(OUTPUT_KEPT(90_000));
   });
 
+  it('says its output was cut only when it wrote more than the 16 KiB the API keeps', async () => {
+    const note = async (output: string, output_bytes: number) => {
+      const r = await render(<CommandLine c={cmd('c_1', { state: 'completed', exit_code: 0, output, output_bytes })} />);
+      await click(r.container.querySelector('.sh-fold'));
+      return r.container.querySelector('.sh-note')?.textContent;
+    };
+    // A check mark is one character and three bytes.
+    const passed = '✓ 12 tests passed\n';
+    expect(await note(passed, new TextEncoder().encode(passed).length)).toBeUndefined();
+    // "café" in Latin-1: the runner counts the é, and leaves it out of the text.
+    expect(await note('caf\n', 5)).toBeUndefined();
+    const full = 'x'.repeat(16 * 1024);
+    expect(await note(full, full.length)).toBeUndefined();
+    expect(await note(full, full.length + 1)).toBe(OUTPUT_KEPT(full.length + 1));
+  });
+
   it('says how it ended in plain words', () => {
     expect(commandEnd(cmd('c', { state: 'completed', exit_code: 0 }))).toBe('exit 0');
     expect(commandEnd(cmd('c', { state: 'failed', reason: 'timeout', timed_out: true }))).toBe('timed out after 30 min');

@@ -7,7 +7,11 @@ import { Button } from './Controls';
 import { Notice } from './Notice';
 import { STATE } from '../words';
 
-// The words under a command that ran past the end the API keeps.
+// The most the API keeps of a command's output: its last 16 KiB. Output up to
+// that is whole. Its own length does not say so: output_bytes counts bytes, and
+// the runner drops the ones that are not UTF-8.
+const OUTPUT_MAX = 16 * 1024;
+// The words under a command that wrote more than that.
 export const OUTPUT_KEPT = (bytes: number) => `The last 16 KiB of ${bytes.toLocaleString()} bytes.`;
 // A Stop that came after the command ended.
 export const COMMAND_ENDED = 'It had already ended.';
@@ -86,7 +90,7 @@ export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Pro
         </button>
       )}
       {open && <pre className="sh-out">{out}</pre>}
-      {open && c.output_bytes !== undefined && c.output_bytes > (c.output?.length ?? 0) && <div className="sh-note dim">{OUTPUT_KEPT(c.output_bytes)}</div>}
+      {open && c.output_bytes !== undefined && c.output_bytes > OUTPUT_MAX && <div className="sh-note dim">{OUTPUT_KEPT(c.output_bytes)}</div>}
       {c.error && (
         <div className="tb-foot">
           <Notice kind="error" inline>
