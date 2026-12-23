@@ -25,6 +25,7 @@ import { SecretsApi, SecretsPage } from './components/SecretsPage';
 import { SignInDot, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
 import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './components/Changes';
+import { DiffComment, joinDraft } from './data/diffComments';
 import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
@@ -1633,9 +1634,17 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // session and back shows it again. Read once, when the session is shown.
   const draftsRef = useRef(new Map<string, string>());
   const onDraftChange = useCallback((id: string, text: string) => {
-    if (text === '') draftsRef.current.delete(id);
-    else draftsRef.current.set(id, text);
+    if (text === '') {
+      draftsRef.current.delete(id);
+      // Sent, or cleared: the comments added to it are not in the box any more.
+      setCommentsAdded((s) => (s === id ? null : s));
+    } else draftsRef.current.set(id, text);
   }, []);
+  // The comments written on each session's diff and not yet in its message
+  // box, kept as the drafts are. Read once, when the apply panel opens.
+  const commentsRef = useRef(new Map<string, DiffComment[]>());
+  // The session whose message box holds comments that were added and not sent.
+  const [commentsAdded, setCommentsAdded] = useState<string | null>(null);
   const shownSessionId = shownId;
   const onPending = useCallback(
     (update: PendingUpdate) => {
@@ -1938,6 +1947,13 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     if (!previewSession) return;
     const reviewer = savedAgents?.find((a) => a.id === agentId);
     setPrefill({ session: previewSession, text: reviewRequest(reviewer, author.id) });
+  };
+  // Puts the comments written on the diff in the message box, with what is
+  // typed there already. The person presses Send.
+  const addComments = (session: string, text: string) => {
+    commentsRef.current.delete(session);
+    setPrefill({ session, text: joinDraft(draftsRef.current.get(session) ?? '', text) });
+    setCommentsAdded(session);
   };
   // Fills the message box with the goal-only merge request (Merge put both
   // sides in the files; the agent finds them), and switches the picker beside
@@ -2416,6 +2432,19 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           }
           lastUpdate={sessionView?.workspace ? lastUpdates[sessionView.workspace] ?? null : null}
           folders={reviewFolders}
+          comments={
+            sendMessage
+              ? {
+                  saved: commentsRef.current.get(previewSession),
+                  onChange: (list) => {
+                    if (list.length === 0) commentsRef.current.delete(previewSession);
+                    else commentsRef.current.set(previewSession, list);
+                  },
+                  onAdd: (text) => addComments(previewSession, text),
+                  added: commentsAdded === previewSession,
+                }
+              : undefined
+          }
         />
       ) : (
       <RightPanel
