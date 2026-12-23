@@ -59,7 +59,7 @@ import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
 import { statusError } from './turnNotReady';
-import { request } from './http';
+import { answerOf, BodyError, request } from './http';
 
 export interface LiveDataSourceConfig {
   baseUrl?: string; // defaults to http://127.0.0.1:8787
@@ -196,6 +196,8 @@ export class LiveDataSource implements DataSource {
   private idleMs: number;
   private folderCheckPollMs: number;
   private folderCheckTimeoutMs: number;
+  // The last typed-path workspace POST that got no answer, and its key.
+  private unansweredWorkspace?: { sig: string; key: string };
   // The session-list read in flight, and the one read queued after it.
   private listRunning: Promise<Snapshot> | null = null;
   private listNext: Promise<Snapshot> | null = null;
@@ -633,7 +635,8 @@ export class LiveDataSource implements DataSource {
   }
 
   // PUT /api/v0/secrets/<kind>/<name>: the value in the body only, never in
-  // a URL. A new secret sends If-None-Match: *; a replace sends its version,
+  // a URL. The answer is in its status and ETag, so a body that breaks off
+  // still gives the new version, or the 412, as here (answerOf). A new secret sends If-None-Match: *; a replace sends its version,
   // quoted, in If-Match. 200 with the status and its new version.
   async putSecret(name: string, value: string, version?: string): Promise<SecretStatus> {
     const headers: Record<string, string> = { ...this.headers(), 'Content-Type': 'application/json' };
@@ -643,7 +646,7 @@ export class LiveDataSource implements DataSource {
       method: 'PUT',
       headers,
       body: JSON.stringify({ value }),
-    });
+    }).catch(answerOf);
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
     const st = (await res.json().catch(() => ({}))) as Partial<SecretStatus>;
     const tag = res.headers.get('ETag');
@@ -655,7 +658,7 @@ export class LiveDataSource implements DataSource {
     const res = await request(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
       method: 'DELETE',
       headers: { ...this.headers(), 'If-Match': quoted(version) },
-    });
+    }).catch(answerOf);
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
   }
 
@@ -879,9 +882,20 @@ export class LiveDataSource implements DataSource {
     // direct, copy or sandbox (the older sandbox true/false is not sent).
     wsBody.mode = req.mode ?? 'copy';
     const typed = 'folder' in wsBody || 'folders' in wsBody;
-    const key = req.idempotency_key || (typed ? newKey() : undefined);
+    // A typed path sent again after no answer reuses the key it was sent
+    // with: the service may have made the workspace and not answered in time.
+    const sig = JSON.stringify(wsBody);
+    const own = !req.idempotency_key && typed;
+    const key = req.idempotency_key || (typed ? (this.unansweredWorkspace?.sig === sig ? this.unansweredWorkspace.key : newKey()) : undefined);
     if (key) wsBody.idempotency_key = key;
-    const ws = await this.postChecked<{ workspace?: string }>('/api/v0/workspaces', wsBody, req.onChecking);
+    let ws: { body: { workspace?: string }; action?: CheckAction };
+    try {
+      ws = await this.postChecked<{ workspace?: string }>('/api/v0/workspaces', wsBody, req.onChecking);
+      this.unansweredWorkspace = undefined;
+    } catch (err) {
+      this.unansweredWorkspace = own && key && unanswered(err) ? { sig, key } : undefined;
+      throw err;
+    }
     if (ws.body.workspace) return ws.body.workspace;
     if (ws.action?.result?.workspace) return ws.action.result.workspace;
     throw new Error('the service named no workspace');
@@ -1492,6 +1506,12 @@ export class LiveDataSource implements DataSource {
 // The API's own words for a refusal: the body's error (or message) field,
 // else its text, else the status.
 // A fresh idempotency key: a random UUID where the browser offers one.
+// No answer came: the time limit, a dropped connection, or a body that broke
+// off. The service may have done what was asked.
+function unanswered(err: unknown): boolean {
+  return err instanceof BodyError || err instanceof TypeError || (err instanceof Error && err.name === 'TimeoutError');
+}
+
 function newKey(): string {
   const c = globalThis.crypto as Crypto | undefined;
   if (c?.randomUUID) return c.randomUUID();

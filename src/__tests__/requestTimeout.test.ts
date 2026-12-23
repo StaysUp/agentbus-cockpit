@@ -180,3 +180,89 @@ describe('every AgentBus request/response call has the limit', () => {
     expect(((await afterLimit(listFolder(http, {}))) as Error).message).toBe(NO_ANSWER);
   });
 });
+
+// Headers come, then the connection drops before the body ends.
+function headersThenDrop(status: number, headers: Record<string, string> = {}) {
+  return vi.fn(async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('{"na'));
+        c.error(new TypeError('network error'));
+      },
+    });
+    return new Response(body, { status, headers: { 'Content-Type': 'application/json', ...headers } });
+  });
+}
+
+describe('a body that breaks off after the headers', () => {
+  it('request rejects with the status and headers kept', async () => {
+    vi.stubGlobal('fetch', headersThenDrop(412, { ETag: '"v2"' }));
+    const err = await request(`${BASE}/x`).catch((e: unknown) => e);
+    expect(err).toMatchObject({ name: 'BodyError', status: 412 });
+  });
+
+  it('a secret write that answered 200 still gives its new version from the ETag', async () => {
+    vi.stubGlobal('fetch', headersThenDrop(200, { ETag: '"v2"' }));
+    const ds = new LiveDataSource({ baseUrl: BASE, token: 't' });
+    expect(await ds.putSecret('provider/openrouter', 'sk', 'v1')).toEqual({ name: 'provider/openrouter', set: true, version: 'v2' });
+  });
+
+  it('a secret write that answered 412 keeps the status', async () => {
+    vi.stubGlobal('fetch', headersThenDrop(412));
+    const ds = new LiveDataSource({ baseUrl: BASE, token: 't' });
+    expect(await ds.putSecret('provider/openrouter', 'sk', 'v1').catch((e: unknown) => e)).toMatchObject({ status: 412 });
+  });
+
+  it('a secret delete that answered 412 keeps the status', async () => {
+    vi.stubGlobal('fetch', headersThenDrop(412));
+    const ds = new LiveDataSource({ baseUrl: BASE, token: 't' });
+    expect(await ds.removeSecret('provider/openrouter', 'v1').catch((e: unknown) => e)).toMatchObject({ status: 412 });
+  });
+});
+
+describe('a workspace sent again after no answer', () => {
+  const keys = (fn: ReturnType<typeof vi.fn>) =>
+    fn.mock.calls.map((c) => JSON.parse(String((c[1] as RequestInit).body)).idempotency_key as string);
+
+  it('reuses its key after the time limit, and a new attempt after success gets a new one', async () => {
+    let n = 0;
+    const fn = vi.fn((_input: RequestInfo | URL, _init?: RequestInit) =>
+      n++ === 0 ? new Promise<Response>(() => {}) : Promise.resolve(json({ workspace: 'ws_1' }, 201))
+    );
+    vi.stubGlobal('fetch', fn);
+    const ds = new LiveDataSource({ baseUrl: BASE, token: 't' });
+    const req = { agent: 'a', folder: '/Users/ana/x' };
+    expect(((await afterLimit(ds.createWorkspace(req))) as Error).message).toBe(NO_ANSWER);
+    expect(await ds.createWorkspace(req)).toBe('ws_1');
+    expect(await ds.createWorkspace(req)).toBe('ws_1');
+    const [first, retry, next] = keys(fn);
+    expect(retry).toBe(first);
+    expect(next).not.toBe(first);
+  });
+
+  it('a different folder after no answer gets a new key', async () => {
+    let n = 0;
+    const fn = vi.fn(async () => {
+      if (n++ === 0) throw new TypeError('Failed to fetch');
+      return json({ workspace: 'ws_2' }, 201);
+    });
+    vi.stubGlobal('fetch', fn);
+    const ds = new LiveDataSource({ baseUrl: BASE, token: 't' });
+    await ds.createWorkspace({ agent: 'a', folder: '/Users/ana/x' }).catch(() => {});
+    await ds.createWorkspace({ agent: 'a', folder: '/Users/ana/y' });
+    const [first, other] = keys(fn);
+    expect(other).not.toBe(first);
+  });
+
+  it('a refusal in the API words does not keep the key', async () => {
+    let n = 0;
+    const fn = vi.fn(async () => (n++ === 0 ? json({ error: 'no such folder' }, 400) : json({ workspace: 'ws_1' }, 201)));
+    vi.stubGlobal('fetch', fn);
+    const ds = new LiveDataSource({ baseUrl: BASE, token: 't' });
+    const req = { agent: 'a', folder: '/Users/ana/x' };
+    expect(await ds.createWorkspace(req).catch((e: unknown) => (e as Error).message)).toBe('no such folder');
+    await ds.createWorkspace(req);
+    const [first, again] = keys(fn);
+    expect(again).not.toBe(first);
+  });
+});

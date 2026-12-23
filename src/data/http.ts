@@ -34,16 +34,41 @@ export function request(input: string, init: RequestInit = {}, ms: number = REQU
   // headers, so the body is read inside the race too: a body that stalls
   // after the headers meets the same limit, and the caller's cancel still
   // stops it.
-  return Promise.race([fetch(input, { ...init, signal: controller.signal }).then(buffered), timedOut]).finally(() => {
+  const read = (res: Response) => buffered(res, controller.signal);
+  return Promise.race([fetch(input, { ...init, signal: controller.signal }).then(read), timedOut]).finally(() => {
     clearTimeout(timer);
     outer?.removeEventListener('abort', forward);
   });
 }
 
+// The body broke off after the status and headers came: not the time limit
+// and not a cancel. It keeps them, so a caller whose answer is in the status
+// and headers can still read it (answerOf).
+export class BodyError extends Error {
+  readonly status: number;
+  readonly headers: Headers;
+  constructor(res: Response, cause: unknown) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = 'BodyError';
+    this.status = res.status;
+    this.headers = res.headers;
+  }
+}
+
+// For request(...).catch(answerOf): a body that broke off becomes the answer
+// with no body, its status and headers kept. Any other failure throws on.
+export function answerOf(err: unknown): Response {
+  if (err instanceof BodyError) return new Response(null, { status: err.status, headers: err.headers });
+  throw err;
+}
+
 // The answer with its whole body read. A status that has no body (204, 304)
 // keeps none.
-async function buffered(res: Response): Promise<Response> {
-  const body = await res.arrayBuffer();
+async function buffered(res: Response, signal: AbortSignal): Promise<Response> {
+  const body = await res.arrayBuffer().catch((err: unknown) => {
+    if (signal.aborted) throw err;
+    throw new BodyError(res, err);
+  });
   const init = { status: res.status, statusText: res.statusText, headers: res.headers };
   return new Response(NO_BODY.has(res.status) ? null : body, init);
 }
