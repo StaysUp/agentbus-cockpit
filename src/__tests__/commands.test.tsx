@@ -401,7 +401,7 @@ describe('switching to a new command source', () => {
       listTurns: async () => [],
       listOns: async () => [{ id: 'on_3', event: 'turn.completed', turn: 'c_shared', session: 's2' }],
       stop: async () => {},
-      getCommand: vi.fn(async (id: string) => cmd(id, { line: 'new server cmd', state: 'completed', exit_code: 0 })),
+      getCommand: vi.fn(async (id: string) => cmd(id, { line: 'new server cmd', state: 'working' })),
       stopCommand: vi.fn(async () => 'stopping' as const),
     };
     let view: CommandsView | undefined;
@@ -423,13 +423,12 @@ describe('switching to a new command source', () => {
     expect(seenOnB.some((ids) => ids.includes('c_old'))).toBe(false);
     expect((srcB.getCommand as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0])).toEqual(['c_shared']);
     expect(view!.all.map((c) => [c.id, c.line])).toEqual([['c_shared', 'new server cmd']]);
-    // Resolving the old source's Stop must not re-kick srcB.
+    // Resolving the old source's Stop must not re-kick srcB while c_shared is still working.
+    const readsBeforeLateStop = (srcB.getCommand as ReturnType<typeof vi.fn>).mock.calls.length;
+    expect(readsBeforeLateStop).toBe(1);
     resolveStopA('stopping');
     await pendingStop;
     await flush();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(20_000);
-    });
-    expect((srcB.getCommand as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(1);
+    expect((srcB.getCommand as ReturnType<typeof vi.fn>).mock.calls).toHaveLength(readsBeforeLateStop);
   });
 });
