@@ -1211,9 +1211,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // after it. A reply for a session no longer on screen is dropped.
   const [preview, setPreview] = useState<{ session: string; p: ApplyPreview | null; error: string | null } | null>(null);
   const previewReads = useRef(new Map<string, { again: boolean; fresh: boolean }>());
-  // Counts the shown session's turn.ended events, and the gaps that may hold
-  // one: an apply refused because the turn was not ready comes back on the
-  // next one.
+  // Sessions read again after a gap (readMissed): the gap may have held the
+  // turn.ended Apply waits for, so a read begun after it that finds the
+  // changes ready frees Apply. One that finds the turn not ready keeps it
+  // waiting; that turn's turn.ended, on the stream again, frees it.
+  const gapReads = useRef(new Set<string>());
+  // Counts the shown session's turn.ended events, and the reads after a gap
+  // that found its changes ready: an apply refused because the turn was not
+  // ready comes back on the next one.
   const [turnEnds, setTurnEnds] = useState(0);
   // Turns a Discard dropped, learned live from workspace.discarded events (and
   // from a discard this cockpit made). The conversation marks them "Discarded".
@@ -1232,10 +1237,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   markDiscardedRef.current = markDiscarded;
   const readPreview = useCallback(
     (sessionId: string, fresh?: boolean) => {
-      if (!dataSource.getWorkspaceChanges) return;
       // The preview is of the session's workspace, which GET /sessions folds in.
       const workspace = allSessionsRef.current?.find((x) => x.id === sessionId)?.workspace;
-      if (!workspace) return;
+      if (!dataSource.getWorkspaceChanges || !workspace) {
+        gapReads.current.delete(sessionId);
+        return;
+      }
       const reads = previewReads.current;
       const inflight = reads.get(sessionId);
       if (inflight) {
@@ -1247,6 +1254,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         return;
       }
       reads.set(sessionId, { again: false, fresh: false });
+      const afterGap = gapReads.current.delete(sessionId);
       const done = (next: (cur: typeof preview) => typeof preview) => {
         if (selectedSessionRef.current === sessionId) setPreview(next);
         const st = reads.get(sessionId);
@@ -1254,7 +1262,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         if (st?.again) readPreviewRef.current(sessionId, st.fresh);
       };
       dataSource.getWorkspaceChanges(workspace, fresh).then(
-        (p) => done(() => ({ session: sessionId, p, error: null })),
+        (p) => {
+          if (afterGap) setTurnEnds((n) => n + 1);
+          done(() => ({ session: sessionId, p, error: null }));
+        },
         (err) =>
           done((cur) => ({
             session: sessionId,
@@ -1273,7 +1284,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // is read now. The list and the shown session's turns have their own paths
   // (the snapshot, reloadKey, changesTurns). This reads the settings (the
   // agents among them) and, when the shown session may have lost events, its
-  // Changes bar, and frees Apply if it was waiting for a turn.ended. A missed
+  // Changes bar, which frees Apply if it was waiting for a turn.ended and the
+  // changes are now ready (gapReads). A missed
   // settings.changed would have named the newest version, so that version is
   // no longer known: Settings reads again rather than take what it holds as
   // the newest.
@@ -1282,8 +1294,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
     const shownId = shownRef.current?.session.id;
     if (!shownId || (sessions !== 'all' && !sessions.includes(shownId))) return;
+    gapReads.current.add(shownId);
     readPreview(shownId);
-    setTurnEnds((n) => n + 1);
   };
   // The right panel shows the apply preview instead of a turn.
   const [applyOpen, setApplyOpen] = useState(false);
