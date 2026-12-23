@@ -276,6 +276,44 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a link text may hold a code span with brackets', async () => {
+    const r = await md(
+      'See [`]` closing](https://example.com/a), [parse `[` token](src/parser.ts:10), [`` `]` ``](https://example.com/b), and [a \\` [b]](https://example.com/d).',
+    );
+    const links = Array.from(r.container.querySelectorAll('a'));
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'https://example.com/a',
+      'https://example.com/b',
+      'https://example.com/d',
+    ]);
+    expect(links.map((a) => a.textContent)).toEqual(['] closing', '`]`', 'a ` [b]']);
+    expect(links[0].querySelector('code')!.textContent).toBe(']');
+    expect(links[1].querySelector('code')!.textContent).toBe('`]`');
+    const ref = r.container.querySelector('.md-file')!;
+    expect(ref.textContent).toBe('parse [ token src/parser.ts:10');
+    expect(ref.querySelector('code')!.textContent).toBe('[');
+    // An unmatched backtick in a link text does not swallow the closing "]".
+    const r2 = await md('[a ` b](https://example.com/c)');
+    expect(r2.container.querySelector('a')!.getAttribute('href')).toBe('https://example.com/c');
+    expect(r2.container.querySelector('a')!.textContent).toBe('a ` b');
+    r.unmount();
+    r2.unmount();
+  });
+
+  it('unmatched brackets followed by distinct backtick runs stay fast', async () => {
+    const src = '['.repeat(1000) + Array.from({ length: 100 }, (_, i) => '`'.repeat(i + 1)).join('a');
+    const start = Date.now();
+    const r = await md(src);
+    expect(Date.now() - start).toBeLessThan(1000);
+    expect(r.container.querySelector('a, code')).toBeNull();
+    expect(r.container.textContent).toBe(src);
+    r.unmount();
+    // A trailing unmatched backtick must not hide an earlier matched code span.
+    const r2 = await md('[ `ok` `');
+    expect(r2.container.querySelector('code')!.textContent).toBe('ok');
+    r2.unmount();
+  });
+
   it('a <script> or other HTML tag shows as text and is never made an element', async () => {
     const src = '<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n<b>bold?</b> &amp;';
     const r = await md(src);
