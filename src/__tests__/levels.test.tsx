@@ -378,6 +378,23 @@ describe('the model call panel', () => {
     },
   );
 
+  it.each([[0, '0ms'], [undefined, '']])(
+    'shows latency %s as "%s" in the Events tab Took cell and open row',
+    async (latency, expected) => {
+      const record = events().map((e) => e.seq === 4 ? { ...e, latency_ms: latency } : e);
+      const a = await app(new ReplayDataSource(jsonl(record)));
+      await click(a.qa('#d-tabs .tab').find((t) => t.textContent!.startsWith('Events')));
+      const row = a.qa('#d-body table.events tr.ev').find((tr) => tr.querySelector('code.ty')?.textContent === 'model.responded')!;
+      expect(row.querySelector('td:last-child')!.textContent).toBe(expected);
+
+      await click(row);
+      const open = a.q('#d-body .ev-in')!.textContent!;
+      if (expected) expect(open).toContain(`Latency${expected}`);
+      else expect(open).not.toContain('Latency');
+      a.r.unmount();
+    },
+  );
+
   it('shows the call strip and the Reply, Sent and Context tabs', async () => {
     const a = await app();
     await a.call(0);

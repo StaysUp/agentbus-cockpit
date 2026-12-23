@@ -10,7 +10,7 @@ import { isAgentBusCopy } from '../data/folders';
 import { FOLDER_CHECK_POLL_MS, LiveDataSource } from '../data/LiveDataSource';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent } from '../types';
-import { choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, panelOpen, render, rowSession, selectIn, shownSession } from './helpers';
+import { choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, panelOpen, render, rowSession, selectIn, shownSession, until } from './helpers';
 
 const BASE = 'http://cockpit.test';
 
@@ -141,8 +141,6 @@ function fakeService(opts: {
   folders?: unknown[];
   // GET /runners: the machines, one runner each. Without it, 404.
   runners?: unknown[];
-  // GET /runners/<id>: one runner. Without it, 404.
-  oneRunner?: (id: string) => Response;
   // GET /sessions/<id>. Without it the service answers 404.
   oneSession?: (id: string) => Response;
   // Fields added to a turn's GET /turns row, by turn id.
@@ -172,8 +170,6 @@ function fakeService(opts: {
     if (p === '/api/v0/harnesses') return json({ harnesses: opts.agents ?? [] });
     if (p === '/api/v0/folders' && opts.folders) return json({ folders: opts.folders });
     if (p === '/api/v0/runners' && opts.runners) return json({ runners: opts.runners });
-    const rn = p.match(/^\/api\/v0\/runners\/([^/]+)$/);
-    if (rn && method === 'GET' && opts.oneRunner) return opts.oneRunner(decodeURIComponent(rn[1]));
     if (p === '/api/v0/agents' && method === 'GET') return json({ agents: state.saved });
     if (p === '/api/v0/agents' && method === 'POST') {
       const f = body as Record<string, unknown>;
@@ -580,6 +576,27 @@ describe('New session', () => {
     expect(r.container.querySelector('#sessions .colhead button.new-session')).not.toBeNull();
     expect(r.container.querySelector('#convo .form-hint')?.textContent).toContain('Start a session: pick a folder and send a first message.');
     r.unmount();
+  });
+
+  it.each([
+    { state: 'no sessions', sessions: [] },
+    { state: 'only archived sessions', sessions: [row('archived', { archived: true })] },
+  ])('opens the new agent dialog from the narrow Sessions list with $state', async ({ sessions }) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 900px)',
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    }));
+    const r = await mount(fakeService({ sessions, agents: AGENTS, saved: [] }));
+    try {
+      expect(r.container.querySelector('#app')?.getAttribute('data-column')).toBe('sessions');
+      const addAgent = r.container.querySelector('#sessions .next-step-go');
+      expect(addAgent?.textContent).toBe('Add agent');
+      await click(addAgent);
+      expect(document.querySelector('.agents-dialog')).not.toBeNull();
+    } finally {
+      r.unmount();
+    }
   });
 
   it('with no agent saved, New waits and the chat says to add one first', async () => {
@@ -1307,6 +1324,10 @@ describe('New session: name, no first message, folders', () => {
     const answers = [
       'folder must be an absolute path to an existing directory, at most 4096 bytes',
       'this server has no folders of its own: name folder_ref and machine from GET /api/v0/folders, which lists the folders its runners own',
+      'the folder does not exist on the chosen machine',
+      'the folder is a file, not a directory',
+      'folder must be an absolute path or start with ~/, at most 4096 bytes',
+      'the store is busy',
     ];
     const svc = fakeService({
       sessions: [row('s1', { folder: undefined })],
@@ -1324,10 +1345,61 @@ describe('New session: name, no first message, folders', () => {
     await submitForm(dialog);
     await settle();
     expect(dialog.querySelector('.form-error')?.textContent).toBe('This service cannot use that folder. Pick one of the folders listed under the field.');
+    for (const words of [
+      'That folder does not exist.',
+      // The path is there, but it is a file.
+      'That is a file, not a folder.',
+      // The typed path is a full one, so this refusal is about its length,
+      // which the service's words name.
+      'folder must be an absolute path or start with ~/, at most 4096 bytes',
+      // A refusal that is not about the folder keeps the service's words.
+      'the store is busy',
+    ]) {
+      await submitForm(dialog);
+      await settle();
+      expect(dialog.querySelector('.form-error')?.textContent).toBe(words);
+    }
     // One field: a typed path, with the listed folders under it.
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('/config/Sites/');
     expect(Array.from(dialog.querySelectorAll('.nd-recent button')).map((b) => b.textContent)).toEqual(['app']);
     expect(dialog.textContent).not.toContain('-folder');
+    r.unmount();
+  });
+
+  it('a relative path is refused as one, never as a folder that does not exist', async () => {
+    const svc = fakeService({
+      sessions: [row('s1')],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      workspaces: () => json({ error: 'folder must be an absolute path or start with ~/, at most 4096 bytes' }, 400),
+    });
+    const { r, dialog } = await openDialog(svc);
+    await setValue(dialog.querySelector('input[name="folder"]'), 'agentbus-playground');
+    await submitForm(dialog);
+    await settle();
+    expect(dialog.querySelector('.form-error')?.textContent).toBe('That is not a full path. Type one that starts with / or ~/.');
+    expect(Array.from(dialog.querySelectorAll('.form-error code')).map((c) => c.textContent)).toEqual(['/', '~/']);
+    expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('agentbus-playground');
+    expect(sessionBody(svc)).toBeUndefined();
+    r.unmount();
+  });
+
+  it('a full path over 4096 bytes keeps the service words, which name the limit', async () => {
+    const refusal = 'folder must be an absolute path or start with ~/, at most 4096 bytes';
+    const svc = fakeService({
+      sessions: [row('s1')],
+      events: { s1: oneTurn('s1', 'hi') },
+      agents: AGENTS,
+      workspaces: () => json({ error: refusal }, 400),
+    });
+    const { r, dialog } = await openDialog(svc);
+    for (const long of [`/Users/ana/${'a'.repeat(4096)}`, `~/${'a'.repeat(4096)}`]) {
+      await setValue(dialog.querySelector('input[name="folder"]'), long);
+      await submitForm(dialog);
+      await settle();
+      expect(dialog.querySelector('.form-error')?.textContent).toBe(refusal);
+    }
+    expect(sessionBody(svc)).toBeUndefined();
     r.unmount();
   });
 });
@@ -2573,25 +2645,19 @@ describe('New session: the machine, then a folder on it', () => {
     r.unmount();
   });
 
-  it('a runner.reported event reads that one runner again and puts its row in place', async () => {
-    const svc = fakeService({
-      sessions: [row('s1')],
-      events: { s1: oneTurn('s1', 'hi') },
-      agents: AGENTS,
-      folders: FOLDERS,
-      runners: MACHINES,
-      // box has come online since the list was read: a new report.
-      oneRunner: (id) => (id === 'con_b' ? json({ ...machine('box', 'con_b', true), generation: 2 }) : json({ error: 'no runner by that id' }, 404)),
-    });
+  it('a runner.reported event reads the machines again, once', async () => {
+    const machines = [...MACHINES];
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: FOLDERS, runners: machines });
     const { r, dialog } = await openDialog(svc);
     expect((await optionsOf(dialog, 'machine')).find((o) => o[0] === 'con_b')).toEqual(['con_b', 'box', true]);
     const lists = () => svc.reqs.filter((q) => q.method === 'GET' && q.path === '/api/v0/runners').length;
     const before = lists();
+    // box has come online since the list was read: a new report.
+    machines[2] = machine('box', 'con_b', true);
     await svc.send({ id: 'evt_rr', kind: 'runner.reported', time: '2026-11-12T08:01:00Z', session: '', runner: 'con_b' } as CockpitEvent);
+    await until(() => lists() > before, 'the machines read again');
     await settle();
-    expect(svc.reqs.filter((q) => q.method === 'GET' && q.path === '/api/v0/runners/con_b')).toHaveLength(1);
-    // Only that runner is read; the list is not.
-    expect(lists()).toBe(before);
+    expect(lists()).toBe(before + 1);
     expect((await optionsOf(dialog, 'machine')).find((o) => o[0] === 'con_b')).toEqual(['con_b', 'box', false]);
     r.unmount();
   });

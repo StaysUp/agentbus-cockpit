@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LOADING } from '../words';
+import { clip } from '../utils/format';
 import { Block, blocksOf, layoutContext, leafTools, MessageRow, pieceApproxTokens, PieceRow, ReplayGroup, splitReplayed, sum, Sum, toolCount, turnInfo } from '../data/context';
 import { AddedPiece, addedLabel } from '../data/turns';
 import { CallContext, ContextPiece, TurnDetail } from '../types';
@@ -125,11 +126,12 @@ const PAGE_CHARS = 100_000;
 
 export const LongText: React.FC<{ text: string }> = ({ text }) => {
   const [shown, setShown] = useState(text.length > LONG_CHARS ? HEAD_CHARS : text.length);
-  const rest = text.length - shown;
+  const cut = clip(text, shown);
+  const rest = text.length - cut.length;
   return (
     <>
       <pre className="ctx-text">
-        {text.slice(0, shown)}
+        {cut}
         {rest > 0 && '…'}
       </pre>
       {rest > 0 && (
@@ -166,12 +168,14 @@ const NeedText: React.FC<{ ask: boolean; need: () => void; full: Read; size?: nu
   useEffect(() => {
     if (ask) need();
   }, [ask, need]);
-  if (full.error) return <p className="bad ctx-err">The text could not be read: {full.error}</p>;
-  if (full.loading || ask) return <p className="dim">{LOADING}</p>;
+  if (full.loading || (ask && !full.error)) return <p className="dim">{LOADING}</p>;
   return (
-    <button className="ctx-more" onClick={need}>
-      Read the text{size !== undefined ? ` (${bytes(size)} for the whole call)` : ''}
-    </button>
+    <>
+      {full.error && <p className="bad ctx-err">The text could not be read: {full.error}</p>}
+      <button className="ctx-more" onClick={need}>
+        Read the text{size !== undefined ? ` (${bytes(size)} for the whole call)` : ''}
+      </button>
+    </>
   );
 };
 
@@ -253,10 +257,10 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
   const [light, setLight] = useState<Read>({ loading: true });
   const [full, setFull] = useState<Read>({});
 
-  // The exchange on screen, and the one whose full read has started. A read
-  // that comes back for another exchange is dropped.
+  // Leaving and returning to an exchange can start a second read of it.
+  // Give each read its own object so only the latest can update the tab.
   const current = useRef<string | undefined>(exchange);
-  const started = useRef<string | null>(null);
+  const started = useRef<{ exchange: string } | null>(null);
   current.current = exchange;
 
   // The outline first (full=false), unless the whole call is already read.
@@ -264,7 +268,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
     if (!load || !exchange) return;
     const whole = cached(load, `${turn}|${exchange}|full`);
     if (whole) {
-      started.current = exchange;
+      started.current = { exchange };
       setLight({ ctx: whole });
       setFull({ ctx: whole });
       return;
@@ -292,18 +296,22 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
     };
   }, [load, turn, exchange]);
 
-  // Reads the whole call once per exchange; a failed read is not retried.
+  // Skip duplicate reads while loading or after success. A failed read can be retried.
   const needFull = useCallback(() => {
-    if (!load || !exchange || started.current === exchange) return;
-    started.current = exchange;
+    if (!load || !exchange || started.current?.exchange === exchange) return;
+    const read = { exchange };
+    started.current = read;
+    const isCurrent = () => current.current === exchange && started.current === read;
     setFull({ loading: true });
     load(turn, exchange, true).then(
       (ctx) => {
         keep(load, `${turn}|${exchange}|full`, ctx);
-        if (current.current === exchange) setFull({ ctx });
+        if (isCurrent()) setFull({ ctx });
       },
       (e: unknown) => {
-        if (current.current === exchange) setFull({ error: e instanceof Error ? e.message : String(e) });
+        if (!isCurrent()) return;
+        started.current = null;
+        setFull({ error: e instanceof Error ? e.message : String(e) });
       }
     );
   }, [load, turn, exchange]);

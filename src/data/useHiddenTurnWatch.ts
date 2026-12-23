@@ -16,8 +16,13 @@ const ENDED = new Set(['completed', 'failed', 'canceled']);
 // turn that began and ended between two reads). The baseline is what the
 // stream last showed (`known`), so a turn that ends between the stream going
 // off and the first read is counted; with nothing known, the first read only
-// fills the baseline.
-export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, known: SessionSummary[] | null = null): void {
+// fills the baseline. With `approvals`, nothing else reads the approvals while
+// the stream is off (data/listEvents.ts), so they are read here at the same
+// pace, and each one not seen before counts. Their first read only fills the
+// baseline.
+export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, known: SessionSummary[] | null = null, approvals = false): void {
+  const approvalsRef = useRef(approvals);
+  approvalsRef.current = approvals;
   const knownRef = useRef(known);
   knownRef.current = known;
   useEffect(() => {
@@ -48,8 +53,28 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, know
         reading = false;
       }
     };
-    read();
-    const id = setInterval(read, HIDDEN_POLL_MS);
+    let seen: Set<string> | null = null;
+    let readingApprovals = false;
+    const readApprovals = async () => {
+      if (readingApprovals || !approvalsRef.current || !dataSource.listApprovals) return;
+      readingApprovals = true;
+      try {
+        const got = await dataSource.listApprovals();
+        if (!alive || !got) return;
+        for (const a of got) if (seen && !seen.has(a.id)) noteAttention();
+        seen = new Set(got.map((a) => a.id));
+      } catch {
+        // The next read tries again.
+      } finally {
+        readingApprovals = false;
+      }
+    };
+    const readBoth = () => {
+      void read();
+      void readApprovals();
+    };
+    readBoth();
+    const id = setInterval(readBoth, HIDDEN_POLL_MS);
     return () => {
       alive = false;
       clearInterval(id);

@@ -381,6 +381,46 @@ describe('Combo, Switch and Button', () => {
     expect([...menu()!.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('data-value'))).toEqual(['sonnet', 'opus', 'haiku']);
   });
 
+  it.each([
+    { isComposing: true, keyCode: 0 },
+    { isComposing: false, keyCode: 229 },
+  ])('Combo does not pick an option on Enter confirming an IME candidate (isComposing=$isComposing, keyCode=$keyCode)', async ({ isComposing, keyCode }) => {
+    const picked: string[] = [];
+    const Box: React.FC = () => {
+      const [v, setV] = useState('');
+      return (
+        <Combo
+          name="m"
+          label="Model"
+          value={v}
+          onChange={(next) => {
+            picked.push(next);
+            setV(next);
+          }}
+          suggestions={['sonnet', 'opus', 'haiku']}
+        />
+      );
+    };
+    const r = await render(<Box />);
+    const input = r.container.querySelector('input[name="m"]') as HTMLInputElement;
+    await act(async () => input.focus());
+    await key(input, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    const confirm = new KeyboardEvent('keydown', { key: 'Enter', isComposing, keyCode, bubbles: true, cancelable: true });
+    await act(async () => {
+      input.dispatchEvent(confirm);
+    });
+    expect(picked).toEqual([]);
+    expect(confirm.defaultPrevented).toBe(false);
+    expect(menu()).not.toBeNull();
+    // A separate, ordinary Enter picks the highlighted option and closes the list.
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
+    });
+    expect(picked).toEqual(['sonnet']);
+    expect(menu()).toBeNull();
+  });
+
   it('Switch says its state and flips on a click', async () => {
     const One: React.FC = () => {
       const [b, setB] = useState(true);

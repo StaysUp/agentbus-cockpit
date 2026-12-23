@@ -1,6 +1,9 @@
 import { readOutcome, WorkspaceOutcome } from './outcome';
 import { messageOf, MessageState, sentOf, STEER_API, takesSteer } from './steer';
+import { tellsLists, tellsMachines, Told } from './listEvents';
+import { ARCHIVE_KINDS, archiveRemoves } from './lifecycle';
 import { sessionAgentBody, takesSessionAgent } from './sessionAgent';
+import { hasIntegrations, IntegrationsApi, integrationsApi } from './integrations';
 import { AgentCreate, AgentPackage, packageOf, packagesOf, PackageSummary } from './packages';
 import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
 import {
@@ -95,8 +98,8 @@ export function turnError(v: unknown): string | undefined {
   return typeof msg === 'string' && msg.trim() !== '' ? msg.trim() : undefined;
 }
 
-// A session's closed field: true, or the time it was closed.
-export function isClosed(v: unknown): boolean {
+// A session's archived field: true, or the time it was archived.
+export function isArchived(v: unknown): boolean {
   return v === true || (typeof v === 'string' && v !== '');
 }
 
@@ -151,6 +154,7 @@ function turnRow(t: ApiTurn, n: number): Turn {
     folder: t.folder || undefined,
     folderRef: t.folder_ref || undefined,
     origin: turnOrigin(t.origin),
+    retry: t.origin?.kind === 'retry' || undefined,
     state: t.state,
     error: turnError((t as { error?: unknown }).error),
     exitCode: typeof t.exit_code === 'number' ? t.exit_code : undefined,
@@ -253,7 +257,7 @@ export class LiveDataSource implements DataSource {
           sessions.push({
             ...s,
             title: s.title || s.id,
-            archived: isClosed((s as { archived?: unknown }).archived) || undefined,
+            archived: isArchived((s as { archived?: unknown }).archived) || undefined,
             // The latest turn's state, for display only, under its A2A name.
             state: turnState(s.state),
           });
@@ -654,6 +658,21 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
   }
 
+  // The integrations (data/integrations.ts); null when the service does not
+  // have the routes in this form, by its OpenAPI description.
+  async integrations(): Promise<IntegrationsApi | null> {
+    if (!hasIntegrations((await this.describe()).openapi)) return null;
+    return integrationsApi(async (method, path, body) => {
+      const res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers: body === undefined ? this.headers() : { ...this.headers(), 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+      return res.status === 204 ? undefined : res.json();
+    });
+  }
+
   // POST /api/v0/subscriptions/<harness>/connect: 202 with the login started
   // on control, or the one already running.
   async connectSubscription(harness: string): Promise<ConnectView> {
@@ -759,10 +778,9 @@ export class LiveDataSource implements DataSource {
     await this.send('PATCH', `/api/v0/sessions/${encodeURIComponent(sessionId)}`, { title });
   }
 
-  // PATCH /api/v0/sessions/<id> archived: true|false. Only a view: it hides or
-  // un-hides the session and removes nothing. 'running' when the session has
-  // not finished a turn on this service yet (409), so there is no record to
-  // carry the flag. Any other refusal rejects with the API's words.
+  // PATCH /api/v0/sessions/<id> archived: true|false. 'running' when an older
+  // service has no finished turn of the session yet (409), so there is no
+  // record to carry the flag. Any other refusal rejects with the API's words.
   async archiveSession(sessionId: string, archived: boolean): Promise<'ok' | 'running'> {
     try {
       await this.send('PATCH', `/api/v0/sessions/${encodeURIComponent(sessionId)}`, { archived });
@@ -771,6 +789,12 @@ export class LiveDataSource implements DataSource {
       if ((err as { status?: number }).status === 409) return 'running';
       throw err;
     }
+  }
+
+  // GET /api/v0/sessions/<id>/events?kind=session.archived,files.removed:
+  // oldest first, paged by next_after until it is null.
+  async getArchiveEvents(sessionId: string): Promise<CockpitEvent[]> {
+    return this.eventsOfKinds(sessionId, ARCHIVE_KINDS);
   }
 
   // GET /api/v0/sessions/<id>/events: every event of the session, oldest
@@ -811,10 +835,15 @@ export class LiveDataSource implements DataSource {
   // "!" command events from before AgentBus 0.5, read-only, oldest first,
   // paged by next_after until it is null.
   async getCommands(sessionId: string): Promise<ShellRun[]> {
-    const out: ShellRun[] = [];
+    return (await this.eventsOfKinds(sessionId, COMMAND_KINDS)).map(shellRun).filter((r): r is ShellRun => !!r);
+  }
+
+  // Every event of the session of these kinds, oldest first.
+  private async eventsOfKinds(sessionId: string, kinds: readonly string[]): Promise<CockpitEvent[]> {
+    const out: CockpitEvent[] = [];
     let cursor: { store: string; after: number } | null = null;
     for (;;) {
-      const params = new URLSearchParams({ kind: COMMAND_KINDS.join(','), limit: '1000' });
+      const params = new URLSearchParams({ kind: kinds.join(','), limit: '1000' });
       if (cursor) {
         params.set('store', cursor.store);
         params.set('after', String(cursor.after));
@@ -824,10 +853,7 @@ export class LiveDataSource implements DataSource {
       });
       if (!res.ok) throw new Error(await apiError(res));
       const data = await res.json();
-      for (const e of (data.events || []) as CockpitEvent[]) {
-        const r = shellRun(e);
-        if (r) out.push(r);
-      }
+      out.push(...((data.events || []) as CockpitEvent[]));
       if (data.next_after === null || data.next_after === undefined) return out;
       cursor = { store: data.store, after: data.next_after };
     }
@@ -955,7 +981,7 @@ export class LiveDataSource implements DataSource {
 
   // Whether POST /api/v0/sessions picks the workspace (data/sessionStart.ts).
   async opensOwnWorkspace(): Promise<boolean> {
-    return opensOwnWorkspace(await this.describe());
+    return opensOwnWorkspace((await this.describe()).openapi);
   }
 
   // POST /api/v0/turns with session: the next turn of a session, in its own
@@ -1216,15 +1242,6 @@ export class LiveDataSource implements DataSource {
     };
   }
 
-  // GET /api/v0/runners/{id}: one runner, as a row of GET /api/v0/runners.
-  // null when the service does not know it (404).
-  async getRunner(id: string): Promise<RunnerInfo | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners/${encodeURIComponent(id)}`, { headers: this.headers() });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(await apiError(res));
-    return (await res.json()) as RunnerInfo;
-  }
-
   // POST /api/v0/runners/pending/{id}/approve, with the code the machine shows.
   async approveMachine(id: string, code: string): Promise<void> {
     const res = await fetch(`${this.baseUrl}/api/v0/runners/pending/${encodeURIComponent(id)}/approve`, {
@@ -1282,29 +1299,68 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
   }
 
-  // GET /api/v0/openapi.json, read once for every question asked of it.
-  private openapi?: Promise<unknown>;
-  private describe(): Promise<unknown> {
-    if (!this.openapi) {
-      this.openapi = (async () => {
+  // GET /api/v0/openapi.json, read once for every question asked of it, with
+  // the build it was read under: undefined when the version could not be read.
+  private described?: Promise<{ build?: string; openapi: unknown }>;
+  private describe(known?: string): Promise<{ build?: string; openapi: unknown }> {
+    if (!this.described) {
+      const read = (async () => {
+        const build = known ?? (await this.build().catch(() => undefined));
         const res = await fetch(`${this.baseUrl}/api/v0/openapi.json`, { headers: this.headers() });
-        if (!res.ok) throw new Error(await apiError(res));
-        return res.json();
+        if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+        return { build, openapi: (await res.json()) as unknown };
       })();
+      this.described = read;
       // A failed read is tried again next time.
-      this.openapi.catch(() => (this.openapi = undefined));
+      read.catch(() => {
+        if (this.described === read) this.described = undefined;
+      });
     }
-    return this.openapi;
+    return this.described;
+  }
+
+  // Which build answers now, as one string to compare.
+  private async build(): Promise<string> {
+    return JSON.stringify(await this.getVersion());
   }
 
   // Whether the service steers (data/steer.ts).
   async steers(): Promise<boolean> {
-    return takesSteer(await this.describe());
+    return takesSteer((await this.describe()).openapi);
   }
 
   // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts).
   async takesSessionAgent(): Promise<boolean> {
-    return takesSessionAgent(await this.describe());
+    return takesSessionAgent((await this.describe()).openapi);
+  }
+
+  // Whether the stream says every change of the turn list, the ons and the runners
+  // (data/listEvents.ts). The service may have been replaced by another build
+  // since its description was read: one not read under the build that answers
+  // now is dropped and read again.
+  async tellsLists(): Promise<Told> {
+    const openapi = await this.describeNow(await this.build());
+    return { lists: tellsLists(openapi), machines: tellsMachines(openapi) };
+  }
+
+  // Whether an archive removes files (data/lifecycle.ts), checked against the
+  // build that answers now as tellsLists is. A service with no description is
+  // an older one: it only hides the session.
+  async archiveRemoves(): Promise<boolean> {
+    try {
+      return archiveRemoves(await this.describeNow(await this.build().catch(() => undefined)));
+    } catch (err) {
+      if ((err as { status?: number }).status === 404) return false;
+      throw err;
+    }
+  }
+
+  // The description of the build given, the one that answers now.
+  private async describeNow(build: string | undefined): Promise<unknown> {
+    const held = this.described;
+    const was = await held?.catch(() => undefined);
+    if (held && this.described === held && was?.build !== build) this.described = undefined;
+    return (await this.describe(build)).openapi;
   }
 
   async getVersion(): Promise<VersionInfo> {
