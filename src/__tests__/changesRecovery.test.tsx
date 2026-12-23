@@ -230,6 +230,53 @@ describe('A failed Changes read (#127)', () => {
     expect(r.container.textContent).not.toContain('Nothing to apply');
   });
 
+  for (const outcome of ['success', 'failure']) {
+    it(`allows another retry after a discarded ${outcome} and a failed session switch`, async () => {
+      let settle: () => void = () => {};
+      const getWorkspaceChanges = vi.fn<NonNullable<DataSource['getWorkspaceChanges']>>()
+        .mockResolvedValueOnce(preview)
+        .mockRejectedValueOnce(new Error(timeout))
+        .mockImplementationOnce(() => new Promise((resolve, reject) => {
+          settle = () => outcome === 'success'
+            ? resolve({ ...preview, count: 9 })
+            : reject(new Error('discarded failure'));
+        }))
+        .mockResolvedValue({ ...preview, count: 2 });
+      const live = service({ getWorkspaceChanges });
+      const getTurns = live.source.getTurns;
+      live.source.getTurns = (id) => id === 'c2'
+        ? Promise.reject(new Error('session unavailable'))
+        : getTurns(id);
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const r = await render(<App dataSource={live.source} />);
+      await flushTurns();
+      await click(r.container.querySelector('.ab-review')); // Opening reads a fresh preview.
+      await flushTurns();
+      await click(button(r.container.querySelector('#c-reply')!, 'Try again'));
+      expect(getWorkspaceChanges).toHaveBeenCalledTimes(3);
+      await act(async () => live.push(ev({ session: 'c2', kind: 'session.registered', agent: 'claude', folder: '/other' })));
+      await flushTurns();
+      await click(r.container.querySelector('#sessions [data-session="c2"]'));
+      await flushTurns();
+      expect(warn).toHaveBeenCalledWith('Reading session c2 failed:', expect.any(Error));
+      await act(async () => settle());
+      await click(r.container.querySelector('#sessions [data-session="c1"]'));
+      await flushTurns();
+      expect(bar(r.container)?.textContent).toContain('1 file changed, not applied');
+      expect(r.container.textContent).toContain(timeout);
+      expect(r.container.textContent).not.toContain('discarded failure');
+      const retries = [...r.container.querySelectorAll('button')].filter((b) => b.textContent === 'Try again');
+      expect(retries).toHaveLength(2);
+      expect(retries.every((b) => !b.disabled)).toBe(true);
+      await click(retries[0]);
+      await flushTurns();
+      expect(getWorkspaceChanges).toHaveBeenLastCalledWith('ws_c1', true);
+      expect(getWorkspaceChanges).toHaveBeenCalledTimes(4);
+      expect(bar(r.container)?.textContent).toContain('2 files changed, not applied');
+      expect(r.container.textContent).not.toContain(timeout);
+    });
+  }
+
   it('ignores an old read and its queued retry after switching sessions', async () => {
     let reject: (e: Error) => void = () => {};
     const getWorkspaceChanges = vi.fn<NonNullable<DataSource['getWorkspaceChanges']>>()

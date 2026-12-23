@@ -1274,6 +1274,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       }));
       const done = (next: (cur: typeof preview) => typeof preview) => {
         if (selectedSessionRef.current === sessionId) setPreview(next);
+        // A failed session switch can leave this preview on screen. Drop
+        // the stale result, but release its pending state for another retry.
+        else setPreview((cur) => cur?.session === sessionId ? { ...cur, reading: false } : cur);
         const st = reads.get(sessionId);
         reads.delete(sessionId);
         if (st?.again) readPreviewRef.current(sessionId, st.fresh);
