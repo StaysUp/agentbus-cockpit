@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { commentMessage, commentOn, commentPlace, countComments, DiffComment, DiffRow, isFilled, isShown, parseDiff, rowNumber, rowOf } from '../data/diffComments';
 import { failedWords, followOutcome, ongoing, stalledWords, WorkspaceOutcome } from '../data/outcome';
 import { turnNotReady } from '../data/turnNotReady';
@@ -56,19 +56,32 @@ interface CommentActions {
   edit: (id: string, note: string) => void;
   remove: (id: string) => void;
   // The comment being written. Its box takes the focus when it appears, also
-  // when a new preview moves it to another place on the screen.
-  writing: React.RefObject<string | null>;
+  // when a new preview moves it to another place on the screen, with the
+  // caret (or the selection) where it was.
+  writing: React.RefObject<{ id: string; from?: number; to?: number } | null>;
 }
 
-// One comment's box, which is the comment: there is nothing to save. onLeave
-// gives the focus back to the comment's line, when it has one on screen.
-const CommentBox: React.FC<{ comment: DiffComment; actions: CommentActions; onLeave?: () => void }> = ({ comment: c, actions, onLeave }) => {
+// Takes the focus from a comment's box: Escape left it, or Remove is about to
+// take it off the screen.
+type LeaveBox = (box: HTMLTextAreaElement, how: 'escape' | 'remove') => void;
+
+// One comment's box, which is the comment: there is nothing to save.
+const CommentBox: React.FC<{ comment: DiffComment; actions: CommentActions; onLeave: LeaveBox }> = ({ comment: c, actions, onLeave }) => {
   const box = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (actions.writing.current !== c.id) return;
+  useLayoutEffect(() => {
     const el = box.current!;
-    el.focus();
-    el.setSelectionRange(el.value.length, el.value.length);
+    const { writing } = actions;
+    if (writing.current?.id === c.id) {
+      const { from = el.value.length, to = from } = writing.current;
+      // The box may be in a file that is folded.
+      const file = el.closest('details');
+      if (file) file.open = true;
+      el.focus();
+      el.setSelectionRange(from, to);
+    }
+    return () => {
+      if (writing.current?.id === c.id) writing.current = { id: c.id, from: el.selectionStart, to: el.selectionEnd };
+    };
   }, [actions, c.id]);
   return (
     <span className="ch-note">
@@ -80,7 +93,7 @@ const CommentBox: React.FC<{ comment: DiffComment; actions: CommentActions; onLe
         value={c.note}
         onChange={(e) => actions.edit(c.id, e.target.value)}
         onFocus={() => {
-          actions.writing.current = c.id;
+          actions.writing.current = { id: c.id };
         }}
         onBlur={() => {
           actions.writing.current = null;
@@ -88,8 +101,7 @@ const CommentBox: React.FC<{ comment: DiffComment; actions: CommentActions; onLe
         onKeyDown={(e) => {
           // App sees a key from a text box and leaves the panel open.
           if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
-          e.currentTarget.blur();
-          onLeave?.();
+          onLeave(e.currentTarget, 'escape');
         }}
       />
       <Button
@@ -97,7 +109,7 @@ const CommentBox: React.FC<{ comment: DiffComment; actions: CommentActions; onLe
         small
         aria-label={`Remove comment on ${commentPlace(c)}`}
         onClick={() => {
-          onLeave?.();
+          onLeave(box.current!, 'remove');
           actions.remove(c.id);
         }}
       >
@@ -218,11 +230,15 @@ export const FileChange: React.FC<{ file: ChangedFile; open: boolean; conflict?:
   const added = f.added ?? rows.filter((r) => r.kind === 'add').length;
   const removed = f.removed ?? rows.filter((r) => r.kind === 'del').length;
   const counted = !!f.diff || (f.added ?? 0) + (f.removed ?? 0) > 0;
+  // A file shown open stays open when more files come: a comment may be being
+  // written in it.
+  const opened = useRef(open);
+  opened.current ||= open;
   // The comments on lines this diff shows; the rest are in the panel's list.
   const shown = commenting && { ...commenting, comments: commenting.comments.filter((c) => c.path === f.path && isShown(c, rows)) };
   const written = shown?.comments.filter(isFilled).length ?? 0;
   return (
-    <details className={`ch-file${conflict ? ' conflict' : ''}`} open={open}>
+    <details className={`ch-file${conflict ? ' conflict' : ''}`} open={opened.current}>
       <summary className="ch-path">
         <code>{f.path}</code> <span className={`ch-kind ${f.change}`}>{f.change}</span>
         {counted && (
@@ -505,12 +521,13 @@ interface ApplyPanelProps {
   // Commenting on the diff's lines. saved is what was written here before the
   // panel closed or another session was shown, onChange hands back each
   // change, and onAdd puts the message the comments make in the message box;
-  // the person presses Send. added: they are in it, not sent yet. Absent: no
-  // comments (a source that cannot send).
+  // the person presses Send. Without onAdd the session takes no message now:
+  // no line can be commented on, and what was written is kept. added: they
+  // are in the message, not sent yet.
   comments?: {
     saved?: DiffComment[];
     onChange: (comments: DiffComment[]) => void;
-    onAdd: (text: string) => void;
+    onAdd?: (text: string) => void;
     added?: boolean;
   };
 }
@@ -575,11 +592,11 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
     commentsApi?.onChange(comments);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [comments]);
-  const writing = useRef<string | null>(null);
+  const writing: CommentActions['writing'] = useRef(null);
   const commentActions = useMemo<CommentActions>(
     () => ({
       add: (c) => {
-        writing.current = c.id;
+        writing.current = { id: c.id };
         setComments((list) => (list.some((x) => x.id === c.id) ? list : [...list, c]));
       },
       edit: (id, note) => setComments((list) => list.map((x) => (x.id === id ? { ...x, note } : x))),
@@ -588,7 +605,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
     }),
     []
   );
-  const commenting = commentsApi && { comments, actions: commentActions };
+  const commenting = commentsApi?.onAdd && { comments, actions: commentActions };
   // Each commented file's diff as the preview has it now, read once per preview.
   const previewFiles = preview?.files ?? NO_FILES;
   const rowsOf = useMemo(() => {
@@ -599,10 +616,10 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
       return rows;
     };
   }, [previewFiles]);
-  const moved = commentsApi && preview ? comments.filter((c) => !isShown(c, rowsOf(c.path))) : [];
+  const moved = commenting && preview ? comments.filter((c) => !isShown(c, rowsOf(c.path))) : [];
   const written = comments.filter(isFilled).length;
   const addComments = () => {
-    commentsApi?.onAdd(commentMessage(comments, rowsOf));
+    commentsApi?.onAdd?.(commentMessage(comments, rowsOf));
     setComments([]);
   };
   const endedRef = useRef(onApplyEnded);
@@ -840,6 +857,19 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   // One already saved on a harness none of the authors used: pick it; none: add one.
   const otherSaved = reviewers.some((o) => !!o.harness && !review?.authorHarnesses?.includes(o.harness));
 
+  // A comment in that list has no line to go back to. Escape goes to its own
+  // Remove; Remove to the next comment there, or the one before, else to the
+  // first file, else to the panel.
+  const panel = useRef<HTMLElement>(null);
+  const leaveMoved: LeaveBox = (box, how) => {
+    if (how === 'escape') {
+      box.parentElement?.querySelector('button')?.focus();
+      return;
+    }
+    const all = Array.from(panel.current!.querySelectorAll<HTMLElement>('.ch-moved textarea'));
+    const i = all.indexOf(box);
+    (all[i + 1] ?? all[i - 1] ?? panel.current!.querySelector<HTMLElement>('.ch-path') ?? panel.current!).focus();
+  };
   // The comments whose line the diff no longer has: still there to edit, remove and send.
   const movedList = moved.length > 0 && (
     <div className="ch-moved">
@@ -852,14 +882,14 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
               <span className={`dl ${c.side === 'new' ? 'add' : c.side === 'old' ? 'del' : 'ctx'}`}>{c.text === '' ? ' ' : c.text}</span>
             </span>
           </pre>
-          <CommentBox comment={c} actions={commentActions} />
+          <CommentBox comment={c} actions={commentActions} onLeave={leaveMoved} />
         </div>
       ))}
     </div>
   );
 
   return (
-    <section id="right" className="apply-panel">
+    <section id="right" className="apply-panel" ref={panel} tabIndex={-1}>
       <PanelHead up={[]} onClose={onClose}>
         {has && !applied ? 'Changes not applied' : 'Changes'}
       </PanelHead>
@@ -975,7 +1005,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
           </>
         )}
       </div>
-      {commentsApi && preview && !tooBig && (written > 0 || commentsApi.added) && (
+      {commenting && preview && !tooBig && (written > 0 || commentsApi?.added) && (
         <div className="ap-comments">
           {written > 0 ? (
             <>

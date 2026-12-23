@@ -758,6 +758,8 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .apply-bar.too-big .ab-text { white-space: normal; }
 /* The apply preview in the right panel, and a turn's Changes tab. */
 .apply-panel .ap-conflicts { margin: 0 0 0.625rem; }
+/* The panel takes the focus only when nothing in it is left to take it. */
+.apply-panel:focus-visible { outline: none; }
 /* The bar is the panel's foot, outside #d-body, so the file list scrolls above it and never under it. */
 .apply-panel .ap-actions { flex: none; padding: 0.625rem 1.5rem; background: var(--panel); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 0.375rem; }
 /* Review controls, Discard and Apply on one line; the picker shrinks last. */
@@ -793,7 +795,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .ch-diff .dl.meta { color: var(--ink3); }
 /* A diff to comment on: each line's number is before it, drawn from data-n. */
 .ch-diff.numbered .dl { padding-left: 0; }
-.ch-diff .dl-n { display: inline-block; box-sizing: content-box; width: calc(var(--digits) * 1ch); height: 1rem; padding: 0 0.5rem; vertical-align: top; text-align: right; color: var(--ink3); }
+.ch-diff .dl-n { display: inline-block; box-sizing: content-box; width: calc(var(--digits) * 1ch); height: 1rem; padding: 0 0.5rem; vertical-align: top; text-align: right; color: var(--ink2); }
 .ch-diff .dl-n::before { content: attr(data-n); }
 .ch-diff button.dl-n:hover, .ch-diff button.dl-n.on { color: var(--ink); font-weight: 650; }
 .ch-diff button.dl-n:hover { background: var(--row-hover); }

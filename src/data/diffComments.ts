@@ -45,6 +45,8 @@ export function parseDiff(diff: string | undefined): DiffRow[] {
         if (!m) return { kind: 'hunk', text };
         const [oldAt, newAt] = [Number(m[1]), Number(m[3])];
         const [oldCount, newCount] = [Number(m[2] ?? 1), Number(m[4] ?? 1)];
+        // Past the safe integers, two lines could get the same number.
+        if (![oldAt + oldCount, newAt + newCount].every(Number.isSafeInteger)) return { kind: 'hunk', text };
         // A hunk that goes back over lines already numbered is not readable
         // either. A side with no lines names the line before it, so it may.
         if ((oldCount > 0 && oldAt < old) || (newCount > 0 && newAt < now)) return { kind: 'hunk', text };
@@ -86,7 +88,7 @@ export function parseDiff(diff: string | undefined): DiffRow[] {
 export const rowNumber = (r: Pick<DiffRow, 'old' | 'new'>) => r.new ?? r.old;
 
 export interface DiffComment {
-  // Its line: path, side, number and text. The same line has one comment.
+  // Its line: path, side, numbers and text. The same line has one comment.
   id: string;
   path: string;
   side: DiffSide;
@@ -101,7 +103,7 @@ export interface DiffComment {
 const CONTEXT = 3;
 const LINE_MAX = 200;
 
-const lineId = (path: string, r: DiffRow) => [path, r.side, rowNumber(r), r.text].join('\n');
+const lineId = (path: string, r: DiffRow) => [path, r.side, r.old, r.new, r.text].join('\n');
 
 // An empty comment on row i, or null when that row is not a line to comment on.
 export function commentOn(path: string, rows: DiffRow[], i: number): DiffComment | null {
@@ -115,9 +117,9 @@ export function commentOn(path: string, rows: DiffRow[], i: number): DiffComment
 }
 
 // Where the comment's line is in its file's diff now; -1 when no line has its
-// side, number and text any more.
+// side, numbers and text any more. A context line has both its numbers to match.
 export function rowOf(c: DiffComment, rows: DiffRow[]): number {
-  return rows.findIndex((r) => r.side === c.side && rowNumber(r) === rowNumber(c) && r.text === c.text);
+  return rows.findIndex((r) => r.side === c.side && r.old === c.old && r.new === c.new && r.text === c.text);
 }
 
 export const isShown = (c: DiffComment, rows: DiffRow[]) => rowOf(c, rows) >= 0;
@@ -127,12 +129,20 @@ export const isFilled = (c: DiffComment) => c.note.trim() !== '';
 
 export const countComments = (n: number) => `${n} ${n === 1 ? 'comment' : 'comments'}`;
 
+// A path as one line of plain text. A file's name may hold a line break or
+// backticks, which would start a block of their own in the message: such a
+// path is quoted, with its control characters escaped.
+function plainPath(path: string): string {
+  if (!/[\p{Cc}\p{Zl}\p{Zp}`]/u.test(path)) return path;
+  return JSON.stringify(path).replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
 // "src/a.ts:42 (new, added line)": the side is said, since a removed line's
 // number is the old file's.
 export function commentPlace(c: DiffComment): string {
   const side =
     c.side === 'new' ? 'new, added line' : c.side === 'old' ? 'old, removed line' : `context, old ${c.old} / new ${c.new}`;
-  return `${c.path}:${rowNumber(c)} (${side})`;
+  return `${plainPath(c.path)}:${rowNumber(c)} (${side})`;
 }
 
 export const LINE_CHANGED = 'This line changed since the comment was written. Trust the quote, not the line number.';

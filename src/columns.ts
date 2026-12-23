@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from 'react';
 
 // Under this width the columns are shown one at a time (styles/narrow.css).
 export const NARROW_QUERY = '(max-width: 900px)';
+// Under this one the open panel lies over the conversation, or replaces it.
+export const PANEL_COVERS_QUERY = '(max-width: 1200px)';
 
 export type Column = 'sessions' | 'convo' | 'turn';
 

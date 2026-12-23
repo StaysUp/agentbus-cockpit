@@ -4,13 +4,14 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { ApplyPanel, TurnChangesTab } from '../components/Changes';
+import { ApplyPanel, MERGE_REQUEST, REVIEW_REQUEST, TurnChangesTab } from '../components/Changes';
 import { LINE_CHANGED } from '../data/diffComments';
 import { ApplyPreview, TurnDiff } from '../types';
-import { click, ev, flush, liveReplay, panelOpen, render, rowSession, unmountAll, until } from './helpers';
+import { click, ev, flush, liveReplay, panelOpen, render, rowSession, unmountAll, until, untilPopstate } from './helpers';
 
 afterEach(() => {
   unmountAll();
+  delete (window as { matchMedia?: unknown }).matchMedia;
   document.body.replaceChildren();
 });
 
@@ -205,6 +206,64 @@ describe('A line that changed since', () => {
     expect(c.querySelector('.ch-moved')).toBeNull();
   });
 
+  it('keeps the caret where it was in the note, on the way to the list and back into a folded file', async () => {
+    const more = (p: ApplyPreview): ApplyPreview => ({
+      ...p,
+      count: 4,
+      files: [...p.files, ...['b', 'c', 'd'].map((path) => ({ path, change: 'added' as const, added: 0, removed: 0 }))],
+    });
+    const { c, show } = await panel(more(previewOf('c1')));
+    const file = c.querySelector('details')!;
+    file.open = true;
+    await click(number(c, 'added line 5'));
+    await type(boxes(c)[0], 'why two?');
+    boxes(c)[0].setSelectionRange(2, 5);
+    await show(more(previewOf('c1', DIFF.replace('+two', '+three'))));
+    const caret = () => {
+      const el = document.activeElement as HTMLTextAreaElement;
+      return [!!el.closest('.ch-moved'), el.selectionStart, el.selectionEnd];
+    };
+    expect(caret()).toEqual([true, 2, 5]);
+    boxes(c)[0].setSelectionRange(3, 3);
+    file.open = false;
+    await show(more(previewOf('c1')));
+    expect(caret()).toEqual([false, 3, 3]);
+    expect(file.open).toBe(true);
+  });
+
+  it('a file open on the screen does not fold when a fourth file comes', async () => {
+    const { c, show } = await panel();
+    const p = previewOf('c1');
+    await show({ ...p, count: 4, files: [...p.files, ...['b', 'c', 'd'].map((path) => ({ path, change: 'added' as const }))] });
+    expect(Array.from(c.querySelectorAll('details')).map((d) => d.open)).toEqual([true, false, false, false]);
+  });
+
+  it('Escape in one goes to its Remove; Remove goes to the next, then the one before, then the file, then the panel', async () => {
+    const { c, show } = await panel();
+    for (const l of ['removed line 5', 'added line 5', 'line 6']) {
+      await click(number(c, l));
+      await type(document.activeElement as HTMLTextAreaElement, l);
+    }
+    await show(previewOf('c1', '@@ -1 +1 @@\n-x\n+y\n'));
+    const moved = () => boxes(c.querySelector('.ch-moved') ?? document.createElement('div'));
+    const remove = (box: Element) => click(box.parentElement!.querySelector('button'));
+    const [first, second, third] = moved();
+    await act(async () => second.focus());
+    await key(second, 'Escape');
+    expect(document.activeElement).toBe(second.parentElement!.querySelector('button'));
+    await remove(second);
+    expect(document.activeElement).toBe(third);
+    await remove(third);
+    expect(document.activeElement).toBe(first);
+    await remove(first);
+    expect(document.activeElement).toBe(c.querySelector('summary'));
+
+    await click(number(c, 'added line 1'));
+    await show({ session: 'c1', isolated: true, unapplied: false, count: 0, files: [], conflicts: [] });
+    await remove(moved()[0]);
+    expect(document.activeElement).toBe(c.querySelector('#right'));
+  });
+
   it('goes back under its line when the line is back, and stays when nothing is left to apply', async () => {
     const { c, show } = await panel();
     await click(number(c, 'added line 5'));
@@ -229,15 +288,17 @@ describe('In the app', () => {
   const input = (c: ParentNode) => c.querySelector<HTMLTextAreaElement>('#c-reply #input')!;
   const right = (c: ParentNode) => c.querySelector('#right.apply-panel')!;
 
-  async function app() {
-    let diff = DIFF;
+  const none = (id: string): ApplyPreview => ({ session: id, isolated: true, unapplied: false, count: 0, files: [], conflicts: [] });
+  async function app({ row = { resumable: true }, preview = previewOf }: { row?: object; preview?: typeof previewOf } = {}) {
+    let read = (id: string) => preview(id);
     const sendMessage = vi.fn(async (id: string) => ({ session: id, turn: 'T2', state: 'working' as const }));
     const lr = liveReplay([...started('c2', 1), ...started('c1', 4)], {
       sendMessage,
       applyWorkspace: vi.fn(),
-      getWorkspaceChanges: async (ws: string) => previewOf(ws.slice(3), diff),
+      getWorkspaceChanges: async (ws: string) => read(ws.slice(3)),
+      listAgents: async () => [{ id: 'ag_cx', name: 'Codex', harness: 'codex', access: 'subscription' as const }],
     });
-    const full = <T extends { id: string }>(list: T[]) => list.map((s) => ({ ...s, workspace: `ws_${s.id}`, sandbox: true, resumable: true }));
+    const full = <T extends { id: string }>(list: T[]) => list.map((s) => ({ ...s, workspace: `ws_${s.id}`, sandbox: true, ...row }));
     const { container: c } = await render(
       <App
         dataSource={{
@@ -250,20 +311,18 @@ describe('In the app', () => {
     const shown = () => c.querySelector<HTMLElement>('#convo')?.dataset.session;
     const select = async (id: string) => {
       await until(() => Array.from(c.querySelectorAll('[data-session]')).some((r) => rowSession(r) === id), `the row of ${id}`);
-      if (shown() !== id) {
-        const row = Array.from(c.querySelectorAll('#sessions [data-session]')).find((r) => rowSession(r) === id)!;
-        await click(row.matches('button') ? row : row.querySelector('button') ?? row);
-      }
+      const row = Array.from(c.querySelectorAll('#sessions [data-session]')).find((r) => rowSession(r) === id)!;
+      await click(row.matches('button') ? row : row.querySelector('button'));
       await until(() => shown() === id && !!c.querySelector('.apply-bar .ab-review'), `${id} on screen`);
     };
     const openPanel = async () => {
       if (!right(c)) await click(c.querySelector('.apply-bar .ab-review'));
-      await until(() => !!right(c) && numbers(right(c)).length > 0, 'the diff');
+      await until(() => !!right(c)?.querySelector('.dl'), 'the diff');
     };
     await select('c1');
     await openPanel();
-    const change = async (next: string) => {
-      diff = next;
+    const change = async (next: (id: string) => ApplyPreview) => {
+      read = next;
       await act(async () => lr.push(ev({ seq: 20, session: 'c1', kind: 'turn.changed', turn: 'T-c1' })));
       await flush();
     };
@@ -306,7 +365,7 @@ describe('In the app', () => {
     const { c, change } = await app();
     await click(number(right(c), 'added line 5'));
     await type(boxes(c)[0], 'why two?');
-    await change(DIFF.replace('+two', '+three'));
+    await change((id) => previewOf(id, DIFF.replace('+two', '+three')));
     await until(() => !!c.querySelector('.ch-moved'), 'the list of changed lines');
     expect(boxes(c.querySelector('.ch-moved')!)[0].value).toBe('why two?');
   });
@@ -331,6 +390,87 @@ describe('In the app', () => {
     await select('c2');
     await openPanel();
     expect(boxes(c).map((b) => b.value)).toEqual(['for c2']);
+  });
+
+  it('Review, then Merge, keep the comments already in the message, and are one request in it', async () => {
+    const markers = (id: string) => ({ ...previewOf(id), conflicts: [{ path: 'a.txt', why: 'still holds conflict markers', markers: true }] });
+    const { c, change } = await app();
+    await click(number(right(c), 'added line 5'));
+    await type(boxes(c)[0], 'why two?');
+    await click(button(right(c), 'Add to message'));
+    const comments = input(c).value;
+    await until(() => !!button(right(c), 'Review'), 'Review');
+    await click(button(right(c), 'Review'));
+    expect(input(c).value.startsWith(`${comments}\n\nPlease ask Codex`)).toBe(true);
+    const reviewed = input(c).value;
+    await click(button(right(c), 'Review'));
+    expect(input(c).value).toBe(reviewed);
+    // They are still in the message, so the panel still says so.
+    expect(foot(c)!.textContent).toBe('Added to your message. Press Send.');
+    await change(markers);
+    await until(() => !!button(right(c), 'Merge'), 'Merge');
+    await click(button(right(c), 'Merge'));
+    expect(input(c).value).toBe(`${comments}\n\n${MERGE_REQUEST}`);
+    expect(input(c).value).not.toContain(REVIEW_REQUEST);
+    // Emptied by hand: nothing is added any more.
+    await type(input(c), '');
+    expect(foot(c)).toBeNull();
+  });
+
+  it('comments can be reached after nothing is left to apply and the panel was closed', async () => {
+    const { c, change } = await app();
+    await click(number(right(c), 'added line 5'));
+    await type(boxes(c)[0], 'why two?');
+    await change(none);
+    await click(c.querySelector('.p-close'));
+    expect(right(c)).toBeNull();
+    const line = c.querySelector('#c-reply .apply-bar')!;
+    expect(line.querySelector('.ab-text')!.textContent).toBe('1 comment not sent');
+    await click(line.querySelector('.ab-review'));
+    await until(() => !!right(c)?.querySelector('.ch-moved'), 'the comments');
+    expect(boxes(right(c)).map((b) => b.value)).toEqual(['why two?']);
+    await click(button(right(c), 'Add to message'));
+    expect(input(c).value).toContain('why two?');
+    expect(c.querySelector('#c-reply .apply-bar')).toBeNull();
+  });
+
+  it('a session that takes no message takes no comment; one that can go on or is running does', async () => {
+    const stopped = await app({ row: { resumable: false } });
+    expect(input(stopped.c).disabled).toBe(true);
+    expect(stopped.c.querySelector('.dl-n')).toBeNull();
+    for (const row of [{ resumable: true }, { resumable: false, open: true }]) {
+      const { c } = await app({ row });
+      expect(input(c).disabled).toBe(false);
+      expect(numbers(right(c))).toHaveLength(4);
+    }
+  });
+
+  it('where the panel covers the message box, Add to message closes it; beside it, the panel stays', async () => {
+    const wide = (px: number) =>
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: (query: string) => ({
+          matches: px <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0),
+          media: query,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }),
+      });
+    for (const [px, open] of [[1400, true], [1000, false], [390, false]] as const) {
+      window.history.replaceState(null, '', '/');
+      wide(px);
+      const { c } = await app();
+      await click(number(right(c), 'added line 5'));
+      await type(boxes(c)[0], 'why two?');
+      const add = () => click(button(right(c), 'Add to message'));
+      if (px === 390) await untilPopstate(add, 'the popstate of the closed panel');
+      else await add();
+      expect([px, panelOpen(c)]).toEqual([px, open]);
+      if (px === 390) expect(c.querySelector<HTMLElement>('#app')!.dataset.column).toBe('convo');
+      expect(input(c).value).toContain('why two?');
+      unmountAll();
+      document.body.replaceChildren();
+    }
   });
 
   it('Escape in a box leaves the box and not the panel', async () => {

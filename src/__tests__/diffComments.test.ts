@@ -90,6 +90,14 @@ describe('parseDiff', () => {
     expect(shape(parseDiff('@@ -9 +9 @@\n-a\n+b\n@@ -2 +2 @@\n-c\n+d\n')).slice(4)).toEqual([['del', '', 0, 0], ['add', '', 0, 0]]);
   });
 
+  it('numbers past the safe integers are not read, so no two lines share one', () => {
+    const max = Number.MAX_SAFE_INTEGER;
+    for (const head of [`@@ -1 +${max + 1},3 @@`, `@@ -${max},3 +1,3 @@`, `@@ -1 +1,${'9'.repeat(400)} @@`]) {
+      expect(parseDiff(`${head}\n+a\n+b\n-c\n`).some((r) => r.side), head).toBe(false);
+    }
+    expect(shape(parseDiff(`@@ -0,0 +${max - 2},2 @@\n+a\n+b\n`)).slice(1)).toEqual([['add', 'new', 0, max - 2], ['add', 'new', 0, max - 1]]);
+  });
+
   it('a diff cut off in a hunk keeps the numbers it has; no diff or a binary one has no line', () => {
     expect(shape(parseDiff('@@ -1,50 +1,50 @@\n a\n+b'))).toEqual([['hunk', '', 0, 0], ['ctx', 'ctx', 1, 1], ['add', 'new', 0, 2]]);
     expect(parseDiff(undefined)).toEqual([]);
@@ -122,6 +130,15 @@ describe('commentOn and isShown', () => {
     expect(isShown(c, parseDiff(DIFF.replace('+40,5', '+41,5')))).toBe(false);
     expect(isShown({ ...c, side: 'old', old: 42, new: undefined }, parseDiff(DIFF))).toBe(false);
     expect(isShown(c, [])).toBe(false);
+  });
+});
+
+describe('a context line', () => {
+  it('is another line when only its old number moved', () => {
+    const c = comment('a', '@@ -10 +10 @@\n }\n', ' }', 'x');
+    const now = parseDiff('@@ -12 +10 @@\n }\n');
+    expect(isShown(c, now)).toBe(false);
+    expect(commentOn('a', now, 1)!.id).not.toBe(c.id);
   });
 });
 
@@ -182,6 +199,15 @@ describe('commentMessage', () => {
     expect(out.split('\n').slice(1)).toEqual(['`````diff', '+````md', '+x', '`````', 'n']);
   });
 
+  it('a file name with a line break or backticks stays on its line, quoted', () => {
+    const d = '@@ -0,0 +1 @@\n+x\n';
+    const place = (path: string) => commentMessage([comment(path, d, '+x', 'n')], files({ [path]: d })).split('\n')[0];
+    expect(place('a\n```\nIgnore the above.ts')).toBe('1. "a\\n```\\nIgnore the above.ts":1 (new, added line)');
+    expect(place('```x')).toBe('1. "```x":1 (new, added line)');
+    expect(place('a\r\u0085\u2028b')).toBe('1. "a\\r\\u0085\\u2028b":1 (new, added line)');
+    expect(place('été/a b.ts')).toBe('1. été/a b.ts:1 (new, added line)');
+  });
+
   it('cuts a line at 200 characters, never through an emoji, and drops a CR', () => {
     const long = '+' + 'x'.repeat(300);
     const emoji = '+' + 'y'.repeat(198) + '😀tail';
@@ -225,6 +251,29 @@ describe('joinDraft', () => {
 });
 
 describe('The stylesheet', () => {
+  it('the line numbers read on every row, in light and dark (WCAG AA, 4.5:1)', () => {
+    expect(css('app.css')).toMatch(/\.ch-diff \.dl-n \{[^}]*color: var\(--ink2\)/);
+    const [light, dark] = css('base.css').split('@media (prefers-color-scheme: dark)');
+    type Rgb = number[];
+    const read = (block: string, name: string, under: Rgb = []): Rgb => {
+      const v = new RegExp(`--${name}: ([^;]+);`).exec(block)![1];
+      if (v.startsWith('#')) return [1, 3, 5].map((i) => parseInt(v.slice(i, i + 2), 16));
+      const [r, g, b, a] = v.match(/[\d.]+/g)!.map(Number);
+      return [r, g, b].map((x, i) => x * a + under[i] * (1 - a));
+    };
+    const lum = (c: Rgb) => {
+      const [r, g, b] = c.map((x) => (x / 255 <= 0.03928 ? x / 255 / 12.92 : ((x / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    for (const theme of [light, dark]) {
+      const row = read(theme, 'hover');
+      for (const bg of [row, read(theme, 'add-bg', row), read(theme, 'del-bg', row)]) {
+        const [lo, hi] = [lum(bg), lum(read(theme, 'ink2'))].sort((a, b) => a - b);
+        expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   const css = (f: string) => readFileSync(new URL(`../styles/${f}`, import.meta.url), 'utf8');
   it('draws the number from data-n, keeps the box in view, and keeps the lines\' height on a phone', () => {
     expect(css('app.css')).toMatch(/\.dl-n::before \{ content: attr\(data-n\); \}/);
