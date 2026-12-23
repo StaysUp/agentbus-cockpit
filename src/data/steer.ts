@@ -51,6 +51,17 @@ export const STEER_API = {
 // space around the message (noteText), so the cockpit does too.
 export const NOTE_BYTES = 2048;
 
+// The space Go's strings.TrimSpace takes off (unicode.IsSpace), which is what
+// noteText trims. It is not JavaScript's trim(): that also takes U+FEFF, which
+// Go keeps, and keeps U+0085, which Go takes.
+const SERVICE_SPACE = '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
+const SERVICE_TRIM = new RegExp(`^[${SERVICE_SPACE}]+|[${SERVICE_SPACE}]+$`, 'g');
+
+// A message as the service measures it for a note: trimmed as noteText trims it.
+export function noteBytes(text: string): number {
+  return new TextEncoder().encode(text.replace(SERVICE_TRIM, '')).length;
+}
+
 // The harnesses steer does not reach: the gateway has no note for their
 // format yet, so a message to their busy turn queues.
 const NO_STEER = new Set(['agy']);
@@ -78,7 +89,7 @@ export function steerOf(m: {
   const runOn = r.agentId ?? r.agent;
   if (!runOn || runOn !== m.agent) return { steer: false };
   if (r.agent && NO_STEER.has(r.agent)) return { steer: false, why: notSteeredLine(STEER_API.notSupported, r.agent) };
-  if (new TextEncoder().encode(m.text.trim()).length > NOTE_BYTES) return { steer: false, why: notSteeredLine(STEER_API.tooLong) };
+  if (noteBytes(m.text) > NOTE_BYTES) return { steer: false, why: notSteeredLine(STEER_API.tooLong) };
   return { steer: true };
 }
 
