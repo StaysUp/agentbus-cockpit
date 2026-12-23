@@ -1251,7 +1251,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   markDiscardedRef.current = markDiscarded;
   const readPreview = useCallback(
     (sessionId: string, fresh?: boolean) => {
-      if (!dataSource.getWorkspaceChanges || selectedSessionRef.current !== sessionId) return;
+      // A new selection may fail to load; reads belong to the conversation
+      // still on screen, including its retry controls.
+      if (!dataSource.getWorkspaceChanges || shownRef.current?.session.id !== sessionId) return;
       // The preview is of the session's workspace, which GET /sessions folds in.
       const workspace = allSessionsRef.current?.find((x) => x.id === sessionId)?.workspace;
       if (!workspace) return;
@@ -1273,9 +1275,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         reading: true,
       }));
       const done = (next: (cur: typeof preview) => typeof preview) => {
-        if (selectedSessionRef.current === sessionId) setPreview(next);
-        // A failed session switch can leave this preview on screen. Drop
-        // the stale result, but release its pending state for another retry.
+        if (shownRef.current?.session.id === sessionId) setPreview(next);
+        // Drop results for a conversation no longer shown, and release only
+        // that preview's pending state.
         else setPreview((cur) => cur?.session === sessionId ? { ...cur, reading: false } : cur);
         const st = reads.get(sessionId);
         reads.delete(sessionId);
@@ -2497,7 +2499,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           onRename={renameSession}
           changesError={
             shownPreview?.error && !previewTooBig
-              ? { message: shownPreview.error, reading: shownPreview.reading, retry: () => readPreview(sessionView.id, true) }
+              ? { message: shownPreview.error, reading: shownPreview.reading, retry: () => readPreview(shownPreview.session, true) }
               : null
           }
           applyBar={
