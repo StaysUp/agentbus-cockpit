@@ -19,6 +19,9 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 // Leading `cd <path>` segments, each joined to the rest by && or ;.
 const LEADING_CD = /^\s*cd(?:\s+(?:"[^"]*"|'[^']*'|[^\s;&]+))?\s*(?:&&|;)\s*/;
 
+// A line that runs nothing: blank, or only a comment.
+const RUNS_NOTHING = /^\s*(?:#|$)/;
+
 const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-P', '-a', '--unset', '--chdir', '--argv0']);
 const SHORT_VALUE_FLAGS = new Set(['u', 'C', 'P', 'a']);
 
@@ -87,7 +90,7 @@ function envProgram(words: string[], start: number): string | undefined {
 }
 
 export function programOf(line: string): Program {
-  let rest = line.split('\n')[0] ?? '';
+  let rest = line.split('\n').find((l) => !RUNS_NOTHING.test(l)) ?? '';
   for (let m = LEADING_CD.exec(rest); m; m = LEADING_CD.exec(rest)) rest = rest.slice(m[0].length);
   const first = rest.match(WORD) ?? [];
   const at = first.findIndex((w) => !ASSIGNMENT.test(w));

@@ -61,6 +61,20 @@ describe('the program a line runs', () => {
     expect(programOf('make gate && cd /x').name).toBe('make');
     expect(programOf('cd /x').name).toBe('cd');
   });
+  it('skips blank lines and comments before the command', () => {
+    expect(programOf('# run the tests\nnpm test')).toEqual({ name: 'npm', verb: 'running' });
+    expect(programOf('\n  \n\tnpm test').name).toBe('npm');
+    expect(programOf('#!/bin/sh\n\n  # what changed\n  coderabbit review')).toEqual({ name: 'coderabbit', verb: 'reviewing' });
+    expect(programOf('# the gate\r\n\r\nmake gate\r\n').name).toBe('make');
+    expect(programOf('# the gate\ncd /x && CI=1 env -u FOO make gate').name).toBe('make');
+    // Nothing but comments runs nothing.
+    expect(programOf('# npm test').name).toBe('command');
+    expect(programOf('# npm test\n\n#make gate\n').name).toBe('command');
+    // Only leading ones: the first command names the row, whatever follows it.
+    expect(programOf('npm test # all of them\nmake gate').name).toBe('npm');
+    expect(programOf('npm test\n# then the gate\nmake gate').name).toBe('npm');
+    expect(programOf('"#tool" --x').name).toBe('#tool');
+  });
   it('is the program’s own word, "running" unless a better verb is clearly known', () => {
     expect(programOf('./scripts/check.sh --fast')).toEqual({ name: 'check.sh', verb: 'running' });
     expect(programOf('ls -la')).toEqual({ name: 'ls', verb: 'running' });
@@ -77,6 +91,7 @@ describe('a running shell turn is not "starting shell"', () => {
     expect(st.line).toBe('coderabbit · reviewing · 5s');
     expect(st.line.toLowerCase()).not.toContain('starting');
     expect(liveStatus(started('npm test'), t0 + 5000, 'shell').line).toMatch(/^npm · running/);
+    expect(liveStatus(started('# run the tests\nnpm test'), t0 + 5000, 'shell').line).toMatch(/^npm · running/);
   });
 });
 
