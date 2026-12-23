@@ -235,6 +235,33 @@ describe('New agent from a package', () => {
     expect(posts(calls)[0].body).toEqual({ from: { package: 'test_lead' }, with: { harness: 'claude' }, description: role, home: 'person' });
   });
 
+  it('the description is held to 16384 bytes, not characters, and says what is left only when it is close', async () => {
+    const { src, calls } = live('ok');
+    await dialog(src);
+    const box = document.querySelector('.agent-form [name="description"]') as HTMLTextAreaElement;
+    const type = (text: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text);
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    const left = () => box.closest('label')!.querySelector('[role="status"]')?.textContent;
+    await type('a'.repeat(8192));
+    expect(left()).toBeUndefined();
+    // Half the limit in characters, one letter over it in bytes.
+    await type('я'.repeat(8193));
+    expect(left()).toBe('2 bytes too long');
+    await submit();
+    expect(posts(calls)).toHaveLength(0);
+    expect(document.querySelector('.agents-dialog')?.textContent).toContain('The description is 2 bytes too long.');
+    // At the limit; the line break at the end is not sent, so not counted.
+    const fits = 'я'.repeat(8192);
+    await type(`${fits}\n`);
+    expect(left()).toBe('0 bytes left');
+    await submit();
+    expect(posts(calls)).toHaveLength(1);
+    expect(posts(calls)[0].body).toMatchObject({ description: fits });
+  });
+
   it('picking a package keeps the Setup the person chose, and Create sends it', async () => {
     const { src, calls } = live('ok');
     await dialog(src);
@@ -256,6 +283,165 @@ describe('New agent from a package', () => {
     expect(inputValue('name')).toBe('Claude Code');
     await submit();
     expect(posts(calls)[0].body).toEqual({ name: 'Claude Code', harness: 'claude', access: 'subscription', mode: 'direct', home: 'person' });
+  });
+
+  it('holds Create while a newly picked package is still loading, so it never submits Blank or the previous package', async () => {
+    const reviewerPkg: AgentPackage = {
+      ...GET_REPLY,
+      package: 'test_reviewer',
+      title: 'Test reviewer',
+      spec: { ...GET_REPLY.spec, name: 'Test reviewer' },
+    };
+    const list: PackageSummary[] = [
+      LIST_REPLY.packages[0],
+      { kind: 'agent', package: 'test_reviewer', title: 'Test reviewer', summary: 'Reviews changes.', version: 1 },
+    ];
+    let resolveReviewer!: (p: AgentPackage) => void;
+    const createAgent = vi.fn(
+      async (): Promise<SavedAgent> => ({ id: 'ag_new', name: 'Test reviewer', harness: 'claude', access: 'subscription', mode: 'direct', home: 'person' })
+    );
+    await render(
+      <AgentsDialog
+        loadHarnesses={async () => HARNESSES}
+        createAgent={createAgent}
+        updateAgent={vi.fn()}
+        onClose={() => undefined}
+        loadPackages={async () => list}
+        readPackage={(n) =>
+          n === 'test_lead'
+            ? Promise.resolve(GET_REPLY)
+            : new Promise<AgentPackage>((resolve) => {
+                resolveReviewer = resolve;
+              })
+        }
+      />
+    );
+    await flush();
+    await flush();
+
+    // Load package A first, then pick package B while its read is still in flight.
+    await choose(document, 'package', 'test_lead');
+    await flush();
+    expect(inputValue('name')).toBe('Test lead');
+
+    await choose(document, 'package', 'test_reviewer');
+    const saveBtn = () => document.querySelector<HTMLButtonElement>('.agent-form .ad-save')!;
+    expect(saveBtn().disabled).toBe(true);
+    expect(document.querySelector<HTMLButtonElement>('.dlg-cancel')!.disabled).toBe(false);
+    await submit();
+    expect(createAgent).not.toHaveBeenCalled();
+
+    // Once B finishes loading, Create re-enables and sends B (never A).
+    await act(async () => {
+      resolveReviewer(reviewerPkg);
+    });
+    await flush();
+    expect(saveBtn().disabled).toBe(false);
+    expect(inputValue('name')).toBe('Test reviewer');
+    await submit();
+    expect(createAgent).toHaveBeenCalledTimes(1);
+    expect(createAgent).toHaveBeenCalledWith({ from: { package: 'test_reviewer' }, with: { harness: 'claude' }, home: 'person' });
+  });
+
+  it('picking Blank while a package read is in flight re-enables Create and drops the late reply', async () => {
+    let resolveLead!: (p: AgentPackage) => void;
+    const createAgent = vi.fn(
+      async (): Promise<SavedAgent> => ({ id: 'ag_new', name: 'Claude Code', harness: 'claude', access: 'subscription', mode: 'direct', home: 'person' })
+    );
+    await render(
+      <AgentsDialog
+        loadHarnesses={async () => HARNESSES}
+        createAgent={createAgent}
+        updateAgent={vi.fn()}
+        onClose={() => undefined}
+        loadPackages={async () => LIST_REPLY.packages}
+        readPackage={() =>
+          new Promise<AgentPackage>((resolve) => {
+            resolveLead = resolve;
+          })
+        }
+      />
+    );
+    await flush();
+    await flush();
+
+    await choose(document, 'package', 'test_lead');
+    const saveBtn = () => document.querySelector<HTMLButtonElement>('.agent-form .ad-save')!;
+    expect(saveBtn().disabled).toBe(true);
+    await submit();
+    expect(createAgent).not.toHaveBeenCalled();
+
+    // Going back to Blank cancels the pending pick and lets Create run immediately.
+    await choose(document, 'package', '');
+    expect(saveBtn().disabled).toBe(false);
+
+    // Late resolution of the superseded read must not overwrite Blank or disable Create.
+    await act(async () => {
+      resolveLead(GET_REPLY);
+    });
+    await flush();
+    expect(saveBtn().disabled).toBe(false);
+    expect(inputValue('name')).toBe('Claude Code');
+    await submit();
+    expect(createAgent).toHaveBeenCalledWith({ name: 'Claude Code', harness: 'claude', access: 'subscription', mode: 'direct', home: 'person' });
+  });
+
+  it('a superseded package read settling first keeps Create held until the newest read finishes or fails', async () => {
+    const list: PackageSummary[] = [
+      { kind: 'agent', package: 'pkg_a', version: 1 },
+      { kind: 'agent', package: 'pkg_b', version: 1 },
+    ];
+    let resolveA!: (p: AgentPackage) => void;
+    let rejectB!: (e: Error) => void;
+    const createAgent = vi.fn(
+      async (): Promise<SavedAgent> => ({ id: 'ag_new', name: 'Claude Code', harness: 'claude', access: 'subscription', mode: 'direct', home: 'person' })
+    );
+    await render(
+      <AgentsDialog
+        loadHarnesses={async () => HARNESSES}
+        createAgent={createAgent}
+        updateAgent={vi.fn()}
+        onClose={() => undefined}
+        loadPackages={async () => list}
+        readPackage={(n) =>
+          n === 'pkg_a'
+            ? new Promise<AgentPackage>((resolve) => {
+                resolveA = resolve;
+              })
+            : new Promise<AgentPackage>((_resolve, reject) => {
+                rejectB = reject;
+              })
+        }
+      />
+    );
+    await flush();
+    await flush();
+
+    const saveBtn = () => document.querySelector<HTMLButtonElement>('.agent-form .ad-save')!;
+    await choose(document, 'package', 'pkg_a');
+    expect(saveBtn().disabled).toBe(true);
+    await choose(document, 'package', 'pkg_b');
+    expect(saveBtn().disabled).toBe(true);
+
+    // Stale pkg_a resolves first: Create must stay disabled while pkg_b is still loading.
+    await act(async () => {
+      resolveA({ ...GET_REPLY, package: 'pkg_a' });
+    });
+    await flush();
+    expect(saveBtn().disabled).toBe(true);
+    await submit();
+    expect(createAgent).not.toHaveBeenCalled();
+
+    // pkg_b rejects: its error shows and Create re-enables for the form on screen.
+    await act(async () => {
+      rejectB(new Error('package not found'));
+    });
+    await flush();
+    expect(document.querySelector('.ad-package .nd-note')?.textContent).toBe('package not found');
+    expect(saveBtn().disabled).toBe(false);
+    await submit();
+    expect(createAgent).toHaveBeenCalledTimes(1);
+    expect(createAgent).toHaveBeenCalledWith({ name: 'Claude Code', harness: 'claude', access: 'subscription', mode: 'direct', home: 'person' });
   });
 });
 

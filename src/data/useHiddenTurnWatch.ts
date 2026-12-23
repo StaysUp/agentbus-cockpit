@@ -16,16 +16,21 @@ const ENDED = new Set(['completed', 'failed', 'canceled']);
 // turn that began and ended between two reads). The baseline is what the
 // stream last showed (`known`), so a turn that ends between the stream going
 // off and the first read is counted; with nothing known, the first read only
-// fills the baseline.
-export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, known: SessionSummary[] | null = null): void {
+// fills the baseline. With `approvals`, nothing else reads the approvals while
+// the stream is off (data/listEvents.ts), so they are read here at the same
+// pace, and each one not seen before counts. Their first read only fills the
+// baseline.
+export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, known: SessionSummary[] | null = null, approvals = false): void {
+  const approvalsRef = useRef(approvals);
+  approvalsRef.current = approvals;
   const knownRef = useRef(known);
   knownRef.current = known;
   useEffect(() => {
     if (!active) return;
     let alive = true;
-    const last = new Map<string, { state: string; turns: number }>();
-    for (const k of knownRef.current ?? []) if (k.state) last.set(k.id, { state: k.state, turns: k.turns });
-    let first = last.size === 0;
+    const last = new Map<string, { state: SessionSummary['state']; turns: number }>();
+    for (const k of knownRef.current ?? []) last.set(k.id, { state: k.state, turns: k.turns });
+    let polled = false;
     let reading = false;
     // One read at a time, so an older answer cannot arrive after a newer one.
     const read = async () => {
@@ -36,20 +41,46 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, know
         if (!alive) return;
         for (const r of rows) {
           const before = last.get(r.id);
-          if (!first && before && r.state && ENDED.has(r.state) && (RUNNING.has(before.state) || r.turns > before.turns)) {
+          // Only count a previously unseen session once a poll has established
+          // what was already on the server.
+          const endedSince = before
+            ? (before.state !== undefined && RUNNING.has(before.state)) || r.turns > before.turns
+            : polled && r.turns > 0;
+          if (r.state && ENDED.has(r.state) && endedSince) {
             noteAttention();
           }
-          if (r.state) last.set(r.id, { state: r.state, turns: r.turns });
+          // A snapshot without a state must not erase the last known state.
+          if (r.state !== undefined || !before) last.set(r.id, { state: r.state, turns: r.turns });
         }
-        first = false;
+        polled = true;
       } catch {
         // The next read tries again.
       } finally {
         reading = false;
       }
     };
-    read();
-    const id = setInterval(read, HIDDEN_POLL_MS);
+    let seen: Set<string> | null = null;
+    let readingApprovals = false;
+    const readApprovals = async () => {
+      if (readingApprovals || !approvalsRef.current || !dataSource.listApprovals) return;
+      readingApprovals = true;
+      try {
+        const got = await dataSource.listApprovals();
+        if (!alive || !got) return;
+        for (const a of got) if (seen && !seen.has(a.id)) noteAttention();
+        seen = new Set(got.map((a) => a.id));
+      } catch {
+        // The next read tries again.
+      } finally {
+        readingApprovals = false;
+      }
+    };
+    const readBoth = () => {
+      void read();
+      void readApprovals();
+    };
+    readBoth();
+    const id = setInterval(readBoth, HIDDEN_POLL_MS);
     return () => {
       alive = false;
       clearInterval(id);

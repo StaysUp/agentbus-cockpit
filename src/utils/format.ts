@@ -1,6 +1,7 @@
 import { TurnState, Usage, VersionInfo } from '../types';
 import { STATE, TOOL_STATE } from '../words';
 import { stateTone, stateWordOf } from '../data/turnState';
+import { TurnWait, waitWord } from '../data/waitWord';
 
 // Colour only for status: a failed turn is red, a completed one green, one
 // that waits on a person amber.
@@ -10,8 +11,10 @@ export function stateClass(state: TurnState): string {
 
 // How a turn's state reads, in the one lowercase word of each state
 // (words.ts STATE): a stopped turn as canceled, a completed turn by its
-// outcome, when it has one.
-export function stateLabel(turn: { state: TurnState; outcome?: string; stopped?: boolean }): string {
+// outcome, when it has one, and a dropped continue by why it was dropped.
+export function stateLabel(turn: TurnWait & { state: TurnState; outcome?: string; stopped?: boolean }): string {
+  const wait = waitWord(turn, Date.now());
+  if (wait) return wait;
   if (turn.stopped) return STATE.canceled;
   if (turn.state === 'completed') return turn.outcome ? stateWordOf(turn.outcome) : STATE.completed;
   return stateWordOf(turn.state);
@@ -78,12 +81,10 @@ export function formatCount(val: number): string {
 }
 
 export function formatTime(isoString: string): string {
-  try {
-    const d = new Date(isoString);
-    return d.toTimeString().split(' ')[0];
-  } catch {
-    return isoString;
-  }
+  if (!isoString) return '';
+  const d = new Date(isoString);
+  if (isNaN(d.getTime())) return '';
+  return d.toTimeString().split(' ')[0];
 }
 
 // When something happened, in the person's local time and words: the time of
@@ -115,16 +116,17 @@ export function formatDuration(ms?: number): string {
 
 // A tool call's input in one line of at most max characters. A path is cut
 // from its front, at a folder where it can be, so its file name stays; any
-// other input keeps its start.
+// other input keeps its start. An edit is one that carries new_string, even
+// an empty one: an edit that deletes text replaces it with "".
 export function toolInputSummary(input: unknown, max?: number): string {
-  const cut = (s: string) => (max === undefined ? s : s.slice(0, max));
+  const cut = (s: string) => (max === undefined ? s : clip(s, max));
   if (!input) return '';
   if (typeof input === 'string') return cut(input);
   if (typeof input === 'object' && input !== null) {
     const obj = input as Record<string, unknown>;
     if (typeof obj.command === 'string') return cut(obj.command);
     if (typeof obj.file_path === 'string') {
-      const tail = ` ${obj.new_string ? '(edit)' : ''}`;
+      const tail = ` ${typeof obj.new_string === 'string' ? '(edit)' : ''}`;
       return `${max === undefined ? obj.file_path : pathEnd(obj.file_path, max - tail.length)}${tail}`;
     }
     return cut(JSON.stringify(input));
@@ -135,7 +137,7 @@ export function toolInputSummary(input: unknown, max?: number): string {
 // The end of a path in at most room characters, after a leading "…".
 function pathEnd(path: string, room: number): string {
   if (path.length <= room) return path;
-  const end = path.slice(path.length - (room - 1));
+  const end = clipEnd(path, room - 1);
   const slash = end.indexOf('/');
   return `…${slash > 0 ? end.slice(slash) : end}`;
 }
@@ -170,4 +172,13 @@ export function versionLabel(v: VersionInfo): string {
 export function clip(s: string, n: number): string {
   const code = s.charCodeAt(n - 1);
   return n > 0 && n < s.length && code >= 0xd800 && code <= 0xdbff ? s.slice(0, n - 1) : s.slice(0, n);
+}
+
+// The last n UTF-16 units of s, one shorter when the cut would split a
+// character in two, as clip does from the start.
+export function clipEnd(s: string, n: number): string {
+  if (n <= 0) return '';
+  if (n >= s.length) return s;
+  const code = s.charCodeAt(s.length - n);
+  return code >= 0xdc00 && code <= 0xdfff ? s.slice(s.length - n + 1) : s.slice(s.length - n);
 }

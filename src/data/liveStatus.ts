@@ -467,8 +467,11 @@ function failure(closed: CockpitEvent, replies: (CockpitEvent | undefined)[]): s
       return r.status !== undefined && r.status !== 200 ? `call ${i + 1} returned ${r.status}` : `call ${i + 1} failed`;
     }
   }
-  if (typeof closed.exit_code === 'number') return `the agent exited ${closed.exit_code}`;
-  if (typeof closed.error === 'string' && closed.error) return closed.error.split('\n')[0];
+  if (typeof closed.error === 'string') {
+    const line = firstLine(closed.error);
+    if (line) return line;
+  }
+  if (typeof closed.exit_code === 'number' && closed.exit_code !== 0) return `the agent exited ${closed.exit_code}`;
   return undefined;
 }
 

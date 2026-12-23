@@ -73,8 +73,9 @@ button for it, so people using the cockpit never land there.
 
 - **An agent is a saved setup**: a harness (Claude Code, Codex or Antigravity), how it reaches a
   model (a subscription connected in Settings, or the OpenRouter key set in Settings), the
-  model and a name. "+ Agent" makes one. A subscription agent starts with no model,
-  so the tool picks its own; type a model name to pin one.
+  model and a name. Press **+ New** beside **Agents** to make one. A subscription agent
+  starts with no model, so the tool picks its own. To pin one, type a name in **Model**
+  or use the arrow keys to browse suggestions and press Enter to choose one.
 - **+ Session** picks a machine, then a folder on it, and the first message. The session works on
   its own copy of the folder. Your folder does not change until a turn is applied.
 - **Sessions lists every conversation, newest first.** A conversation is a list of turns, and each

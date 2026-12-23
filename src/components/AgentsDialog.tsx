@@ -95,6 +95,18 @@ const usable = (h: Harness) =>
 const accessesOf = (h?: Harness): AccessOption[] => h?.access ?? [];
 const firstAccess = (h?: Harness) => accessesOf(h).find((x) => !x.disabled);
 
+// The service's limit on a description, in UTF-8 bytes. A Cyrillic letter is
+// two, most CJK characters three.
+const DESCRIPTION_MAX = 16384;
+// How few bytes left are worth saying.
+const DESCRIPTION_CLOSE = 512;
+// The bytes left for a description, as it is sent (trimmed). Below zero: over.
+const descriptionLeft = (text: string) => DESCRIPTION_MAX - new TextEncoder().encode(text.trim()).length;
+const leftWords = (left: number) => {
+  const n = Math.abs(left);
+  return `${n} ${n === 1 ? "byte" : "bytes"} ${left < 0 ? "too long" : "left"}`;
+};
+
 function autoName(f: FormState, harnesses: Harness[]): string {
   const label = harnessName(f.harness, harnesses.find((h) => h.name === f.harness)?.label);
   return f.model ? `${label} · ${f.model}` : label;
@@ -196,6 +208,9 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const [error, setError] = useState<string | null>(null);
   // The package the form was filled from; null starts blank, as before.
   const [pkg, setPkg] = useState<AgentPackage | null>(null);
+  // True while a chosen package is still being read: Create waits for it so
+  // the form never sends Blank or the previous package while the new one loads.
+  const [readingPkg, setReadingPkg] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -351,9 +366,14 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form || busy) return;
+    if (!form || busy || readingPkg) return;
     if (!form.name.trim()) {
       setError("Give the agent a name.");
+      return;
+    }
+    const left = descriptionLeft(form.description);
+    if (left < 0) {
+      setError(`The description is ${leftWords(left)}.`);
       return;
     }
     setBusy(true);
@@ -418,7 +438,14 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
             <fieldset className="ad-set" disabled={busy}>
               {edit && <MadeFrom agent={edit} />}
               {!editing && loadPackages && readPackage && (
-                <PackagePicker load={loadPackages} read={readPackage} picked={pkg} onPick={fillFrom} disabled={busy} />
+                <PackagePicker
+                  load={loadPackages}
+                  read={readPackage}
+                  picked={pkg}
+                  onPick={fillFrom}
+                  onReading={setReadingPkg}
+                  disabled={busy}
+                />
               )}
               <label>
                 <FieldLabel name="Name" />
@@ -437,16 +464,19 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
               <label>
                 <FieldLabel name="Description" optional />
                 {/* Several lines: a package's role is a first line, a blank
-                    line, then more. 16 KiB, the framework's limit. */}
+                    line, then more. The service's limit is in bytes, which
+                    maxLength cannot count, so the box says what is left. */}
                 <textarea
                   name="description"
                   rows={4}
                   value={form.description}
                   onChange={(e) => update({ description: e.target.value })}
-                  maxLength={16384}
                   placeholder="What it is for, in a few words"
                   autoComplete="off"
                 />
+                {descriptionLeft(form.description) <= DESCRIPTION_CLOSE && (
+                  <span className="nd-note" role="status">{leftWords(descriptionLeft(form.description))}</span>
+                )}
               </label>
               <div className="nd-field">
                 <FieldLabel name="Mode" />
@@ -605,7 +635,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
               )}
               {error && <Notice kind="error">{error}</Notice>}
               <DialogActions>
-                <Button kind="primary" type="submit" className="ad-save" disabled={busy || !form.harness || !form.access}>
+                <Button kind="primary" type="submit" className="ad-save" disabled={busy || readingPkg || !form.harness || !form.access}>
                   {busy ? "Saving…" : editing ? "Save" : "Create agent"}
                 </Button>
               </DialogActions>

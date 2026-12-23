@@ -13,13 +13,17 @@ import { sessionAgent } from '../data/sessionAgent';
 import { modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
 import { TitleEdit } from './TitleEdit';
-import { ArrowDownIcon, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
+import { ArrowDownIcon, CopyButton, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
 import { CommandLine } from './CommandLine';
 import { ApiCommand } from '../data/jobs';
 import { ShellEntry } from './ShellEntry';
 import { Button, KindPill } from './Controls';
+import { waitWord } from '../data/waitWord';
 import { stateTone, stateWord, turnAtWork, turnState, TurnState } from '../data/turnState';
 import { deliveredResult, isReplyCard } from '../data/replies';
+import { ArchiveRead } from '../data/lifecycle';
+import { ArchivedNote } from './ArchivedNote';
+import { ConfirmDialog } from './Dialog';
 import { Notice } from './Notice';
 import { PRODUCT, SESSION, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
@@ -28,6 +32,7 @@ import { BackButton } from './BackButton';
 import { TOO_BIG } from './Changes';
 import { endTop, followsEnd, replyStartTop } from '../utils/autoscroll';
 import { earlierTurns, turnTotal } from '../data/turnRows';
+import { ListFeed, useListRead } from '../data/listEvents';
 import { fromPerson, MessageState, notSteeredLine, senderName, steerNotes, steerOf } from '../data/steer';
 import { breadcrumb, CrumbSession, shownAskers } from '../data/breadcrumb';
 
@@ -60,6 +65,8 @@ interface ConvoColumnProps {
   steers?: boolean;
   // Reads where a message offered to the running turn stands (data/steer.ts).
   getMessage?: (session: string, message: string) => Promise<MessageState | null>;
+  // Says when a sent message's turn changed; without it they are polled.
+  feed?: ListFeed;
   // Finds a session by id in the list the cockpit holds, to show where this
   // one sits in the tree of asks (data/breadcrumb.ts). Absent: no breadcrumb.
   sessionOf?: (id: string) => CrumbSession | undefined;
@@ -165,14 +172,21 @@ interface ConvoColumnProps {
   commands?: ShellRun[];
   // Back to the Sessions column, on a narrow screen (src/columns.ts).
   onBack?: () => void;
-  // True when the session is archived (hidden from the default list). Only a
-  // view: the convo still works and still takes a turn.
+  // True when the session is archived (hidden from the default list). The
+  // convo still works and still takes a turn.
   archived?: boolean;
   // Given when the source can archive a session: Archive hides it from the
-  // list, Unarchive shows it again. Removes nothing, reversible. 'running'
-  // when the session has not finished a turn on this service yet. Rejects
-  // with the API's words.
+  // list, Unarchive shows it again. 'running' when the session has not
+  // finished a turn on an older service yet. Rejects with the API's words.
   onArchiveSession?: (sessionId: string, archived: boolean) => Promise<'ok' | 'running'>;
+  // What an archive does on this service (data/lifecycle.ts). Absent on one
+  // where it only hides the session.
+  archive?: ArchiveRead;
+  // Asked at the click, so a service replaced since is not taken for the one
+  // before it: true when an archive removes files, and Archive asks first.
+  archiveRemoves?: () => Promise<boolean>;
+  // A machine's name, by its con_ id.
+  machineName?: (id: string) => string;
   // Given when the source keeps a record: Export saves the session's events
   // as one .jsonl file, reporting progress and stopping when the signal is
   // aborted. Rejects with the API's words.
@@ -185,6 +199,25 @@ interface ConvoColumnProps {
 
 // Why an archive could not be done: the session has no record yet.
 export const ARCHIVE_RUNNING = 'This session has not finished a turn yet, so it cannot be archived. Try once a turn has ended.';
+
+// What an archive does, in the one sentence its confirm says. Only the service
+// knows, when it archives, whether another open session shares the copy, so the
+// sentence is true either way. A Direct
+// session runs in the person's folder, so it has no copy; it has a home of its
+// own only in some cases (on a key, on a machine that is not Personal).
+export const archiveLine = (direct: boolean) =>
+  direct
+    ? `This removes the ${SESSION}'s own home, if it has one, from every machine; its history stays.`
+    : `This removes the ${SESSION}'s own home, and its copy unless another open ${SESSION} shares it, from every machine; its history stays.`;
+
+// What Archive or Unarchive does, on hover. An archive from before 0.7.2
+// (facts null) removed nothing, so its session comes back as it was; so does
+// one whose copy stayed.
+function archiveTip(archived: boolean, direct: boolean, archive?: ArchiveRead): string {
+  if (!archived) return archive ? archiveLine(direct) : `Hide this ${SESSION} from the list (nothing is removed)`;
+  const same = !archive || direct || archive.facts === null || archive.facts?.machines.some((m) => m.kept || m.error);
+  return same ? `Show this ${SESSION} in the list again` : `Bring this ${SESSION} back with a fresh copy`;
+}
 
 // The name of the agent that ran a turn: its saved agent's, else its
 // harness's. Empty when the turn names none.
@@ -290,7 +323,7 @@ const OriginLine: React.FC<{ turn: Turn; agents?: SavedAgent[]; onOpenSession?: 
 const ReplyCard: React.FC<{
   turn: Turn;
   agents?: SavedAgent[];
-  files: { session: string; folder?: string };
+  files: { session: string; workspace?: string; folder?: string };
   ask?: string;
   onOpenSession?: (id: string) => void;
 }> = ({ turn, agents, files, ask, onOpenSession }) => {
@@ -392,6 +425,10 @@ export interface Pending {
   steer?: string;
   deliveredTo?: string;
   ahead?: number;
+  // From the record: when it may start, and whether AgentBus queued it to go
+  // on with a turn whose vendor could not be reached (data/waitWord.ts).
+  notBefore?: string;
+  retry?: boolean;
   // When the service answered queued, on the steady local clock (steadyNow).
   queuedAt?: number;
   // The turn's id, once the service answered.
@@ -468,6 +505,8 @@ export interface QueuedRow {
   key?: string;
   agent?: string;
   ahead?: number;
+  notBefore?: string;
+  retry?: boolean;
   prompt?: string;
   // Asked by AgentBus (a delivered result) or another agent, not the person:
   // it shows in the queue, and the person may not edit or cancel it.
@@ -477,8 +516,17 @@ export interface QueuedRow {
 // An update of a session's pending messages.
 export type PendingUpdate = (list: Pending[]) => Pending[];
 
-// How often a queued message's turn is read.
+// How often a queued message's turn is read, from a service whose stream does
+// not say when it changes (data/listEvents.ts).
 export const QUEUED_POLL_MS = 3000;
+
+// Reads each id in turn. One that fails stops none of the others; the read as
+// a whole then failed, so it is tried again.
+async function eachOf(ids: string[], read: (id: string) => Promise<void>): Promise<void> {
+  let failed: unknown;
+  for (const id of ids) await read(id).catch((err) => (failed = err ?? new Error('failed')));
+  if (failed !== undefined) throw failed;
+}
 
 // How long a message queued behind nothing waits before it says it waits for
 // a runner (see liveStatus).
@@ -517,7 +565,7 @@ interface TurnBlockProps {
   mark: string;
   agents?: SavedAgent[];
   // Where a reply's file links point: the session and its folder.
-  files: { session: string; folder?: string };
+  files: { session: string; workspace?: string; folder?: string };
   // The turn's folder, given only when it is not the session's.
   folder?: string;
   // Whether the source streams (ConvoColumn's live is set).
@@ -667,7 +715,7 @@ const TurnBlock = React.memo(function TurnBlock({
           <>
             <OriginLine turn={turn} agents={agents} onOpenSession={onOpenSession} />
             <div className={`m-user${turn.origin ? ' from-agent' : ''}`}>
-              <div className={`bubble${turn.origin?.kind === 'result' ? ' delivered' : ''}`}>
+              <div dir="auto" className={`bubble${turn.origin?.kind === 'result' ? ' delivered' : ''}`}>
                 {turn.prompt}
                 {turn.promptTruncated ? '…' : ''}
               </div>
@@ -684,7 +732,7 @@ const TurnBlock = React.memo(function TurnBlock({
               <span className="sep"> · </span>message <code>{n.message}</code>
             </div>
             <div className={`m-user${fromPerson(n.from) ? '' : ' from-agent'}`}>
-              <div className="bubble">{n.text}</div>
+              <div dir="auto" className="bubble">{n.text}</div>
             </div>
           </div>
         ))}
@@ -693,6 +741,12 @@ const TurnBlock = React.memo(function TurnBlock({
           <React.Fragment key={i}>
             <div className="m-agent md-reply earlier">
               <Markdown text={a.text} files={files} />
+              {/* An earlier reply is markdown too; copy its own source. */}
+              {!turn.replyTruncated && (
+                <div className="m-copy-row">
+                  <CopyButton text={a.text} copiedLabel="Copied" />
+                </div>
+              )}
             </div>
             <div className="tb-foot">
               <span className="tb-stat">
@@ -723,6 +777,14 @@ const TurnBlock = React.memo(function TurnBlock({
           <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
             {/* The agent's reply is markdown, shown formatted. The turn panel keeps it raw. */}
             <Markdown text={answer} cut={answerCut} files={files} />
+            {/* Copy the reply's markdown source, not the rendered HTML. Below
+                the reply, so it never covers a fenced block's copy button;
+                hidden while the reply is only the recorded preview. */}
+            {!turn.replyTruncated && (
+              <div className="m-copy-row">
+                <CopyButton text={answer} copiedLabel="Copied" />
+              </div>
+            )}
           </div>
         )}
 
@@ -796,6 +858,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onOpenAgent,
   steers,
   getMessage,
+  feed,
   sessionOf,
   onStop,
   onCancelQueued,
@@ -832,6 +895,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onBack,
   archived,
   onArchiveSession,
+  archive,
+  archiveRemoves,
+  machineName = (id) => id,
   onExport,
   hidden = false,
 }) => {
@@ -845,7 +911,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   useEffect(() => {
     onDraftChange?.(session.id, draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft]);
+  }, [draft, session.id]);
   // The header's name is being edited.
   const [renaming, setRenaming] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -862,14 +928,20 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   }, [hidden]);
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
-  // Archive is only a view and reversible, so it is a direct toggle: no
-  // confirmation. 'running' means the session has no record to carry the flag
-  // yet, shown inline.
+  const [askArchive, setAskArchive] = useState(false);
+  const direct = modeOf(session) === 'direct';
+  // Where an archive removes files it asks once first. Unarchive, and an
+  // archive that only hides the session, are direct toggles. 'running' means
+  // the session has no record to carry the flag yet, shown inline.
   const doArchive = async () => {
     if (!onArchiveSession || archiving) return;
     setArchiving(true);
     setArchiveError(null);
     try {
+      if (!archived && (await archiveRemoves?.())) {
+        setAskArchive(true);
+        return;
+      }
       const r = await onArchiveSession(session.id, !archived);
       if (r === 'running') setArchiveError(ARCHIVE_RUNNING);
     } catch (err) {
@@ -919,7 +991,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     else turnEls.current.delete(id);
   }, []);
   // Where a reply's file links point, one object while the session is the same.
-  const files = useMemo(() => ({ session: session.id, folder: session.folder }), [session.id, session.folder]);
+  const files = useMemo(
+    () => ({ session: session.id, workspace: session.workspace, folder: session.folder }),
+    [session.id, session.workspace, session.folder]
+  );
   // The turns' callbacks, each one function for the column's life. The
   // caller may pass new ones on each of its renders; these call the latest,
   // so a caller's render that leaves the turns as they were renders none of
@@ -1091,6 +1166,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const [localPending, setLocalPending] = useState<Pending[]>([]);
   const pending = keptPending ?? localPending;
   const setPending = onPending ?? setLocalPending;
+  const setPendingRef = useRef(setPending);
+  setPendingRef.current = setPending;
   const [sendError, setSendError] = useState<string | null>(null);
   // The record's queued turns, as pending rows. The browser's own message for
   // a turn shows at once and is the same row as the record's turn: it keeps
@@ -1113,6 +1190,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       turnsAtSend: turnCount,
       state: 'submitted',
       ahead: q.ahead,
+      notBefore: q.notBefore,
+      retry: q.retry,
       turn: q.id,
       agent: q.agent,
       fromRecord: true,
@@ -1121,7 +1200,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       cancelError: recordUi[q.id]?.cancelError,
     });
   }
-  const aheadOf = new Map((queuedTurns ?? []).map((q) => [q.id, q.ahead]));
+  const queuedById = new Map((queuedTurns ?? []).map((q) => [q.id, q]));
   // A message the browser marked failed (the service took it but its answer
   // did not come back) that the record lists as queued by its key is that
   // queued turn: it shows as queued, with the turn's id and place in line,
@@ -1133,13 +1212,14 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // does not list yet (just sent, or failed) goes at the end.
   const asOwn = (p: Pending): Pending => {
     const q = p.state === 'failed' && !p.turn ? queuedByKey.get(p.key) : undefined;
-    if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'submitted', turn: q.id, ahead: q.ahead, error: undefined, queuedAt: undefined };
-    return p.state === 'submitted' && p.turn && aheadOf.has(p.turn) ? { ...p, ahead: aheadOf.get(p.turn) } : p;
+    if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'submitted', turn: q.id, ahead: q.ahead, notBefore: q.notBefore, retry: q.retry, error: undefined, queuedAt: undefined };
+    const listed = p.state === 'submitted' && p.turn ? queuedById.get(p.turn) : undefined;
+    return listed ? { ...p, ahead: listed.ahead, notBefore: listed.notBefore, retry: listed.retry } : p;
   };
   const ownByTurn = new Map<string, Pending>();
   for (const p of pending) {
     const m = asOwn(p);
-    if (m.turn && aheadOf.has(m.turn)) ownByTurn.set(m.turn, m);
+    if (m.turn && queuedById.has(m.turn)) ownByTurn.set(m.turn, m);
     else if (p.state !== 'failed' || !p.turn) {
       const q = (queuedTurns ?? []).find((x) => x.key && x.key === p.key);
       if (q) ownByTurn.set(q.id, m);
@@ -1195,7 +1275,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     anyRunning ||
       (waits ?? []).length > 0 ||
       (agentCommands ?? []).some((c) => c.state === 'working') ||
-      shownPending.some((p) => p.state === 'submitted' && !p.ahead)
+      shownPending.some((p) => p.state === 'submitted' && (!p.ahead || p.notBefore))
   );
 
   const lastTurn = session.turnsList[session.turnsList.length - 1];
@@ -1402,61 +1482,55 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // shows as failed, with why.
   const sessionId = session.id;
   const waiting = pending.filter((p) => p.state === 'submitted' && p.turn).map((p) => p.turn!).join(',');
-  useEffect(() => {
-    if (!queuedTurn || waiting === '') return;
-    let active = true;
-    const check = async () => {
-      for (const turn of waiting.split(',')) {
-        try {
-          const st = await queuedTurn(sessionId, turn);
-          if (!active) return;
-          if (st.ended && st.failed)
-            setPending((list) => list.map((x) => (x.turn === turn && x.state === 'submitted' ? { ...x, state: 'failed', error: st.why } : x)));
-        } catch {
-          // A read that fails is tried again on the next tick.
-        }
-      }
-    };
-    const id = setInterval(check, QUEUED_POLL_MS);
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
-  }, [waiting, queuedTurn, sessionId]);
+  const readWaiting = useMemo(
+    () =>
+      !queuedTurn || waiting === ''
+        ? undefined
+        : (wanted: () => boolean) =>
+            eachOf(waiting.split(','), async (turn) => {
+              const st = await queuedTurn(sessionId, turn);
+              if (wanted() && st.ended && st.failed)
+                setPendingRef.current((list) => list.map((x) => (x.turn === turn && x.state === 'submitted' ? { ...x, state: 'failed', error: st.why } : x)));
+            }),
+    [waiting, queuedTurn, sessionId]
+  );
+  useListRead(feed, 'sent', readWaiting, QUEUED_POLL_MS, false);
 
   // A message offered to the running turn as a note (steer): read where it
   // stands until it is delivered or has to run. Delivered: it stays a message
   // that names the turn that got it. Ran: it waits as any queued message,
   // and gives way to its turn once the list has it.
   const offered = pending.filter((p) => p.state === 'pending' && p.message).map((p) => p.message!).join(',');
+  const readOffered = useMemo(
+    () =>
+      !getMessage || offered === ''
+        ? undefined
+        : (wanted: () => boolean) =>
+            eachOf(offered.split(','), async (message) => {
+              const m = await getMessage(sessionId, message);
+              if (!wanted() || !m || m.state === 'pending') return;
+              setPendingRef.current((list) =>
+                list.map((x) =>
+                  x.message !== message || x.state !== 'pending'
+                    ? x
+                    : m.state === 'delivered'
+                      ? { ...x, state: 'delivered', deliveredTo: m.deliveredTo }
+                      : { ...x, state: 'submitted', turn: m.turn ?? x.turn, queuedAt: steadyNow() }
+                )
+              );
+            }),
+    [offered, getMessage, sessionId]
+  );
+  useListRead(feed, 'sent', readOffered, QUEUED_POLL_MS, false);
+  // The stream said which turn was given a message: that settles its row,
+  // whatever a read says. It may come before the send's own answer.
+  const given = feed?.given;
   useEffect(() => {
-    if (!getMessage || offered === '') return;
-    let active = true;
-    const check = async () => {
-      for (const message of offered.split(',')) {
-        try {
-          const m = await getMessage(sessionId, message);
-          if (!active || !m || m.state === 'pending') continue;
-          setPending((list) =>
-            list.map((x) =>
-              x.message !== message || x.state !== 'pending'
-                ? x
-                : m.state === 'delivered'
-                  ? { ...x, state: 'delivered', deliveredTo: m.deliveredTo }
-                  : { ...x, state: 'submitted', turn: m.turn ?? x.turn, queuedAt: steadyNow() }
-            )
-          );
-        } catch {
-          // A read that fails is tried again on the next tick.
-        }
-      }
-    };
-    const id = setInterval(check, QUEUED_POLL_MS);
-    return () => {
-      active = false;
-      clearInterval(id);
-    };
-  }, [offered, getMessage, sessionId]);
+    if (!given) return;
+    const taken = (p: Pending) => (p.state === 'pending' || p.state === 'submitted') && !!p.message && given.has(p.message);
+    if (pending.some(taken))
+      setPendingRef.current((list) => list.map((p) => (taken(p) ? { ...p, state: 'delivered', deliveredTo: given.get(p.message!) } : p)));
+  }, [given, pending]);
 
   // The turns on screen or within NEAR_PX of it, told as the chat scrolls.
   // A browser without IntersectionObserver is told every turn.
@@ -1516,7 +1590,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       data-key={p.key}
     >
       <div className="m-user">
-        <div className="bubble prog">{p.prompt || (p.fromRecord ? '…' : '')}</div>
+        <div dir="auto" className="bubble prog">{p.prompt || (p.fromRecord ? '…' : '')}</div>
       </div>
       {p.state === 'delivered' && p.deliveredTo ? (
         <DeliveredFoot into={p.deliveredTo} turns={session.turnsList} onOpen={openTurn} />
@@ -1544,6 +1618,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               ? STATE.sending
               : p.state === 'pending'
                 ? 'sent to the running turn'
+              : waitWord(p, now)
+                ? waitWord(p, now)
               : p.state === 'submitted' && notSteeredLine(p.steer, ownHarness)
                 ? `${STATE.submitted} · ${notSteeredLine(p.steer, ownHarness)}`
               : p.state === 'submitted'
@@ -1596,6 +1672,17 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 
   return (
     <main id="convo" data-session={session.id}>
+      {askArchive && onArchiveSession && (
+        <ConfirmDialog
+          className="archive-ask"
+          title={`Archive this ${SESSION}?`}
+          line={archiveLine(direct)}
+          action="Archive"
+          busyAction="Archiving…"
+          onConfirm={async () => ((await onArchiveSession(session.id, true)) === 'running' ? ARCHIVE_RUNNING : undefined)}
+          onClose={() => setAskArchive(false)}
+        />
+      )}
       <header id="c-head" className="colhead">
         {onBack && <BackButton label="Sessions" onClick={onBack} />}
         {renaming && onRename ? (
@@ -1687,14 +1774,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   </Button>
                 )}
                 {onArchiveSession && (
-                  // Archive hides the session from the list; it removes nothing
-                  // and the convo keeps working. Reversible, so a direct toggle.
                   <Button
                     kind="quiet"
                     small
                     className="c-archive"
                     disabled={archiving}
-                    title={archived ? `Show this ${SESSION} in the list again` : `Hide this ${SESSION} from the list (nothing is removed)`}
+                    title={archiveTip(!!archived, direct, archive)}
                     onClick={doArchive}
                   >
                     {archived ? 'Unarchive' : 'Archive'}
@@ -1728,13 +1813,20 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           )}
           {session.turnsList.map((turn, ti) => {
             // A turn stopped before it started (a Cancel or an Edit of a
-            // queued message) shows nothing; what follows it still shows.
+            // queued message) shows nothing; what follows it still shows. A
+            // continue AgentBus dropped says why, in one quiet line.
             // Whatever follows a turn renders the same, whatever the turn
             // looks like. It stays out of TurnBlock, which renders the turn
             // alone, so typing in the box never renders a turn again.
             if (neverStarted(turn)) {
+              const dropped = waitWord(turn, now);
               return (
                 <React.Fragment key={turn.id}>
+                  {dropped && (
+                    <div className="note" data-dropped={turn.id}>
+                      {dropped}
+                    </div>
+                  )}
                   {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}
                   {(agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
                     <CommandLine key={c.id} c={c} onStop={onStopCommand} />
@@ -1791,6 +1883,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               <CommandLine key={c.id} c={c} onStop={onStopCommand} />
             ))}
           {shownPending.filter((p) => !(p.state === 'failed' && p.turnsAtSend < turnCount)).map(pendingRow)}
+          {archived && archive && <ArchivedNote archive={archive} last={session.last} direct={direct} machineName={machineName} />}
         </div>
       </div>
 
@@ -1812,7 +1905,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
           <div className="waiting-on" role="group" aria-label="Waiting on">
             <div className="sub-h first">Waiting on</div>
             {(waits ?? []).map((n) => {
-              const look = doingLook(n);
+              const look = doingLook(n, now);
               const stop = turnsBelow(n);
               const title = n.row.title || n.id;
               // The kind pill names the session's agent on hover (Builder).
@@ -1886,6 +1979,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         <form className="box" onSubmit={send}>
           <textarea
             id="input"
+            dir="auto"
             ref={inputRef}
             rows={1}
             placeholder={`Message ${nextName || agentName || 'the agent'}…`}

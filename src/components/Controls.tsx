@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { DownIcon, FoldCloseIcon, FoldOpenIcon, PlusIcon } from './Icons';
 
@@ -46,9 +46,12 @@ function revealActiveRow(menu: HTMLElement, row: HTMLElement): void {
   }
 }
 
+const optionId = (menuId: string, index: number) => `${menuId}-${index}`;
+
 // The menu, drawn over everything at the trigger's place, so a dialog that
 // scrolls never cuts it off. It opens upward when there is no room below.
 const Menu: React.FC<{
+  id?: string;
   anchor: HTMLElement;
   label: string;
   options: Option[];
@@ -58,7 +61,7 @@ const Menu: React.FC<{
   onPick: (v: string) => void;
   menuRef: React.RefObject<HTMLDivElement | null>;
   align?: 'left' | 'right';
-}> = ({ anchor, label, options, value, active, setActive, onPick, menuRef, align }) => {
+}> = ({ id, anchor, label, options, value, active, setActive, onPick, menuRef, align }) => {
   const [pos, setPos] = useState<React.CSSProperties>({ visibility: 'hidden' });
   // A detail line wraps inside the field's width, and stays on the screen.
   const wrap = options.some((o) => !!o.detail);
@@ -107,7 +110,7 @@ const Menu: React.FC<{
   }, [active, pos, options, menuRef]);
   let group: string | undefined;
   return createPortal(
-    <div className="menu ctl-menu" role="listbox" aria-label={label} ref={menuRef} style={pos}>
+    <div id={id} className="menu ctl-menu" role="listbox" aria-label={label} ref={menuRef} style={pos}>
       {options.map((o, i) => {
         const head = o.group && o.group !== group ? o.group : undefined;
         group = o.group;
@@ -115,6 +118,7 @@ const Menu: React.FC<{
           <React.Fragment key={o.value}>
             {head && <div className="menu-g">{head}</div>}
             <button
+              id={id && optionId(id, i)}
               type="button"
               role="option"
               className={`menu-i${o.detail ? ' big' : ''}${i === active ? ' act' : ''}`}
@@ -299,6 +303,7 @@ export const Combo: React.FC<{
   const picked = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const q = typed ? value.trim().toLowerCase() : '';
   const options: Option[] = choices
     ? choices
@@ -331,6 +336,8 @@ export const Combo: React.FC<{
         aria-label={label}
         role="combobox"
         aria-expanded={shown}
+        aria-controls={shown ? menuId : undefined}
+        aria-activedescendant={shown && options[active] ? optionId(menuId, active) : undefined}
         aria-autocomplete="list"
         className={className}
         value={value}
@@ -375,7 +382,15 @@ export const Combo: React.FC<{
             setActive(next);
           } else if (e.key === 'Tab') {
             setOpen(false);
-          } else if (e.key === 'Enter' && shown && active >= 0 && active < options.length) {
+          } else if (
+            // Enter that confirms an IME candidate (Safari reports it as keyCode 229) is the input method's.
+            e.key === 'Enter' &&
+            !e.nativeEvent.isComposing &&
+            e.nativeEvent.keyCode !== 229 &&
+            shown &&
+            active >= 0 &&
+            active < options.length
+          ) {
             e.preventDefault();
             onChange(options[active].value);
             setOpen(false);
@@ -384,6 +399,7 @@ export const Combo: React.FC<{
       />
       {shown && input.current && (
         <Menu
+          id={menuId}
           anchor={input.current}
           label={label}
           options={options}

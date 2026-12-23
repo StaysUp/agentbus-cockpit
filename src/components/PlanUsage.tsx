@@ -1,5 +1,5 @@
 import React from 'react';
-import { PlanReading, SavedAgent, SubscriptionList, SubscriptionState } from '../types';
+import { PlanReading, RunnerInfo, SavedAgent, SubscriptionList, SubscriptionState } from '../types';
 
 // How much of an agent's own plan is left, as one quiet bar and one line.
 // The bar is the longest window (such as the week), with its words in the
@@ -9,22 +9,53 @@ import { PlanReading, SavedAgent, SubscriptionList, SubscriptionState } from '..
 // /api/v0/subscriptions, usage), which the vendor reports on each model
 // reply: claude and codex do. An agent with no reading yet shows nothing.
 
-// usageOf is agent's readings, shortest window first (one whose length is
-// unknown last), or undefined when there is none.
-export function usageOf(agent: SavedAgent, subs: SubscriptionList | null | undefined): PlanReading[] | undefined {
+// usageOf is what agent's plan shows: planOf of its harness, or undefined when
+// there is none.
+export function usageOf(
+  agent: SavedAgent,
+  subs: SubscriptionList | null | undefined,
+  runners: RunnerInfo[] | null | undefined,
+  now: Date = new Date()
+): PlanReading[] | undefined {
   if (agent.access !== 'subscription' || !subs) return undefined;
   // Since 0.6.11 a plan turn uses the tool's own login and connected is
   // absent; a service before it says false for a subscription not connected.
-  return planOf(subs.subscriptions.find((s) => s.harness === agent.harness && s.connected !== false));
+  return planOf(subs.subscriptions.find((s) => s.harness === agent.harness && s.connected !== false), runners, now);
 }
 
-// planOf is one tool's readings, shortest window first, or undefined when
-// there is none.
-export function planOf(sub: SubscriptionState | undefined): PlanReading[] | undefined {
-  const usage = sub?.usage;
-  if (!usage || usage.length === 0) return undefined;
+// planOf is one tool's plan, one reading per window length, shortest first
+// (a window of unknown length stands alone, last), or undefined when there is
+// none. Of the newest readings of the runners control lists, each length
+// shows the one with the least left. A reading whose runner is not listed is
+// left out, and so is every reading that names a runner while the list is not
+// known (not read yet, or its read failed): nothing says it still holds.
+export function planOf(
+  sub: SubscriptionState | undefined,
+  runners: RunnerInfo[] | null | undefined,
+  now: Date
+): PlanReading[] | undefined {
+  const listed = new Set(runners?.map((r) => r.id));
+  const current = (sub?.usage ?? []).filter((p) => !p.runner || listed.has(p.runner));
+  // A reading with no number says nothing, so it replaces no known one.
+  const newest = pick(current, (p) => JSON.stringify([p.runner, p.window]), (p, q) => {
+    const known = percentLeft(p) !== undefined;
+    if (known !== (percentLeft(q) !== undefined)) return known;
+    return new Date(p.read_at).getTime() > new Date(q.read_at).getTime();
+  });
+  const least = pick(newest, (p) => p.window_minutes || p.window, (p, q) => (leftNow(p, now) ?? Infinity) < (leftNow(q, now) ?? Infinity));
+  if (least.length === 0) return undefined;
   const len = (p: PlanReading) => p.window_minutes || Infinity;
-  return [...usage].sort((a, b) => len(a) - len(b));
+  return least.sort((a, b) => len(a) - len(b));
+}
+
+// pick keeps one reading per key: the one no other of its key is better than.
+function pick(list: PlanReading[], key: (p: PlanReading) => string | number, better: (p: PlanReading, q: PlanReading) => boolean): PlanReading[] {
+  const kept = new Map<string | number, PlanReading>();
+  for (const p of list) {
+    const q = kept.get(key(p));
+    if (!q || better(p, q)) kept.set(key(p), p);
+  }
+  return [...kept.values()];
 }
 
 // windowLabel names a window by its length: "5-hour limit", "Weekly limit".

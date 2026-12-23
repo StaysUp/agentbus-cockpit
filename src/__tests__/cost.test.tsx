@@ -272,12 +272,15 @@ describe('live rows in the app', () => {
     const send = async (e: Partial<CockpitEvent> & { kind: string }) => {
       await act(async () => push!(ev(e)));
     };
-    // b is not shown, so its events schedule one list refresh after LIST_REFRESH_MS.
+    // An event that changes a row schedules one list refresh after
+    // LIST_REFRESH_MS; a priced call does not. Each step's list must be taken
+    // by that step, or the next one would take it.
     const refresh = async () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(LIST_REFRESH_MS);
       });
       await flush();
+      expect(lists, 'the refresh took the list the step put there').toHaveLength(0);
     };
     return { r, rowText, send, refresh, lists, rowsAt };
   }
@@ -290,10 +293,11 @@ describe('live rows in the app', () => {
     expect(rowText('b')).toContain('$0.35');
     // The list the stream started from lands again (seq 10): the call at 11 is kept on top.
     lists.push({ store: 'st', seq: 10, sessions: rowsAt(0.3) });
+    await send({ seq: 12, session: 'b', kind: 'approval.requested', approval: 'ap' });
     await refresh();
     expect(rowText('b')).toContain('$0.35');
     // An older list (seq 8) is ignored.
-    await send({ seq: 12, session: 'b', kind: 'tool.requested', tool_id: 't' });
+    await send({ seq: 13, session: 'b', kind: 'approval.decided', approval: 'ap' });
     lists.push({ store: 'st', seq: 8, sessions: rowsAt(0.1) });
     await refresh();
     expect(rowText('b')).toContain('$0.35');
@@ -303,7 +307,7 @@ describe('live rows in the app', () => {
   it('a list that already counts a call, then that call streamed, counts it once', async () => {
     const { r, rowText, send, refresh, lists, rowsAt } = await setup();
     lists.push({ store: 'st', seq: 12, sessions: rowsAt(0.35) });
-    await send({ seq: 11, session: 'b', kind: 'tool.requested', tool_id: 't' });
+    await send({ seq: 11, session: 'b', kind: 'approval.decided', approval: 'ap' });
     await refresh();
     expect(rowText('b')).toContain('$0.35');
     await send({ seq: 12, session: 'b', kind: 'model.responded', cost_usd: 0.05, cost_complete: true });
@@ -317,6 +321,7 @@ describe('live rows in the app', () => {
     await send({ seq: 11, session: 'b', kind: 'model.responded', cost_usd: 0.05, cost_complete: true });
     expect(rowText('b')).toContain('$0.35');
     lists.push({ store: 'st', seq: 15, sessions: rowsAt(1) });
+    await send({ seq: 12, session: 'b', kind: 'approval.decided', approval: 'ap' });
     await refresh();
     expect(rowText('b')).toContain('$1.00');
     r.unmount();
@@ -332,7 +337,7 @@ describe('live rows in the app', () => {
     expect(rowText('a')).toContain('2 turns');
     // A list computed before it (seq 9, 1 turn) lands afterwards and is ignored.
     lists.push({ store: 'st', seq: 9, sessions: rowsAt(0.3, 1) });
-    await send({ seq: 12, session: 'b', kind: 'tool.requested', tool_id: 't' });
+    await send({ seq: 12, session: 'b', kind: 'approval.decided', approval: 'ap' });
     await refresh();
     expect(rowText('a')).toContain('2 turns');
     r.unmount();
@@ -524,4 +529,19 @@ describe('cost rendering', () => {
     r.unmount();
   });
 
+  // The session and call strips read "—" for a cost no event carries. The
+  // turn strip read an empty box under "Cost" instead.
+  it('the turn strip reads — when no call carries a cost', async () => {
+    const events = oneTurn([{ usage: { input_tokens: 10, output_tokens: 5 } }]);
+    const r = await render(<App dataSource={new ReplayDataSource(jsonl(events))} />);
+    await flush();
+    await flush();
+    await click(r.container.querySelector('#convo .tb'));
+    await flush();
+    const cell = Array.from(r.container.querySelectorAll('#d-head .strip > div')).find(
+      (d) => d.querySelector('span')?.textContent === 'Cost'
+    );
+    expect(cell?.querySelector('b')?.textContent).toBe('—');
+    r.unmount();
+  });
 });

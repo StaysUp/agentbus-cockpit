@@ -39,6 +39,23 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('ends a table before a list or quote containing a pipeline', async () => {
+    for (const [marker, selector] of [['-', 'li'], ['2.', 'li'], ['>', 'blockquote']]) {
+      const r = await md('| Status |\n| --- |\n| Ready |\n' + marker + ' Run `npm test | tee test.log`');
+      expect(r.container.querySelectorAll('tbody tr')).toHaveLength(1);
+      expect(r.container.querySelector(selector + ' code')?.textContent).toBe('npm test | tee test.log');
+      r.unmount();
+    }
+  });
+
+  it('keeps a row that only looks like a code block in its table', async () => {
+    for (const row of ['```x``` | keep', '    ~~~ | keep']) {
+      const r = await md('H | V\n--- | ---\n' + row + '\nnext | row');
+      expect([...r.container.querySelectorAll('tbody td:last-child')].map((c) => c.textContent)).toEqual(['keep', 'row']);
+      r.unmount();
+    }
+  });
+
   it('renders a GitHub table with its alignment, and a row short of cells is filled', async () => {
     const r = await md('| Name | Cost | Note |\n|:-----|-----:|:----:|\n| `a` | 1 | **x** |\n| b \\| c | 2 |\n\nafter');
     const table = r.container.querySelector('.md-table > table')!;
@@ -204,6 +221,66 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a link into the session\'s copy, a folder named by its workspace, shows the path from the copy', async () => {
+    const at = (dir: string) => `/Users/test/.local/share/${dir}/ws_0123456789abcdef/cmd/main.go:69`;
+    const dirs = ['agentbus-runner/work/copies', 'agentbus-copies', 'agentbus-mac-copies', 'agentbus/sessions'];
+    const r = await render(
+      <Markdown
+        text={dirs.map((d) => `[main](${at(d)})`).join(' ')}
+        files={{ session: '14b92fbf510e8dce', workspace: 'ws_0123456789abcdef', folder: '/home/me/proj' }}
+      />,
+    );
+    const refs = Array.from(r.container.querySelectorAll('.md-file'));
+    expect(refs.map((f) => f.textContent)).toEqual(dirs.map(() => 'main cmd/main.go:69'));
+    expect(refs.map((f) => f.getAttribute('title'))).toEqual(dirs.map(at));
+    r.unmount();
+  });
+
+  it('a link into another workspace\'s copy, or a folder kept beside the copies, keeps its whole path', async () => {
+    const paths = [
+      '/data/agentbus-runner/work/copies/ws_fedcba9876543210/main.go',
+      '/data/agentbus-runner/work/copies/.temps/ws_0123456789abcdef/s_a/main.go',
+      '/home/me/ws_0123456789abcdef/main.go',
+    ];
+    const r = await render(
+      <Markdown text={paths.map((p) => `[x](${p})`).join(' ')} files={{ session: 's1', workspace: 'ws_0123456789abcdef' }} />,
+    );
+    const refs = Array.from(r.container.querySelectorAll('.md-file'));
+    expect(refs.map((f) => f.textContent)).toEqual(paths.map((p) => `x ${p}`));
+    r.unmount();
+  });
+
+  it('the chat, the Result tab and a model call all show a file link from the session\'s copy', async () => {
+    const full = '/data/agentbus-runner/work/copies/ws_0123456789abcdef/src/a.ts:3';
+    const text = `See [the fix](${full}).`;
+    const src = new ReplayDataSource(
+      jsonl([
+        ev({ kind: 'turn.started', session: 's1', exchange: 'x1', text: 'fix it' }),
+        ev({ kind: 'model.requested', session: 's1', exchange: 'x1', model: 'm' }),
+        ev({ kind: 'model.responded', session: 's1', exchange: 'x1', status: 200, stop_reason: 'end_turn', text }),
+        ev({ kind: 'turn.completed', session: 's1', exchange: 'x1', text }),
+      ]),
+    );
+    const session = { ...(await openSession(src, 's1'))!, workspace: 'ws_0123456789abcdef' };
+    const turn = session.turnsList[0];
+    const panel = { turn, session, totalTurns: 1, selection: null, onSelectEvent: () => {} };
+    const views = [
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} />,
+      <RightPanel {...panel} />,
+      <RightPanel {...panel} level="call" callId={turn.detail!.modelCalls[0].requested.id} />,
+    ];
+    for (const view of views) {
+      const r = await render(view);
+      // A model call opens on what was sent; its reply is the Reply tab.
+      const reply = Array.from(r.container.querySelectorAll('.tab')).find((t) => t.textContent === 'Reply');
+      if (reply) await click(reply);
+      const ref = r.container.querySelector('.md-file')!;
+      expect(ref.textContent).toBe('the fix src/a.ts:3');
+      expect(ref.getAttribute('title')).toBe(full);
+      r.unmount();
+    }
+  });
+
   it('a link inside a link text is not nested', async () => {
     const r = await md('[https://a.com](https://b.com)');
     const links = r.container.querySelectorAll('a');
@@ -281,6 +358,21 @@ describe('Markdown: the agent reply in the chat', () => {
     expect(r.container.querySelector('em')).toBeNull();
     r.unmount();
   });
+
+  it('a block at the top takes its direction from its own text, what is inside it follows, and code stays left to right', async () => {
+    const r = await md(
+      '# عنوان\n\nشغّل `git push` الآن\n\nEnglish text\n\n- أول\n\n  ```sh\n  npm test\n  ```\n\n> اقتباس\n\n| الملف |\n| --- |\n| `a.py` |\n\n[الملف](/Users/test/a.txt)',
+    );
+    for (const block of ['h1', 'p', 'ul', 'blockquote', '.md-table']) expect(r.container.querySelector(block)!.getAttribute('dir')).toBe('auto');
+    // dir="auto" does not look inside an element that has its own dir, so a
+    // paragraph in a quote or a list has none.
+    expect(r.container.querySelectorAll('blockquote [dir="auto"], ul [dir="auto"], .md-table [dir="auto"]')).toHaveLength(0);
+    const inline = Array.from(r.container.querySelectorAll(':not(pre) > code'));
+    expect(inline.map((c) => c.textContent)).toEqual(['git push', 'a.py', '/Users/test/a.txt']);
+    expect(inline.every((c) => c.getAttribute('dir') === 'ltr')).toBe(true);
+    expect(r.container.querySelector('ul .md-code')!.getAttribute('dir')).toBe('ltr');
+    r.unmount();
+  });
 });
 
 describe('Markdown in the chat and raw in the turn panel', () => {
@@ -306,6 +398,14 @@ describe('Markdown in the chat and raw in the turn panel', () => {
     const bubble = r.container.querySelector('#convo .m-user .bubble')!;
     expect(bubble.textContent).toBe('list **files** `x`');
     expect(bubble.querySelector('strong, code')).toBeNull();
+    r.unmount();
+  });
+
+  it('the person message and the message box take their direction from their text', async () => {
+    const s = await session();
+    const r = await render(<ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} />);
+    expect(r.container.querySelector('#convo .m-user .bubble')!.getAttribute('dir')).toBe('auto');
+    expect(r.container.querySelector('textarea#input')!.getAttribute('dir')).toBe('auto');
     r.unmount();
   });
 
