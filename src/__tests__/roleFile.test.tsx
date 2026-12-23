@@ -1,18 +1,21 @@
 // @vitest-environment jsdom
-import { act } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, type ComponentProps } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { Harness, SavedAgent } from '../types';
 import { roleFields, readRoleFile, MAX_ROLE_FILE_BYTES } from '../data/roleFile';
-import { click, flush, render, until } from './helpers';
+import { click, choose, flush, render, selectIn, unmountAll, until } from './helpers';
+import { AgentPackage } from '../data/packages';
+
+afterEach(unmountAll);
 
 const harnesses: Harness[] = [
   { name: 'claude', label: 'Claude Code', found: true, runners: [], access: [{ kind: 'subscription', label: 'Claude subscription', models: ['sonnet', 'opus'], any_model: true }] } as Harness,
 ];
 const field = (name: string) => document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`.agent-form [name="${name}"]`)!;
-const open = (edit?: SavedAgent) => {
+const open = (edit?: SavedAgent, extra?: Partial<ComponentProps<typeof AgentsDialog>>) => {
   const create = vi.fn(async () => ({} as SavedAgent));
-  return render(<AgentsDialog loadHarnesses={async () => harnesses} createAgent={create} updateAgent={vi.fn()} edit={edit} onClose={() => {}} />).then((r) => ({ ...r, create }));
+  return render(<AgentsDialog loadHarnesses={async () => harnesses} createAgent={create} updateAgent={vi.fn()} edit={edit} onClose={() => {}} {...extra} />).then((r) => ({ ...r, create }));
 };
 async function pick(text: string, filename = 'role.md') {
   const input = document.querySelector<HTMLInputElement>('input[type=file]')!;
@@ -39,6 +42,131 @@ describe('Role file in New agent', () => {
     await click(document.querySelector('.agent-form button[type=submit]'));
     expect(r.create).toHaveBeenCalledWith({ name: 'Release reviewer', description: 'Checks changes: scope and tests.', mode: 'sandbox', harness: 'claude', access: 'subscription', home: 'person', model: 'opus' });
     r.unmount();
+  });
+
+  const pkg: AgentPackage = {
+    kind: 'agent', package: 'reviewer', version: 1,
+    spec: { name: 'Package reviewer', description: 'Package description', model: 'opus', mode: 'sandbox' },
+  };
+  const roleButton = () => document.querySelector<HTMLButtonElement>('.ad-role-row button')!;
+  const saveButton = () => document.querySelector<HTMLButtonElement>('.agent-form button[type=submit]')!;
+
+  it('waits for a pending package read before importing a role, preserving the resolved settings', async () => {
+    let finish!: (value: AgentPackage) => void;
+    const r = await open(undefined, {
+      loadPackages: async () => [pkg],
+      readPackage: () => new Promise((resolve) => { finish = resolve; }),
+    });
+    await flush();
+    await choose(document, 'package', pkg.package);
+    expect(roleButton().disabled).toBe(true);
+    expect(saveButton().disabled).toBe(true);
+    expect(document.querySelector('.ad-package .nd-note')?.textContent).toBe('Loading…');
+    await act(async () => finish(pkg));
+    expect(roleButton().disabled).toBe(false);
+    expect(saveButton().disabled).toBe(false);
+    expect(field('model').value).toBe('opus');
+    await pick('---\nname: File reviewer\ndescription: File description\n---');
+    await until(() => field('name').value === 'File reviewer', 'loaded role after package');
+    expect(field('description').value).toBe('File description');
+    expect(field('model').value).toBe('opus');
+    expect(document.querySelector('[data-mode="sandbox"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(selectIn(document, 'package')?.textContent).toContain(pkg.package);
+    await click(document.querySelector('.agent-form button[type=submit]'));
+    expect(r.create).toHaveBeenCalledWith(expect.objectContaining({ from: { package: pkg.package }, name: 'File reviewer', description: 'File description' }));
+    r.unmount();
+  });
+
+  it('keeps package selection unavailable during a role read, and supports it afterwards', async () => {
+    const r = await open(undefined, { loadPackages: async () => [pkg], readPackage: async () => pkg });
+    await flush();
+    const original = FileReader.prototype.readAsText;
+    let resume!: () => void;
+    const spy = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementationOnce(function (this: FileReader, file) {
+      resume = () => original.call(this, file);
+    });
+    try {
+      await pick('---\nname: File reviewer\ndescription: File description\n---');
+      expect(selectIn(document, 'package')?.disabled).toBe(true);
+      expect(saveButton().disabled).toBe(true);
+      expect(document.querySelector('.ad-role .nd-note')?.textContent).toBe('Reading…');
+      await act(async () => resume());
+      await until(() => field('name').value === 'File reviewer', 'loaded role before package');
+      expect(selectIn(document, 'package')?.disabled).toBe(false);
+      await choose(document, 'package', pkg.package);
+      await until(() => field('name').value === 'Package reviewer', 'selected package after role');
+      expect(field('description').value).toBe('Package description');
+      await choose(document, 'package', '');
+      expect(field('name').value).toBe('Claude Code');
+      expect(field('description').value).toBe('');
+    } finally {
+      spy.mockRestore();
+      r.unmount();
+    }
+  });
+
+  it('unlocks role import if the package read fails', async () => {
+    let fail!: (error: Error) => void;
+    const r = await open(undefined, {
+      loadPackages: async () => [pkg],
+      readPackage: () => new Promise((_, reject) => { fail = reject; }),
+    });
+    await flush();
+    await choose(document, 'package', pkg.package);
+    expect(roleButton().disabled).toBe(true);
+    await act(async () => fail(new Error('Package unavailable')));
+    expect(roleButton().disabled).toBe(false);
+    expect(saveButton().disabled).toBe(false);
+    expect(document.querySelector('.ad-package .nd-note')?.textContent).toBe('Package unavailable');
+    await pick('---\nname: File reviewer\ndescription: File description\n---');
+    await until(() => field('name').value === 'File reviewer', 'loaded role despite package error');
+    r.unmount();
+  });
+
+  it('unlocks package selection and saving after a role error', async () => {
+    const r = await open(undefined, { loadPackages: async () => [pkg], readPackage: async () => pkg });
+    await flush();
+    await pick('---\nname: Invalid\ndescription: 42\n---');
+    await until(() => !!document.querySelector('.ad-role [role=alert]'), 'role error');
+    expect(selectIn(document, 'package')?.disabled).toBe(false);
+    expect(saveButton().disabled).toBe(false);
+    await choose(document, 'package', pkg.package);
+    await until(() => field('name').value === 'Package reviewer', 'selected package after role error');
+    expect(document.querySelector('.ad-role [role=alert]')).toBeNull();
+    r.unmount();
+  });
+
+  it('does not let a closed dialog’s pending package or file read change a fresh dialog', async () => {
+    let finish!: (value: AgentPackage) => void;
+    const first = await open(undefined, {
+      loadPackages: async () => [pkg], readPackage: () => new Promise((resolve) => { finish = resolve; }),
+    });
+    await flush();
+    await choose(document, 'package', pkg.package);
+    first.unmount();
+    const second = await open();
+    await flush();
+    await act(async () => finish(pkg));
+    expect(field('name').value).toBe('Claude Code');
+
+    const original = FileReader.prototype.readAsText;
+    let resume!: () => void;
+    const spy = vi.spyOn(FileReader.prototype, 'readAsText').mockImplementationOnce(function (this: FileReader, file) {
+      resume = () => original.call(this, file);
+    });
+    try {
+      await pick('---\nname: Stale reviewer\ndescription: Stale description\n---');
+      second.unmount();
+      const third = await open();
+      await flush();
+      await act(async () => resume());
+      await flush();
+      expect(field('name').value).toBe('Claude Code');
+      expect(field('description').value).toBe('');
+      third.unmount();
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('reports invalid files and leaves the form untouched', async () => {
@@ -70,6 +198,16 @@ describe('Markdown front matter', () => {
       name: 'Reviewer', description: 'First line\nSecond line',
     });
   });
+  it('ignores an unsupported metadata tag without converting its value', () => {
+    expect(roleFields('---\nname: Reviewer\ndescription: Checks changes\nextra: !custom value\n---')).toEqual({
+      name: 'Reviewer', description: 'Checks changes',
+    });
+  });
+  it('accepts the standard explicit string tag on either required field', () => {
+    expect(roleFields('---\nname: !!str Reviewer\ndescription: !!str 42\n---')).toEqual({
+      name: 'Reviewer', description: '42',
+    });
+  });
   it.each([
     'name: No front matter\ndescription: Test',
     '---\nname: Missing delimiter\ndescription: Test',
@@ -80,6 +218,10 @@ describe('Markdown front matter', () => {
     '---\nname: A\ndescription: " "\n---',
     '---\nother: &role Text\nname: *role\ndescription: Test\n---',
     '---\nname: A\ndescription: !tag Text\n---',
+    '---\nname: !custom Text\ndescription: Valid\n---',
+    '---\n!custom name: Text\ndescription: Valid\n---',
+    '---\n!custom\nname: Text\ndescription: Valid\n---',
+    '---\nname: A\ndescription: Valid\nextra: [invalid\n---',
     '---\nname: A\ndescription: ' + 'x'.repeat(16385) + '\n---',
   ])('rejects invalid front matter', (input) => {
     expect(() => roleFields(input)).toThrow();

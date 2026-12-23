@@ -15,8 +15,9 @@ export const PackagePicker: React.FC<{
   // The package the form was filled from; null for Blank.
   picked: AgentPackage | null;
   onPick: (p: AgentPackage | null) => void;
+  onReadingChange: (reading: boolean) => void;
   disabled?: boolean;
-}> = ({ load, read, picked, onPick, disabled }) => {
+}> = ({ load, read, picked, onPick, onReadingChange, disabled }) => {
   const [list, setList] = useState<PackageSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState<string | null>(null);
@@ -25,6 +26,8 @@ export const PackagePicker: React.FC<{
 
   useEffect(() => {
     let active = true;
+    setReading(null);
+    onReadingChange(false);
     load().then(
       (l) => active && setList(l),
       (err: Error) => active && setError(err.message),
@@ -33,29 +36,34 @@ export const PackagePicker: React.FC<{
       active = false;
       seq.current++;
     };
-  }, [load]);
+  }, [load, onReadingChange]);
 
   if (!error && (!list || list.length === 0)) return null;
 
   const choose = (name: string) => {
+    if (disabled) return;
     const mine = ++seq.current;
     setError(null);
     if (!name) {
       setReading(null);
+      onReadingChange(false);
       onPick(null);
       return;
     }
     setReading(name);
+    onReadingChange(true);
     read(name).then(
       (p) => {
         if (mine !== seq.current) return;
         setReading(null);
         onPick(p);
+        onReadingChange(false);
       },
       (err: Error) => {
         if (mine !== seq.current) return;
         setReading(null);
         setError(err.message);
+        onReadingChange(false);
       },
     );
   };

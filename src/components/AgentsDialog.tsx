@@ -197,6 +197,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const [error, setError] = useState<string | null>(null);
   // The package the form was filled from; null starts blank, as before.
   const [pkg, setPkg] = useState<AgentPackage | null>(null);
+  const [packageBusy, setPackageBusy] = useState(false);
   const roleInput = useRef<HTMLInputElement>(null);
   const [roleBusy, setRoleBusy] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
@@ -355,6 +356,9 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   };
 
   const importRole = async (file: File) => {
+    // Package reads fill the whole form. Finish them before starting a role
+    // import, and keep package selection unavailable until that import settles.
+    if (busy || packageBusy || roleBusy) return;
     setRoleBusy(true);
     setRoleError(null);
     try {
@@ -370,7 +374,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form || busy || roleBusy) return;
+    if (!form || busy || packageBusy || roleBusy) return;
     if (!form.name.trim()) {
       setError("Give the agent a name.");
       return;
@@ -437,13 +441,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
             <fieldset className="ad-set" disabled={busy || roleBusy}>
               {edit && <MadeFrom agent={edit} />}
               {!editing && loadPackages && readPackage && (
-                <PackagePicker load={loadPackages} read={readPackage} picked={pkg} onPick={fillFrom} disabled={busy} />
+                <PackagePicker load={loadPackages} read={readPackage} picked={pkg} onPick={fillFrom} onReadingChange={setPackageBusy} disabled={busy || roleBusy} />
               )}
               {!editing && (
                 <div className="ad-role nd-field">
                   <div className="ad-role-row">
                     <FieldLabel name="Role file" optional />
-                    <Button kind="secondary" small onClick={() => roleInput.current?.click()}>
+                    <Button kind="secondary" small disabled={busy || packageBusy || roleBusy} onClick={() => roleInput.current?.click()}>
                       Choose Markdown…
                     </Button>
                   </div>
@@ -451,6 +455,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     ref={roleInput}
                     type="file"
                     accept=".md,.markdown,text/markdown"
+                    disabled={busy || packageBusy || roleBusy}
                     hidden
                     onChange={(e) => {
                       const file = e.target.files?.[0];
@@ -647,7 +652,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
               )}
               {error && <Notice kind="error">{error}</Notice>}
               <DialogActions>
-                <Button kind="primary" type="submit" className="ad-save" disabled={busy || roleBusy || !form.harness || !form.access}>
+                <Button kind="primary" type="submit" className="ad-save" disabled={busy || packageBusy || roleBusy || !form.harness || !form.access}>
                   {busy ? "Saving…" : editing ? "Save" : "Create agent"}
                 </Button>
               </DialogActions>
