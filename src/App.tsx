@@ -1120,9 +1120,11 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const listSourceRef = useRef<DataSource | null>(null);
   const listReqSeq = useRef(0);
   const listAppliedSeq = useRef(0);
+  const listAppliedRef = useRef<SessionList | null>(null);
   useEffect(() => {
     listSourceRef.current = dataSource;
     listAppliedSeq.current = 0;
+    listAppliedRef.current = null;
     return () => {
       listSourceRef.current = null;
     };
@@ -1138,6 +1140,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       if (!wanted() || listSourceRef.current !== dataSource || gen !== snapshotGen.current) return;
       if (req < listAppliedSeq.current) return;
       listAppliedSeq.current = req;
+      if (list === listAppliedRef.current) return;
+      listAppliedRef.current = list;
       takeList(list, false);
     },
     [dataSource]
