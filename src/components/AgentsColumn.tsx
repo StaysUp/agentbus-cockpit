@@ -6,6 +6,7 @@ import { SignInDot, signInOf } from './SignInDot';
 import { Button, FoldButton, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { ModeIcon } from './Icons';
+import { agentHome } from '../data/agentHome';
 import { agentMode, MODE_WORD } from '../data/agentMode';
 
 interface AgentsColumnProps {
@@ -24,6 +25,8 @@ interface AgentsColumnProps {
   onAddAgent?: () => void;
   onEditAgent?: (agent: SavedAgent) => void;
   onRemoveAgent?: (agentId: string) => Promise<void>;
+  // Removing an agent removes its own home too (data/lifecycle.ts).
+  removesHome?: boolean;
   // Given only when the source serves apps (GET /api/v0/tools): opens the Apps page.
   onApps?: () => void;
   // Given only when the source keeps settings: opens the Settings page.
@@ -60,6 +63,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
   onAddAgent,
   onEditAgent,
   onRemoveAgent,
+  removesHome,
   onApps,
   onMachines,
   onSecrets,
@@ -142,7 +146,11 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
         <ConfirmDialog
           className="ag-remove-ask"
           title={`Remove ${removing.name}?`}
-          line="Its sessions stay. You can add the agent again."
+          line={
+            removesHome && agentHome(removing) === 'agent'
+              ? 'Its sessions stay. Its own home is removed from every machine. You can add the agent again.'
+              : 'Its sessions stay. You can add the agent again.'
+          }
           action="Remove"
           busyAction="Removing…"
           onConfirm={() => onRemoveAgent(removing.id)}

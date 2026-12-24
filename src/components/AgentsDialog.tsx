@@ -96,6 +96,18 @@ const usable = (h: Harness) =>
 const accessesOf = (h?: Harness): AccessOption[] => h?.access ?? [];
 const firstAccess = (h?: Harness) => accessesOf(h).find((x) => !x.disabled);
 
+// The service's limit on a description, in UTF-8 bytes. A Cyrillic letter is
+// two, most CJK characters three.
+const DESCRIPTION_MAX = 16384;
+// How few bytes left are worth saying.
+const DESCRIPTION_CLOSE = 512;
+// The bytes left for a description, as it is sent (trimmed). Below zero: over.
+const descriptionLeft = (text: string) => DESCRIPTION_MAX - new TextEncoder().encode(text.trim()).length;
+const leftWords = (left: number) => {
+  const n = Math.abs(left);
+  return `${n} ${n === 1 ? "byte" : "bytes"} ${left < 0 ? "too long" : "left"}`;
+};
+
 function autoName(f: FormState, harnesses: Harness[]): string {
   const label = harnessName(f.harness, harnesses.find((h) => h.name === f.harness)?.label);
   return f.model ? `${label} · ${f.model}` : label;
@@ -197,7 +209,9 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const [error, setError] = useState<string | null>(null);
   // The package the form was filled from; null starts blank, as before.
   const [pkg, setPkg] = useState<AgentPackage | null>(null);
-  const [packageBusy, setPackageBusy] = useState(false);
+  // True while a chosen package is still being read: Create waits for it so
+  // the form never sends Blank or the previous package while the new one loads.
+  const [readingPkg, setReadingPkg] = useState(false);
   const roleInput = useRef<HTMLInputElement>(null);
   const [roleBusy, setRoleBusy] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
@@ -358,7 +372,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const importRole = async (file: File) => {
     // Package reads fill the whole form. Finish them before starting a role
     // import, and keep package selection unavailable until that import settles.
-    if (busy || packageBusy || roleBusy) return;
+    if (busy || readingPkg || roleBusy) return;
     setRoleBusy(true);
     setRoleError(null);
     try {
@@ -374,9 +388,14 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form || busy || packageBusy || roleBusy) return;
+    if (!form || busy || readingPkg || roleBusy) return;
     if (!form.name.trim()) {
       setError("Give the agent a name.");
+      return;
+    }
+    const left = descriptionLeft(form.description);
+    if (left < 0) {
+      setError(`The description is ${leftWords(left)}.`);
       return;
     }
     setBusy(true);
@@ -441,13 +460,20 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
             <fieldset className="ad-set" disabled={busy || roleBusy}>
               {edit && <MadeFrom agent={edit} />}
               {!editing && loadPackages && readPackage && (
-                <PackagePicker load={loadPackages} read={readPackage} picked={pkg} onPick={fillFrom} onReadingChange={setPackageBusy} disabled={busy || roleBusy} />
+                <PackagePicker
+                  load={loadPackages}
+                  read={readPackage}
+                  picked={pkg}
+                  onPick={fillFrom}
+                  onReading={setReadingPkg}
+                  disabled={busy || roleBusy}
+                />
               )}
               {!editing && (
                 <div className="ad-role nd-field">
                   <div className="ad-role-row">
                     <FieldLabel name="Role file" optional />
-                    <Button kind="secondary" small disabled={busy || packageBusy || roleBusy} onClick={() => roleInput.current?.click()}>
+                    <Button kind="secondary" small disabled={busy || readingPkg || roleBusy} onClick={() => roleInput.current?.click()}>
                       Choose Markdown…
                     </Button>
                   </div>
@@ -455,7 +481,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     ref={roleInput}
                     type="file"
                     accept=".md,.markdown,text/markdown"
-                    disabled={busy || packageBusy || roleBusy}
+                    disabled={busy || readingPkg || roleBusy}
                     hidden
                     onChange={(e) => {
                       const file = e.target.files?.[0];
@@ -484,16 +510,19 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
               <label>
                 <FieldLabel name="Description" optional />
                 {/* Several lines: a package's role is a first line, a blank
-                    line, then more. 16 KiB, the framework's limit. */}
+                    line, then more. The service's limit is in bytes, which
+                    maxLength cannot count, so the box says what is left. */}
                 <textarea
                   name="description"
                   rows={4}
                   value={form.description}
                   onChange={(e) => update({ description: e.target.value })}
-                  maxLength={16384}
                   placeholder="What it is for, in a few words"
                   autoComplete="off"
                 />
+                {descriptionLeft(form.description) <= DESCRIPTION_CLOSE && (
+                  <span className="nd-note" role="status">{leftWords(descriptionLeft(form.description))}</span>
+                )}
               </label>
               <div className="nd-field">
                 <FieldLabel name="Mode" />
@@ -652,7 +681,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
               )}
               {error && <Notice kind="error">{error}</Notice>}
               <DialogActions>
-                <Button kind="primary" type="submit" className="ad-save" disabled={busy || packageBusy || roleBusy || !form.harness || !form.access}>
+                <Button kind="primary" type="submit" className="ad-save" disabled={busy || readingPkg || roleBusy || !form.harness || !form.access}>
                   {busy ? "Saving…" : editing ? "Save" : "Create agent"}
                 </Button>
               </DialogActions>

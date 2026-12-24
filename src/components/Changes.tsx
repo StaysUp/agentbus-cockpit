@@ -762,7 +762,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
       {/* The bar stays at the panel's foot; the list above it scrolls in #d-body. */}
       {!tooBig && !applied && has && (apply || canReview || discard || update) && (
         <div className="ap-actions">
-          {/* The buttons keep one line; the same-harness note goes under it. */}
+          {/* The buttons keep one line while they fit; the same-harness note goes under them. */}
           <div className="ap-row">
             {canReview && !confirming && (
               <span className="ap-review">

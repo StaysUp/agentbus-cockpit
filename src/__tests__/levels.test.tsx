@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { callGroups } from '../data/turns';
@@ -348,6 +348,24 @@ describe('the turn panel', () => {
     expect(a.q('#d-body .tcall')!.textContent).toBe(expected);
     a.r.unmount();
   });
+
+  // 0 output tokens is a count, not a missing one: the Model calls table already shows 0.
+  it.each([
+    [40, 'call 1 · 40 out · $0.25 · 2.1s', ' · 40 out'],
+    [0, 'call 1 · 0 out · $0.25 · 2.1s', ' · 0 out'],
+    [null, 'call 1 · $0.25 · 2.1s', null],
+  ])('a reply with %s output tokens says so in the Tools call line and the Events row', async (out, line, row) => {
+    // null: the reply carries no usage at all, so there is no count to show.
+    const record = events().map((e) => e.seq === 4 ? { ...e, usage: out === null ? undefined : { input_tokens: 1200, output_tokens: out } } : e);
+    const a = await app(new ReplayDataSource(jsonl(record)));
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Tools'));
+    expect(a.q('#d-body .tcall')!.textContent).toBe(line);
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Events'));
+    const replied = a.qa('#d-body tr.ev').find((r) => r.textContent!.includes('tool_use'))!;
+    if (row === null) expect(replied.textContent).not.toContain(' out');
+    else expect(replied.textContent).toContain(row);
+    a.r.unmount();
+  });
 });
 
 describe('the model call panel', () => {
@@ -374,6 +392,23 @@ describe('the model call panel', () => {
       await a.call(0);
       const metric = a.qa('#d-head .strip > div').find((d) => d.querySelector('span')?.textContent === 'Latency');
       expect(metric?.querySelector('b')?.textContent).toBe(expected);
+      a.r.unmount();
+    },
+  );
+
+  it.each([[0, '0ms'], [undefined, '']])(
+    'shows latency %s as "%s" in the Events tab Took cell and open row',
+    async (latency, expected) => {
+      const record = events().map((e) => e.seq === 4 ? { ...e, latency_ms: latency } : e);
+      const a = await app(new ReplayDataSource(jsonl(record)));
+      await click(a.qa('#d-tabs .tab').find((t) => t.textContent!.startsWith('Events')));
+      const row = a.qa('#d-body table.events tr.ev').find((tr) => tr.querySelector('code.ty')?.textContent === 'model.responded')!;
+      expect(row.querySelector('td:last-child')!.textContent).toBe(expected);
+
+      await click(row);
+      const open = a.q('#d-body .ev-in')!.textContent!;
+      if (expected) expect(open).toContain(`Latency${expected}`);
+      else expect(open).not.toContain('Latency');
       a.r.unmount();
     },
   );
@@ -434,6 +469,8 @@ describe('the conversation column', () => {
 });
 
 describe('selection edge cases', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('a tool call whose exchange matches no model call is never put under another call', async () => {
     const evs = [
       ev({ seq: 1, session: 'ux', kind: 'turn.started', turn: 'U', exchange: 'x1', text: 'go' }),
@@ -464,6 +501,9 @@ describe('selection edge cases', () => {
   // The new session's history can be empty when it loads, or already hold its
   // first turn. Either way the session panel shows.
   it.each([0, 1])('starting a new session while a call is selected shows the new session panel (%i turns loaded)', async (turns) => {
+    // The clock is the test's: the next poll of the list, which does not hold
+    // the new session, does not come however slow the run.
+    vi.useFakeTimers();
     const replay = new ReplayDataSource(jsonl(events()));
     const freshEvents = [
       ev({ seq: 50, session: 'fresh', kind: 'turn.started', turn: 'F1', exchange: 'f1', text: 'hello' }),

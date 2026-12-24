@@ -15,6 +15,7 @@ import {
   CirclePause,
   CircleStop,
   CircleX,
+  Clock,
   Copy,
   FileDiff,
   Folder,
@@ -96,9 +97,11 @@ export const ModeIcon: React.FC<{ mode: WorkspaceMode; label: string; title?: st
   );
 };
 
-// LockIcon marks a closed or archived conversation: it takes no more messages,
-// or is hidden from the list.
+// LockIcon marks an archived session, hidden from the list.
 export const LockIcon: React.FC = () => <Lock size={14} strokeWidth={1.8} aria-hidden="true" />;
+
+// OldIcon marks a session with no activity for a long time (data/oldSession.ts).
+export const OldIcon: React.FC = () => <Clock size={13} strokeWidth={1.8} aria-hidden="true" />;
 
 // UnappliedIcon marks a workspace with changes not applied to the folder yet.
 export const UnappliedIcon: React.FC = () => <FileDiff size={13} strokeWidth={1.8} aria-hidden="true" />;
@@ -114,7 +117,7 @@ export const SecretsNavIcon = KeyRound;
 export const SettingsNavIcon = Settings;
 export const FeedbackNavIcon = MessageSquare;
 
-export const CopyButton: React.FC<{ text: string }> = ({ text }) => {
+export const CopyButton: React.FC<{ text: string; copiedLabel?: string }> = ({ text, copiedLabel }) => {
   const [copied, setCopied] = React.useState(false);
 
   const handleCopy = (e: React.MouseEvent) => {
@@ -125,8 +128,14 @@ export const CopyButton: React.FC<{ text: string }> = ({ text }) => {
   };
 
   return (
-    <button className="copy" onClick={handleCopy} title={copied ? 'Copied!' : 'Copy to clipboard'} aria-label="Copy">
-      {copied ? <TickIcon /> : <CopyIcon />}
+    <button
+      type="button"
+      className="copy"
+      onClick={handleCopy}
+      title={copied ? (copiedLabel ?? 'Copied!') : 'Copy to clipboard'}
+      aria-label={copied ? (copiedLabel ?? 'Copied') : 'Copy'}
+    >
+      {copied ? (copiedLabel ? <span className="copy-ok">{copiedLabel}</span> : <TickIcon />) : <CopyIcon />}
     </button>
   );
 };
@@ -160,13 +169,16 @@ export const TurnStateIcon: React.FC<{ state: TurnState }> = ({ state }) => {
 
 // One slot for a session's status marks, right after its name, the same in the
 // list card and the conversation header: the running dot (as today), the
-// latest turn's state, and a lock when it is archived or closed. No mode: a
-// session works the way its agent does, so the mode shows once, on the
-// agent's card (ModeIcon). Each has its own tooltip. Colour and size are
+// latest turn's state, and a lock when it is archived, or a clock when it is
+// old. No mode: a session works the way its agent does, so the mode shows
+// once, on the agent's card (ModeIcon). Each has its own tooltip. Colour and size are
 // the muted tokens.
 export const SessionStatus: React.FC<{
   running?: boolean;
   lock?: string | null;
+  // Says how long the session has had no activity, when it is old. An
+  // archived session shows its lock only.
+  old?: string | null;
   // The latest turn's state, when the service sends one. While the running
   // dot shows, "working" says nothing more and is left out.
   state?: TurnState;
@@ -175,9 +187,9 @@ export const SessionStatus: React.FC<{
   // a tone the dot carries the state, so the state icon is left out.
   tone?: Tone;
   word?: string;
-}> = ({ running, lock, state, tone, word }) => {
+}> = ({ running, lock, old, state, tone, word }) => {
   const shown = state && !(running && (state === 'working' || tone)) ? state : undefined;
-  if (!running && !lock && !shown) return null;
+  if (!running && !lock && !old && !shown) return null;
   const label = word ?? 'Running';
   return (
     <span className="s-icons">
@@ -186,6 +198,10 @@ export const SessionStatus: React.FC<{
       {lock ? (
         <span className="s-ic s-lock" title={lock} aria-label={lock}>
           <LockIcon />
+        </span>
+      ) : old ? (
+        <span className="s-ic s-old" role="img" title={old} aria-label={old}>
+          <OldIcon />
         </span>
       ) : null}
     </span>

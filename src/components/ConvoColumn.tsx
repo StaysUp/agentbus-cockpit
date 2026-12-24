@@ -13,7 +13,7 @@ import { sessionAgent } from '../data/sessionAgent';
 import { modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
 import { TitleEdit } from './TitleEdit';
-import { ArrowDownIcon, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
+import { ArrowDownIcon, CopyButton, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
 import { CommandLine } from './CommandLine';
 import { ApiCommand } from '../data/jobs';
 import { ShellEntry } from './ShellEntry';
@@ -21,6 +21,9 @@ import { Button, KindPill } from './Controls';
 import { waitWord } from '../data/waitWord';
 import { stateTone, stateWord, turnAtWork, turnState, TurnState } from '../data/turnState';
 import { deliveredResult, isReplyCard } from '../data/replies';
+import { ArchiveRead } from '../data/lifecycle';
+import { ArchivedNote } from './ArchivedNote';
+import { ConfirmDialog } from './Dialog';
 import { Notice } from './Notice';
 import { PRODUCT, SESSION, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
@@ -169,14 +172,21 @@ interface ConvoColumnProps {
   commands?: ShellRun[];
   // Back to the Sessions column, on a narrow screen (src/columns.ts).
   onBack?: () => void;
-  // True when the session is archived (hidden from the default list). Only a
-  // view: the convo still works and still takes a turn.
+  // True when the session is archived (hidden from the default list). The
+  // convo still works and still takes a turn.
   archived?: boolean;
   // Given when the source can archive a session: Archive hides it from the
-  // list, Unarchive shows it again. Removes nothing, reversible. 'running'
-  // when the session has not finished a turn on this service yet. Rejects
-  // with the API's words.
+  // list, Unarchive shows it again. 'running' when the session has not
+  // finished a turn on an older service yet. Rejects with the API's words.
   onArchiveSession?: (sessionId: string, archived: boolean) => Promise<'ok' | 'running'>;
+  // What an archive does on this service (data/lifecycle.ts). Absent on one
+  // where it only hides the session.
+  archive?: ArchiveRead;
+  // Asked at the click, so a service replaced since is not taken for the one
+  // before it: true when an archive removes files, and Archive asks first.
+  archiveRemoves?: () => Promise<boolean>;
+  // A machine's name, by its con_ id.
+  machineName?: (id: string) => string;
   // Given when the source keeps a record: Export saves the session's events
   // as one .jsonl file, reporting progress and stopping when the signal is
   // aborted. Rejects with the API's words.
@@ -189,6 +199,25 @@ interface ConvoColumnProps {
 
 // Why an archive could not be done: the session has no record yet.
 export const ARCHIVE_RUNNING = 'This session has not finished a turn yet, so it cannot be archived. Try once a turn has ended.';
+
+// What an archive does, in the one sentence its confirm says. Only the service
+// knows, when it archives, whether another open session shares the copy, so the
+// sentence is true either way. A Direct
+// session runs in the person's folder, so it has no copy; it has a home of its
+// own only in some cases (on a key, on a machine that is not Personal).
+export const archiveLine = (direct: boolean) =>
+  direct
+    ? `This removes the ${SESSION}'s own home, if it has one, from every machine; its history stays.`
+    : `This removes the ${SESSION}'s own home, and its copy unless another open ${SESSION} shares it, from every machine; its history stays.`;
+
+// What Archive or Unarchive does, on hover. An archive from before 0.7.2
+// (facts null) removed nothing, so its session comes back as it was; so does
+// one whose copy stayed.
+function archiveTip(archived: boolean, direct: boolean, archive?: ArchiveRead): string {
+  if (!archived) return archive ? archiveLine(direct) : `Hide this ${SESSION} from the list (nothing is removed)`;
+  const same = !archive || direct || archive.facts === null || archive.facts?.machines.some((m) => m.kept || m.error);
+  return same ? `Show this ${SESSION} in the list again` : `Bring this ${SESSION} back with a fresh copy`;
+}
 
 // The name of the agent that ran a turn: its saved agent's, else its
 // harness's. Empty when the turn names none.
@@ -294,7 +323,7 @@ const OriginLine: React.FC<{ turn: Turn; agents?: SavedAgent[]; onOpenSession?: 
 const ReplyCard: React.FC<{
   turn: Turn;
   agents?: SavedAgent[];
-  files: { session: string; folder?: string };
+  files: { session: string; workspace?: string; folder?: string };
   ask?: string;
   onOpenSession?: (id: string) => void;
 }> = ({ turn, agents, files, ask, onOpenSession }) => {
@@ -536,7 +565,7 @@ interface TurnBlockProps {
   mark: string;
   agents?: SavedAgent[];
   // Where a reply's file links point: the session and its folder.
-  files: { session: string; folder?: string };
+  files: { session: string; workspace?: string; folder?: string };
   // The turn's folder, given only when it is not the session's.
   folder?: string;
   // Whether the source streams (ConvoColumn's live is set).
@@ -686,7 +715,7 @@ const TurnBlock = React.memo(function TurnBlock({
           <>
             <OriginLine turn={turn} agents={agents} onOpenSession={onOpenSession} />
             <div className={`m-user${turn.origin ? ' from-agent' : ''}`}>
-              <div className={`bubble${turn.origin?.kind === 'result' ? ' delivered' : ''}`}>
+              <div dir="auto" className={`bubble${turn.origin?.kind === 'result' ? ' delivered' : ''}`}>
                 {turn.prompt}
                 {turn.promptTruncated ? '…' : ''}
               </div>
@@ -703,7 +732,7 @@ const TurnBlock = React.memo(function TurnBlock({
               <span className="sep"> · </span>message <code>{n.message}</code>
             </div>
             <div className={`m-user${fromPerson(n.from) ? '' : ' from-agent'}`}>
-              <div className="bubble">{n.text}</div>
+              <div dir="auto" className="bubble">{n.text}</div>
             </div>
           </div>
         ))}
@@ -712,6 +741,12 @@ const TurnBlock = React.memo(function TurnBlock({
           <React.Fragment key={i}>
             <div className="m-agent md-reply earlier">
               <Markdown text={a.text} files={files} />
+              {/* An earlier reply is markdown too; copy its own source. */}
+              {!turn.replyTruncated && (
+                <div className="m-copy-row">
+                  <CopyButton text={a.text} copiedLabel="Copied" />
+                </div>
+              )}
             </div>
             <div className="tb-foot">
               <span className="tb-stat">
@@ -742,6 +777,14 @@ const TurnBlock = React.memo(function TurnBlock({
           <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
             {/* The agent's reply is markdown, shown formatted. The turn panel keeps it raw. */}
             <Markdown text={answer} cut={answerCut} files={files} />
+            {/* Copy the reply's markdown source, not the rendered HTML. Below
+                the reply, so it never covers a fenced block's copy button;
+                hidden while the reply is only the recorded preview. */}
+            {!turn.replyTruncated && (
+              <div className="m-copy-row">
+                <CopyButton text={answer} copiedLabel="Copied" />
+              </div>
+            )}
           </div>
         )}
 
@@ -852,6 +895,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   onBack,
   archived,
   onArchiveSession,
+  archive,
+  archiveRemoves,
+  machineName = (id) => id,
   onExport,
   hidden = false,
 }) => {
@@ -865,7 +911,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   useEffect(() => {
     onDraftChange?.(session.id, draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft]);
+  }, [draft, session.id]);
   // The header's name is being edited.
   const [renaming, setRenaming] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -882,14 +928,20 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   }, [hidden]);
   const [archiving, setArchiving] = useState(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
-  // Archive is only a view and reversible, so it is a direct toggle: no
-  // confirmation. 'running' means the session has no record to carry the flag
-  // yet, shown inline.
+  const [askArchive, setAskArchive] = useState(false);
+  const direct = modeOf(session) === 'direct';
+  // Where an archive removes files it asks once first. Unarchive, and an
+  // archive that only hides the session, are direct toggles. 'running' means
+  // the session has no record to carry the flag yet, shown inline.
   const doArchive = async () => {
     if (!onArchiveSession || archiving) return;
     setArchiving(true);
     setArchiveError(null);
     try {
+      if (!archived && (await archiveRemoves?.())) {
+        setAskArchive(true);
+        return;
+      }
       const r = await onArchiveSession(session.id, !archived);
       if (r === 'running') setArchiveError(ARCHIVE_RUNNING);
     } catch (err) {
@@ -939,7 +991,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     else turnEls.current.delete(id);
   }, []);
   // Where a reply's file links point, one object while the session is the same.
-  const files = useMemo(() => ({ session: session.id, folder: session.folder }), [session.id, session.folder]);
+  const files = useMemo(
+    () => ({ session: session.id, workspace: session.workspace, folder: session.folder }),
+    [session.id, session.workspace, session.folder]
+  );
   // The turns' callbacks, each one function for the column's life. The
   // caller may pass new ones on each of its renders; these call the latest,
   // so a caller's render that leaves the turns as they were renders none of
@@ -1535,7 +1590,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       data-key={p.key}
     >
       <div className="m-user">
-        <div className="bubble prog">{p.prompt || (p.fromRecord ? '…' : '')}</div>
+        <div dir="auto" className="bubble prog">{p.prompt || (p.fromRecord ? '…' : '')}</div>
       </div>
       {p.state === 'delivered' && p.deliveredTo ? (
         <DeliveredFoot into={p.deliveredTo} turns={session.turnsList} onOpen={openTurn} />
@@ -1617,6 +1672,17 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
 
   return (
     <main id="convo" data-session={session.id}>
+      {askArchive && onArchiveSession && (
+        <ConfirmDialog
+          className="archive-ask"
+          title={`Archive this ${SESSION}?`}
+          line={archiveLine(direct)}
+          action="Archive"
+          busyAction="Archiving…"
+          onConfirm={async () => ((await onArchiveSession(session.id, true)) === 'running' ? ARCHIVE_RUNNING : undefined)}
+          onClose={() => setAskArchive(false)}
+        />
+      )}
       <header id="c-head" className="colhead">
         {onBack && <BackButton label="Sessions" onClick={onBack} />}
         {renaming && onRename ? (
@@ -1657,7 +1723,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             </div>
             {/* The same status slot as the list card, less the mode, which the
                 label after the agent says: a lock when archived, and the
-                latest turn's state as an icon. */}
+                latest turn's state as an icon. Not whether it is old: that
+                follows the list's clock, and its card there says it. */}
             <SessionStatus lock={archived ? 'Archived' : null} state={state} />
             {/* The session's one agent, and for a thread another agent asked
                 for, a link to the thread that asked. */}
@@ -1708,14 +1775,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   </Button>
                 )}
                 {onArchiveSession && (
-                  // Archive hides the session from the list; it removes nothing
-                  // and the convo keeps working. Reversible, so a direct toggle.
                   <Button
                     kind="quiet"
                     small
                     className="c-archive"
                     disabled={archiving}
-                    title={archived ? `Show this ${SESSION} in the list again` : `Hide this ${SESSION} from the list (nothing is removed)`}
+                    title={archiveTip(!!archived, direct, archive)}
                     onClick={doArchive}
                   >
                     {archived ? 'Unarchive' : 'Archive'}
@@ -1819,6 +1884,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               <CommandLine key={c.id} c={c} onStop={onStopCommand} />
             ))}
           {shownPending.filter((p) => !(p.state === 'failed' && p.turnsAtSend < turnCount)).map(pendingRow)}
+          {archived && archive && <ArchivedNote archive={archive} last={session.last} direct={direct} machineName={machineName} />}
         </div>
       </div>
 
@@ -1914,6 +1980,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         <form className="box" onSubmit={send}>
           <textarea
             id="input"
+            dir="auto"
             ref={inputRef}
             rows={1}
             placeholder={`Message ${nextName || agentName || 'the agent'}…`}

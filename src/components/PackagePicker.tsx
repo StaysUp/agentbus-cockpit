@@ -15,19 +15,20 @@ export const PackagePicker: React.FC<{
   // The package the form was filled from; null for Blank.
   picked: AgentPackage | null;
   onPick: (p: AgentPackage | null) => void;
-  onReadingChange: (reading: boolean) => void;
+  // Told when a package read starts or settles, so the form can hold Create.
+  onReading?: (reading: boolean) => void;
   disabled?: boolean;
-}> = ({ load, read, picked, onPick, onReadingChange, disabled }) => {
+}> = ({ load, read, picked, onPick, onReading, disabled }) => {
   const [list, setList] = useState<PackageSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState<string | null>(null);
   // Only the newest pick may fill the form.
   const seq = useRef(0);
+  const onReadingRef = useRef(onReading);
+  onReadingRef.current = onReading;
 
   useEffect(() => {
     let active = true;
-    setReading(null);
-    onReadingChange(false);
     load().then(
       (l) => active && setList(l),
       (err: Error) => active && setError(err.message),
@@ -35,8 +36,10 @@ export const PackagePicker: React.FC<{
     return () => {
       active = false;
       seq.current++;
+      setReading(null);
+      onReadingRef.current?.(false);
     };
-  }, [load, onReadingChange]);
+  }, [load]);
 
   if (!error && (!list || list.length === 0)) return null;
 
@@ -46,24 +49,24 @@ export const PackagePicker: React.FC<{
     setError(null);
     if (!name) {
       setReading(null);
-      onReadingChange(false);
+      onReadingRef.current?.(false);
       onPick(null);
       return;
     }
     setReading(name);
-    onReadingChange(true);
+    onReadingRef.current?.(true);
     read(name).then(
       (p) => {
         if (mine !== seq.current) return;
         setReading(null);
         onPick(p);
-        onReadingChange(false);
+        onReadingRef.current?.(false);
       },
       (err: Error) => {
         if (mine !== seq.current) return;
         setReading(null);
+        onReadingRef.current?.(false);
         setError(err.message);
-        onReadingChange(false);
       },
     );
   };

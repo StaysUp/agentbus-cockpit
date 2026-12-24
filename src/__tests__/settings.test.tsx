@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { BUDGET_LINE, PUT_AWAY_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
+import { ARCHIVE_IDLE_LINE, BUDGET_LINE, PUT_AWAY_LINE, SETTINGS_CONTROLS, SettingsPage, shortWhen } from '../components/SettingsPage';
 import { pageOf, SETTINGS_TABS } from '../page';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { changeOf, flatPolicy, homeFilesOf, isEmpty, lines, nestPolicy, Policy, SettingsApi, SettingsInfo } from '../data/settings';
@@ -20,7 +20,7 @@ function policy(): Policy {
     home_files: [],
     limits: { max_cost_usd_per_tree: 0 },
     agent_api: { apply: false },
-    workspaces: { put_away_after_minutes: 30 },
+    workspaces: { put_away_after_minutes: 30, archive_idle_days: 7 },
     context: { history_budget: 0.4 },
   };
 }
@@ -259,7 +259,7 @@ describe('the Settings page', () => {
     const groups: Record<string, string[]> = {
       sandbox: ['allow', 'ask', 'forbid', 'allow.tool', 'ask.tool', 'forbid.tool'],
       agents: ['agent_api.apply'],
-      limits: ['limits.max_cost_usd_per_tree', 'workspaces.put_away_after_minutes'],
+      limits: ['limits.max_cost_usd_per_tree', 'workspaces.put_away_after_minutes', 'workspaces.archive_idle_days'],
       context: ['context.history_budget', 'instructions'],
     };
     for (const [g, keys] of Object.entries(groups)) {
@@ -301,6 +301,8 @@ describe('the Settings page', () => {
     expect(container.querySelector('textarea[name="instructions"]')).not.toBeNull();
     await pick(container, '[data-part="limits"]');
     expect(container.querySelector('[data-key="workspaces.put_away_after_minutes"]')).toBeNull();
+    expect(container.querySelector('[data-key="workspaces.archive_idle_days"]')).toBeNull();
+    expect(container.querySelector('.pg-side')!.textContent).not.toMatch(/archive/i);
   });
 
   it('puts Agents may apply on Agents, with one line, true in every mode', async () => {
@@ -433,12 +435,45 @@ describe('the Settings page', () => {
     expect(api.patchPolicy.mock.calls[0][0]).toEqual({ workspaces: { put_away_after_minutes: 45 } });
   });
 
+  it('sets how many idle days archive a session: a stored 7 as it is, 0 for off', async () => {
+    const { api } = fakeApi();
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    await pick(container, '[data-part="limits"]');
+    const at = 'workspaces.archive_idle_days';
+    const row = container.querySelector(`[data-key="${at}"]`)!;
+    expect(row.querySelector('.pg-note')!.textContent).toBe(ARCHIVE_IDLE_LINE);
+    expect(row.textContent).toContain('days');
+    expect((row.querySelector('input') as HTMLInputElement).value).toBe('7');
+    expect(container.querySelector('.pg-side')!.textContent).toContain('A message brings an archived session back.');
+    await setValue(container.querySelector(`input[name="${at}"]`), '0');
+    await click(button(container, 'Save'));
+    await flush();
+    expect(api.patchPolicy.mock.calls[0][0]).toEqual({ workspaces: { archive_idle_days: 0 } });
+  });
+
+  it('archiving idle sessions is off by default: 0, as the other limits show off', async () => {
+    const { api, state } = fakeApi();
+    (state.policy as { workspaces: { archive_idle_days: number } }).workspaces.archive_idle_days = 0;
+    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    await flush();
+    await pick(container, '[data-part="limits"]');
+    const row = container.querySelector('[data-key="workspaces.archive_idle_days"]')!;
+    const input = row.querySelector('input') as HTMLInputElement;
+    expect(input.value).toBe('0');
+    // An empty box shows the default.
+    expect(input.placeholder).toBe('0');
+    expect(row.querySelector('.pg-note')!.textContent).toContain('0 is off, and it stays off unless you set a number of days.');
+    expect(container.querySelector('.pg-side')!.textContent).toContain('With a number of days set, idle sessions are looked for once a day.');
+  });
+
   it('takes a number only as plain digits, in every number box', async () => {
     const { api } = fakeApi();
     const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
     await flush();
     const boxes = [
       { part: 'limits', key: 'workspaces.put_away_after_minutes', error: 'A whole number, 0 or more.', ok: ['45', '0'] },
+      { part: 'limits', key: 'workspaces.archive_idle_days', error: 'A whole number, 0 or more.', ok: ['30', '0'] },
       { part: 'limits', key: 'limits.max_cost_usd_per_tree', error: 'A number, 0 or more.', ok: ['2.5', '.5', '5.'] },
       { part: 'context', key: 'context.history_budget', error: 'A share from 1 to 100.', ok: ['30', '0.5', '.5', '100'] },
     ];

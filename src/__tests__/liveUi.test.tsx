@@ -6,31 +6,48 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import raw from '../../testdata/live-turns-2026-11-07.jsonl?raw';
 import { App, TURN_END_POLL_MS } from '../App';
+import { RightPanel } from '../components/RightPanel';
 import { ReplayDataSource } from '../data/ReplayDataSource';
+import { buildTurns } from '../data/turns';
 import { CockpitEvent, DataSource } from '../types';
 import { click, flush, jsonl, liveReplay, render } from './helpers';
 
 const TURN = 't_b230d16a85658ec2';
-const events: CockpitEvent[] = raw
+const recorded: CockpitEvent[] = raw
   .split('\n')
   .filter((l) => l.trim())
-  .map((l) => JSON.parse(l))
-  .filter((e: CockpitEvent) => e.turn === TURN);
+  .map((l) => JSON.parse(l));
+const events = recorded.filter((e) => e.turn === TURN);
 // Up to and with the Edit and Bash asked for by call 2 (11.25 s in).
 const cut = events.findIndex((e) => e.kind === 'tool.requested' && e.tool_name === 'Bash') + 1;
 
 const q = (r: { container: HTMLElement }, sel: string) => r.container.querySelector(sel);
 const text = (r: { container: HTMLElement }, sel: string) => q(r, sel)?.textContent ?? null;
 
-// The cockpit's clock, set to the recording's: only Date is faked, timers stay real.
+// The cockpit's clock, set to the recording's. Its timers are the test's too:
+// left real, the once-a-second clock of the live lines (useNow) renders again
+// by how fast the machine is, and a slow run may never catch up with it.
 const at = (e: CockpitEvent, plusMs = 0) => vi.setSystemTime(Date.parse(e.time) + plusMs);
 afterEach(() => {
   vi.useRealTimers();
 });
 
 describe('live status on screen', () => {
+  it.each([
+    ['Codex', 't_e70c27064a2477aa', '1 tool call · 1 failed'],
+    ['Codex', 't_54f6f60868721cb6', '2 tool calls'],
+    ['Claude', 't_67862f4cf5b6b276', '1 tool call · 1 failed'],
+  ])('the Tools summary counts failed calls for %s turn %s', async (_, id, summary) => {
+    const rows = recorded.filter((e) => e.turn === id);
+    const [turn] = buildTurns(rows[0].session, rows);
+    const r = await render(<RightPanel turn={turn} totalTurns={1} />);
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((t) => t.textContent === 'Tools'));
+    expect(text(r, '#d-body .tab-sum')).toBe(summary);
+    r.unmount();
+  });
+
   it('follows a claude turn from its tools to its reply, in one line that never grows', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.useFakeTimers();
     at(events[cut - 1], 1500);
     const { source, push } = liveReplay(events.slice(0, cut));
     const r = await render(<App dataSource={source} />);
@@ -68,6 +85,7 @@ describe('live status on screen', () => {
       ['Run', 'python3 hello.py && sleep 3 && ls', ''],
     ]);
     expect(r.container.querySelectorAll('#d-body .tcard.running')).toHaveLength(2);
+    expect(text(r, '#d-body .tab-sum')).toBe('3 tool calls');
     expect(Array.from(r.container.querySelectorAll('#d-body .tcard .tdiff div')).map((d) => d.textContent)).toEqual([
       '- "hello " + name',
       '+ "hi " + name',

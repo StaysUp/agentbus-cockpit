@@ -30,6 +30,24 @@ function toolSession() {
 }
 
 describe('RightPanel', () => {
+  it('leaves the time and the "at" part of the row label out for invalid or empty event times', async () => {
+    const time = new Date(2026, 10, 5, 9, 1, 2).toISOString();
+    const session = await sessionFrom([
+      ev({ kind: 'turn.started', time }),
+      ev({ kind: 'tool.requested', tool_id: 'a', tool_name: 'Read', time: 'not a time' }),
+      ev({ kind: 'tool.completed', tool_id: 'a', time: '' }),
+    ], 's1');
+    const r = await render(<RightPanel turn={session.turnsList[0]} totalTurns={1} />);
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent === 'Events'));
+
+    const rows = Array.from(r.container.querySelectorAll('tr.ev'));
+    expect(rows.map((row) => row.querySelector('td.t')?.textContent)).toEqual(['09:01:02', '', '']);
+    expect(rows.map((row) => row.querySelector('.row-open')?.getAttribute('aria-label'))).toEqual([
+      'turn.started at 09:01:02', 'tool.requested Read', 'tool.completed',
+    ]);
+    r.unmount();
+  });
+
   it('#1 opening a row in Model calls or Tools keeps the current tab', async () => {
     const session = await sessionFrom(toolSession(), 'c1');
     const turn = session.turnsList[0];

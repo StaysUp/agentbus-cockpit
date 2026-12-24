@@ -1,9 +1,11 @@
+import type { Told } from './data/listEvents';
 import type { WorkspaceOutcome } from './data/outcome';
 import type { Compaction, Policy, SettingsInfo, Versioned } from './data/settings';
 import type { FolderInfo } from './data/folders';
 import type { FolderListing } from './data/folderBrowse';
 import type { TurnState } from './data/turnState';
 import type { MessageState, Sent } from './data/steer';
+import type { IntegrationsApi } from './data/integrations';
 import type { AgentCreate, AgentPackage, MadeFrom, PackageSummary } from './data/packages';
 export interface Usage {
   input_tokens: number;
@@ -271,8 +273,8 @@ export interface SessionSummary {
   // (POST /api/v0/turns with session).
   resumable?: boolean;
   // True when the session is archived (PATCH archived: true): hidden from the
-  // default list. Only a view -- the session keeps its copy and can still take
-  // a turn -- so the cockpit still offers Send. Reversible.
+  // default list. It can still take a turn, so the cockpit still offers Send.
+  // From 0.7.2 its home and its copy are removed (data/lifecycle.ts).
   archived?: boolean;
   // The origin of the session's first turn (GET /api/v0/sessions): kind asked
   // when an agent's turn asked for this session (ask_agent). Absent for a
@@ -1046,9 +1048,6 @@ export interface DataSource {
   // it shows, refuse it, or remove an offline runner. Each rejects with the
   // API's own words.
   readRunners?(): Promise<RunnersRead | null>;
-  // One runner (GET /api/v0/runners/{id}), read again on its runner.reported
-  // event. null when the service does not know it.
-  getRunner?(id: string): Promise<RunnerInfo | null>;
   approveMachine?(id: string, code: string): Promise<void>;
   refuseMachine?(id: string): Promise<void>;
   removeRunner?(id: string): Promise<void>;
@@ -1072,10 +1071,11 @@ export interface DataSource {
   // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts),
   // from the same OpenAPI description. App reads it once, beside steers.
   takesSessionAgent?(): Promise<boolean>;
-  // Whether the stream says every change of the turn list and the ons
+  // Whether the stream says every change of the turn list, the ons and the
+  // runners, and what the Machines page needs besides
   // (data/listEvents.ts), from the OpenAPI description of the build that
   // answers now. Asked each time the stream starts or comes back.
-  tellsLists?(): Promise<boolean>;
+  tellsLists?(): Promise<Told>;
   // GET /api/v0/sessions/{id}/messages/{message}: where a message stands
   // (data/steer.ts). null for an answer the cockpit cannot read.
   getMessage?(session: string, message: string): Promise<MessageState | null>;
@@ -1107,6 +1107,8 @@ export interface DataSource {
   listSecrets?(): Promise<SecretStatus[] | null>;
   putSecret?(name: string, value: string, version?: string): Promise<SecretStatus>;
   removeSecret?(name: string, version: string): Promise<void>;
+  // The integrations (data/integrations.ts); null on a service without them.
+  integrations?(): Promise<IntegrationsApi | null>;
   // The settings routes (/api/v0/settings), for the Settings page.
   getSettings?(): Promise<Versioned<SettingsInfo>>;
   getPolicy?(): Promise<Versioned<Policy>>;
@@ -1153,12 +1155,19 @@ export interface DataSource {
   // A source that can name sessions has this: a new title for one. Rejects
   // with an Error in the API's own words.
   renameSession?(sessionId: string, title: string): Promise<void>;
-  // Archive a session (true) or un-archive it (false): only a view, so it
-  // hides the session from the default list and removes nothing; the session
-  // keeps its copy and can still take a turn. 'ok' when done, 'running' when
+  // Archive a session (true) or un-archive it (false). archiveRemoves says
+  // what an archive does. 'ok' when done, 'running' when
   // the session has not finished a turn on this service yet (so it has no
   // record to carry the flag). Rejects with the API's words.
   archiveSession?(sessionId: string, archived: boolean): Promise<'ok' | 'running'>;
+  // Whether an archive removes the session's home and copy
+  // (data/lifecycle.ts), from the OpenAPI description of the build that
+  // answers now. False: it only hides the session. Rejects when it is not
+  // known.
+  archiveRemoves?(): Promise<boolean>;
+  // The session's session.archived and files.removed events, oldest first.
+  // Rejects with the API's words.
+  getArchiveEvents?(sessionId: string): Promise<CockpitEvent[]>;
   // A source that keeps a record has this: every event of one session, oldest
   // first, as the API sends them. Rejects with the API's words. onProgress is
   // told how many events have been read after each page; aborting signal

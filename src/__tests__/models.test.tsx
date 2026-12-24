@@ -48,6 +48,39 @@ describe('The agent form and the list of models', () => {
     { name: 'codex', label: 'Codex', found: true, runners: [], access: [{ kind: 'subscription', label: 'ChatGPT sign-in', models: [], any_model: true }] } as Harness,
   ];
 
+  it('keeps focus on Model and exposes the active suggestion as the list filters', async () => {
+    const { container, unmount } = await render(
+      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} />,
+    );
+    const input = container.querySelector<HTMLInputElement>('input[name="model"]')!;
+    const press = (key: string) => act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    });
+    const target = (attr: string) => document.getElementById(input.getAttribute(attr) ?? '');
+    const active = () => target('aria-activedescendant')?.getAttribute('data-value');
+
+    await focus(input);
+    expect(target('aria-controls')?.getAttribute('role')).toBe('listbox');
+    expect(input.hasAttribute('aria-activedescendant')).toBe(false);
+    await press('ArrowUp');
+    expect(active()).toBe('haiku');
+    await press('ArrowDown');
+    expect(active()).toBe('sonnet');
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('');
+
+    // Row zero still exists after filtering, but now it holds a different model.
+    await typeIn(input, 'op');
+    expect(input.hasAttribute('aria-activedescendant')).toBe(false);
+    await press('ArrowDown');
+    expect(active()).toBe('opus');
+    await press('Enter');
+    expect(input.value).toBe('opus');
+    expect(input.hasAttribute('aria-controls')).toBe(false);
+    expect(input.hasAttribute('aria-activedescendant')).toBe(false);
+    unmount();
+  });
+
   it('offers the list read for the harness and access, reads it again on Refresh and on a new harness, and saves a typed name or none', async () => {
     const lists: Record<string, ModelList> = {
       claude: { harness: 'claude', access: 'subscription', models: [{ id: 'sonnet' }, { id: 'opus' }, { id: 'haiku' }], source: 'fixed' },

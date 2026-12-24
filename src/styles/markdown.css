@@ -11,11 +11,11 @@
 .md-reply .md-h2 { font-size: 1.125em; }
 .md-reply .md-h3 { font-size: 1em; }
 .md-reply .md-h4, .md-reply .md-h5, .md-reply .md-h6 { font-size: 1em; font-weight: 600; color: var(--ink2); }
-.md-reply ul, .md-reply ol { margin: 0 0 0.5rem; padding-left: 1.375rem; }
+.md-reply ul, .md-reply ol { margin: 0 0 0.5rem; padding-inline-start: 1.375rem; }
 .md-reply li { margin: 0.125rem 0; }
 .md-reply li > p { margin: 0 0 0.25rem; }
 .md-reply li > ul, .md-reply li > ol { margin: 0.125rem 0 0; }
-.md-reply blockquote { margin: 0 0 0.5rem; padding: 0 0 0 0.75rem; border-left: 3px solid var(--line2); color: var(--ink2); }
+.md-reply blockquote { margin: 0 0 0.5rem; padding: 0; padding-inline-start: 0.75rem; border-inline-start: 3px solid var(--line2); color: var(--ink2); }
 .md-reply hr { border: 0; border-top: 1px solid var(--line); margin: 0.75rem 0; }
 .md-reply a { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
 .md-reply a:hover { color: var(--ink); }
@@ -32,10 +32,21 @@
 /* A table scrolls sideways when it is wider than the chat. */
 .md-reply .md-table { margin: 0 0 0.625rem; max-width: 100%; overflow-x: auto; }
 .md-reply table { border-collapse: collapse; font-size: 0.9em; }
-.md-reply th, .md-reply td { border: 1px solid var(--line); padding: 0.25rem 0.625rem; text-align: left; vertical-align: top; overflow-wrap: normal; }
+.md-reply th, .md-reply td { border: 1px solid var(--line); padding: 0.25rem 0.625rem; text-align: start; vertical-align: top; overflow-wrap: normal; }
 .md-reply th { background: var(--code-bg); font-weight: 600; }
 .md-reply .md-cut { margin: 0; color: var(--ink3); }
 
 /* A link to a local file is not a browser link: its words, then its path, quiet; the full path on hover. */
 .md-reply .md-file { cursor: default; }
 .md-reply .md-file .md-file-path { color: var(--ink3); font-size: 0.85em; }
+
+/* A copy button for the whole reply: its own row under the reply, so it
+   never covers a fenced block's copy button. The row always keeps its
+   place in the flow, so showing the button on hover or focus never
+   shifts the turns below; on touch devices (no hover) it stays visible. */
+.m-copy-row { display: flex; justify-content: flex-end; }
+.m-copy-row .copy { opacity: 0; }
+.md-reply:hover .m-copy-row .copy, .md-reply:focus-within .m-copy-row .copy { opacity: 1; }
+@media (hover: none) {
+  .m-copy-row .copy { opacity: 1; }
+}

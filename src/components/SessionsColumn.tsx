@@ -7,6 +7,8 @@ import { useNow } from '../utils/useNow';
 import { formatAgo, formatCost, formatTokens } from '../utils/format';
 import { Cost } from './Cost';
 import { CopyButton, MapIcon, MenuIcon, PencilIcon, SessionStatus } from './Icons';
+import { oldWord } from '../data/oldSession';
+import { turnAtWork } from '../data/turnState';
 import { doingLook, endedState, TreeNode } from '../data/tree';
 import { TitleEdit } from './TitleEdit';
 
@@ -26,6 +28,7 @@ interface SessionsColumnProps {
   onNewSession?: () => void;
   // True when the service has no sessions at all.
   empty?: boolean;
+  emptyState?: React.ReactNode;
   // No agent is saved yet, on a service that keeps them: New waits for one.
   noAgentYet?: boolean;
   // The latest turn of each session with its events, from the stream: how
@@ -64,6 +67,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
   onMap,
   onNewSession,
   empty,
+  emptyState,
   live,
   onRename,
   agents,
@@ -140,7 +144,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         )}
         {/* The line names the New button only when it is there. With no agent
             saved it is not: the first step is an agent. */}
-        {empty && (
+        {empty && (emptyState ?? (
           <p className="empty">
             {onNewSession
               ? `No ${SESSIONS} yet. Press New and pick a folder to start one.`
@@ -148,7 +152,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
                 ? `No ${SESSIONS} yet. Add an agent first.`
                 : `No ${SESSIONS} yet.`}
           </p>
-        )}
+        ))}
         {/* One agent picked and none of its sessions shown: say so. */}
         {!empty && listAgent !== null && sessions.length === 0 && (
           <p className="empty no-agent-sessions">No {SESSIONS} of {agents?.find((a) => a.id === listAgent)?.name ?? 'this agent'}.</p>
@@ -163,6 +167,9 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
           const node = nodeOf?.(s.id);
           const look = node?.live ? doingLook(node, liveNow) : undefined;
           const running = node ? node.live : !!s.open || !!status;
+          // Old only with nothing running or waiting. Without a node, the row's
+          // own state says whether a turn is queued or at work.
+          const busy = running || !!status || (!node && !!s.state && (turnAtWork(s.state) || s.state === 'submitted'));
           // Nothing under way: how its latest turn ended, from the tree (the
           // turn list wins over a row that has not caught up), as on the map.
           const shownState = node && !node.live && (node.ended ?? s.state) ? endedState(node) : s.state;
@@ -180,7 +187,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
           // While its turn runs, the cost moves to the title line (as in the sketch).
           // The selected card's name starts a rename when clicked.
           {/* One slot of status marks after the name: running dot, state,
-              archived lock. The mode is the agent's, shown on its card. It goes inside the title span so it
+              archived lock or old. The mode is the agent's, shown on its card. It goes inside the title span so it
               flows right after the last word when the name wraps to two lines. */}
           const statusIcons = (
             <SessionStatus
@@ -188,6 +195,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
               tone={look?.cls}
               word={look?.word}
               lock={s.archived ? 'Archived' : null}
+              old={busy ? null : oldWord(s.last, now)}
               state={shownState}
             />
           );

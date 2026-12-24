@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConvoColumn, Pending, QUEUED_POLL_MS } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { createEmptyUsage, turnDetail } from '../data/turns';
-import { MessageState, STEER_API, steerOf, takesSteer } from '../data/steer';
+import { MessageState, noteBytes, STEER_API, steerOf, takesSteer } from '../data/steer';
 import { SavedAgent, SessionDetail, Started, Turn } from '../types';
 import { click, ev, render } from './helpers';
 
@@ -111,6 +111,35 @@ describe('steer', () => {
     expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: 'x'.repeat(2048) }).steer).toBe(true);
     expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: 'x'.repeat(2049) }).steer).toBe(false);
     expect(steerOf({ steers: true, running, agent: 'a_rev', command: false, text: 'hi' }).steer).toBe(false);
+  });
+
+  it('the space around a message does not count toward a note, as the service trims it first', async () => {
+    // queue/notes.go noteText trims the message before it counts its bytes,
+    // so 2048 bytes and the newline a paste leaves after them make a note.
+    const running = { agent: 'claude', agentId: 'claude' };
+    const text = `${'x'.repeat(2048)}\n`;
+    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text }).steer).toBe(true);
+    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `  ${'x'.repeat(2048)}  \n\n` }).steer).toBe(true);
+    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `${'x'.repeat(2049)}\n` }).steer).toBe(false);
+    const r = await render(<ConvoColumn session={session([turn(1), turn(2, { state: 'working' })])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers />);
+    await type(r.container, text);
+    expect(goLabel(r.container)).toBe('Send');
+    expect(whyLine(r.container)).toBeNull();
+    r.unmount();
+  });
+
+  it('the space trimmed is the service\'s (Go unicode.IsSpace), not JavaScript trim()', () => {
+    // Go's strings.TrimSpace keeps U+FEFF and takes U+0085; trim() does the
+    // opposite. The cockpit sends the draft as typed, so it measures it as
+    // noteText will.
+    const running = { agent: 'claude', agentId: 'claude' };
+    const x = 'x'.repeat(2048);
+    expect(noteBytes(`\uFEFF${x}`)).toBe(2051);
+    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `\uFEFF${x}` }).steer).toBe(false);
+    expect(noteBytes(`\u0085${x}\u0085`)).toBe(2048);
+    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `\u0085${x}\u0085` }).steer).toBe(true);
+    expect(noteBytes(`\u00a0\u3000\t${x}\u2028\r\n`)).toBe(2048);
+    expect(noteBytes(`a \u00a0b`)).toBe(5);
   });
 
   it('a busy agy turn takes no note: the box queues and says why in one line, only on a service that steers', async () => {
