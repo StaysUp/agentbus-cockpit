@@ -173,9 +173,11 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 // The first n UTF-16 units of s, shorter when the cut would land inside a
 // character: half an emoji shows as "�", half a flag as a letter in a box.
+// Whether a character ends at n depends only on the text before n and the
+// character at n, so the first n + 2 units decide the cut, however long s is.
 export function clip(s: string, n: number): string {
   if (n <= 0 || n >= s.length) return s.slice(0, n);
-  return s.slice(0, graphemes.segment(s).containing(n)!.index);
+  return s.slice(0, graphemes.segment(s.slice(0, n + 2)).containing(n)!.index);
 }
 
 // The last n UTF-16 units of s, shorter when the cut would land inside a
