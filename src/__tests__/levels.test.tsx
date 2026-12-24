@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { callGroups } from '../data/turns';
-import { DataSource, SessionSummary } from '../types';
+import { CockpitEvent, DataSource, SessionSummary } from '../types';
 import { click, ev, flush, jsonl, render, openCall, openSession, panelOpen, shownSession } from './helpers';
 
 // One session, two turns. Turn 1 makes two model calls; the first asks for two
@@ -412,6 +412,23 @@ describe('the model call panel', () => {
       a.r.unmount();
     },
   );
+
+  // Call 1 of turn 1. Without usage its tokens are not known: a dash, as the
+  // call panel shows them. A count of 0 is known.
+  const zero = { input_tokens: 0, output_tokens: 0 };
+  it.each([
+    ['a reply without usage', (e: CockpitEvent) => [{ ...e, usage: undefined }], ['—', '—', '—']],
+    ['no reply yet', () => [], ['—', '—', '—']],
+    ['a reply that used 0 tokens', (e: CockpitEvent) => [{ ...e, usage: zero }], ['0', '0', '0']],
+  ])('the model call list shows the tokens of %s', async (_name, reply, expected) => {
+    const record = events().flatMap((e) => (e.seq === 4 ? reply(e) : [e]));
+    const a = await app(new ReplayDataSource(jsonl(record)));
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent!.startsWith('Model calls')));
+    const heads = a.qa('#d-body th').map((th) => th.textContent);
+    const cells = a.q('#d-body tbody tr.ev')!.querySelectorAll('td');
+    expect(['In', 'Cache', 'Out'].map((h) => cells[heads.indexOf(h)].textContent)).toEqual(expected);
+    a.r.unmount();
+  });
 
   it('shows the call strip and the Reply, Sent and Context tabs', async () => {
     const a = await app();
