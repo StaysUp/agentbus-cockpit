@@ -168,7 +168,9 @@ interface ConvoColumnProps {
   // While the conversation has work not yet in the person's folder: how many
   // files, and Review, which opens the apply preview in the right panel.
   // tooBig: the copy has too many files to track, so no count and no Review.
-  applyBar?: { count: number; onReview: () => void; tooBig?: boolean } | null;
+  // failed: the changes could not be read, in the API's words, with a way to
+  // read them again.
+  applyBar?: { count: number; onReview: () => void; tooBig?: boolean; failed?: { error: string; retry: () => void } } | null;
   // approvals, when set, is the commands of this session waiting for a person,
   // shown at the top of the conversation (the ask approvals card).
   approvals?: React.ReactNode;
@@ -1983,6 +1985,16 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               ●
             </span>
             <span className="ab-text">{TOO_BIG}</span>
+          </div>
+        ) : applyBar?.failed ? (
+          <div className="apply-bar failed" role="status">
+            <span className="ab-dot" aria-hidden="true">
+              ●
+            </span>
+            <span className="ab-text">The changes could not be read: {applyBar.failed.error}</span>
+            <Button kind="link" className="ab-review" onClick={applyBar.failed.retry}>
+              Try again
+            </Button>
           </div>
         ) : applyBar && applyBar.count > 0 && (
           <div className="apply-bar">
