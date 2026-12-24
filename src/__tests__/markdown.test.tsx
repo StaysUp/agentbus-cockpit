@@ -38,6 +38,13 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('does not close an outer fence with a sub-four-column opener on a fence indented four columns', async () => {
+    const r = await md(' ```markdown\nouter\n    ```\ninner\n```');
+    const codes = Array.from(r.container.querySelectorAll('pre > code')).map((c) => c.textContent);
+    expect(codes).toEqual(['outer\n   ```\ninner']);
+    r.unmount();
+  });
+
   it('does not close an outer fence on a leading tab', async () => {
     const r = await md('```markdown\nouter\n\t```\ninner\n```');
     const codes = Array.from(r.container.querySelectorAll('pre > code')).map((c) => c.textContent);

@@ -32,7 +32,9 @@ function closingFence(line: string, mark: string, openerPad: string): boolean {
   let i = 0;
   while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;
   const pad = line.slice(0, i);
-  if (indentOf(pad) >= indentOf(openerPad) + 4) return false;
+  const openerIndent = indentOf(openerPad);
+  const limit = openerIndent >= 4 ? openerIndent + 4 : 4;
+  if (indentOf(pad) >= limit) return false;
   const rest = line.slice(i);
   const fence = /^(`+|~+)[ \t]*$/.exec(rest);
   return !!fence && fence[1][0] === mark[0] && fence[1].length >= mark.length;
