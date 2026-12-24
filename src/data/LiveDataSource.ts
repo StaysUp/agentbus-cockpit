@@ -578,18 +578,43 @@ export class LiveDataSource implements DataSource {
     return packageOf(await res.json());
   }
 
+  // GET /api/v0/agents/<id>: one saved agent, with its version from the body or ETag.
+  async getAgent(id: string): Promise<SavedAgent> {
+    const res = await fetch(`${this.baseUrl}/api/v0/agents/${encodeURIComponent(id)}`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    const ag = (await res.json()) as SavedAgent;
+    const tag = res.headers.get('ETag');
+    return ag.version || !tag ? ag : { ...ag, version: unquoted(tag) };
+  }
+
   // PUT /api/v0/agents/<id>: the agent's fields replaced, its id kept.
-  async updateAgent(id: string, f: AgentFields): Promise<SavedAgent> {
-    return this.send('PUT', `/api/v0/agents/${encodeURIComponent(id)}`, f);
+  // Sends If-Match when the read agent carried a version.
+  async updateAgent(id: string, f: AgentFields, version?: string): Promise<SavedAgent> {
+    const headers: Record<string, string> = { ...this.headers(), 'Content-Type': 'application/json' };
+    if (version) headers['If-Match'] = quoted(version);
+    const res = await fetch(`${this.baseUrl}/api/v0/agents/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(f),
+    });
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    const ag = (await res.json()) as SavedAgent;
+    const tag = res.headers.get('ETag');
+    return ag.version || !tag ? ag : { ...ag, version: unquoted(tag) };
   }
 
   // DELETE /api/v0/agents/<id>: 204. Its sessions stay.
-  async removeAgent(id: string): Promise<void> {
+  // Sends If-Match when the read agent carried a version.
+  async removeAgent(id: string, version?: string): Promise<void> {
+    const headers: Record<string, string> = { ...this.headers() };
+    if (version) headers['If-Match'] = quoted(version);
     const res = await fetch(`${this.baseUrl}/api/v0/agents/${encodeURIComponent(id)}`, {
       method: 'DELETE',
-      headers: this.headers(),
+      headers,
     });
-    if (!res.ok) throw new Error(await apiError(res));
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
   }
 
   // The apps control serves: the list as facts only, then one app's full
@@ -1521,6 +1546,11 @@ function secretPath(name: string): string {
 // A version as If-Match takes it: in double quotes, once.
 function quoted(v: string): string {
   return v.startsWith('"') || v.startsWith('W/') ? v : `"${v}"`;
+}
+
+// Strip weak/quote wrappers from an ETag header value.
+function unquoted(tag: string): string {
+  return tag.replace(/^W\//, '').replace(/^"|"$/g, '');
 }
 
 async function apiError(res: Response): Promise<string> {

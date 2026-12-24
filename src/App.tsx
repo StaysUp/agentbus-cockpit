@@ -1509,8 +1509,13 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       live = false;
     };
   }, [dataSource]);
-  const removeAgent = async (id: string) => {
-    await dataSource.removeAgent!(id);
+  const removeAgent = async (id: string, version?: string) => {
+    try {
+      await dataSource.removeAgent!(id, version);
+    } catch (e) {
+      if ((e as { status?: number } | null)?.status === 412) setAgentsKey((k) => k + 1);
+      throw e;
+    }
     setAgentsKey((k) => k + 1);
   };
   // A draft's first message: the session and its first turn. The one place
@@ -2117,7 +2122,17 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     <AgentsDialog
       loadHarnesses={loadHarnesses}
       createAgent={(f) => dataSource.createAgent!(f)}
-      updateAgent={(id, f) => dataSource.updateAgent!(id, f)}
+      updateAgent={(id, f, version) => dataSource.updateAgent!(id, f, version)}
+      reloadAgent={
+        dataSource.getAgent
+          ? async (id) => {
+              const fresh = await dataSource.getAgent!(id);
+              setAgentsDialog((d) => (d ? { ...d, edit: fresh, stale: false } : d));
+              return fresh;
+            }
+          : undefined
+      }
+      onChanged={() => setAgentsKey((k) => k + 1)}
       secrets={secrets}
       onOpenSecrets={openSecrets}
       loadModels={dataSource.getModels ? loadModels : undefined}
