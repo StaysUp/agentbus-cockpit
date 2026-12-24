@@ -477,6 +477,9 @@ export interface SavedAgent extends Omit<AgentFields, 'mode'> {
   // The package it was made from, once, read-only (DESIGN_packages 6.2).
   // Absent on an agent made without one.
   from?: MadeFrom;
+  // The agent's version (GET /api/v0/agents, or ETag on GET /api/v0/agents/{id}).
+  // Sent quoted in If-Match on PUT and DELETE; absent on an older service.
+  version?: string;
 }
 
 // POST /api/v0/turns: a saved agent and a folder, with the first message.
@@ -1088,8 +1091,9 @@ export interface DataSource {
   // has no packages route (404). GET /api/v0/packages/agent/{name}: one.
   listAgentPackages?(): Promise<PackageSummary[]>;
   getAgentPackage?(name: string): Promise<AgentPackage>;
-  updateAgent?(id: string, f: AgentFields): Promise<SavedAgent>;
-  removeAgent?(id: string): Promise<void>;
+  getAgent?(id: string): Promise<SavedAgent>;
+  updateAgent?(id: string, f: AgentFields, version?: string): Promise<SavedAgent>;
+  removeAgent?(id: string, version?: string): Promise<void>;
   // A control that adds the person's own subscription to their runners'
   // calls has these: the subscriptions (null when the service keeps none),
   // a connect started with the harness's own login, its output with the

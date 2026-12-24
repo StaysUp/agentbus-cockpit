@@ -27,11 +27,13 @@ import { readRoleFile } from "../data/roleFile";
 interface AgentsDialogProps {
   loadHarnesses: () => Promise<Harness[]>;
   createAgent: (f: AgentCreate) => Promise<SavedAgent>;
-  updateAgent: (id: string, f: AgentFields) => Promise<SavedAgent>;
+  updateAgent: (id: string, f: AgentFields, version?: string) => Promise<SavedAgent>;
+  // Read the edited agent again after a change elsewhere (412 or stale notice).
+  reloadAgent?: (id: string) => Promise<SavedAgent>;
   onClose: () => void;
   // The agent to edit; absent, the form makes a new one.
   edit?: SavedAgent;
-  // Called after a save, so other screens can list the agents again.
+  // Called after a save or reload, so other screens can list the agents again.
   onChanged?: () => void;
   // The secrets control keeps (GET /api/v0/secrets): whether the key of an
   // agent on OpenRouter or a vendor's API key is set. onOpenSecrets opens
@@ -189,6 +191,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   loadHarnesses,
   createAgent,
   updateAgent,
+  reloadAgent,
   onClose,
   edit,
   onChanged,
@@ -202,10 +205,14 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 }) => {
   const [harnesses, setHarnesses] = useState<Harness[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // The snapshot the form was loaded from, updated when reloaded after a 412.
+  const [loaded, setLoaded] = useState<SavedAgent | undefined>(edit);
   // The form, once the harnesses are known.
   const [form, setForm] = useState<FormState | null>(null);
-  const editing = edit?.id ?? null;
+  const editing = loaded?.id ?? null;
   const [busy, setBusy] = useState(false);
+  const [reloading, setReloading] = useState(false);
+  const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The package the form was filled from; null starts blank, as before.
   const [pkg, setPkg] = useState<AgentPackage | null>(null);
@@ -215,6 +222,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const roleInput = useRef<HTMLInputElement>(null);
   const [roleBusy, setRoleBusy] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -408,17 +422,39 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     setError(null);
     let saved = false;
     try {
-      if (editing) await updateAgent(editing, fields(form));
+      if (editing) await (loaded?.version ? updateAgent(editing, fields(form), loaded.version) : updateAgent(editing, fields(form)));
       else await createAgent(pkg ? fromPackageBody(pkg, fields(form)) : fields(form));
       saved = true;
     } catch (err) {
       setError((err as Error).message);
+      if ((err as { status?: number } | null)?.status === 412) {
+        setConflict(true);
+        onChanged?.();
+      }
     } finally {
       setBusy(false);
     }
     if (saved) {
       onChanged?.();
       onClose();
+    }
+  };
+
+  const reload = async () => {
+    if (!editing || !reloadAgent || busy || reloading) return;
+    setReloading(true);
+    setError(null);
+    try {
+      const fresh = await reloadAgent(editing);
+      if (!alive.current) return;
+      setLoaded(fresh);
+      setForm(formOf(fresh));
+      setConflict(false);
+      onChanged?.();
+    } catch (err) {
+      if (alive.current) setError((err as Error).message);
+    } finally {
+      if (alive.current) setReloading(false);
     }
   };
 
@@ -450,11 +486,11 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // whatever came next.
   return (
     <Dialog
-      title={editing ? `Edit ${edit?.name}` : "New agent"}
+      title={editing ? `Edit ${loaded?.name}` : "New agent"}
       label={editing ? "Edit agent" : "New agent"}
       className="agents-dialog"
       onClose={onClose}
-      busy={busy || roleBusy}
+      busy={busy || roleBusy || reloading}
     >
         {loadError && <Notice kind="error">{loadError}</Notice>}
         {!form && !loadError && <Loading />}
@@ -463,8 +499,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
           <form className="agent-form" onSubmit={save}>
             {/* While a save is in flight nothing in the form changes: the
                 answer closes the form with what was sent. */}
-            <fieldset className="ad-set" disabled={busy || roleBusy}>
-              {edit && <MadeFrom agent={edit} />}
+            <fieldset className="ad-set" disabled={busy || roleBusy || reloading}>
+              {loaded && <MadeFrom agent={loaded} />}
               {!editing && loadPackages && readPackage && (
                 <PackagePicker
                   load={loadPackages}
@@ -680,14 +716,23 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   </span>
                 )}
               </label>
-              {stale && !busy && (
+              {(stale || conflict) && !busy && (
                 <Notice kind="warn" className="ad-stale" role="status">
-                  Changed elsewhere since you opened it. Saving writes what this form holds.
+                  Changed elsewhere since you opened it.
+                  {!loaded?.version && " Saving writes what this form holds."}
+                  {reloadAgent && (
+                    <>
+                      {" "}
+                      <Button kind="link" className="ad-reload" onClick={reload} disabled={reloading}>
+                        {reloading ? "Reloading…" : "Reload"}
+                      </Button>
+                    </>
+                  )}
                 </Notice>
               )}
               {error && <Notice kind="error">{error}</Notice>}
               <DialogActions>
-                <Button kind="primary" type="submit" className="ad-save" disabled={busy || readingPkg || roleBusy || !form.harness || !form.access}>
+                <Button kind="primary" type="submit" className="ad-save" disabled={busy || readingPkg || roleBusy || reloading || !form.harness || !form.access}>
                   {busy ? "Saving…" : editing ? "Save" : "Create agent"}
                 </Button>
               </DialogActions>

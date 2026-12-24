@@ -24,7 +24,7 @@ interface AgentsColumnProps {
   // with the API's words when it is refused.
   onAddAgent?: () => void;
   onEditAgent?: (agent: SavedAgent) => void;
-  onRemoveAgent?: (agentId: string) => Promise<void>;
+  onRemoveAgent?: (agentId: string, version?: string) => Promise<void>;
   // Removing an agent removes its own home too (data/lifecycle.ts).
   removesHome?: boolean;
   // Given only when the source serves apps (GET /api/v0/tools): opens the Apps page.
@@ -153,7 +153,7 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
           }
           action="Remove"
           busyAction="Removing…"
-          onConfirm={() => onRemoveAgent(removing.id)}
+          onConfirm={() => (removing.version ? onRemoveAgent(removing.id, removing.version) : onRemoveAgent(removing.id))}
           onClose={() => setRemoving(null)}
         />
       )}
