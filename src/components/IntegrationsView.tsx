@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  goesElsewhere,
+  hostsOf,
   Integration,
   IntegrationPackage,
   IntegrationsApi,
@@ -15,7 +17,7 @@ import { CardHead } from './ConnectStep';
 import { Button, FieldLabel, NewButton, Select } from './Controls';
 import { ConfirmDialog, Dialog, DialogActions } from './Dialog';
 import { CopyButton } from './Icons';
-import { Loading, Notice } from './Notice';
+import { Loading, Notice, WithCode } from './Notice';
 import { ColHead } from './PageFrame';
 import type { SecretsApi } from './SecretsPage';
 
@@ -83,6 +85,17 @@ export function useIntegrations(source: Pick<DataSource, 'integrations'> | undef
 const statusOf = (e: unknown) => (e as { status?: number } | null)?.status;
 const titleOf = (i: Integration) => i.title || i.name;
 
+// A save the person said no to: nothing was kept or sent.
+export const saidNo = (e: unknown) => (e as { notSent?: unknown } | null)?.notSent === true;
+
+// The question a token's save waits on: may it go to these hosts?
+interface HostsAsk {
+  title: string;
+  why: string;
+  hosts: string[];
+  answer: (yes: boolean) => void;
+}
+
 interface Loaded {
   list: Integration[];
   packages: IntegrationPackage[];
@@ -126,16 +139,58 @@ export const IntegrationsView: React.FC<{
     };
   }, [reload]);
 
+  // Every save of a token goes through here. One the service refused because
+  // the integration is kept at another address asks the person once, with the
+  // hosts the list gives, and goes again with those only on their yes.
+  const [ask, setAsk] = useState<HostsAsk | null>(null);
+  const [went, setWent] = useState<string | null>(null);
+  const asked = useRef<HostsAsk | null>(null);
+  // Leaving the page is a no.
+  useEffect(() => () => asked.current?.answer(false), []);
+  const tokenSecrets = useMemo<SecretsApi>(() => {
+    const said = (st: SecretStatus) => {
+      const i = st.integration;
+      if (i?.hosts?.length) setWent(`The ${i.title || i.name} token goes to ${i.hosts.join(', ')}.`);
+      return st;
+    };
+    return {
+      list: secrets.list,
+      remove: secrets.remove,
+      put: async (n, v, version) => {
+        setWent(null);
+        try {
+          return said(await secrets.put(n, v, version));
+        } catch (e) {
+          if (!goesElsewhere(e) || !api) throw e;
+          const i = (await api.list().catch(() => [])).find((x) => x.secret === n);
+          const hosts = i ? hostsOf(i) : [];
+          if (!i || hosts.length === 0) throw e;
+          // One question at a time: a newer one is a no to the one before.
+          asked.current?.answer(false);
+          const yes = await new Promise<boolean>((answer) => {
+            asked.current = { title: titleOf(i), why: (e as Error).message, hosts, answer };
+            setAsk(asked.current);
+          });
+          if (!yes) throw Object.assign(new Error('Nothing was kept or sent.'), { status: 409, notSent: true });
+          return said(await secrets.put(n, v, version, hosts));
+        }
+      },
+    };
+  }, [secrets, api]);
+
   // The rows' writes also change whether an integration is ready.
   const rowSecrets = useMemo<SecretsApi>(() => {
     const then = <T,>(p: Promise<T>) => p.finally(() => void reload());
     return {
       list: secrets.list,
-      put: (n, v, version) => then(secrets.put(n, v, version)),
-      remove: (n, version) => then(secrets.remove(n, version)),
+      put: (n, v, version) => then(tokenSecrets.put(n, v, version)),
+      remove: (n, version) => {
+        setWent(null);
+        return then(tokenSecrets.remove(n, version));
+      },
     };
     // tokensKey: a new object makes the rows read the list again.
-  }, [secrets, reload, tokensKey]);
+  }, [secrets.list, tokenSecrets, reload, tokensKey]);
   const changed = useCallback(() => {
     setTokensKey((k) => k + 1);
     void reload();
@@ -156,6 +211,11 @@ export const IntegrationsView: React.FC<{
           </Notice>
         )}
         {note && <Notice kind="warn">{note}</Notice>}
+        {went && (
+          <p className="nd-note int-went" role="status">
+            {went}
+          </p>
+        )}
         {!data && !error && <Loading />}
         {data && (
           <>
@@ -177,10 +237,21 @@ export const IntegrationsView: React.FC<{
           </>
         )}
       </div>
-      {adding && api && data && (
+      {adding && api && data && api.simple && (
+        <SaveTokenDialog
+          api={api}
+          asking={!!ask}
+          secrets={tokenSecrets}
+          packages={left}
+          kept={data.secrets}
+          onChanged={changed}
+          onClose={() => setAdding(false)}
+        />
+      )}
+      {adding && api && data && !api.simple && (
         <AddDialog
           api={api}
-          secrets={secrets}
+          secrets={tokenSecrets}
           packages={left}
           kept={data.secrets}
           onChanged={changed}
@@ -189,6 +260,35 @@ export const IntegrationsView: React.FC<{
             setNote(i.refused?.length ? `${titleOf(i)} sent these tools with a credential in them, so agents do not get them: ${i.refused.join(', ')}.` : null);
           }}
           onClose={() => setAdding(false)}
+        />
+      )}
+      {ask && (
+        <ConfirmDialog
+          className="int-hosts-ask"
+          title={`Send the ${ask.title} token there?`}
+          line={
+            <>
+              <p>{ask.why}</p>
+              <div className="kvs">
+                <span>It goes to</span>
+                <span className="int-hosts">
+                  {ask.hosts.map((h) => (
+                    <div key={h}>
+                      <code>{h}</code>
+                    </div>
+                  ))}
+                </span>
+              </div>
+            </>
+          }
+          action="Send it there"
+          busyAction="Sending…"
+          onConfirm={async () => ask.answer(true)}
+          onClose={() => {
+            // After a yes this changes nothing: it is answered once.
+            ask.answer(false);
+            setAsk(null);
+          }}
         />
       )}
       {removing && api && (
@@ -206,6 +306,7 @@ export const IntegrationsView: React.FC<{
           onConfirm={async () => {
             try {
               await api.remove(removing.name);
+              setWent(null);
             } catch (e) {
               // Already removed is what was asked for. Any other refusal may
               // have done a part, so what is left is read again.
@@ -393,7 +494,7 @@ const AddDialog: React.FC<{
     onChanged();
     if (!alive.current) return;
     setBusy(false);
-    if ('why' in added) setOutcome(added);
+    if ('token' in added) setOutcome(added);
     else onAdded(added);
   };
 
@@ -536,6 +637,166 @@ const AddDialog: React.FC<{
       <DialogActions>
         <Button kind="primary" className="int-add" onClick={() => void submit()} disabled={busy || !ready}>
           {busy ? 'Adding…' : 'Add'}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+};
+
+// How long a save may take: the service reads the tools with the token, 30
+// seconds at most, so a little more.
+const CHECK_S = 35;
+
+// 0.7.3: one step. The token is saved, and the save adds the integration: the
+// service reads its tools with it once and says whether it is ready, and why
+// not. No repository: the token's own rights decide what it reaches. A token
+// kept from before can be tried again without typing it.
+const SaveTokenDialog: React.FC<{
+  api: IntegrationsApi;
+  // The person is asked where the token may go: no check runs meanwhile.
+  asking: boolean;
+  secrets: SecretsApi;
+  packages: IntegrationPackage[];
+  kept: SecretStatus[];
+  onChanged: () => void;
+  onClose: () => void;
+}> = ({ api, asking, secrets, packages, kept, onChanged, onClose }) => {
+  const [offered] = useState(packages);
+  const [picked, setPicked] = useState(offered[0].package);
+  const pkg = offered.find((p) => p.package === picked) ?? offered[0];
+  const known = KNOWN[pkg.package];
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [left, setLeft] = useState(CHECK_S);
+  // What the last try did: ready, or not and why, or the API's refusal.
+  const [said, setSaid] = useState<{ ready: boolean; why?: string; kept?: boolean } | null>(null);
+  const busyRef = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!busy || asking) return;
+    setLeft(CHECK_S);
+    const t = setInterval(() => setLeft((n) => Math.max(0, n - 1)), 1000);
+    return () => clearInterval(t);
+  }, [busy, asking]);
+  const secret = pkg.secret ?? `integration/${pkg.name}`;
+  const current = kept.find((s) => s.name === secret && s.set);
+  // Kept since it opened: a save keeps the token whatever the service said.
+  const [keptNow, setKeptNow] = useState<Record<string, string | undefined>>({});
+  const isKept = !!pkg.secret_set || pkg.package in keptNow;
+  const again = isKept && !token.trim();
+
+  const run = async (step: () => Promise<{ ready: boolean; why?: string; kept?: boolean }>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setSaid(null);
+    let out: { ready: boolean; why?: string; kept?: boolean };
+    let no = false;
+    try {
+      out = await step();
+    } catch (e) {
+      no = saidNo(e);
+      out = { ready: false, why: (e as Error).message };
+    }
+    busyRef.current = false;
+    onChanged();
+    if (!alive.current) return;
+    setBusy(false);
+    if (out.ready || no) onClose();
+    else setSaid(out);
+  };
+  const save = () =>
+    run(async () => {
+      // The token leaves the page as it is sent, whatever the answer.
+      const value = token.trim();
+      setToken('');
+      const st = await secrets.put(secret, value, pkg.package in keptNow ? keptNow[pkg.package] : current?.version);
+      setKeptNow((m) => ({ ...m, [pkg.package]: st.version }));
+      const i = st.integration;
+      // Kept whatever it says: the reply is 200 when the service refused it.
+      return i ? { ready: i.ready, why: i.why, kept: true } : { ready: false, why: 'The token is kept, but AgentBus did not say what it did for the integration.', kept: true };
+    });
+  const retry = () =>
+    run(async () => {
+      const i = await api.add(pkg.package, {});
+      return { ready: i.ready !== false, why: i.why, kept: true };
+    });
+
+  return (
+    // Not a form, as a secret's row is not: a browser offers to save the
+    // password field of a form.
+    <Dialog title="New integration" onClose={onClose} busy={busy} className="int-dialog">
+      <div className="nd-field">
+        <FieldLabel name="Integration" />
+        {offered.length > 1 ? (
+          <Select
+            name="integration"
+            label="Integration"
+            value={pkg.package}
+            disabled={busy}
+            onChange={(v) => {
+              setPicked(v);
+              setToken('');
+              setSaid(null);
+            }}
+            options={offered.map((p) => ({ value: p.package, label: p.title }))}
+          />
+        ) : (
+          <div className="int-one">{pkg.title}</div>
+        )}
+        {/* Why a kept token is not ready yet; before one is saved there is nothing to say. */}
+        {pkg.secret_set && pkg.why && !said && <span className="nd-note int-why">{pkg.why}</span>}
+      </div>
+      <label>
+        <FieldLabel name="Token" optional={isKept} />
+        <input
+          type="password"
+          name="token"
+          placeholder={known?.placeholder}
+          value={token}
+          disabled={busy}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(e) => setToken(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            if (token.trim()) void save();
+          }}
+        />
+        {isKept && <span className="nd-note int-kept">{PRODUCT} keeps one. Leave this empty to try it again, or type another to replace it.</span>}
+        {known && (
+          <>
+            <span className="nd-note">{known.make}</span>
+            <span className="nd-note int-rights">Rights it needs: {known.rights}</span>
+          </>
+        )}
+      </label>
+      {busy && !asking && (
+        <Notice kind="warn" className="int-checking" role="status">
+          Checking the token with {pkg.title}. This can take up to {CHECK_S} seconds ({left} left).
+        </Notice>
+      )}
+      {said && (
+        <Notice kind="error" className="int-outcome" role="alert">
+          {pkg.title}: not ready.{said.kept ? ' The token is kept.' : ''}
+          {said.why && (
+            <>
+              <br />
+              <WithCode text={said.why} />
+            </>
+          )}
+        </Notice>
+      )}
+      <DialogActions>
+        <Button kind="primary" className="int-add" onClick={() => void (again ? retry() : save())} disabled={busy || (!again && !token.trim())}>
+          {busy ? 'Checking…' : again ? 'Try again' : 'Save'}
         </Button>
       </DialogActions>
     </Dialog>

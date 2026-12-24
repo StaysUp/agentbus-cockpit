@@ -1,3 +1,5 @@
+import { ApiKeysApi } from '../data/apiKeys';
+import { AgentKey } from './ApiKeys';
 import React, { useEffect, useRef, useState } from "react";
 import { Button, buttonClass, Combo, ComboChoice, FieldLabel, Seg, Select } from "./Controls";
 import { Dialog, DialogActions } from "./Dialog";
@@ -52,6 +54,9 @@ interface AgentsDialogProps {
   // (PackagePicker). Absent: no Package field.
   loadPackages?: () => Promise<PackageSummary[]>;
   readPackage?: (name: string) => Promise<AgentPackage>;
+  // AgentBus's own keys: the agent's key's lines and what it inherits.
+  // Absent: a service whose keys hold no lines.
+  keys?: ApiKeysApi;
 }
 
 // What a harness, an access and a model are called on screen.
@@ -199,6 +204,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   loadModels,
   loadPackages,
   readPackage,
+  keys,
 }) => {
   const [harnesses, setHarnesses] = useState<Harness[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -685,6 +691,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   Changed elsewhere since you opened it. Saving writes what this form holds.
                 </Notice>
               )}
+              {keys && <AgentKey api={keys} keyId={edit?.key_id} />}
               {error && <Notice kind="error">{error}</Notice>}
               <DialogActions>
                 <Button kind="primary" type="submit" className="ad-save" disabled={busy || readingPkg || roleBusy || !form.harness || !form.access}>

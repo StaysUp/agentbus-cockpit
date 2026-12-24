@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Again, sendFailure } from '../data/unsent';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
 import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnOrigin, WorkspaceMode } from '../types';
@@ -147,6 +148,11 @@ interface ConvoColumnProps {
   // kept by the caller so it outlives a switch to another session and back.
   // onDraftChange hands back each change. Absent: kept here only.
   savedDraft?: string;
+  // By session, the message its box holds that was sent before (data/unsent.ts).
+  // Absent: kept here only.
+  again?: Map<string, Again>;
+  // What stands over the message box: the texts on offer.
+  offers?: React.ReactNode;
   onDraftChange?: (sessionId: string, text: string) => void;
   // The sessions this session asked (ask_agent, review_turn, run_command)
   // that are still under way (data/tree.ts runningAsks): one level only. Each
@@ -435,6 +441,8 @@ export interface Pending {
   turn?: string;
   // Why it failed, in the API's words.
   error?: string;
+  // How it failed (sendFailure in data/unsent.ts).
+  failure?: { maybe: boolean; sameKey: boolean };
   // Refused because the session gives more room than its agent's mode
   // (data/agentMode.ts): the agent, whose dialog the card links to.
   modeAgent?: string;
@@ -875,6 +883,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   prefill,
   onPrefillTaken,
   savedDraft,
+  again: keptAgain,
+  offers,
   onDraftChange,
   agents,
   agentDot,
@@ -908,7 +918,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const where = sessionWhere(modeOf(session), sessionFolder);
   const turnFolder = (t: Turn) => folderLabel(t.folder, t.folderRef, folders);
   const [draft, setDraft] = useState(savedDraft ?? '');
+  const [ownAgain] = useState(() => new Map<string, Again>());
+  const again = keptAgain ?? ownAgain;
   useEffect(() => {
+    if (draft === '') again.delete(session.id);
     onDraftChange?.(session.id, draft);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft, session.id]);
@@ -1411,12 +1424,17 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     const prompt = draft;
     const line = bangLine(prompt);
     if (!canSend || prompt.trim() === '') return;
+    // The same text again is the same message, as it was sent: its key makes
+    // the service answer for the turn it started, if it did. Edited, it is new.
+    const kept = again.get(session.id);
+    const same = kept?.prompt === prompt ? kept : undefined;
+    again.delete(session.id);
     const p: Pending = {
-      key: messageKey(),
+      key: same?.key ?? messageKey(),
       prompt,
       turnsAtSend: turnCount,
       state: 'sending',
-      agent: line !== null ? SHELL_HARNESS : firstMessageAgent,
+      agent: same ? same.agent : line !== null ? SHELL_HARNESS : firstMessageAgent,
     };
     setPending((list) => [...list, p]);
     setSendError(null);
@@ -1432,6 +1450,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     } catch (err) {
       set({
         state: 'failed',
+        failure: sendFailure(err),
         error: refusalText((err as Error).message, p.agent ?? ownAgent, nextName),
         ...(modeRefused(err, modeOf(session), ownSaved) ? { modeAgent: ownAgent } : {}),
       });
@@ -1443,6 +1462,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // after whatever is typed there.
   const takeBack = (p: Pending) => {
     setPending((list) => list.filter((x) => x.key !== p.key));
+    if (draft.trim() === '' && p.failure?.sameKey) again.set(session.id, { key: p.key, prompt: p.prompt, agent: p.agent, maybe: p.failure.maybe });
     setDraft((d) => (d.trim() === '' ? p.prompt : `${d}\n${p.prompt}`));
     inputRef.current?.focus();
   };
@@ -1977,6 +1997,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             </Button>
           </div>
         )}
+        {offers}
         <form className="box" onSubmit={send}>
           <textarea
             id="input"

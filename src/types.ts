@@ -5,7 +5,8 @@ import type { FolderInfo } from './data/folders';
 import type { FolderListing } from './data/folderBrowse';
 import type { TurnState } from './data/turnState';
 import type { MessageState, Sent } from './data/steer';
-import type { IntegrationsApi } from './data/integrations';
+import type { IntegrationsApi, SavedFor } from './data/integrations';
+import type { ApiKey, CostRow, KeyMade, KeyPolicy, KeyRequest, MadeKey } from './data/apiKeys';
 import type { AgentCreate, AgentPackage, MadeFrom, PackageSummary } from './data/packages';
 export interface Usage {
   input_tokens: number;
@@ -477,6 +478,8 @@ export interface SavedAgent extends Omit<AgentFields, 'mode'> {
   // The package it was made from, once, read-only (DESIGN_packages 6.2).
   // Absent on an agent made without one.
   from?: MadeFrom;
+  // Its own key, made with it (0.7.3): GET /api/v0/keys lists it.
+  key_id?: string;
 }
 
 // POST /api/v0/turns: a saved agent and a folder, with the first message.
@@ -923,6 +926,8 @@ export interface SecretStatus {
   source?: string;
   // Sent back in If-Match to replace or remove it.
   version?: string;
+  // On a save's reply (0.7.3): what it did for the secret's integration.
+  integration?: SavedFor;
 }
 
 // One command (or several, from one reply) a person must allow or refuse, as
@@ -1105,10 +1110,24 @@ export interface DataSource {
   // If-None-Match: * without a version, If-Match with one; removeSecret
   // sends If-Match. A refusal throws the API's words, with its status.
   listSecrets?(): Promise<SecretStatus[] | null>;
-  putSecret?(name: string, value: string, version?: string): Promise<SecretStatus>;
+  // hosts: where the person said an integration's token may go.
+  putSecret?(name: string, value: string, version?: string, hosts?: string[]): Promise<SecretStatus>;
   removeSecret?(name: string, version: string): Promise<void>;
   // The integrations (data/integrations.ts); null on a service without them.
   integrations?(): Promise<IntegrationsApi | null>;
+  // AgentBus's own keys and their lines (data/apiKeys.ts), for the Secrets
+  // page and an agent's page. takesKeyPolicy and takesCosts: whether the
+  // service has them, from its OpenAPI description. createApiKey's reply holds
+  // the key's value, once.
+  takesKeyPolicy?(): Promise<boolean>;
+  takesCosts?(): Promise<boolean>;
+  listApiKeys?(): Promise<ApiKey[]>;
+  ownApiKey?(): Promise<ApiKey>;
+  createApiKey?(req: KeyRequest): Promise<MadeKey>;
+  updateApiKey?(id: string, version: number, policy: KeyPolicy): Promise<ApiKey>;
+  apiKeyMade?(id: string): Promise<KeyMade>;
+  revokeApiKey?(id: string): Promise<void>;
+  listCosts?(by: 'acting_key' | 'starting_key' | 'agent', from: string): Promise<CostRow[]>;
   // The settings routes (/api/v0/settings), for the Settings page.
   getSettings?(): Promise<Versioned<SettingsInfo>>;
   getPolicy?(): Promise<Versioned<Policy>>;

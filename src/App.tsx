@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { noteAttention } from './utils/tabAttention';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn } from './components/AgentsColumn';
-import { agentNameOf, authorHarnesses, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
+import { agentNameOf, authorHarnesses, ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
 import { SettingsPage } from './components/SettingsPage';
@@ -11,7 +11,8 @@ import { MachinesPage } from './components/MachinesPage';
 import { MapPage } from './components/MapPage';
 import { useRunners } from './components/RunnersList';
 import { usePage } from './page';
-import { Loading } from './components/Notice';
+import { Loading, Notice } from './components/Notice';
+import { UnsentCards } from './components/UnsentCards';
 import { NextStep as NextStepHint } from './components/NextStep';
 import { nextStep } from './data/nextStep';
 import { turnNotReady } from './data/turnNotReady';
@@ -22,6 +23,9 @@ import { type SettingsApi } from './data/settings';
 import { useTabShown } from './data/useTabShown';
 import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
 import { SecretsApi, SecretsPage } from './components/SecretsPage';
+import { ApiKeysApi } from './data/apiKeys';
+import { isUnauthorized } from './data/connection';
+import { Again, UnsentText } from './data/unsent';
 import { SignInDot, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
 import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './components/Changes';
@@ -98,10 +102,13 @@ async function inBatches<T>(items: T[], n: number, work: (item: T) => Promise<vo
   };
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, lane));
 }
+const againOf = (u: UnsentText): Again => ({ key: u.id, prompt: u.text, agent: u.sent?.agent, maybe: !!u.sent?.maybe });
 // A session with no first message yet, open in the conversation: its workspace
 // is made, and session is set once its first message started one.
 interface Draft {
   id: number;
+  // The same new session after another sign-in, whose app counts id anew.
+  uid: string;
   req: SessionSetup;
   title?: string;
   session?: string;
@@ -110,6 +117,7 @@ interface Draft {
   // when the first message is sent.
   workspace?: string;
 }
+const draftOf = (id: number, { draft: uid, req, title, workspace }: NonNullable<UnsentText['setup']>): Draft => ({ id, uid, req, title, workspace });
 // The pending list of a draft, before it has a session.
 const draftKey = (id: number) => `draft-${id}`;
 
@@ -321,6 +329,19 @@ function emptyRow(id: string): SessionSummary {
 }
 
 interface AppProps {
+  // Set here to say which messages the service has not accepted, for whoever
+  // holds the sign-in, which may end at any time (data/unsent.ts).
+  unsent?: React.MutableRefObject<() => UnsentText[]>;
+  // The ones a sign-in that ended left, to put back in their boxes. Read once.
+  restored?: UnsentText[];
+  // The others it left, whose box another text went back to: offered over the
+  // message box until put back or dismissed (onLetGo).
+  offered?: UnsentText[];
+  onLetGo?: (u: UnsentText) => void;
+  // A send ended, by its idempotency key: accepted, or failed with err.
+  onSettled?: (key: string, err?: unknown) => void;
+  // A new session's first message started it.
+  onOpened?: (draft: string, session: string) => void;
   dataSource?: DataSource;
   // Where the data comes from, shown at the foot of the Agents column.
   sourceLabel?: string;
@@ -331,7 +352,7 @@ interface AppProps {
   queue?: QueueSource;
 }
 
-export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabel, onDisconnect, disconnectLabel, queue }) => {
+export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabel, onDisconnect, disconnectLabel, queue, unsent, restored, offered, onLetGo, onSettled, onOpened }) => {
   const [dataSource] = useState<DataSource>(
     () => propDataSource || new ReplayDataSource(rawSessionsJsonl)
   );
@@ -827,11 +848,17 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     let active = true;
     let reading = false;
     const check = async () => {
-      if (reading) return;
+      if (reading || !active) return;
       reading = true;
       try {
         for (const turn of runningTurns.split(',')) {
-          const st = await dataSource.queuedTurn!(shownSession, turn).catch(() => null);
+          const st = await dataSource.queuedTurn!(shownSession, turn).catch((err) => {
+            if (isUnauthorized(err)) {
+              active = false;
+              clearInterval(id);
+            }
+            return null;
+          });
           if (!active) return;
           if (st?.ended) {
             // The job ended with no event to say so. Read the list again: it
@@ -1101,7 +1128,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     let active = true;
     // A failed read keeps the list shown; the next event or reconnect reads
     // again.
-    readSessions(() => active).catch((err) => console.warn('Reading the sessions again failed:', err));
+    readSessions(() => active).catch((err) => {
+      if (!isUnauthorized(err)) console.warn('Reading the sessions again failed:', err);
+    });
     return () => {
       active = false;
     };
@@ -1326,7 +1355,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     };
   }, [dataSource, sessionCount, picking]);
   useEffect(() => {
-    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'settings' && page !== 'map')) return;
+    // Secrets names each agent's key by its agent.
+    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'settings' && page !== 'map' && page !== 'secrets')) return;
     let active = true;
     dataSource.listAgents().then(
       (list) => active && setSavedAgents(list),
@@ -1411,8 +1441,24 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     if (!d.listSecrets || !d.putSecret || !d.removeSecret) return undefined;
     return {
       list: () => d.listSecrets!(),
-      put: (n, v, version) => d.putSecret!(n, v, version),
+      put: (n, v, version, hosts) => d.putSecret!(n, v, version, hosts),
       remove: (n, version) => d.removeSecret!(n, version),
+    };
+  }, [dataSource]);
+  const keysApi = useMemo<ApiKeysApi | undefined>(() => {
+    const d = dataSource;
+    if (!d.takesKeyPolicy || !d.listApiKeys || !d.ownApiKey || !d.createApiKey || !d.updateApiKey || !d.apiKeyMade || !d.revokeApiKey) return undefined;
+    // Costs only where the service sums them (GET /api/v0/costs).
+    const sums = d.takesCosts && d.listCosts ? d.takesCosts().catch(() => false) : Promise.resolve(false);
+    return {
+      offered: () => d.takesKeyPolicy!(),
+      list: () => d.listApiKeys!(),
+      me: () => d.ownApiKey!(),
+      create: (req) => d.createApiKey!(req),
+      update: (id, version, policy) => d.updateApiKey!(id, version, policy),
+      made: (id) => d.apiKeyMade!(id),
+      revoke: (id) => d.revokeApiKey!(id),
+      costs: d.listCosts ? async (by, from) => ((await sums) ? d.listCosts!(by, from) : []) : undefined,
     };
   }, [dataSource]);
   const openSecrets = secretsApi ? () => goPage('secrets') : undefined;
@@ -1534,8 +1580,19 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // then; otherwise the service makes it with the session.
   // The latest workspace.updated result per workspace, as streamed.
   const [lastUpdates, setLastUpdates] = useState<Record<string, { result?: string; conflicts?: string[] }>>({});
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const draftSeq = useRef(0);
+  // A new session's first message left by a sign-in that ended opens it again.
+  const [draft, setDraft] = useState<Draft | null>(() => {
+    const setup = restored?.find((u) => u.setup)?.setup;
+    return setup ? draftOf(1, setup) : null;
+  });
+  const draftSeq = useRef(draft?.id ?? 0);
+  // Every draft made, by its draftKey: one left while its message was still
+  // being sent is needed to say what the message was for.
+  const draftsMade = useRef(new Map<string, Draft>(draft ? [[draftKey(draft.id), draft]] : []));
+  useEffect(() => {
+    if (draft && page === 'cockpit') columns.forward('convo');
+    // Only for a draft put back as the app opens.
+  }, []);
   const startRun = async (req: SessionSetup, title?: string) => {
     // Make the workspace now, while the form is still open. That is where the
     // runner checks the folder, so a bad one is refused here: the error
@@ -1553,7 +1610,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setAwaitedTurn(null);
     setAwaitedSession(null);
     setPanelOpen(false);
-    setDraft({ id: ++draftSeq.current, req, title, workspace });
+    const made: Draft = { id: ++draftSeq.current, uid: messageKey(), req, title, workspace };
+    draftsMade.current.set(draftKey(made.id), made);
+    setDraft(made);
     setNewSession(null);
     columns.forward('convo');
   };
@@ -1590,6 +1649,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       if (draftRun.current?.started === run) draftRun.current = null;
       throw err;
     }
+    onOpened?.(d.uid, started.session);
     // The session reads the draft's messages from here on, so the first one,
     // queued, carries over when the session replaces the draft.
     setPendingAlias((m) => ({ ...m, [started.session]: draftKey(id) }));
@@ -1597,7 +1657,18 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setDraft((cur) => (cur && cur.id === id ? { ...cur, session: started.session } : cur));
     return started;
   };
-  const sendDraft = draft ? (prompt: string, agent: string | undefined, key: string) => sendInDraft(draft, prompt, agent, key) : undefined;
+  // Says how a send ended, to whoever holds its text.
+  const settle = async <T,>(key: string, run: Promise<T>): Promise<T> => {
+    try {
+      const done = await run;
+      onSettled?.(key);
+      return done;
+    } catch (err) {
+      onSettled?.(key, err);
+      throw err;
+    }
+  };
+  const sendDraft = draft ? (prompt: string, agent: string | undefined, key: string) => settle(key, sendInDraft(draft, prompt, agent, key)) : undefined;
   // The draft's session is on screen: the draft is done.
   useEffect(() => {
     if (draft?.session && shown?.session.id === draft.session) setDraft(null);
@@ -1654,11 +1725,43 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const pendingKey = (session: string) => pendingAlias[session] ?? session;
   // What the person had typed in each session's box, so a switch to another
   // session and back shows it again. Read once, when the session is shown.
-  const draftsRef = useRef(new Map<string, string>());
+  const [boxes] = useState(() => {
+    const m = new Map<string, string>();
+    for (const u of restored ?? []) m.set(u.session ?? draftKey(1), u.text);
+    return m;
+  });
+  // Which of them was sent before, to go again under its own key.
+  const [again] = useState(() => new Map((restored ?? []).flatMap((u) => (u.sent ? [[u.session ?? draftKey(1), againOf(u)] as const] : []))));
   const onDraftChange = useCallback((id: string, text: string) => {
-    if (text === '') draftsRef.current.delete(id);
-    else draftsRef.current.set(id, text);
-  }, []);
+    if (text === '') boxes.delete(id);
+    else boxes.set(id, text);
+  }, [boxes]);
+  // What the service has not accepted, as the screen last showed it: each
+  // message being sent or refused, then what is in each box. A message is done
+  // only once the service answers with its turn.
+  if (unsent)
+    unsent.current = () => {
+      const says = (id: string | undefined, k: string, text: string, was?: UnsentText['sent']): UnsentText => {
+        // With no key to keep, the text is a message of its own from here on.
+        const own = { id: id ?? messageKey(), text, ...(id && was ? { sent: was } : {}) };
+        const made = draft && draftKey(draft.id) === k ? draft : draftsMade.current.get(k);
+        const session = made ? (made.session ?? Object.keys(pendingAlias).find((s) => pendingAlias[s] === k)) : k;
+        if (made && !session) return { ...own, title: 'a new session', setup: { draft: made.uid, req: made.req, title: made.title, workspace: made.workspace } };
+        return { ...own, session, title: titleOf(session!) || made?.title || session! };
+      };
+      const sends = Object.entries(pendingBySession).flatMap(([k, list]) =>
+        list.filter((p) => p.state === 'sending' || (p.state === 'failed' && !p.turn)).map((p) => says(p.failure?.sameKey === false ? undefined : p.key, k, p.prompt, { agent: p.agent, maybe: p.failure?.maybe ?? true }))
+      );
+      // A new session left before its first message was sent is given up.
+      const typed = [...boxes].filter(([k, text]) => text.trim() !== '' && (!draftsMade.current.has(k) || (draft && draftKey(draft.id) === k)));
+      return [
+        ...sends,
+        ...typed.map(([k, text]) => {
+          const was = again.get(k);
+          return was?.prompt === text ? says(was.key, k, text, { agent: was.agent, maybe: was.maybe }) : says(undefined, k, text);
+        }),
+      ];
+    };
   const shownSessionId = shownId;
   const onPending = useCallback(
     (update: PendingUpdate) => {
@@ -1691,7 +1794,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         if (shownId === null) return undefined;
         const gen = nextSend();
         const from = shownId;
-        const started = await dataSource.sendMessage!(from, { prompt, agent, idempotency_key: key });
+        const started = await settle(key, dataSource.sendMessage!(from, { prompt, agent, idempotency_key: key }));
         refreshQueue?.();
         awaitTurn(gen, started, from);
         return started;
@@ -1946,6 +2049,45 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // A Review prefill for the message box: the Review button beside Apply
   // fills it, the conversation takes it once, then it is cleared.
   const [prefill, setPrefill] = useState<{ session: string; text: string; agent?: string } | null>(null);
+  // Puts an offered text back in its box: its session's, or its new session,
+  // opened again. Only in an empty box, so two texts never become one.
+  const [offerSays, setOfferSays] = useState<string | null>(null);
+  const putBack = (u: UnsentText) => {
+    const k = u.session ?? (draft && !draft.session && draft.uid === u.setup?.draft ? draftKey(draft.id) : draftKey(draftSeq.current + 1));
+    if ([k, draft && draftKey(draft.id)].some((b) => b && boxes.get(b)?.trim())) {
+      setOfferSays('Send or clear the text in the box first.');
+      return;
+    }
+    setOfferSays(null);
+    onLetGo?.(u);
+    if (u.sent) again.set(k, againOf(u));
+    boxes.set(k, u.text);
+    // The box on screen takes it from here; one that opens now reads it above.
+    setPrefill({ session: k, text: u.text });
+    if (k === (draft ? draftKey(draft.id) : shownId)) return;
+    nextSend();
+    setAwaitedTurn(null);
+    setAwaitedSession(null);
+    if (u.session) {
+      setDraft(null);
+      chooseSession(u.session);
+    } else if (u.setup) {
+      const made = draftOf(++draftSeq.current, u.setup);
+      draftsMade.current.set(draftKey(made.id), made);
+      setDraft(made);
+    }
+    columns.forward('convo');
+  };
+  const offers = offered && offered.length > 0 && (
+    <section className="unsent-offer" aria-label="Not sent">
+      <UnsentCards
+        list={offered.map((u) => ({ ...u, title: (u.session && titleOf(u.session)) || u.title }))}
+        onPutBack={putBack}
+        onDismiss={onLetGo}
+      />
+      {offerSays && <Notice kind="error">{offerSays}</Notice>}
+    </section>
+  );
   // The harness (vendor) an agent reference belongs to: a saved agent's
   // harness, or the reference itself when it already names a harness.
   const harnessOfRef = (ref: string) => savedAgents?.find((a) => a.id === ref)?.harness ?? ref;
@@ -2124,6 +2266,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       loadPackages={dataSource.listAgentPackages ? loadPackages : undefined}
       readPackage={dataSource.getAgentPackage ? readPackage : undefined}
       edit={agentsDialog.edit}
+      keys={keysApi}
       stale={agentsDialog.stale}
       machines={runners.runners ?? undefined}
       onClose={() => setAgentsDialog(null)}
@@ -2158,6 +2301,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       <SecretsPage
         api={secretsApi}
         integrations={dataSource}
+        keys={keysApi}
+        agentName={(id) => savedAgents?.find((a) => a.id === id)?.name}
+        onOpenSession={(id) => {
+          goPage('cockpit');
+          openSession(id);
+        }}
         onBack={() => goPage('cockpit')}
         onApps={openApps}
         onMachines={openMachines}
@@ -2285,6 +2434,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           }}
           resumable
           focusOnOpen
+          savedDraft={boxes.get(draftKey(draft.id))}
+          again={again}
+          offers={offers}
+          prefill={prefill}
+          onPrefillTaken={() => setPrefill(null)}
+          onDraftChange={onDraftChange}
           onSend={sendDraft}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
@@ -2318,7 +2473,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           sessionOf={sessionOf}
           prefill={prefill}
           onPrefillTaken={() => setPrefill(null)}
-          savedDraft={draftsRef.current.get(sessionView.id)}
+          savedDraft={boxes.get(sessionView.id)}
+          again={again}
+          offers={offers}
           onDraftChange={onDraftChange}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
@@ -2394,6 +2551,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
               </p>
             )}
           </div>
+          {offers}
         </main>
       )}
 

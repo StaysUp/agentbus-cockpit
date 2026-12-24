@@ -36,6 +36,9 @@ export interface Integration {
   // On the add's answer only: tools the service sent with a credential in
   // them, which are not kept.
   refused?: string[];
+  // 0.7.3: whether its calls can go, and why not, in the service's words.
+  ready?: boolean;
+  why?: string;
 }
 
 export interface IntegrationPackage {
@@ -45,9 +48,29 @@ export interface IntegrationPackage {
   // The name the integration will have, so its secret is integration/<name>.
   name: string;
   inputs: { name: string; input: PackageInput }[];
+  // 0.7.3: the secret whose save adds it, whether it is kept, and why it is
+  // not ready yet.
+  secret?: string;
+  secret_set?: boolean;
+  why?: string;
+}
+
+// 0.7.3: what a token's save did for its integration (PUT /api/v0/secrets,
+// its integration field).
+export interface SavedFor {
+  name: string;
+  title?: string;
+  added: boolean;
+  // Each host the token goes to. Absent when no integration takes it.
+  hosts?: string[];
+  ready: boolean;
+  why?: string;
 }
 
 export interface IntegrationsApi {
+  // 0.7.3: saving the token adds the integration, and the list says whether
+  // each is ready. false: the add is a step of its own, after the token.
+  simple: boolean;
   list: () => Promise<Integration[]>;
   packages: () => Promise<IntegrationPackage[]>;
   add: (pkg: string, inputs: Record<string, string>) => Promise<Integration>;
@@ -80,7 +103,29 @@ export function hasIntegrations(openapi: unknown): boolean {
   );
 }
 
-export function integrationsApi(ask: Ask): IntegrationsApi {
+// The hosts an integration's token goes to, by its addresses in the list, each
+// as written there, port included: the service compares them so.
+export function hostsOf(i: Integration): string[] {
+  const all = [i.mcp?.endpoint, i.http?.endpoint, i.git?.endpoint].map((e) => /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#@]*@)?([^/?#]+)/i.exec(e ?? '')?.[1]);
+  return [...new Set(all.filter((h): h is string => !!h))];
+}
+
+// Whether a token's save was refused because its integration is kept at an
+// address that is not its package's own (409; nothing kept, nothing sent). The
+// answer marks it by its words alone. Any other 409 is not this one.
+export const goesElsewhere = (e: unknown): boolean => {
+  const err = e as { status?: unknown; message?: unknown } | null;
+  return err?.status === 409 && typeof err.message === 'string' && err.message.includes("is kept at an address that is not its package's own");
+};
+
+// Whether saving a token adds its integration (0.7.3): a secret's save answers
+// what it did for one.
+export function savesAdd(openapi: unknown): boolean {
+  const d = openapi as { components?: { schemas?: Record<string, { properties?: Record<string, unknown> }> } } | null;
+  return !!d?.components?.schemas?.SecretSaved?.properties?.integration;
+}
+
+export function integrationsApi(ask: Ask, simple = false): IntegrationsApi {
   const packageOf = async (name: string): Promise<IntegrationPackage | null> => {
     const p = (await ask('GET', `/api/v0/packages/integration/${encodeURIComponent(name)}`)) as {
       package: string;
@@ -98,9 +143,23 @@ export function integrationsApi(ask: Ask): IntegrationsApi {
     return { package: p.package, version: p.version, title: p.title || p.package, name: made, inputs: inputs.map((n) => ({ name: n, input: props[n] })) };
   };
 
+  type Listed = { integrations?: Integration[]; packages?: { package: string; version: number; title?: string; secret?: string; secret_set?: boolean; why?: string }[] };
   return {
-    list: async () => ((await ask('GET', LIST)) as { integrations?: Integration[] }).integrations ?? [],
+    simple,
+    list: async () => ((await ask('GET', LIST)) as Listed).integrations ?? [],
     packages: async () => {
+      // 0.7.3 lists what can be added beside what is: no inputs to give.
+      if (simple)
+        return (((await ask('GET', LIST)) as Listed).packages ?? []).map((p) => ({
+          package: p.package,
+          version: p.version,
+          title: p.title || p.package,
+          name: p.package,
+          inputs: [],
+          secret: p.secret,
+          secret_set: p.secret_set,
+          why: p.why,
+        }));
       const rows = ((await ask('GET', '/api/v0/packages?kind=integration')) as { packages?: { package: string }[] }).packages ?? [];
       const all = await Promise.all(rows.map((r) => packageOf(r.package)));
       return all.filter((p): p is IntegrationPackage => p !== null);
@@ -126,6 +185,8 @@ const at = (iso: string | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 // uses the token once as it adds an integration, to read its server's tools,
 // and never when the token is set again.
 export function readinessOf(i: Integration, secret: SecretStatus | undefined): Readiness {
+  // 0.7.3 says so itself, in its own words.
+  if (i.ready !== undefined) return i.ready ? { ok: true, state: 'ready' } : { ok: false, state: 'not ready', todo: i.why };
   if (!secret?.set) return { ok: false, state: 'no token', todo: 'Set its token under Tokens.' };
   if (secret.unusable) return { ok: false, state: 'token cannot be used', todo: 'Set its token again under Tokens.' };
   if (!i.secret_version || secret.version !== i.secret_version)

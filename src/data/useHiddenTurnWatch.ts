@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { DataSource, SessionSummary } from '../types';
+import { isUnauthorized } from './connection';
 import { noteAttention } from '../utils/tabAttention';
 
 // How often a hidden tab reads the session list, to see a turn end.
@@ -32,9 +33,17 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, know
     for (const k of knownRef.current ?? []) last.set(k.id, { state: k.state, turns: k.turns });
     let polled = false;
     let reading = false;
+    let id: ReturnType<typeof setInterval> | null = null;
+    const failed = (err: unknown) => {
+      if (isUnauthorized(err)) {
+        alive = false;
+        if (id) clearInterval(id);
+      }
+      // Any other error: the next read tries again.
+    };
     // One read at a time, so an older answer cannot arrive after a newer one.
     const read = async () => {
-      if (reading) return;
+      if (reading || !alive) return;
       reading = true;
       try {
         const rows = await dataSource.getSessions();
@@ -53,8 +62,8 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, know
           if (r.state !== undefined || !before) last.set(r.id, { state: r.state, turns: r.turns });
         }
         polled = true;
-      } catch {
-        // The next read tries again.
+      } catch (err) {
+        failed(err);
       } finally {
         reading = false;
       }
@@ -62,15 +71,15 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, know
     let seen: Set<string> | null = null;
     let readingApprovals = false;
     const readApprovals = async () => {
-      if (readingApprovals || !approvalsRef.current || !dataSource.listApprovals) return;
+      if (readingApprovals || !alive || !approvalsRef.current || !dataSource.listApprovals) return;
       readingApprovals = true;
       try {
         const got = await dataSource.listApprovals();
         if (!alive || !got) return;
         for (const a of got) if (seen && !seen.has(a.id)) noteAttention();
         seen = new Set(got.map((a) => a.id));
-      } catch {
-        // The next read tries again.
+      } catch (err) {
+        failed(err);
       } finally {
         readingApprovals = false;
       }
@@ -80,10 +89,10 @@ export function useHiddenTurnWatch(dataSource: DataSource, active: boolean, know
       void readApprovals();
     };
     readBoth();
-    const id = setInterval(readBoth, HIDDEN_POLL_MS);
+    if (alive) id = setInterval(readBoth, HIDDEN_POLL_MS);
     return () => {
       alive = false;
-      clearInterval(id);
+      if (id) clearInterval(id);
     };
   }, [dataSource, active]);
 }

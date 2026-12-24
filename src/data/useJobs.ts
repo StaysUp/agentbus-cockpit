@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { isUnauthorized } from './connection';
 import { compareApiTime } from './apiTime';
 import { ApiOn, ApiTurn, QueueSource } from './jobs';
 import { ListFeed, useListRead } from './listEvents';
@@ -74,7 +75,8 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
           setTurns(list);
           setError(null);
         } catch (err) {
-          if (wanted()) setError((err as Error).message);
+          // A sign-in that has ended is the connect screen's to say.
+          if (wanted() && !isUnauthorized(err)) setError((err as Error).message);
           throw err;
         }
       }),

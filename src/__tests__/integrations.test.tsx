@@ -4,7 +4,7 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SecretsPage } from '../components/SecretsPage';
-import { hasIntegrations, Integration, readinessOf } from '../data/integrations';
+import { goesElsewhere, hasIntegrations, hostsOf, Integration, readinessOf } from '../data/integrations';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { click, flush, render, unmountAll } from './helpers';
 
@@ -452,5 +452,222 @@ describe('Integrations', () => {
     expect(c.querySelector('.pg-ctl-h')).toBeNull();
     expect(c.textContent).not.toContain('An integration is another service');
     expect(s.log.some((r) => /integrations|packages/.test(r.path))).toBe(false);
+  });
+});
+
+// 0.7.3: saving the token adds the integration, in one step, with no
+// repository field; the reply says whether it is ready and why not.
+describe('Integrations, the simple model (0.7.3)', () => {
+  const SIMPLE = { ...OPENAPI, components: { schemas: { ...OPENAPI.components.schemas, SecretSaved: { properties: { name: {}, integration: {} } } } } };
+  const REFUSED = 'GitHub refused the token (401). Save another.';
+  function simple() {
+    const s = service({ openapi: SIMPLE });
+    const listed = () => ({
+      integrations: s.kept ? [{ ...s.kept, ready: s.secret?.value === GOOD, ...(s.secret?.value === GOOD ? {} : { why: REFUSED }) }] : [],
+      packages: s.kept ? [] : [{ package: 'github', version: 3, title: 'GitHub', summary: 'GitHub.', secret: 'integration/github', secret_set: !!s.secret, ...(s.secret ? { ready: false, why: REFUSED } : { ready: false }) }],
+    });
+    const slow = { wait: null as null | Promise<void> };
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const path = String(url).replace('http://stand-in', '');
+      const method = init.method ?? 'GET';
+      if (method === 'GET' && path === '/api/v0/integrations') {
+        s.log.push({ method, path, headers: {} });
+        return new Response(JSON.stringify(listed()), { status: 200 });
+      }
+      if (method === 'PUT' && path === '/api/v0/secrets/integration/github') {
+        if (slow.wait) await slow.wait;
+        const res = await real(url, init);
+        const st = await res.json();
+        const ok = s.secret?.value === GOOD;
+        if (ok && !s.kept) s.kept = record(s.secret!.version, '');
+        // Kept whatever it says: 200, with why.
+        return new Response(JSON.stringify({ ...st, integration: { name: 'github', title: 'GitHub', added: ok, ready: ok, ...(ok ? {} : { why: REFUSED }) } }), { status: 200 });
+      }
+      return real(url, init);
+    });
+    return { s, slow };
+  }
+
+  it('one step: the token is saved, and that adds it; no repository field and no second call', async () => {
+    const { s } = simple();
+    const c = await page();
+    await click(c.querySelector('.int-new'));
+    expect(c.querySelector('.int-dialog input[name="repo"]')).toBeNull();
+    await type(c, 'token', GOOD);
+    await submit(c);
+    expect(writes(s)).toEqual(['PUT /api/v0/secrets/integration/github']);
+    expect(c.querySelector('.int-dialog')).toBeNull();
+    expect(card(c)?.querySelector('.cs-status')?.textContent).toBe('ready');
+  });
+
+  it('says checking while the service is asked, then not ready and why, with the token kept; Try again needs no token', async () => {
+    const { s, slow } = simple();
+    let go!: () => void;
+    slow.wait = new Promise((r) => (go = r));
+    const c = await page();
+    await click(c.querySelector('.int-new'));
+    await type(c, 'token', BAD);
+    await click(c.querySelector('.int-add'));
+    expect(c.querySelector('.int-checking')?.textContent).toContain('This can take up to 35 seconds');
+    expect((c.querySelector('.int-add') as HTMLButtonElement).textContent).toBe('Checking…');
+    await act(async () => go());
+    await settle();
+    expect(outcome(c)).toBe(`GitHub: not ready. The token is kept.${REFUSED}`);
+    expect(tokenField(c).value).toBe('');
+    // A kept token can be tried again, as POST /integrations from the package.
+    expect((c.querySelector('.int-add') as HTMLButtonElement).textContent).toBe('Try again');
+    await submit(c);
+    const post = s.log.filter((r) => r.method === 'POST');
+    expect(post.map((r) => [r.path, r.body])).toEqual([['/api/v0/integrations', { from: { package: 'github' }, with: {} }]]);
+  });
+
+  it("shows an added one's readiness in the service's own words", async () => {
+    const { s } = simple();
+    s.secret = { version: 'v9', value: BAD, set_at: s.setAt };
+    // 0.7.3's record has no pull-request checks.
+    s.kept = { ...record('v9', ''), mcp: { ...record('v9', '').mcp, checks: undefined } } as never;
+    const c = await page();
+    expect(card(c)?.querySelector('.cs-status')?.textContent).toBe('not ready');
+    expect(card(c)?.textContent).toContain(REFUSED);
+    expect(card(c)?.textContent).not.toMatch(/Pull requests\s*in /);
+  });
+});
+
+// A token for an integration kept at an address that is not its package's own
+// (409): the person is asked once, with the hosts the list gives.
+describe('A token for an integration kept at another address', () => {
+  const SIMPLE = { ...OPENAPI, components: { schemas: { ...OPENAPI.components.schemas, SecretSaved: { properties: { name: {}, integration: {} } } } } };
+  // The service's words, with a host the list does not have: none is read
+  // from here.
+  const WORDS =
+    "the integration github is kept at an address that is not its package's own: this secret would go to words.example.com. Nothing was kept or sent. If you know the address, send hosts with it; if not, remove the integration (DELETE /api/v0/integrations/github)";
+  const AT = ['mcp.example.com:8443', 'git.example.com'];
+  const VALUE = 'github_pat_another00000000000';
+  function elsewhere(o: { status?: number; words?: string; endpoints?: boolean; stays?: boolean } = {}) {
+    const s = service({ openapi: SIMPLE });
+    s.secret = { version: 'v1', value: GOOD, set_at: s.setAt };
+    const at = record('v1', '');
+    const kept = { ...at, ready: true, mcp: { ...at.mcp, endpoint: `https://${AT[0]}/mcp/` }, git: { ...at.git, endpoint: `https://${AT[1]}` } };
+    const listed = o.endpoints === false ? { ...kept, mcp: undefined, git: undefined } : kept;
+    const puts: Record<string, unknown>[] = [];
+    const real = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      const path = String(url).replace('http://stand-in', '');
+      if ((init.method ?? 'GET') === 'GET' && path === '/api/v0/integrations') return new Response(JSON.stringify({ integrations: [listed], packages: [] }), { status: 200 });
+      if (init.method === 'PUT') {
+        const body = JSON.parse(String(init.body));
+        puts.push(body);
+        if (o.stays || !body.hosts) return new Response(JSON.stringify({ error: o.words ?? WORDS }), { status: o.status ?? 409 });
+        const res = await real(url, init);
+        return new Response(JSON.stringify({ ...(await res.json()), integration: { name: 'github', title: 'GitHub', added: false, ready: true, hosts: AT } }), { status: 200 });
+      }
+      return real(url, init);
+    });
+    return { s, puts };
+  }
+  const tokenRow = (c: HTMLElement) => c.querySelector('[data-secret="integration/github"]')!;
+  async function replace(c: HTMLElement) {
+    await click(tokenRow(c).querySelector('.key-replace'));
+    const input = tokenRow(c).querySelector('input') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, VALUE);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(tokenRow(c).querySelector('.key-save'));
+    await settle();
+  }
+  const ask = (c: HTMLElement) => c.querySelector('.int-hosts-ask');
+
+  it("asks once with the service's words and the listed hosts; yes saves again with those hosts and says where it goes", async () => {
+    const { puts } = elsewhere();
+    const c = await page();
+    await replace(c);
+    expect(ask(c)?.textContent).toContain(WORDS);
+    expect([...ask(c)!.querySelectorAll('.int-hosts code')].map((x) => x.textContent)).toEqual(AT);
+    expect(puts).toEqual([{ value: VALUE }]);
+    await click(ask(c)!.querySelector('.confirm-go'));
+    await settle();
+    expect(puts).toEqual([{ value: VALUE }, { value: VALUE, hosts: AT }]);
+    expect(ask(c)).toBeNull();
+    expect(c.querySelector('.int-went')?.textContent).toBe(`The GitHub token goes to ${AT.join(', ')}.`);
+    expect(tokenRow(c).querySelector('.cs-why')).toBeNull();
+  });
+
+  it('no closes it, with nothing more sent and no error', async () => {
+    const { puts } = elsewhere();
+    const c = await page();
+    await replace(c);
+    await click(ask(c)!.querySelector('.dlg-cancel'));
+    await settle();
+    expect(puts).toEqual([{ value: VALUE }]);
+    expect(ask(c)).toBeNull();
+    expect(tokenRow(c).querySelector('input')).toBeNull();
+    expect(tokenRow(c).querySelector('.cs-why')).toBeNull();
+    expect(c.querySelector('.int-went')).toBeNull();
+    expect(document.documentElement.outerHTML).not.toContain(VALUE);
+  });
+
+  it('leaving the page is a no', async () => {
+    const { puts } = elsewhere();
+    await replace(await page());
+    unmountAll();
+    await settle();
+    expect(puts).toHaveLength(1);
+  });
+
+  it.each([
+    ['a list with no hosts', { endpoints: false }, WORDS],
+    ['another 409', { words: 'something else is in the way' }, 'something else is in the way'],
+    ['the same words with another status', { status: 400 }, WORDS],
+  ])('%s: the error, and no question', async (_name, o, words) => {
+    const { puts } = elsewhere(o);
+    const c = await page();
+    await replace(c);
+    expect(ask(c)).toBeNull();
+    expect(tokenRow(c).querySelector('.cs-why')?.textContent).toBe(words);
+    expect(puts).toEqual([{ value: VALUE }]);
+  });
+
+  it('a second refusal after the yes is shown, not asked again', async () => {
+    const { puts } = elsewhere({ stays: true });
+    const c = await page();
+    await replace(c);
+    await click(ask(c)!.querySelector('.confirm-go'));
+    await settle();
+    expect(puts).toHaveLength(2);
+    expect(ask(c)).toBeNull();
+    expect(tokenRow(c).querySelector('.cs-why')?.textContent).toBe(WORDS);
+  });
+
+  it("+ New follows it too, when the integration was added elsewhere meanwhile: no check runs while it asks", async () => {
+    const { puts } = elsewhere();
+    const later = globalThis.fetch;
+    let there = false;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+      if (!there && (init.method ?? 'GET') === 'GET' && String(url).endsWith('/api/v0/integrations'))
+        return new Response(JSON.stringify({ integrations: [], packages: [{ package: 'github', version: 3, title: 'GitHub', secret: 'integration/github', secret_set: false, ready: false }] }), { status: 200 });
+      return later(url, init);
+    });
+    const c = await page();
+    await click(c.querySelector('.int-new'));
+    await type(c, 'token', VALUE);
+    there = true;
+    await submit(c);
+    expect(ask(c)).not.toBeNull();
+    expect(c.querySelector('.int-checking')).toBeNull();
+    await click(ask(c)!.querySelector('.confirm-go'));
+    await settle();
+    expect(puts.map((p) => p.hosts)).toEqual([undefined, AT]);
+    expect(c.querySelector('.int-dialog')).toBeNull();
+    expect(c.querySelector('.int-went')?.textContent).toContain(AT[0]);
+  });
+
+  it('reads hosts as the addresses write them, each once', () => {
+    const i = (mcp?: string, http?: string, git?: string) => ({ mcp: mcp && { endpoint: mcp }, http: http && { endpoint: http }, git: git && { endpoint: git } }) as unknown as Integration;
+    expect(hostsOf(i('https://a.example.com:443/mcp', 'http://127.0.0.1:9/x', 'https://a.example.com:443'))).toEqual(['a.example.com:443', '127.0.0.1:9']);
+    expect(hostsOf(i('http://[::1]:8080/mcp'))).toEqual(['[::1]:8080']);
+    expect(hostsOf(i(undefined, 'not an address'))).toEqual([]);
+    expect(goesElsewhere(new Error(WORDS))).toBe(false);
   });
 });

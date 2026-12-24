@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DataSource, SecretSetter, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
+import { ApiKeysApi } from '../data/apiKeys';
+import { ApiKeysView, NewKeyDialog } from './ApiKeys';
 import { CardHead } from './ConnectStep';
 import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { Loading, Notice } from './Notice';
 import { ColHead, PageFrame } from './PageFrame';
-import { INTEGRATIONS_SIDE, IntegrationsView, useIntegrations } from './IntegrationsView';
+import { INTEGRATIONS_SIDE, IntegrationsView, saidNo, useIntegrations } from './IntegrationsView';
 import { follow } from '../page';
 import { harnessName, KEPT, PRODUCT } from '../words';
 
@@ -19,12 +21,17 @@ import { harnessName, KEPT, PRODUCT } from '../words';
 // the page never holds it after sending, and AgentBus never sends it back.
 // Only whether it is set is shown, with when and by whom. Set and remove
 // only.
+//
+// Its third view is AgentBus's own API keys (ApiKeys.tsx), where the service's
+// keys hold policies.
 
 // What the page needs: the list (null: a service that keeps none), and the
 // writes. A write the API refuses throws its words, with its status.
 export interface SecretsApi {
   list: () => Promise<SecretStatus[] | null>;
-  put: (name: string, value: string, version?: string) => Promise<SecretStatus>;
+  // hosts: where the person said an integration's token may go. Rejects with
+  // notSent when they were asked and said no.
+  put: (name: string, value: string, version?: string, hosts?: string[]) => Promise<SecretStatus>;
   remove: (name: string, version: string) => Promise<void>;
 }
 
@@ -62,8 +69,9 @@ const INTEGRATIONS: Known[] = [
   { name: 'integration/github', label: 'GitHub token', placeholder: 'github_pat_…', note: 'Used by agents that call GitHub.' },
 ];
 
-type View = 'models' | 'integrations';
-const viewOf = (hash: string): View => (hash === '#integrations' ? 'integrations' : 'models');
+type View = 'models' | 'integrations' | 'keys';
+const viewOf = (hash: string): View => (hash === '#integrations' ? 'integrations' : hash === '#keys' ? 'keys' : 'models');
+const hashOf = (v: View) => (v === 'models' ? '' : `#${v}`);
 const VIEWS: [View, string, Known[], string][] = [
   ['models', 'Models', MODELS, 'model/'],
   ['integrations', 'Integrations', INTEGRATIONS, 'integration/'],
@@ -73,6 +81,13 @@ const SIDE = [
   `${PRODUCT} adds each secret to the calls that need it. No runner or agent holds it. ${KEPT.replace('It stays', 'Each one stays')}`,
   'A value is sent once and the field clears. Set it again to replace it.',
   "An agent on a plan needs no key here. It uses its tool's own sign-in, on the machine that runs the turn.",
+];
+
+const KEYS_SIDE = [
+  `A program or a script calls ${PRODUCT} with an API key. Each agent has a key of its own, made with it, with no value to copy.`,
+  'A key passes only what it and every key above it allow. With no allow it keeps everything above it; an empty allow keeps nothing. A forbid wins.',
+  'Lines change in place. A change reaches each turn when it next starts.',
+  'Revoke refuses a key and every key below it from their next use. Running turns finish: stop them yourself.',
 ];
 
 // setterWords is who set a secret, in words: the key's name for a person,
@@ -137,6 +152,7 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
 
   const refused = (e: unknown) => {
     if (!alive.current) return;
+    if (saidNo(e)) return setOpen(false);
     setError((e as Error).message);
     if (statusOf(e) === 412) onStale();
   };
@@ -346,6 +362,12 @@ interface SecretsPageProps {
   api?: SecretsApi;
   // Where the integrations are read from, on a service that has them.
   integrations?: Pick<DataSource, 'integrations'>;
+  // Absent: a source without API keys.
+  keys?: ApiKeysApi;
+  // Opens a session in the cockpit, where a turn's Stop is.
+  onOpenSession?: (id: string) => void;
+  // An agent's name by its id, for its key.
+  agentName?: (id: string) => string | undefined;
   onBack: () => void;
   onApps?: () => void;
   onMachines?: () => void;
@@ -357,10 +379,30 @@ interface SecretsPageProps {
   disconnectLabel?: string;
 }
 
-// The page: Models (/secrets) and Integrations (/secrets#integrations), each
-// at its own address, as the Machines page's views are.
-export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: source, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel }) => {
-  const [view, setViewState] = useState<View>(() => viewOf(window.location.hash));
+// The page: Models (/secrets), Integrations (/secrets#integrations) and API
+// keys (/secrets#keys), each at its own address, as the Machines page's views
+// are.
+export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: source, keys, onOpenSession, agentName, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel }) => {
+  const [asked, setViewState] = useState<View>(() => viewOf(window.location.hash));
+  // Whether this service's keys hold policies: undefined until it says, or
+  // why it could not be read. One that has none shows the page as before.
+  const [offered, setOffered] = useState<boolean | string | undefined>(keys ? undefined : false);
+  useEffect(() => {
+    let active = true;
+    setOffered(keys ? undefined : false);
+    keys?.offered().then(
+      (yes) => active && setOffered(yes),
+      (e: Error) => active && setOffered(e.message),
+    );
+    return () => {
+      active = false;
+    };
+  }, [keys]);
+  const view = asked === 'keys' && offered === false ? 'models' : asked;
+  // A service whose keys hold no lines has no keys view: its address says so.
+  useEffect(() => {
+    if (asked === 'keys' && offered === false && window.location.hash === '#keys') window.history.replaceState(null, '', window.location.pathname);
+  }, [asked, offered]);
   useEffect(() => {
     const onHash = () => setViewState(viewOf(window.location.hash));
     window.addEventListener('hashchange', onHash);
@@ -372,14 +414,19 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: sou
   }, []);
   const setView = (v: View) => {
     setViewState(v);
-    const hash = v === 'integrations' ? '#integrations' : '';
+    const hash = hashOf(v);
     if (window.location.hash !== hash) window.history.replaceState(null, '', `${window.location.pathname}${hash}`);
   };
 
-  const list = VIEWS.map(([v, name]) => (
+  // The New API key dialog, over any view, and how many requests it has made.
+  const [making, setMaking] = useState(false);
+  const [sent, setSent] = useState(0);
+
+  const names: [View, string][] = [...VIEWS.map(([v, name]): [View, string] => [v, name]), ...(offered === true ? [['keys', 'API keys'] as [View, string]] : [])];
+  const list = names.map(([v, name]) => (
     <a
       key={v}
-      href={v === 'integrations' ? '/secrets#integrations' : '/secrets'}
+      href={`/secrets${hashOf(v)}`}
       className={`prow pick${view === v ? ' on' : ''}`}
       data-part={v}
       aria-current={view === v}
@@ -388,13 +435,22 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: sou
       <span className="pr-n">{name}</span>
     </a>
   ));
-  const [, title, known, prefix] = VIEWS.find(([v]) => v === view)!;
+  const [, title, known, prefix] = VIEWS.find(([v]) => v === view) ?? VIEWS[0];
 
   // Null: a service without integrations, which shows the secrets alone.
   const integrations = useIntegrations(source);
   const added = view === 'integrations' && !!api && integrations !== null;
 
-  const main = added ? (
+  const main = view === 'keys' ? (
+    keys && offered === true ? (
+      <ApiKeysView api={keys} sent={sent} onNew={() => setMaking(true)} onOpenTurn={onOpenSession} agents={agentName} />
+    ) : (
+      <>
+        <ColHead title="API keys" />
+        <div className="colbody pg-body">{typeof offered === 'string' ? <Notice kind="error">{offered}</Notice> : <Loading />}</div>
+      </>
+    )
+  ) : added ? (
     <IntegrationsView
       title={title}
       api={integrations}
@@ -413,7 +469,7 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: sou
     <>
       <ColHead title="How it applies" />
       <div className="colbody pg-body">
-        {[...(added && integrations ? INTEGRATIONS_SIDE : []), ...SIDE].map((t, i) => (
+        {(view === 'keys' ? KEYS_SIDE : [...(added && integrations ? INTEGRATIONS_SIDE : []), ...SIDE]).map((t, i) => (
           <p className="pg-note" key={i}>
             {t}
           </p>
@@ -423,21 +479,24 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: sou
   );
 
   return (
-    <PageFrame
-      title="Secrets"
-      current="secrets"
-      onBack={onBack}
-      onApps={onApps}
-      onMachines={onMachines}
-      onSettings={onSettings}
-      version={version}
-      sourceLabel={sourceLabel}
-      streamUp={streamUp}
-      onDisconnect={onDisconnect}
-      disconnectLabel={disconnectLabel}
-      list={list}
-      main={main}
-      side={side}
-    />
+    <>
+      <PageFrame
+        title="Secrets"
+        current="secrets"
+        onBack={onBack}
+        onApps={onApps}
+        onMachines={onMachines}
+        onSettings={onSettings}
+        version={version}
+        sourceLabel={sourceLabel}
+        streamUp={streamUp}
+        onDisconnect={onDisconnect}
+        disconnectLabel={disconnectLabel}
+        list={list}
+        main={main}
+        side={side}
+      />
+      {making && keys && <NewKeyDialog api={keys} onSent={() => setSent((n) => n + 1)} onHeld={() => setView('keys')} onClose={() => setMaking(false)} />}
+    </>
   );
 };

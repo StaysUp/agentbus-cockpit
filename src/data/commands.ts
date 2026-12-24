@@ -10,6 +10,7 @@
 // found; its result shows as the turn it was delivered as.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Turn } from '../types';
+import { isUnauthorized } from './connection';
 import { compareApiTime } from './apiTime';
 import { ApiCommand, ApiOn, QueueSource } from './jobs';
 import { turnAtWork } from './turnState';
@@ -63,8 +64,19 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
     let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const read = async () => {
-      const got = await Promise.all(open().map((id) => src.getCommand!(id).then((c) => [id, c] as const, () => [id, undefined] as const)));
-      if (!active) return;
+      let unauthorized = false;
+      const got = await Promise.all(
+        open().map((id) =>
+          src.getCommand!(id).then(
+            (c) => [id, c] as const,
+            (err) => {
+              if (isUnauthorized(err)) unauthorized = true;
+              return [id, undefined] as const;
+            }
+          )
+        )
+      );
+      if (!active || unauthorized) return;
       setById((cur) => {
         const next = new Map(cur);
         for (const [id, c] of got) {

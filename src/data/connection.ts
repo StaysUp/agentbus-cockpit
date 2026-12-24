@@ -1,6 +1,8 @@
 // Where the cockpit connects, kept for this tab only. The token goes in
 // sessionStorage (cleared when the tab closes), never localStorage, never a URL.
 
+import { holdsNoPolicy, ruleOf } from './apiKeys';
+
 export const DEFAULT_ADDRESS = 'http://127.0.0.1:8787';
 
 const ADDRESS_KEY = 'agentbus.address';
@@ -151,6 +153,11 @@ async function check(c: Connection, pageOrigin: string, signal: AbortSignal): Pr
     return `Cannot reach AgentBus at ${c.address}. Start it with \`agentbus up\`. If it runs with \`-origin\`, that must be ${pageOrigin}.`;
   }
   if (res.status === 401) return 'The token was refused.';
+  if (res.status === 403) {
+    // A key's lines refuse it: the service names the line, beside its words.
+    const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
+    if (typeof body?.error === 'string' && ruleOf(body)) return keyRefused(body.error);
+  }
   if (!res.ok) return `AgentBus at ${c.address} answered ${res.status}.`;
   // A 200 from something else (a web page on that port) is not agentbus.
   const body: unknown = await res.json().catch(() => null);
@@ -196,6 +203,64 @@ export function takeSignInCode(loc: Location = window.location, hist: History = 
 
 export const SIGN_IN_EXPIRED =
   'The sign-in link was already used or has expired. Run `agentbus open` for a new one.';
+
+export const KEY_REVOKED =
+  'Your API key is no longer valid. Run `agentbus open` for a new sign-in link.';
+
+// The key is still known, but its policy refuses the cockpit: the service's
+// own words, which name the rule.
+export const keyRefused = (words: string) => `AgentBus refused this key: ${words.replace(/\.$/, '')}. Run \`agentbus open\` for a new sign-in link.`;
+
+// True when a failed request was refused with 401 (the key is no longer
+// valid), or with a 403 that ended the sign-in (stopIfEnded).
+export function isUnauthorized(err: unknown): boolean {
+  const e = err as { status?: unknown; signInEnded?: unknown } | null;
+  return e?.status === 401 || e?.signInEnded === true;
+}
+
+// Ends the sign-in on a 403 that says this key cannot run the cockpit: its
+// lines cannot be read, or they refuse a read the cockpit needs (the event
+// stream and its session list). A policy's 403 names its line (rule). It
+// throws then, with the service's words. A line that refuses one action, such
+// as reading the secrets, is that screen's to show, and any other 403 is left
+// as it was.
+export async function stopIfEnded(auth: AuthSession, res: Response, needed = false): Promise<void> {
+  if (res.status !== 403) return;
+  const body = (await res.clone().json().catch(() => null)) as { error?: unknown } | null;
+  const words = body?.error;
+  const rule = ruleOf(body);
+  if (typeof words !== 'string' || !rule || !(holdsNoPolicy(rule) || needed)) return;
+  auth.stop(words);
+  throw Object.assign(new Error(words), { status: 403, signInEnded: true });
+}
+
+// One live connection's shared unauthorized state: once any request answers
+// 401 (or a 403 that ends the sign-in: words is then the service's own),
+// stopped becomes true, signal aborts, and onUnauthorized runs once.
+// LiveDataSource and TurnsClient share one per connection so the first 401
+// from either stops both before another request can start.
+export interface AuthSession {
+  readonly stopped: boolean;
+  readonly signal: AbortSignal;
+  stop(words?: string): void;
+}
+
+export function createAuthSession(onUnauthorized?: (words?: string) => void): AuthSession {
+  const controller = new AbortController();
+  let notified = false;
+  return {
+    get stopped() {
+      return controller.signal.aborted;
+    },
+    signal: controller.signal,
+    stop(words) {
+      if (notified) return;
+      notified = true;
+      controller.abort();
+      onUnauthorized?.(words);
+    },
+  };
+}
 
 // Trades the code for the token, once (POST /api/v0/signin). Returns the
 // token, or a plain sentence saying what went wrong. The fetch and the body

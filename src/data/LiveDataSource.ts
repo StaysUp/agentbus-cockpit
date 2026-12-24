@@ -3,7 +3,8 @@ import { messageOf, MessageState, sentOf, STEER_API, takesSteer } from './steer'
 import { tellsLists, tellsMachines, Told } from './listEvents';
 import { ARCHIVE_KINDS, archiveRemoves } from './lifecycle';
 import { sessionAgentBody, takesSessionAgent } from './sessionAgent';
-import { hasIntegrations, IntegrationsApi, integrationsApi } from './integrations';
+import { hasIntegrations, IntegrationsApi, integrationsApi, savesAdd } from './integrations';
+import { ApiKey, apiKeysOf, CostRow, KeyMade, KeyPolicy, KeyRequest, MadeKey, takesCosts, takesKeyPolicy } from './apiKeys';
 import { AgentCreate, AgentPackage, packageOf, packagesOf, PackageSummary } from './packages';
 import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
 import {
@@ -58,6 +59,7 @@ import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
+import { AuthSession, createAuthSession, isUnauthorized, stopIfEnded } from './connection';
 import { statusError } from './turnNotReady';
 
 export interface LiveDataSourceConfig {
@@ -73,6 +75,11 @@ export interface LiveDataSourceConfig {
   // again, and how long before the cockpit gives up. Defaults 500 and 30000.
   folderCheckPollMs?: number;
   folderCheckTimeoutMs?: number;
+  // Called once if any authenticated request answers 401 (key revoked or
+  // invalid). auth lets Cockpit share one gate across LiveDataSource and
+  // TurnsClient.
+  onUnauthorized?: (words?: string) => void;
+  auth?: AuthSession;
 }
 
 // A folder.check machine action, as a typed folder's 202 and GET
@@ -199,6 +206,7 @@ export class LiveDataSource implements DataSource {
   // The session-list read in flight, and the one read queued after it.
   private listRunning: Promise<Snapshot> | null = null;
   private listNext: Promise<Snapshot> | null = null;
+  private auth: AuthSession;
 
   constructor(config: LiveDataSourceConfig = {}) {
     this.baseUrl = config.baseUrl || 'http://127.0.0.1:8787';
@@ -208,12 +216,27 @@ export class LiveDataSource implements DataSource {
     this.idleMs = config.idleMs ?? 45000;
     this.folderCheckPollMs = config.folderCheckPollMs ?? FOLDER_CHECK_POLL_MS;
     this.folderCheckTimeoutMs = config.folderCheckTimeoutMs ?? 30000;
+    this.auth = config.auth ?? createAuthSession(config.onUnauthorized);
   }
 
   private headers(accept = 'application/json'): Record<string, string> {
     const headers: Record<string, string> = { Accept: accept };
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
     return headers;
+  }
+
+  // Every authenticated API call goes through here so the first 401 marks the
+  // session unauthorized, aborts active subscriptions, and blocks any new
+  // request from starting. A 403 that ends the sign-in does the same
+  // (stopIfEnded). needed: the cockpit cannot run without this read.
+  private async request(url: string, init?: RequestInit, needed = false): Promise<Response> {
+    if (this.auth.stopped) throw statusError('Unauthorized', 401);
+    const res = await fetch(url, init);
+    if (res.status === 401) {
+      this.auth.stop();
+    }
+    await stopIfEnded(this.auth, res, needed);
+    return res;
   }
 
   // GET /api/v0/sessions: the sessions and the store and seq they were taken at.
@@ -240,14 +263,14 @@ export class LiveDataSource implements DataSource {
         }
         if (before !== null) params.set('before', String(before));
         const q = params.toString();
-        const res = await fetch(`${this.baseUrl}/api/v0/sessions${q ? `?${q}` : ''}`, { headers: this.headers() });
+        const res = await this.request(`${this.baseUrl}/api/v0/sessions${q ? `?${q}` : ''}`, { headers: this.headers() }, true);
         // The pinned store changed: the service answers 409, so read again from
         // the new store's first page rather than failing the whole read.
         if (res.status === 409 && first !== null) {
           restart = true;
           break;
         }
-        if (!res.ok) throw new Error(`Failed to fetch sessions: ${res.status} ${res.statusText}`);
+        if (!res.ok) throw statusError(`Failed to fetch sessions: ${res.status} ${res.statusText}`, res.status);
         const data = await res.json();
         if (first === null) first = { store: data.store, seq: data.seq };
         else if (data.store !== first.store) {
@@ -335,8 +358,8 @@ export class LiveDataSource implements DataSource {
   private async turnPage(sessionId: string, before: number | null): Promise<TurnPage> {
     const params = new URLSearchParams({ session: sessionId, limit: String(TURN_PAGE) });
     if (before !== null) params.set('before', String(before));
-    const res = await fetch(`${this.baseUrl}/api/v0/turns?${params}`, { headers: this.headers() });
-    if (!res.ok) throw new Error(`Failed to fetch turns: ${await apiError(res)}`);
+    const res = await this.request(`${this.baseUrl}/api/v0/turns?${params}`, { headers: this.headers() });
+    if (!res.ok) throw statusError(`Failed to fetch turns: ${await apiError(res)}`, res.status);
     return res.json() as Promise<TurnPage>;
   }
 
@@ -449,7 +472,7 @@ export class LiveDataSource implements DataSource {
           params.set('store', cursor.store);
           params.set('after', String(cursor.after));
         }
-        const res = await fetch(`${path}?${params}`, { headers: this.headers() });
+        const res = await this.request(`${path}?${params}`, { headers: this.headers() });
         if (res.status === 404) return null;
         if (res.status === 409) {
           restart = true;
@@ -473,7 +496,7 @@ export class LiveDataSource implements DataSource {
   // turn. A 404 means no body is stored for it.
   async getCallContext(turn: string, exchange: string, full: boolean): Promise<CallContext> {
     const url = `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}/calls/${encodeURIComponent(exchange)}?full=${full}`;
-    const res = await fetch(url, { headers: this.headers() });
+    const res = await this.request(url, { headers: this.headers() });
     if (!res.ok) throw new Error(`${res.status}: ${await apiError(res)}`);
     const data = await res.json();
     return { ...data, pieces: Array.isArray(data.pieces) ? data.pieces : [] } as CallContext;
@@ -482,7 +505,7 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/harnesses: the harnesses the service can run an agent on,
   // whether it finds each, and the access and models each offers.
   async getHarnesses(): Promise<Harness[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/harnesses`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/harnesses`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
     return Array.isArray(data.harnesses) ? data.harnesses : [];
@@ -493,7 +516,7 @@ export class LiveDataSource implements DataSource {
   async getModels(harness: string, access: string, refresh = false): Promise<ModelList> {
     const params = new URLSearchParams({ access });
     if (refresh) params.set('refresh', 'true');
-    const res = await fetch(`${this.baseUrl}/api/v0/harnesses/${encodeURIComponent(harness)}/models?${params}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/harnesses/${encodeURIComponent(harness)}/models?${params}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
     const models: ModelOption[] = Array.isArray(data.models)
@@ -517,8 +540,8 @@ export class LiveDataSource implements DataSource {
   // in the session's list, which shows it.
   async queuedTurn(session: string, turn: string): Promise<QueuedTurn> {
     const params = new URLSearchParams({ session });
-    const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
-    if (!res.ok) throw new Error(await apiError(res));
+    const res = await this.request(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
     const raw = ((await res.json()) as { turn?: ApiTurn }).turn;
     if (!raw) return { ended: false, failed: false };
     const t = withTurnState(raw);
@@ -535,7 +558,7 @@ export class LiveDataSource implements DataSource {
   // taken out, as the former list preview did.
   async getTurnText(session: string, turn: string): Promise<TurnText> {
     const params = new URLSearchParams({ session });
-    const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const t = ((await res.json()) as { turn?: ApiTurn }).turn;
     const replies = Array.isArray(t?.replies) ? t.replies.filter((r) => typeof r?.text === 'string' && r.text !== '') : [];
@@ -549,7 +572,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/agents: the saved agents, in the order they were made.
   async listAgents(): Promise<SavedAgent[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/agents`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/agents`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
     return Array.isArray(data.agents) ? data.agents : [];
@@ -565,7 +588,7 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/packages?kind=agent: the agent packages. A service without
   // packages answers 404: no packages, and the New agent form shows no picker.
   async listAgentPackages(): Promise<PackageSummary[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/packages?kind=agent`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/packages?kind=agent`, { headers: this.headers() });
     if (res.status === 404) return [];
     if (!res.ok) throw new Error(await apiError(res));
     return packagesOf(await res.json());
@@ -573,7 +596,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/packages/agent/{name}: one agent package, whole.
   async getAgentPackage(name: string): Promise<AgentPackage> {
-    const res = await fetch(`${this.baseUrl}/api/v0/packages/agent/${encodeURIComponent(name)}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/packages/agent/${encodeURIComponent(name)}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return packageOf(await res.json());
   }
@@ -585,7 +608,7 @@ export class LiveDataSource implements DataSource {
 
   // DELETE /api/v0/agents/<id>: 204. Its sessions stay.
   async removeAgent(id: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/agents/${encodeURIComponent(id)}`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/agents/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: this.headers(),
     });
@@ -595,20 +618,20 @@ export class LiveDataSource implements DataSource {
   // The apps control serves: the list as facts only, then one app's full
   // definition from the single tool route.
   async listApps(): Promise<AppSummary[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/tools`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/tools`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const body = (await res.json()) as { tools?: AppSummary[] };
     return body.tools ?? [];
   }
 
   async getApp(name: string): Promise<AppDef> {
-    const res = await fetch(`${this.baseUrl}/api/v0/tools/${encodeURIComponent(name)}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/tools/${encodeURIComponent(name)}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return (await res.json()) as AppDef;
   }
 
   async addApp(def: AppDef): Promise<AppDef> {
-    const res = await fetch(`${this.baseUrl}/api/v0/tools`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/tools`, {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify(def),
@@ -618,7 +641,7 @@ export class LiveDataSource implements DataSource {
   }
 
   async removeApp(name: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/tools/${encodeURIComponent(name)}`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/tools/${encodeURIComponent(name)}`, {
       method: 'DELETE',
       headers: this.headers(),
     });
@@ -627,7 +650,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/subscriptions: null when the service connects none (404).
   async listSubscriptions(): Promise<SubscriptionList | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions`, { headers: this.headers() });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
@@ -639,7 +662,7 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/secrets: what is set, never a value. null when the service
   // keeps no secrets (404).
   async listSecrets(): Promise<SecretStatus[] | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/secrets`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/secrets`, { headers: this.headers() });
     if (res.status === 404) return null;
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
     const data = await res.json();
@@ -650,14 +673,15 @@ export class LiveDataSource implements DataSource {
   // PUT /api/v0/secrets/<kind>/<name>: the value in the body only, never in
   // a URL. A new secret sends If-None-Match: *; a replace sends its version,
   // quoted, in If-Match. 200 with the status and its new version.
-  async putSecret(name: string, value: string, version?: string): Promise<SecretStatus> {
+  // hosts: where the person said an integration's token may go.
+  async putSecret(name: string, value: string, version?: string, hosts?: string[]): Promise<SecretStatus> {
     const headers: Record<string, string> = { ...this.headers(), 'Content-Type': 'application/json' };
     if (version === undefined) headers['If-None-Match'] = '*';
     else headers['If-Match'] = quoted(version);
-    const res = await fetch(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
       method: 'PUT',
       headers,
-      body: JSON.stringify({ value }),
+      body: JSON.stringify({ value, ...(hosts ? { hosts } : {}) }),
     });
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
     const st = (await res.json().catch(() => ({}))) as Partial<SecretStatus>;
@@ -667,7 +691,7 @@ export class LiveDataSource implements DataSource {
 
   // DELETE /api/v0/secrets/<kind>/<name> with its version in If-Match: 204.
   async removeSecret(name: string, version: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
       method: 'DELETE',
       headers: { ...this.headers(), 'If-Match': quoted(version) },
     });
@@ -677,22 +701,114 @@ export class LiveDataSource implements DataSource {
   // The integrations (data/integrations.ts); null when the service does not
   // have the routes in this form, by its OpenAPI description.
   async integrations(): Promise<IntegrationsApi | null> {
-    if (!hasIntegrations((await this.describe()).openapi)) return null;
+    const { openapi } = await this.describe();
+    if (!hasIntegrations(openapi)) return null;
     return integrationsApi(async (method, path, body) => {
-      const res = await fetch(`${this.baseUrl}${path}`, {
+      const res = await this.request(`${this.baseUrl}${path}`, {
         method,
         headers: body === undefined ? this.headers() : { ...this.headers(), 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
       return res.status === 204 ? undefined : res.json();
+    }, savesAdd(openapi));
+  }
+
+  // Whether keys hold lines that change, and whether costs are summed
+  // (data/apiKeys.ts), by the description.
+  async takesKeyPolicy(): Promise<boolean> {
+    return takesKeyPolicy((await this.describe()).openapi);
+  }
+
+  async takesCosts(): Promise<boolean> {
+    return takesCosts((await this.describe()).openapi);
+  }
+
+  // GET /api/v0/keys: the keys not revoked, never a value.
+  async listApiKeys(): Promise<ApiKey[]> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    return apiKeysOf(await res.json());
+  }
+
+  // GET /api/v0/keys/me: the key this cockpit calls with.
+  async ownApiKey(): Promise<ApiKey> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/me`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    return res.json();
+  }
+
+  // POST /api/v0/keys: 201 with the key's value, this once. A reply that
+  // cannot be read is never quoted: a parser's own error may hold part of it.
+  async createApiKey(req: KeyRequest): Promise<MadeKey> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys`, {
+      method: 'POST',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
     });
+    if (!res.ok) throw new Error(await apiError(res));
+    const made = (await res.json().catch(() => null)) as MadeKey | null;
+    if (typeof made?.key !== 'string' || !made.key) throw new Error('The key may have been made, but the reply could not be read. Look for it in the list.');
+    return made;
+  }
+
+  // PATCH /api/v0/keys/<id> {version, policy}: the key with its new version.
+  // 409: changed since that version; the error carries the one in force.
+  async updateApiKey(id: string, version: number, policy: KeyPolicy): Promise<ApiKey> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version, policy }),
+    });
+    if (res.status === 409) {
+      const body = (await res.json().catch(() => null)) as { error?: unknown; version?: unknown } | null;
+      const words = typeof body?.error === 'string' ? body.error : 'The key changed since it was read.';
+      throw Object.assign(new Error(words), { status: 409, stale: { words, version: typeof body?.version === 'number' ? body.version : version } });
+    }
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    return res.json();
+  }
+
+  // GET /api/v0/keys/<id>/made: what a revoke would end, and what goes on.
+  async apiKeyMade(id: string): Promise<KeyMade> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}/made`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    const d = (await res.json()) as Partial<KeyMade>;
+    return {
+      ends: { keys: apiKeysOf(d.ends), agents: d.ends?.agents ?? [], ons: d.ends?.ons ?? [] },
+      goes_on: { turns: d.goes_on?.turns ?? [], ons: d.goes_on?.ons ?? [] },
+    };
+  }
+
+  // DELETE /api/v0/keys/<id>: 204. It and every key below it are refused from
+  // the next use; running turns finish.
+  async revokeApiKey(id: string): Promise<void> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}`, { method: 'DELETE', headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+  }
+
+  // GET /api/v0/costs?by=…&from=…: every page of rows, all summed at the first
+  // page's store and seq. A 409 says the store changed: read once more.
+  async listCosts(by: 'acting_key' | 'starting_key' | 'agent', from: string): Promise<CostRow[]> {
+    for (let attempt = 0; ; attempt++) {
+      const out: CostRow[] = [];
+      let q = new URLSearchParams({ by, from, limit: '1000' });
+      for (;;) {
+        const res = await this.request(`${this.baseUrl}/api/v0/costs?${q}`, { headers: this.headers() });
+        if (res.status === 409 && attempt === 0) break;
+        if (!res.ok) throw statusError(await apiError(res), res.status);
+        const d = (await res.json()) as { store: string; seq: number; costs?: CostRow[]; next_before?: number | null };
+        out.push(...(d.costs ?? []));
+        if (d.next_before === null || d.next_before === undefined) return out;
+        q = new URLSearchParams({ by, from, limit: '1000', before: String(d.next_before), store: d.store, after: String(d.seq) });
+      }
+    }
   }
 
   // POST /api/v0/subscriptions/<harness>/connect: 202 with the login started
   // on control, or the one already running.
   async connectSubscription(harness: string): Promise<ConnectView> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
       method: 'POST',
       headers: this.headers(),
     });
@@ -702,7 +818,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/subscriptions/<harness>/connect: the login as it is now.
   async getConnect(harness: string): Promise<ConnectView> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
       headers: this.headers(),
     });
     if (!res.ok) throw new Error(await apiError(res));
@@ -712,7 +828,7 @@ export class LiveDataSource implements DataSource {
   // POST /api/v0/subscriptions/<harness>/connect/input: one line for the
   // login, such as the code the browser showed. 204.
   async connectInput(harness: string, line: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect/input`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect/input`, {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ line }),
@@ -723,7 +839,7 @@ export class LiveDataSource implements DataSource {
   // DELETE /api/v0/subscriptions/<harness>/connect: stop the running login.
   // 204; 409 when none runs.
   async cancelConnect(harness: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
       method: 'DELETE',
       headers: this.headers(),
     });
@@ -736,7 +852,7 @@ export class LiveDataSource implements DataSource {
     const headers: Record<string, string> = { ...this.headers() };
     if (etag !== undefined) headers['If-Match'] = etag;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(`${this.baseUrl}${path}`, {
+    const res = await this.request(`${this.baseUrl}${path}`, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -832,7 +948,7 @@ export class LiveDataSource implements DataSource {
           params.set('store', cursor.store);
           params.set('after', String(cursor.after));
         }
-        const res = await fetch(`${path}?${params}`, { headers: this.headers(), signal });
+        const res = await this.request(`${path}?${params}`, { headers: this.headers(), signal });
         if (res.status === 409) break;
         if (!res.ok) throw new Error(await apiError(res));
         const data = await res.json();
@@ -864,7 +980,7 @@ export class LiveDataSource implements DataSource {
         params.set('store', cursor.store);
         params.set('after', String(cursor.after));
       }
-      const res = await fetch(`${this.baseUrl}/api/v0/sessions/${encodeURIComponent(sessionId)}/events?${params}`, {
+      const res = await this.request(`${this.baseUrl}/api/v0/sessions/${encodeURIComponent(sessionId)}/events?${params}`, {
         headers: this.headers(),
       });
       if (!res.ok) throw new Error(await apiError(res));
@@ -920,7 +1036,7 @@ export class LiveDataSource implements DataSource {
     let told = false;
     let action: CheckAction | undefined;
     for (;;) {
-      const res = await fetch(`${this.baseUrl}${path}`, {
+      const res = await this.request(`${this.baseUrl}${path}`, {
         method: 'POST',
         headers: { ...this.headers(), 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -951,7 +1067,7 @@ export class LiveDataSource implements DataSource {
       if (Date.now() + this.folderCheckPollMs > deadline)
         throw new Error('the machine did not check the folder in time; send it again');
       await new Promise((r) => setTimeout(r, this.folderCheckPollMs));
-      const r = await fetch(`${this.baseUrl}/api/v0/machine-actions/${encodeURIComponent(a.id)}`, { headers: this.headers() });
+      const r = await this.request(`${this.baseUrl}/api/v0/machine-actions/${encodeURIComponent(a.id)}`, { headers: this.headers() });
       if (!r.ok) throw new Error(await apiError(r));
       cur = (await r.json()) as CheckAction;
     }
@@ -1019,7 +1135,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/sessions/{id}/messages/{message}: where a message stands.
   async getMessage(session: string, message: string): Promise<MessageState | null> {
-    const res = await fetch(`${this.baseUrl}${STEER_API.messagePath(session, message)}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}${STEER_API.messagePath(session, message)}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return messageOf(await res.json());
   }
@@ -1028,7 +1144,7 @@ export class LiveDataSource implements DataSource {
   // queued one at once), or is stopping it already; 409 when the turn has
   // ended.
   async stopTurn(turnId: string): Promise<'stopping' | 'not-running'> {
-    const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/stop`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/stop`, {
       method: 'POST',
       headers: this.headers(),
     });
@@ -1039,7 +1155,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/turns/<id>/diff: the turn's summary (counts, cost, apply).
   async getTurnDiff(sessionId: string, turnId: string): Promise<TurnDiff> {
-    const res = await fetch(
+    const res = await this.request(
       `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/diff?session=${encodeURIComponent(sessionId)}`,
       { headers: this.headers() }
     );
@@ -1052,7 +1168,7 @@ export class LiveDataSource implements DataSource {
   async getTurnChanges(sessionId: string, turnId: string, before?: number): Promise<TurnChangesPage> {
     const q = new URLSearchParams({ session: sessionId });
     if (before != null) q.set('before', String(before));
-    const res = await fetch(
+    const res = await this.request(
       `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/changes?${q.toString()}`,
       { headers: this.headers() }
     );
@@ -1063,7 +1179,7 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/turns/<id>/context: the turn's context size, cache split and
   // what its largest prompt was made of. Read from the record, nothing stored.
   async getTurnContext(sessionId: string, turnId: string): Promise<TurnContext> {
-    const res = await fetch(
+    const res = await this.request(
       `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/context?session=${encodeURIComponent(sessionId)}`,
       { headers: this.headers() }
     );
@@ -1078,7 +1194,7 @@ export class LiveDataSource implements DataSource {
     const q = new URLSearchParams();
     if (before != null) q.set('before', String(before));
     const qs = q.toString();
-    const res = await fetch(
+    const res = await this.request(
       `${this.baseUrl}/api/v0/sessions/${encodeURIComponent(sessionId)}/context${qs ? `?${qs}` : ''}`,
       { headers: this.headers() }
     );
@@ -1088,7 +1204,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/workspaces/<id>: the workspace's record, its folders.
   async getWorkspace(workspace: string): Promise<WorkspaceInfo> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return res.json();
   }
@@ -1096,7 +1212,7 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/workspaces: every workspace, newest first. null on a service
   // without the route (404).
   async listWorkspaces(): Promise<WorkspaceRow[] | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/workspaces`, { headers: this.headers() });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
@@ -1108,7 +1224,7 @@ export class LiveDataSource implements DataSource {
   // with already. A 409 (another apply, discard, update or close in flight)
   // and every other refusal reject with the API's words.
   async closeWorkspace(workspace: string): Promise<CloseState> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/close`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/close`, {
       method: 'POST',
       headers: this.headers(),
     });
@@ -1124,7 +1240,7 @@ export class LiveDataSource implements DataSource {
     const path = `${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/changes`;
     const q = new URLSearchParams({ limit: '1000' });
     if (fresh) q.set('fresh', 'true');
-    const res = await fetch(`${path}?${q.toString()}`, { headers: this.headers() });
+    const res = await this.request(`${path}?${q.toString()}`, { headers: this.headers() });
     if (!res.ok) {
       if (res.status === 503) throw new Error('The machine with this folder is offline.');
       if (res.status === 504) throw new Error('The machine with this folder did not answer in 30 seconds.');
@@ -1146,7 +1262,7 @@ export class LiveDataSource implements DataSource {
     let why = preview.why;
     while (before !== null && before !== undefined && preview.event) {
       const pq = new URLSearchParams({ limit: '1000', event: preview.event, before: String(before) });
-      const pr = await fetch(`${path}?${pq.toString()}`, { headers: this.headers() });
+      const pr = await this.request(`${path}?${pq.toString()}`, { headers: this.headers() });
       if (!pr.ok) break;
       const page: ApplyPreview = await pr.json();
       files.push(...(page.files || []));
@@ -1165,7 +1281,7 @@ export class LiveDataSource implements DataSource {
   // file and why) or failed. Any other status is an error in the API's words;
   // 409 while the workspace's turn job has not ended (the turn is not ready).
   async applyWorkspace(workspace: string, turn?: string): Promise<ApplyState> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/apply`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/apply`, {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify(turn ? { turn } : {}),
@@ -1179,7 +1295,7 @@ export class LiveDataSource implements DataSource {
   // the action whose 202 named the event. Waiting reads queued or running.
   async getWorkspaceOutcome(workspace: string, event: string): Promise<WorkspaceOutcome> {
     const q = new URLSearchParams({ event });
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/outcome?${q}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/outcome?${q}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return readOutcome(await res.json());
   }
@@ -1189,7 +1305,7 @@ export class LiveDataSource implements DataSource {
   // whose file changes went (dropped_turns). 409 when another action is in
   // flight. The conversation stays.
   async discardWorkspace(workspace: string): Promise<DiscardState> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/discard`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/discard`, {
       method: 'POST',
       headers: this.headers(),
     });
@@ -1203,7 +1319,7 @@ export class LiveDataSource implements DataSource {
   // merged, or failed. 409 when another action is in flight.
   // mode merge leaves both sides in conflicting files for the agent (merged).
   async updateWorkspace(workspace: string, mode?: 'merge'): Promise<UpdateState> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/update`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/update`, {
       method: 'POST',
       ...(mode
         ? { headers: { ...this.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) }
@@ -1215,7 +1331,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/folders: the folders the runners own, by reference.
   async listFolders(): Promise<FolderInfo[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/folders`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/folders`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
     return Array.isArray(body?.folders) ? body.folders : [];
@@ -1223,7 +1339,13 @@ export class LiveDataSource implements DataSource {
 
   // Browse and New folder (data/folderBrowse.ts holds the routes).
   private browseHttp(): BrowseHttp {
-    return { baseUrl: this.baseUrl, headers: this.headers(), pollMs: this.folderCheckPollMs, timeoutMs: this.folderCheckTimeoutMs };
+    return {
+      baseUrl: this.baseUrl,
+      headers: this.headers(),
+      pollMs: this.folderCheckPollMs,
+      timeoutMs: this.folderCheckTimeoutMs,
+      fetch: (input, init) => this.request(String(input), init),
+    };
   }
 
   async browseFolder(req: { machine?: string; path?: string }): Promise<FolderListing> {
@@ -1237,7 +1359,7 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/runners: the machines control knows, one runner each. null
   // on a service that has no such route (404).
   async listRunners(): Promise<RunnerInfo[] | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
@@ -1247,7 +1369,7 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/runners whole: the runners and the machines waiting for
   // approval. null on a service that has no such route (404).
   async readRunners(): Promise<RunnersRead | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
@@ -1260,7 +1382,7 @@ export class LiveDataSource implements DataSource {
 
   // POST /api/v0/runners/pending/{id}/approve, with the code the machine shows.
   async approveMachine(id: string, code: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners/pending/${encodeURIComponent(id)}/approve`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/runners/pending/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ code }),
@@ -1270,7 +1392,7 @@ export class LiveDataSource implements DataSource {
 
   // POST /api/v0/runners/pending/{id}/refuse
   async refuseMachine(id: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners/pending/${encodeURIComponent(id)}/refuse`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/runners/pending/${encodeURIComponent(id)}/refuse`, {
       method: 'POST',
       headers: this.headers(),
     });
@@ -1280,7 +1402,7 @@ export class LiveDataSource implements DataSource {
   // POST /api/v0/runners/{id}/remove: an offline runner leaves the list, and
   // its token works no more.
   async removeRunner(id: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners/${encodeURIComponent(id)}/remove`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/runners/${encodeURIComponent(id)}/remove`, {
       method: 'POST',
       headers: this.headers(),
     });
@@ -1296,7 +1418,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/approvals: the commands waiting for a person.
   async listApprovals(): Promise<HeldApproval[] | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/approvals`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/approvals`, { headers: this.headers() });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
@@ -1306,7 +1428,7 @@ export class LiveDataSource implements DataSource {
   // POST /api/v0/approvals/{id}: once, always or refuse. 409 or 404 means
   // another answer already took it.
   async decideApproval(id: string, decision: ApprovalDecision): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/approvals/${encodeURIComponent(id)}`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/approvals/${encodeURIComponent(id)}`, {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ decision }),
@@ -1322,7 +1444,7 @@ export class LiveDataSource implements DataSource {
     if (!this.described) {
       const read = (async () => {
         const build = known ?? (await this.build().catch(() => undefined));
-        const res = await fetch(`${this.baseUrl}/api/v0/openapi.json`, { headers: this.headers() });
+        const res = await this.request(`${this.baseUrl}/api/v0/openapi.json`, { headers: this.headers() });
         if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
         return { build, openapi: (await res.json()) as unknown };
       })();
@@ -1380,7 +1502,7 @@ export class LiveDataSource implements DataSource {
   }
 
   async getVersion(): Promise<VersionInfo> {
-    const res = await fetch(`${this.baseUrl}/api/v0/version`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/version`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return res.json();
   }
@@ -1390,7 +1512,7 @@ export class LiveDataSource implements DataSource {
   }
 
   private async send<T>(method: string, path: string, body: unknown): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
+    const res = await this.request(`${this.baseUrl}${path}`, {
       method,
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -1412,6 +1534,10 @@ export class LiveDataSource implements DataSource {
   ): () => void {
     const controller = new AbortController();
     const signal = controller.signal;
+    const stopOnAuth = () => controller.abort();
+    if (this.auth.stopped) controller.abort();
+    else this.auth.signal.addEventListener('abort', stopOnAuth);
+    const cleanupAuth = () => this.auth.signal.removeEventListener('abort', stopOnAuth);
 
     const wait = (ms: number) =>
       new Promise<void>((resolve) => {
@@ -1426,81 +1552,91 @@ export class LiveDataSource implements DataSource {
       });
 
     const run = async () => {
-      let cursor: { store: string; after: number } | null = null;
-      let delay = this.retryBaseMs;
-      let resets = 0;
-      while (!signal.aborted) {
-        try {
-          if (!cursor) {
-            // One snapshot gives both the list the screen shows and the cursor.
-            const snap = await this.readList();
-            if (signal.aborted) return;
-            cursor = { store: snap.store, after: snap.seq };
-            onSnapshot?.(snap.sessions, { store: snap.store, seq: snap.seq });
-          }
-          const params = new URLSearchParams({ store: cursor.store, after: String(cursor.after) });
-          // Each connection has its own abort, so a silent one is closed and
-          // opened again without ending the subscription.
-          const conn = new AbortController();
-          const stopConn = () => conn.abort();
-          signal.addEventListener('abort', stopConn);
-          let idle: ReturnType<typeof setTimeout> | null = null;
-          let silent = false;
-          const heard = () => {
-            if (idle) clearTimeout(idle);
-            idle = setTimeout(() => {
-              silent = true;
-              conn.abort();
-            }, this.idleMs);
-          };
-          // A proxy can stall before fetch returns headers. Give the body
-          // a fresh idle interval once the headers arrive.
-          heard();
+      try {
+        let cursor: { store: string; after: number } | null = null;
+        let delay = this.retryBaseMs;
+        let resets = 0;
+        while (!signal.aborted) {
           try {
-            const res = await fetch(`${this.baseUrl}/api/v0/events?${params}`, {
-              headers: this.headers('text/event-stream'),
-              signal: conn.signal,
-            });
-            if (res.status === 409) {
-              cursor = null; // the next snapshot is handed over with onSnapshot
-              // Start over at once; a second 409 in a row waits like a failure.
-              resets++;
-              if (resets === 1) continue;
-              throw new Error('store changed again');
+            if (!cursor) {
+              // One snapshot gives both the list the screen shows and the cursor.
+              const snap = await this.readList();
+              if (signal.aborted) return;
+              cursor = { store: snap.store, after: snap.seq };
+              onSnapshot?.(snap.sessions, { store: snap.store, seq: snap.seq });
             }
-            if (!res.ok || !res.body) throw new Error(`Event stream failed: ${res.status}`);
+            const params = new URLSearchParams({ store: cursor.store, after: String(cursor.after) });
+            // Each connection has its own abort, so a silent one is closed and
+            // opened again without ending the subscription.
+            const conn = new AbortController();
+            const stopConn = () => conn.abort();
+            signal.addEventListener('abort', stopConn);
+            let idle: ReturnType<typeof setTimeout> | null = null;
+            let silent = false;
+            const heard = () => {
+              if (idle) clearTimeout(idle);
+              idle = setTimeout(() => {
+                silent = true;
+                conn.abort();
+              }, this.idleMs);
+            };
+            // A proxy can stall before fetch returns headers. Give the body
+            // a fresh idle interval once the headers arrive.
             heard();
-            onState?.(true);
-            const c: { store: string; after: number } = cursor;
-            await readStream(
-              res.body,
-              (e) => {
-                if (typeof e.seq === 'number') c.after = e.seq;
-                delay = this.retryBaseMs;
-                resets = 0;
-                onEvent(e);
-              },
-              heard,
-              conn.signal
-            );
-          } finally {
-            if (idle) clearTimeout(idle);
-            signal.removeEventListener('abort', stopConn);
+            try {
+              const res = await this.request(`${this.baseUrl}/api/v0/events?${params}`, {
+                headers: this.headers('text/event-stream'),
+                signal: conn.signal,
+              }, true);
+              // A 401 is terminal: request() has already marked the session
+              // unauthorized, so end the loop without reporting a reconnect.
+              if (res.status === 401) return;
+              if (res.status === 409) {
+                cursor = null; // the next snapshot is handed over with onSnapshot
+                // Start over at once; a second 409 in a row waits like a failure.
+                resets++;
+                if (resets === 1) continue;
+                throw new Error('store changed again');
+              }
+              if (!res.ok || !res.body) throw new Error(`Event stream failed: ${res.status}`);
+              heard();
+              onState?.(true);
+              const c: { store: string; after: number } = cursor;
+              await readStream(
+                res.body,
+                (e) => {
+                  if (typeof e.seq === 'number') c.after = e.seq;
+                  delay = this.retryBaseMs;
+                  resets = 0;
+                  onEvent(e);
+                },
+                heard,
+                conn.signal
+              );
+            } finally {
+              if (idle) clearTimeout(idle);
+              signal.removeEventListener('abort', stopConn);
+            }
+            if (silent) throw new Error(`no data for ${this.idleMs} ms`);
+          } catch (err) {
+            if (signal.aborted || this.auth.stopped || isUnauthorized(err)) return;
+            console.warn('Event stream interrupted, reconnecting:', err);
           }
-          if (silent) throw new Error(`no data for ${this.idleMs} ms`);
-        } catch (err) {
-          if (signal.aborted) return;
-          console.warn('Event stream interrupted, reconnecting:', err);
+          if (signal.aborted || this.auth.stopped) return;
+          onState?.(false);
+          await wait(delay);
+          delay = Math.min(delay * 2, this.retryMaxMs);
         }
-        if (signal.aborted) return;
-        onState?.(false);
-        await wait(delay);
-        delay = Math.min(delay * 2, this.retryMaxMs);
+      } finally {
+        cleanupAuth();
       }
     };
 
     run();
-    return () => controller.abort();
+    return () => {
+      cleanupAuth();
+      controller.abort();
+    };
   }
 }
 
