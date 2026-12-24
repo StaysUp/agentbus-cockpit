@@ -44,6 +44,27 @@ describe('Role file in New agent', () => {
     r.unmount();
   });
 
+  it('preserves the imported name after changing harnesses', async () => {
+    const codex = {
+      name: 'codex', label: 'Codex', found: true, runners: [],
+      access: [{ kind: 'subscription', label: 'Codex subscription', models: ['gpt-5'] }],
+    } as Harness;
+    const r = await open(undefined, { loadHarnesses: async () => [...harnesses, codex] });
+    await flush();
+    expect(field('name').value).toBe('Claude Code');
+    await pick('---\nname: Release reviewer\ndescription: Reads the changes\n---');
+    await until(() => field('name').value === 'Release reviewer', 'loaded role');
+    await click(document.querySelector('[data-harness="codex"]'));
+    expect(document.querySelector('[data-harness="codex"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(field('name').value).toBe('Release reviewer');
+    expect(field('description').value).toBe('Reads the changes');
+    await click(document.querySelector('.agent-form button[type=submit]'));
+    expect(r.create).toHaveBeenCalledWith(expect.objectContaining({
+      harness: 'codex', name: 'Release reviewer', description: 'Reads the changes',
+    }));
+    r.unmount();
+  });
+
   const pkg: AgentPackage = {
     kind: 'agent', package: 'reviewer', version: 1,
     spec: { name: 'Package reviewer', description: 'Package description', model: 'opus', mode: 'sandbox' },
@@ -190,21 +211,21 @@ describe('Role file in New agent', () => {
 
 
 describe('Markdown front matter', () => {
-  it('accepts CRLF, BOM, quoted scalars, comments, other fields and multiline descriptions', () => {
-    expect(roleFields('\uFEFF---\r\nname: "Research: lead"\r\ndescription: >-\r\n  Reads a brief\r\n  and checks it.\r\ntools: [one, two]\r\n---\r\n# Body')).toEqual({
+  it('accepts CRLF, BOM, quoted scalars, comments, other fields and multiline descriptions', async () => {
+    await expect(roleFields('\uFEFF---\r\nname: "Research: lead"\r\ndescription: >-\r\n  Reads a brief\r\n  and checks it.\r\ntools: [one, two]\r\n---\r\n# Body')).resolves.toEqual({
       name: 'Research: lead', description: 'Reads a brief and checks it.',
     });
-    expect(roleFields('---\nname: Reviewer # role\ndescription: |-\n  First line\n  Second line\n---')).toEqual({
+    await expect(roleFields('---\nname: Reviewer # role\ndescription: |-\n  First line\n  Second line\n---')).resolves.toEqual({
       name: 'Reviewer', description: 'First line\nSecond line',
     });
   });
-  it('ignores an unsupported metadata tag without converting its value', () => {
-    expect(roleFields('---\nname: Reviewer\ndescription: Checks changes\nextra: !custom value\n---')).toEqual({
+  it('ignores an unsupported metadata tag without converting its value', async () => {
+    await expect(roleFields('---\nname: Reviewer\ndescription: Checks changes\nextra: !custom value\n---')).resolves.toEqual({
       name: 'Reviewer', description: 'Checks changes',
     });
   });
-  it('accepts the standard explicit string tag on either required field', () => {
-    expect(roleFields('---\nname: !!str Reviewer\ndescription: !!str 42\n---')).toEqual({
+  it('accepts the standard explicit string tag on either required field', async () => {
+    await expect(roleFields('---\nname: !!str Reviewer\ndescription: !!str 42\n---')).resolves.toEqual({
       name: 'Reviewer', description: '42',
     });
   });
@@ -223,9 +244,23 @@ describe('Markdown front matter', () => {
     '---\n!custom\nname: Text\ndescription: Valid\n---',
     '---\nname: A\ndescription: Valid\nextra: [invalid\n---',
     '---\nname: A\ndescription: ' + 'x'.repeat(16385) + '\n---',
-  ])('rejects invalid front matter', (input) => {
-    expect(() => roleFields(input)).toThrow();
+  ])('rejects invalid front matter', async (input) => {
+    await expect(roleFields(input)).rejects.toThrow();
   });
+  it('accepts exactly 64 KiB of ASCII front matter and rejects one more byte', async () => {
+    const prefix = 'name: Reviewer\ndescription: Valid\nother: ';
+    const boundary = prefix + 'a'.repeat(64 * 1024 - prefix.length);
+    await expect(roleFields('---\n' + boundary + '\n---')).resolves.toEqual({
+      name: 'Reviewer', description: 'Valid',
+    });
+    await expect(roleFields('---\n' + boundary + 'a\n---')).rejects.toThrow('The front matter is too large.');
+  });
+
+  it('rejects a multiline name even when the description is valid', async () => {
+    await expect(roleFields('---\nname: |-\n  First line\n  Second line\ndescription: Valid\n---'))
+      .rejects.toThrow('The name must be one line.');
+  });
+
   it('rejects unsuitable extensions and oversized files before reading', async () => {
     await expect(readRoleFile(new File(['---'], 'role.html'))).rejects.toThrow('Markdown');
     await expect(readRoleFile(new File(['x'.repeat(MAX_ROLE_FILE_BYTES + 1)], 'role.md'))).rejects.toThrow('1 MiB');
