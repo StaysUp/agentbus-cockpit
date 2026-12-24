@@ -35,30 +35,43 @@ export const closeStalled = (askedMs: number, now: number) => {
 //
 // closing holds the workspaces whose Close was asked here and that the service
 // still lists open: the close waits behind a turn, or has not run yet. A
-// workspace leaves it once a read lists it closed (its row goes) or not at all.
-// stalled holds those of them asked more than CLOSE_STALL_MS ago, with when they
-// were asked. The list is what the service says, so a workspace a later turn
-// copies again shows again.
+// workspace leaves it once a read lists it closed (its row goes), its outcome
+// settles, or not at all. stalled holds those of them asked more than
+// CLOSE_STALL_MS ago, with when they were asked. busy holds workspaces whose
+// Close POST is still in flight. errors holds each workspace's latest close
+// error, kept across machine switches so a failure's reason is not lost. The
+// list is what the service says, so a workspace a later turn copies again shows
+// again.
 export function useWorkspaces(api?: WorkspacesApi): {
   rows: WorkspaceRow[] | null | undefined;
   error: string | null;
+  busy: ReadonlySet<string>;
   closing: ReadonlySet<string>;
   stalled: ReadonlyMap<string, number>;
-  // Marks a workspace as being closed and reads the list again.
-  onClosing: (workspace: string) => void;
-  // The close's outcome said it ran (workspace.closed) or failed: the row goes
-  // at once, or comes back to Close.
-  onClosed: (workspace: string, ok: boolean) => void;
+  errors: ReadonlyMap<string, string>;
+  // Closes a workspace and follows its 202 outcome while this hook stays on the
+  // same api and no newer Close supersedes it.
+  close: (workspace: string) => void;
 } {
   const [rows, setRows] = useState<WorkspaceRow[] | null | undefined>(api ? undefined : null);
   const [error, setError] = useState<string | null>(null);
+  // Workspaces whose Close POST is currently in flight.
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   // Each close asked here and not yet listed closed, with when it was asked.
   const [asked, setAsked] = useState<ReadonlyMap<string, number>>(() => new Map());
   // Closes the outcome route said ran, kept until a read lists them closed.
   const [done, setDone] = useState<ReadonlySet<string>>(() => new Set());
+  // Per-workspace close errors, kept here so switching machines preserves them.
+  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [now, setNow] = useState(() => Date.now());
   const reread = useRef<() => void>(() => {});
+  // Bumped on unmount or api change so in-flight closes and outcome follows stop.
+  const scopeRef = useRef(0);
+  // Latest Close generation per workspace, allocated at ask time so a late
+  // answer from an earlier Close cannot supersede a newer one.
+  const closeGen = useRef(new Map<string, number>());
   useEffect(() => {
+    const scope = ++scopeRef.current;
     if (!api) return;
     let live = true;
     const read = () =>
@@ -68,17 +81,21 @@ export function useWorkspaces(api?: WorkspacesApi): {
           setRows(got);
           setError(null);
           setNow(Date.now());
+          const openIds = new Set((got ?? []).filter((w) => !w.closed).map((w) => w.workspace));
           setAsked((m) => {
             if (m.size === 0) return m;
-            const open = new Set((got ?? []).filter((w) => !w.closed).map((w) => w.workspace));
-            const left = new Map([...m].filter(([id]) => open.has(id)));
+            const left = new Map([...m].filter(([id]) => openIds.has(id)));
             return left.size === m.size ? m : left;
           });
           setDone((d) => {
             if (d.size === 0) return d;
-            const open = new Set((got ?? []).filter((w) => !w.closed).map((w) => w.workspace));
-            const left = new Set([...d].filter((id) => open.has(id)));
+            const left = new Set([...d].filter((id) => openIds.has(id)));
             return left.size === d.size ? d : left;
+          });
+          setErrors((e) => {
+            if (e.size === 0) return e;
+            const left = new Map([...e].filter(([id]) => openIds.has(id)));
+            return left.size === e.size ? e : left;
           });
         },
         (e: unknown) => {
@@ -90,6 +107,7 @@ export function useWorkspaces(api?: WorkspacesApi): {
     const timer = setInterval(read, RUNNERS_POLL_MS);
     return () => {
       live = false;
+      if (scopeRef.current === scope) scopeRef.current++;
       reread.current = () => {};
       clearInterval(timer);
     };
@@ -104,29 +122,85 @@ export function useWorkspaces(api?: WorkspacesApi): {
   const open = rows
     ?.filter((w) => w.sandbox && !w.closed && !done.has(w.workspace))
     .sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
-  const onClosing = useCallback((id: string) => {
-    const at = Date.now();
-    setNow(at);
-    setAsked((m) => new Map(m).set(id, at));
-    reread.current();
-  }, []);
-  const onClosed = useCallback((id: string, ok: boolean) => {
+  const clearAsked = useCallback((id: string) => {
     setAsked((m) => {
       if (!m.has(id)) return m;
       const next = new Map(m);
       next.delete(id);
       return next;
     });
-    if (ok) setDone((d) => new Set(d).add(id));
-    reread.current();
   }, []);
+  const close = useCallback(
+    (id: string) => {
+      if (!api) return;
+      const scope = scopeRef.current;
+      const mine = (closeGen.current.get(id) ?? 0) + 1;
+      closeGen.current.set(id, mine);
+      const active = () => scopeRef.current === scope && closeGen.current.get(id) === mine;
+
+      setBusy((b) => (b.has(id) ? b : new Set(b).add(id)));
+      setErrors((e) => {
+        if (!e.has(id)) return e;
+        const next = new Map(e);
+        next.delete(id);
+        return next;
+      });
+      const clearBusy = () =>
+        setBusy((b) => {
+          if (!b.has(id)) return b;
+          const next = new Set(b);
+          next.delete(id);
+          return next;
+        });
+      const setErr = (text: string) => setErrors((e) => new Map(e).set(id, text));
+
+      api.close(id).then(
+        (st) => {
+          if (!active()) return;
+          clearBusy();
+          if (st.state === 'failed') {
+            clearAsked(id);
+            setErr(failedWords('close', st));
+            return;
+          }
+          // The row stays, marked Closing…, while the close waits. Its outcome
+          // (the event the 202 named) says when it ran or failed; without the
+          // route, the list read alone says so.
+          const at = Date.now();
+          setNow(at);
+          setAsked((m) => new Map(m).set(id, at));
+          reread.current();
+          if (!st.event || !api.outcome) return;
+          followOutcome(st, (ev) => api.outcome!(id, ev), { giveUpMs: CLOSE_STALL_MS, active }).then((o) => {
+            if (o.state === 'gone' || !active()) return;
+            if (o.state === 'closed') {
+              clearAsked(id);
+              setDone((d) => new Set(d).add(id));
+              reread.current();
+            } else if (o.state === 'failed') {
+              clearAsked(id);
+              setErr(failedWords('close', o));
+              reread.current();
+            }
+            // stalled: the row says so from the list's own clock.
+          });
+        },
+        (e: unknown) => {
+          if (!active()) return;
+          clearBusy();
+          setErr(e instanceof Error ? e.message : String(e));
+        }
+      );
+    },
+    [api, clearAsked]
+  );
   const closing = new Set<string>();
   const stalled = new Map<string, number>();
   for (const [id, at] of asked) {
     if (now - at > CLOSE_STALL_MS) stalled.set(id, at);
     else closing.add(id);
   }
-  return { rows: rows === null ? null : open, error, closing, stalled, onClosing, onClosed };
+  return { rows: rows === null ? null : open, error, busy, closing, stalled, errors, close };
 }
 
 // A workspace's state on the Runners page: open (its copy is there) or
@@ -168,52 +242,20 @@ export const WorkspacesTable: React.FC<{
   // The title of the session (or sessions) whose turns run in a workspace.
   taskOf?: (workspace: string) => string | undefined;
   folders?: FolderInfo[];
-  close?: (workspace: string) => Promise<CloseState>;
+  close?: (workspace: string) => void;
+  busy?: ReadonlySet<string>;
   closing?: ReadonlySet<string>;
   stalled?: ReadonlyMap<string, number>;
-  onClosing: (workspace: string) => void;
-  outcome?: (workspace: string, event: string) => Promise<WorkspaceOutcome>;
-  onClosed?: (workspace: string, ok: boolean) => void;
-}> = ({ rows, taskOf, folders = [], close, closing, stalled, onClosing, outcome, onClosed }) => {
-  const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<{ id: string; text: string } | null>(null);
+  errors?: ReadonlyMap<string, string>;
+}> = ({ rows, taskOf, folders = [], close, busy, closing, stalled, errors }) => {
   if (rows.length === 0) return null;
-  const doClose = (id: string) => {
-    if (!close) return;
-    setBusy(id);
-    setErr(null);
-    close(id).then(
-      (st) => {
-        setBusy(null);
-        if (st.state === 'failed') {
-          setErr({ id, text: failedWords('close', st) });
-          return;
-        }
-        // The row stays, marked Closing…, while the close waits. Its outcome
-        // (the event the 202 named) says when it ran or failed; without the
-        // route, the list read alone says so.
-        onClosing(id);
-        if (!st.event || !outcome) return;
-        followOutcome(st, (ev) => outcome(id, ev), { giveUpMs: CLOSE_STALL_MS }).then((o) => {
-          if (o.state === 'closed') onClosed?.(id, true);
-          else if (o.state === 'failed') {
-            onClosed?.(id, false);
-            setErr({ id, text: failedWords('close', o) });
-          }
-          // stalled: the row says so from the list's own clock.
-        });
-      },
-      (e: unknown) => {
-        setBusy(null);
-        setErr({ id, text: e instanceof Error ? e.message : String(e) });
-      }
-    );
-  };
   const cols = close ? 5 : 4;
   const row = (w: WorkspaceRow) => {
     const { names, paths } = folderNames(w, folders);
-    const waiting = !!closing?.has(w.workspace) || busy === w.workspace;
+    const inFlight = !!busy?.has(w.workspace);
+    const waiting = !!closing?.has(w.workspace) || inFlight;
     const stalledAt = stalled?.get(w.workspace);
+    const errText = errors?.get(w.workspace);
     const state: WorkspaceState = waiting ? 'closing' : 'open';
     const task = taskOf?.(w.workspace);
     return (
@@ -240,23 +282,23 @@ export const WorkspacesTable: React.FC<{
           </td>
           {close && (
             <td className="ws-act">
-              <Button kind="link" className="ws-close" disabled={busy === w.workspace} title={waiting ? CLOSE_WAITING : undefined} onClick={() => doClose(w.workspace)}>
+              <Button kind="link" className="ws-close" disabled={inFlight} title={waiting ? CLOSE_WAITING : undefined} onClick={() => close(w.workspace)}>
                 {waiting ? 'Closing…' : 'Close'}
               </Button>
             </td>
           )}
         </tr>
-        {stalledAt !== undefined && err?.id !== w.workspace && (
+        {stalledAt !== undefined && !errText && (
           <tr className="ws-err-row">
             <td colSpan={cols} className="ws-err ws-stalled" role="status">
               {closeStalled(stalledAt, Date.now())}
             </td>
           </tr>
         )}
-        {err?.id === w.workspace && (
+        {errText && (
           <tr className="ws-err-row">
             <td colSpan={cols} className="bad ws-err">
-              {err.text}
+              {errText}
             </td>
           </tr>
         )}

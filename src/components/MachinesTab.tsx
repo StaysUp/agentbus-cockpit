@@ -4,9 +4,8 @@ import { ApiCommand, ApiTurn } from '../data/jobs';
 import { turnAtWork } from '../data/turnState';
 import { waitOf, waitWord } from '../data/waitWord';
 import { useNow } from '../utils/useNow';
-import type { WorkspaceOutcome } from '../data/outcome';
 import React, { useEffect, useState } from 'react';
-import { CloseState, PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
+import { PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
 import { formatAgo } from '../utils/format';
 import { ColHead } from './PageFrame';
 import { RunnersState } from './RunnersList';
@@ -125,7 +124,7 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
       folders={foldersOf(shown)}
       commands={commands && { list: cmdsOf(shown), taskOf, stop: onStopCommand }}
       workspaces={
-        workspaces && { rows: wsOf(shown), taskOf, error: ws.error, folders, close: workspaces.close, closing: ws.closing, stalled: ws.stalled, onClosing: ws.onClosing, outcome: workspaces.outcome, onClosed: ws.onClosed }
+        workspaces && { rows: wsOf(shown), taskOf, error: ws.error, folders, close: ws.close, busy: ws.busy, closing: ws.closing, stalled: ws.stalled, errors: ws.errors }
       }
     />
   ) : null;
@@ -442,13 +441,12 @@ interface RunnerWorkspaces {
   rows: WorkspaceRow[];
   error: string | null;
   folders?: FolderInfo[];
-  close: (workspace: string) => Promise<CloseState>;
+  close: (workspace: string) => void;
+  busy: ReadonlySet<string>;
   closing: ReadonlySet<string>;
   taskOf?: (workspace: string) => string | undefined;
   stalled?: ReadonlyMap<string, number>;
-  onClosing: (workspace: string) => void;
-  outcome?: (workspace: string, event: string) => Promise<WorkspaceOutcome>;
-  onClosed?: (workspace: string, ok: boolean) => void;
+  errors?: ReadonlyMap<string, string>;
 }
 
 // overlayWords is the machine's answer on overlay copies, read only.
@@ -628,7 +626,7 @@ const RunnerDetail: React.FC<{
         <>
           {workspaces.error && <Notice kind="error">{workspaces.error}</Notice>}
           {commands && <CommandsTable commands={commands.list} taskOf={commands.taskOf} onStop={commands.stop} />}
-          <WorkspacesTable rows={workspaces.rows} taskOf={workspaces.taskOf} folders={workspaces.folders} close={workspaces.close} closing={workspaces.closing} stalled={workspaces.stalled} onClosing={workspaces.onClosing} outcome={workspaces.outcome} onClosed={workspaces.onClosed} />
+          <WorkspacesTable rows={workspaces.rows} taskOf={workspaces.taskOf} folders={workspaces.folders} close={workspaces.close} busy={workspaces.busy} closing={workspaces.closing} stalled={workspaces.stalled} errors={workspaces.errors} />
         </>
       )}
       {actions && !r.online && (
