@@ -84,6 +84,49 @@ describe('the tree of asks', () => {
     const t = workTree([row('a', asked('b')), row('b', asked('a'))]);
     expect(t.roots.length).toBe(1);
   });
+
+  it('orders siblings oldest first to the nanosecond, missing times first then id, while keeping root order and parent links', () => {
+    const at = (s: string) => `2026-12-24T12:00:${s}`;
+    const rows = [
+      row('r_late', { started: at('05Z') }),
+      row('r_early', { started: at('01Z') }),
+      row('n_a', { ...asked('r_late'), started: at('00.123456789Z') }),
+      row('n_z', { ...asked('r_late'), started: at('00.123456788Z') }),
+      row('t_c', { ...asked('r_late'), started: at('00.12Z'), state: 'completed' }),
+      // Higher id with .100Z placed before lower id with .1Z: equal instants break ties by id.
+      row('t_b', { ...asked('r_late'), started: at('00.100Z') }),
+      row('t_a', { ...asked('r_late'), started: at('00.1Z') }),
+      row('w_a', { ...asked('r_late'), started: at('00.5Z'), state: 'completed' }),
+      row('w_z', { ...asked('r_late'), started: at('00Z') }),
+      row('m_b', { ...asked('r_late'), started: undefined, state: 'completed' }),
+      row('m_a', { ...asked('r_late'), started: '' }),
+      row('g_1', { ...asked('n_z'), started: at('01Z') }),
+    ];
+    const turns: ApiTurn[] = ['n_a', 'n_z', 't_b', 't_a', 'w_z', 'm_a', 'g_1'].map((session, i) => ({
+      id: `T_${i}`,
+      session,
+      number: 1,
+      agent: 'claude',
+      folder: '/w',
+      state: 'working',
+    })) as ApiTurn[];
+    const t = workTree(rows, (s) => turns.filter((x) => x.session === s));
+    expect(t.roots.map((n) => n.id)).toEqual(['r_late', 'r_early']);
+    expect(t.node('r_late')!.children.map((n) => n.id)).toEqual([
+      'm_a',
+      'm_b',
+      'w_z',
+      't_a',
+      't_b',
+      't_c',
+      'n_z',
+      'n_a',
+      'w_a',
+    ]);
+    expect(t.node('n_z')!.children.map((n) => n.id)).toEqual(['g_1']);
+    expect(t.node('g_1')!.parent).toBe('n_z');
+    expect(runningAsks(t, 'r_late').map((n) => n.id)).toEqual(['m_a', 'w_z', 't_a', 't_b', 'n_z', 'n_a']);
+  });
 });
 
 describe('the Sessions list', () => {

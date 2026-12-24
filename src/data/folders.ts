@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { compareApiTime } from './apiTime';
 import { startedByPerson } from './tree';
 import type { SessionSummary } from '../types';
 
@@ -120,7 +121,7 @@ export function recentFromSessions(
 ): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
-  const newest = [...sessions].sort((a, b) => b.started.localeCompare(a.started));
+  const newest = [...sessions].sort((a, b) => compareApiTime(b.started, a.started));
   for (const s of newest) {
     if (!s.folder || isAgentBusCopy(s.folder) || !startedByPerson({ origin: s.origin, agent: s.agent ?? '', first_agent: s.first_agent })) continue;
     if (machine !== undefined && (!s.workspace || machineOf?.(s.workspace) !== machine)) continue;

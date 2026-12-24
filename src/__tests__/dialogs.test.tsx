@@ -3,8 +3,8 @@ import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { ConfirmDialog } from '../components/Dialog';
-import { NewSessionDialog } from '../components/NewSessionDialog';
-import { recentFromSessions } from '../data/folders';
+import { cleanPath, NewSessionDialog } from '../components/NewSessionDialog';
+import { RECENT_KEEP, recentFromSessions } from '../data/folders';
 import { Harness, SavedAgent, SessionSummary } from '../types';
 import { click, flush, render } from './helpers';
 
@@ -165,5 +165,82 @@ describe('recent folders', () => {
       (p) => p
     );
     expect(list).toEqual(['/Users/me/app']);
+  });
+
+  it('orders newest first to the nanosecond, preserves input order on equal instants, and leaves input unchanged', () => {
+    const at = (t: string) => `2026-12-24T12:00:${t}`;
+    // Supplied oldest first; equal-instant .100Z precedes .1Z with reverse alphabetical folder names.
+    const input = [
+      s('/work/whole', at('00Z')),
+      s('/work/z', at('00.100Z')),
+      s('/work/a', at('00.1Z')),
+      s('/work/twelve', at('00.12Z')),
+      s('/work/ns_prev', at('00.123456788Z')),
+      s('/work/ns_last', at('00.123456789Z')),
+    ];
+    const before = [...input];
+    expect(recentFromSessions(input, cleanPath)).toEqual([
+      '/work/ns_last',
+      '/work/ns_prev',
+      '/work/twelve',
+      '/work/z',
+      '/work/a',
+      '/work/whole',
+    ]);
+    expect(input.length).toBe(before.length);
+    expect(input.every((x, i) => x === before[i])).toBe(true);
+  });
+
+  it('keeps the newest eligible spelling of a duplicate path and preserves eligibility and machine filters', () => {
+    const at = (t: string) => `2026-12-24T12:00:${t}`;
+    const machineOf = (w: string) => ({ ws_1: 'm1', ws_2: 'm2' }[w]);
+    const list = recentFromSessions(
+      [
+        s('/work/Base', at('00Z'), { workspace: 'ws_1' }),
+        s('/work/App', at('00.1Z'), { workspace: 'ws_1' }),
+        s('/work/App/', at('00.12Z'), { workspace: 'ws_1' }),
+        s('/work/App//', at('00.5Z'), { workspace: 'ws_1', origin: { kind: 'asked', session: 'p', turn: 't' } }),
+        s('/work/App/.', at('00.6Z'), { workspace: 'ws_1', agent: 'shell', first_agent: 'shell' }),
+        s('/work/./App', at('00.7Z'), { workspace: 'ws_2' }),
+        s('/Users/me/.local/share/agentbus-copies/ws_0123456789abcdef', at('00.8Z'), { workspace: 'ws_1' }),
+        s('', at('00.9Z'), { workspace: 'ws_1' }),
+      ],
+      cleanPath,
+      'm1',
+      machineOf
+    );
+    expect(list).toEqual(['/work/App/', '/work/Base']);
+  });
+
+  it('keeps at most RECENT_KEEP newest folders across mixed fractional precisions', () => {
+    const at = (t: string) => `2026-12-24T12:00:${t}`;
+    const input = [
+      s('/work/f01', at('00Z')),
+      s('/work/f02', at('00.05Z')),
+      s('/work/f03', at('00.1Z')),
+      s('/work/f04', at('00.12Z')),
+      s('/work/f05', at('00.123456788Z')),
+      s('/work/f06', at('00.123456789Z')),
+      s('/work/f07', at('00.2Z')),
+      s('/work/f08', at('00.25Z')),
+      s('/work/f09', at('00.3Z')),
+      s('/work/f10', at('00.35Z')),
+      s('/work/f11', at('00.4Z')),
+      s('/work/f12', at('00.45Z')),
+    ];
+    const list = recentFromSessions(input, cleanPath);
+    expect(list.length).toBe(RECENT_KEEP);
+    expect(list).toEqual([
+      '/work/f12',
+      '/work/f11',
+      '/work/f10',
+      '/work/f09',
+      '/work/f08',
+      '/work/f07',
+      '/work/f06',
+      '/work/f05',
+      '/work/f04',
+      '/work/f03',
+    ]);
   });
 });

@@ -8,6 +8,7 @@
 // (GET /api/v0/sessions, kept live by the event stream) and the turn list
 // (GET /api/v0/turns, read again when it changes). It asks nothing of its own.
 import { SessionSummary } from '../types';
+import { compareApiTime } from './apiTime';
 import { ApiTurn } from './jobs';
 import { sessionAgent } from './sessionAgent';
 import { clip } from '../utils/format';
@@ -124,10 +125,9 @@ export function workTree(sessions: SessionSummary[], turnsOf?: (session: string)
       parent.children.push(n);
     } else roots.push(n);
   }
-  const started = (n: TreeNode) => n.row.started ?? '';
   // live and running, from the leaves up.
   const settle = (n: TreeNode): boolean => {
-    n.children.sort((a, b) => started(a).localeCompare(started(b)) || a.id.localeCompare(b.id));
+    n.children.sort((a, b) => compareApiTime(a.row.started, b.row.started) || a.id.localeCompare(b.id));
     let running = 0;
     for (const c of n.children) if (settle(c)) running++;
     n.running = running;

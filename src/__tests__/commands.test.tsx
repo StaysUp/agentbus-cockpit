@@ -82,6 +82,51 @@ describe('finding commands', () => {
     expect(view!.ofSession('s2')).toEqual([]);
   });
 
+  it('orders all and ofSession oldest first by created to the nanosecond, keeping insertion order on equal instants', async () => {
+    const at = (s: string) => `2026-12-24T12:00:${s}`;
+    const byId = new Map<string, ApiCommand>([
+      ['c_s2_late', cmd('c_s2_late', { session: 's2', created: at('00.12Z') })],
+      ['c_a', cmd('c_a', { session: 's1', created: at('00.123456789Z') })],
+      ['c_z', cmd('c_z', { session: 's1', created: at('00.123456788Z') })],
+      ['c_12', cmd('c_12', { session: 's1', created: at('00.12Z') })],
+      ['c_tie_z', cmd('c_tie_z', { session: 's1', created: at('00.1Z') })],
+      ['c_tie_a', cmd('c_tie_a', { session: 's1', created: at('00.100Z') })],
+      ['c_whole', cmd('c_whole', { session: 's1', created: at('00Z') })],
+      ['c_s2_early', cmd('c_s2_early', { session: 's2', created: at('00.1Z') })],
+    ]);
+    const ons: ApiOn[] = [...byId.keys()].map((id, i) => ({
+      id: `on_${i + 1}`,
+      event: 'turn.completed',
+      turn: id,
+      session: byId.get(id)!.session,
+    }));
+    const src: QueueSource = {
+      address: 'x',
+      listTurns: async () => [],
+      stop: async () => {},
+      getCommand: async (id) => byId.get(id) ?? null,
+    };
+    let view: CommandsView | undefined;
+    const Probe = () => {
+      view = useCommands(src, ons);
+      return null;
+    };
+    await render(<Probe />);
+    await flush();
+    expect(view!.all.map((c) => c.id)).toEqual([
+      'c_whole',
+      'c_tie_z',
+      'c_tie_a',
+      'c_s2_early',
+      'c_s2_late',
+      'c_12',
+      'c_z',
+      'c_a',
+    ]);
+    expect(view!.ofSession('s1').map((c) => c.id)).toEqual(['c_whole', 'c_tie_z', 'c_tie_a', 'c_12', 'c_z', 'c_a']);
+    expect(view!.ofSession('s2').map((c) => c.id)).toEqual(['c_s2_early', 'c_s2_late']);
+  });
+
   it('the client reads GET /api/v0/commands/{id} and stops with POST .../stop; 404 is no command, 409 has ended', async () => {
     const calls: string[] = [];
     let status = 200;

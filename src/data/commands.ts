@@ -10,6 +10,7 @@
 // found; its result shows as the turn it was delivered as.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Turn } from '../types';
+import { compareApiTime } from './apiTime';
 import { ApiCommand, ApiOn, QueueSource } from './jobs';
 import { turnAtWork } from './turnState';
 import { STATE } from '../words';
@@ -107,7 +108,7 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
   );
   return useMemo(() => {
     if (!can) return undefined;
-    const all = [...byId.values()].sort((a, b) => a.created.localeCompare(b.created));
+    const all = [...byId.values()].sort((a, b) => compareApiTime(a.created, b.created));
     return { all, ofSession: (s) => all.filter((c) => c.session === s), stop: src?.stopCommand ? stop : undefined };
   }, [can, byId, stop, src]);
 }
