@@ -139,6 +139,12 @@ export function pairModelCalls(events: CockpitEvent[]): ModelCallPair[] {
   return pairs;
 }
 
+// The agent's last call: the one that gives the turn its reply and its model.
+// A side call can come after it, and is never the last call, as in the API.
+export function lastOwnCall(calls: ModelCallPair[]): ModelCallPair | undefined {
+  return calls.filter((c) => !c.requested.side).pop();
+}
+
 // Pair each tool.requested in `calls` with its tool.completed, matched by tool_id
 // across `sessionEvents` (a result can land in another turn after compaction).
 // A call with a tool_id and no matching result is pending. Only a call with no
@@ -173,7 +179,7 @@ export function turnDetail(rawEvents: CockpitEvent[]): TurnDetail {
   const modelCalls = pairModelCalls(events);
   const toolCalls = pairToolCalls(events, events);
   // The answer is the last exchange's reply, whatever order replies arrived in.
-  const lastReply = modelCalls.length > 0 ? modelCalls[modelCalls.length - 1].responded : undefined;
+  const lastReply = lastOwnCall(modelCalls)?.responded;
   const text = lastReply && typeof lastReply.text === 'string' && lastReply.text !== '' ? lastReply.text : undefined;
   return {
     events,
@@ -187,7 +193,7 @@ export function turnDetail(rawEvents: CockpitEvent[]): TurnDetail {
 }
 
 // Each turn.completed's answer, oldest first: the reply of the call with the
-// same exchange, else the last reply with text before it. A completion with no
+// same exchange, else the agent's last reply with text before it. A completion with no
 // text to show is left out, and so is one that repeats the answer before it.
 export function turnAnswers(events: CockpitEvent[], modelCalls: ModelCallPair[]): { text: string; time: string }[] {
   const out: { text: string; time: string }[] = [];
@@ -196,7 +202,7 @@ export function turnAnswers(events: CockpitEvent[], modelCalls: ModelCallPair[])
     const textOf = (r?: CockpitEvent) => (r && typeof r.text === 'string' && r.text !== '' ? r.text : undefined);
     let text = e.exchange ? textOf(modelCalls.find((c) => c.requested.exchange === e.exchange)?.responded) : undefined;
     if (text === undefined) {
-      for (let i = idx - 1; i >= 0 && text === undefined; i--) if (events[i].kind === 'model.responded') text = textOf(events[i]);
+      for (let i = idx - 1; i >= 0 && text === undefined; i--) if (events[i].kind === 'model.responded' && !events[i].side) text = textOf(events[i]);
     }
     if (text === undefined || out[out.length - 1]?.text === text) return;
     out.push({ text, time: e.time });
@@ -312,7 +318,7 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
     const endMs = ended ? new Date(ended.time).getTime() : NaN;
     const durationMs = isNaN(endMs - startMs) ? undefined : Math.max(0, endMs - startMs);
     const reply = replyPreview(detail.agentResponse ?? '');
-    const lastCall = detail.modelCalls[detail.modelCalls.length - 1];
+    const lastCall = lastOwnCall(detail.modelCalls);
 
     return {
       id: g.key,

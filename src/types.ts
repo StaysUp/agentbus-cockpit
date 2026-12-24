@@ -39,6 +39,9 @@ export interface CockpitEvent {
   outcome?: string;
   // The harness's own check, not a person's request; it belongs to no turn.
   probe?: boolean;
+  // A model call beside the agent's own line, such as Claude Code's check of a
+  // command. Its reply is never the turn's reply and never ends the turn.
+  side?: boolean;
   // On model.responded: the call's price in USD, and whether it is exact.
   cost_usd?: number;
   cost_complete?: boolean;
@@ -206,7 +209,7 @@ export interface TurnDetail {
   // The whole prompt from the turn's turn.started, cleaned and raw.
   prompt?: string;
   rawPrompt?: string;
-  // The text of the last call's reply.
+  // The text of the reply to the agent's last call.
   agentResponse?: string;
   // Every answer the turn gave, oldest first: one per turn.completed, the text
   // of the call that completed it and when. A turn answers more than once when

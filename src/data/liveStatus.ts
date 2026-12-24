@@ -9,7 +9,7 @@
 // slot into the places marked below; until then a model call reads "Waiting on
 // the model" and a codex script is shown as code.
 import { CockpitEvent, ToolCallPair, TurnDetail } from '../types';
-import { callFailed, pairModelCalls, pairToolCalls, turnCost } from './turns';
+import { callFailed, lastOwnCall, pairModelCalls, pairToolCalls, turnCost } from './turns';
 import { formatCost, formatDuration } from '../utils/format';
 import { harnessName, STATE, TOOL_STATE } from '../words';
 import { programOf } from './program';
@@ -341,8 +341,9 @@ function toolLine(card: ToolCard): string {
 // - A run's turn (it has run.started) ends at its run.ended: stopped
 //   when it says so, finished on exit code 0 with no error, else failed. Any
 //   other turn ends at its turn.completed.
-// - After turn.completed, a run is finishing until it starts another model
-//   call. A last reply that asks for no tool is also an answer.
+// - After turn.completed, a run is finishing until the agent starts another
+//   model call. Its last reply, when it asks for no tool, is also an answer.
+//   A side call is neither.
 // - Otherwise the open step is the status: an open model call (no reply yet)
 //   or open tool calls (no result yet); the later one wins.
 // - Nothing open and no call yet: the agent is starting. Nothing open after a
@@ -406,7 +407,7 @@ export function liveStatus(rawEvents: CockpitEvent[], now: number, agent?: strin
   const finishing = background
     ? `Waiting on a background command · ${shortCommand(str(input(background).command) ?? '', folderOf(start)) || 'running'}`
     : `Waiting for ${name ? harnessName(name) : 'the agent'} to exit`;
-  const lastCall = modelCalls[modelCalls.length - 1];
+  const lastCall = lastOwnCall(modelCalls);
   // The harness can answer, then call the model again in the same run.
   // Use event order: the completion and the next request can share a time.
   if (completed && (!lastCall || events.indexOf(completed) > events.indexOf(lastCall.requested))) {

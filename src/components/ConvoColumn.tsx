@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
-import { harnessName, neverStarted, turnNotes } from '../data/turns';
+import { harnessName, lastOwnCall, neverStarted, turnNotes } from '../data/turns';
 import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnOrigin, WorkspaceMode } from '../types';
 import { useNow } from '../utils/useNow';
 import { Markdown } from './Markdown';
@@ -611,8 +611,7 @@ const TurnBlock = React.memo(function TurnBlock({
 }: TurnBlockProps) {
   const detail = turn.detail;
   const calls = detail ? detail.modelCalls.length : turn.modelCalls;
-  const lastCall = detail?.modelCalls[detail.modelCalls.length - 1];
-  const model = detail ? lastCall?.requested.model : turn.model;
+  const model = detail ? lastOwnCall(detail.modelCalls)?.requested.model : turn.model;
   // turn.reply is the one source of the turn's text: App fills it
   // from the single turn (its whole reply) first, then the events,
   // then the list. Opening the turn must not fall back to the events'
