@@ -190,6 +190,96 @@ describe('the session list under a busy stream', () => {
     expect(r.container.textContent).toContain('Local rename');
   });
 
+  it('ignores an older read that finishes after a newer read even with a higher cursor', async () => {
+    const svc = fakeService();
+    vi.stubGlobal('fetch', svc.fn);
+    const src = new LiveDataSource({ baseUrl: BASE, token: 't' });
+    const pending: Array<(v: Awaited<ReturnType<LiveDataSource['getSessionList']>>) => void> = [];
+    const baseGet = src.getSessionList.bind(src);
+    let customReads = 0;
+    src.getSessionList = () => {
+      customReads++;
+      return new Promise((resolve) => pending.push(resolve));
+    };
+    const r = await mount(src);
+    const row = (title: string) => ({
+      id: 's1',
+      agent: 'claude',
+      client: 'cockpit',
+      folder: '/w',
+      title,
+      started: '2026-12-18T10:00:00Z',
+      last: '2026-12-18T10:00:00Z',
+      open: true,
+      turns: 1,
+      usage: { input_tokens: 0, output_tokens: 0 },
+      resumable: true,
+    });
+
+    await svc.burst(1);
+    await svc.burst(1);
+    expect(customReads).toBeGreaterThanOrEqual(2);
+
+    // Newer read (#2) finishes first with seq 100.
+    await act(async () => {
+      pending[1]({ sessions: [row('Newer read')], store: 'st', seq: 100 });
+    });
+    await settle();
+    expect(r.container.textContent).toContain('Newer read');
+
+    // Older read (#1) finishes later with a higher seq 101; req < listAppliedSeq must drop it.
+    await act(async () => {
+      pending[0]({ sessions: [row('Older read')], store: 'st', seq: 101 });
+    });
+    await settle();
+    expect(r.container.textContent).toContain('Newer read');
+    expect(r.container.textContent).not.toContain('Older read');
+
+    src.getSessionList = baseGet;
+  });
+
+  it('applies a coalesced snapshot returned to multiple waiters only once', async () => {
+    const svc = fakeService();
+    vi.stubGlobal('fetch', svc.fn);
+    const src = new LiveDataSource({ baseUrl: BASE, token: 't' });
+    let sessionReads = 0;
+    const rows = [
+      {
+        id: 's1',
+        agent: 'claude',
+        client: 'cockpit',
+        folder: '/w',
+        title: 'Shared snap',
+        started: '2026-12-18T10:00:00Z',
+        last: '2026-12-18T10:00:00Z',
+        open: true,
+        turns: 1,
+        usage: { input_tokens: 0, output_tokens: 0 },
+        resumable: true,
+      },
+    ];
+    const shared = { store: 'st', seq: 105 } as unknown as Awaited<ReturnType<LiveDataSource['getSessionList']>>;
+    Object.defineProperty(shared, 'sessions', {
+      enumerable: true,
+      get() {
+        sessionReads++;
+        return rows;
+      },
+    });
+    src.getSessionList = async () => shared;
+    const r = await mount(src);
+
+    await svc.burst(1);
+    await settle();
+    const afterFirst = sessionReads;
+    expect(afterFirst).toBeGreaterThan(0);
+    expect(r.container.textContent).toContain('Shared snap');
+
+    await svc.burst(1);
+    await settle();
+    expect(sessionReads).toBe(afterFirst);
+  });
+
   it('does not add readers across remounts', async () => {
     const svc = fakeService();
     vi.stubGlobal('fetch', svc.fn);
