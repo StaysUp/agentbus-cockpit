@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CLOSE_WAITING, hasUnapplied, UNAPPLIED, WorkspacesApi } from '../components/Workspaces';
+import { CLOSE_WAITING, hasUnapplied, UNAPPLIED, useWorkspaces, WorkspacesApi } from '../components/Workspaces';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { CloseState, RunnerInfo, WorkspaceRow } from '../types';
 import { OUTCOME_POLL_MS, type WorkspaceOutcome } from '../data/outcome';
@@ -235,7 +235,7 @@ describe('workspaces on a runner’s page', () => {
     expect(table(r.container)).toBeNull();
   });
 
-  it('stops polling a close outcome when switching machines or leaving the page', async () => {
+  it('stops polling a close outcome when leaving the page', async () => {
     vi.useFakeTimers();
     try {
       const a = api();
@@ -244,33 +244,63 @@ describe('workspaces on a runner’s page', () => {
       await flush();
       expect(a.outcome).toHaveBeenCalledTimes(1);
 
-      // Switching to another machine unmounts this runner's WorkspacesTable.
-      await pick(r.container, 'run_b');
-      await flush();
-
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(OUTCOME_POLL_MS * 3);
-      });
-      await flush();
-      expect(a.outcome).toHaveBeenCalledTimes(1);
-
-      // Starting another close on the second machine and unmounting the whole page stops it too.
-      await click(row(r.container, 'ws_two').querySelector('.ws-close'));
-      await flush();
-      expect(a.outcome).toHaveBeenCalledTimes(2);
-
       r.unmount();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(OUTCOME_POLL_MS * 3);
       });
       await flush();
-      expect(a.outcome).toHaveBeenCalledTimes(2);
+      expect(a.outcome).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('does not start polling a close outcome if the table unmounts before Close answers', async () => {
+  it('reconciles a failed close after switching machines and preserves its reason', async () => {
+    vi.useFakeTimers();
+    try {
+      let result: WorkspaceOutcome = { state: 'queued' };
+      const outcome = vi.fn(async (_id: string, _event: string): Promise<WorkspaceOutcome> => result);
+      const a: WorkspacesApi = {
+        list: vi.fn(async () => rows),
+        close: vi.fn(async (id: string): Promise<CloseState> => ({ state: 'queued', event: `ev_${id}` })),
+        outcome,
+      };
+      const r = await page(a);
+      await click(row(r.container, 'ws_old').querySelector('.ws-close'));
+      await flush();
+      expect(label(r.container, 'ws_old')).toBe('Closing…');
+
+      // Switch to another machine while the close waits; the table unmounts,
+      // but useWorkspaces keeps following the outcome.
+      await pick(r.container, 'run_b');
+      await flush();
+
+      result = { state: 'failed', kind: 'workspace.failed', error: 'permission denied' };
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OUTCOME_POLL_MS);
+      });
+      await flush();
+
+      // Returning to the first machine shows Close again (asked cleared) with
+      // the failure reason intact, and polling has stopped.
+      await pick(r.container, 'run_a');
+      await flush();
+      expect(row(r.container, 'ws_old').querySelector('.ws-state')!.textContent).toBe('open');
+      expect(label(r.container, 'ws_old')).toBe('Close');
+      expect(r.container.querySelector('.ws-err')!.textContent).toBe('The close did not run: permission denied.');
+
+      const callsAfterFail = outcome.mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OUTCOME_POLL_MS * 3);
+      });
+      await flush();
+      expect(outcome).toHaveBeenCalledTimes(callsAfterFail);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not start polling a close outcome if the page unmounts before Close answers', async () => {
     vi.useFakeTimers();
     try {
       let resolveClose!: (v: CloseState) => void;
@@ -321,6 +351,85 @@ describe('workspaces on a runner’s page', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('takes generation at ask time so a late older Close answer cannot supersede a newer Close', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveOlder!: (v: CloseState) => void;
+      let resolveNewer!: (v: CloseState) => void;
+      const close = vi
+        .fn<(id: string) => Promise<CloseState>>()
+        .mockImplementationOnce(() => new Promise<CloseState>((res) => (resolveOlder = res)))
+        .mockImplementationOnce(() => new Promise<CloseState>((res) => (resolveNewer = res)));
+      const outcome = vi.fn(async (_id: string, _event: string): Promise<WorkspaceOutcome> => ({ state: 'queued' }));
+      const a: WorkspacesApi = { list: vi.fn(async () => rows), close, outcome };
+
+      let hook!: ReturnType<typeof useWorkspaces>;
+      const Harness = () => {
+        hook = useWorkspaces(a);
+        return null;
+      };
+      await render(<Harness />);
+      await flush();
+
+      // Ask an older Close, then ask a newer Close before the older one answers.
+      await act(async () => {
+        hook.close('ws_old');
+        hook.close('ws_old');
+      });
+
+      // The newer Close answers first and starts following ev_newer.
+      await act(async () => {
+        resolveNewer({ state: 'queued', event: 'ev_newer' });
+      });
+      await flush();
+      expect(outcome).toHaveBeenCalledWith('ws_old', 'ev_newer');
+
+      // The older Close answers late: it must not supersede ev_newer or start polling ev_older.
+      await act(async () => {
+        resolveOlder({ state: 'queued', event: 'ev_older' });
+      });
+      await flush();
+
+      outcome.mockClear();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(OUTCOME_POLL_MS * 2);
+      });
+      await flush();
+      expect(outcome.mock.calls.length).toBeGreaterThan(0);
+      expect(outcome.mock.calls.every(([, ev]) => ev === 'ev_newer')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('tracks in-flight Close buttons per workspace so settling one keeps another disabled', async () => {
+    let resolveFirst!: (v: CloseState) => void;
+    let resolveSecond!: (v: CloseState) => void;
+    const close = vi
+      .fn<(id: string) => Promise<CloseState>>()
+      .mockImplementationOnce(() => new Promise<CloseState>((res) => (resolveFirst = res)))
+      .mockImplementationOnce(() => new Promise<CloseState>((res) => (resolveSecond = res)));
+    const a: WorkspacesApi = { list: vi.fn(async () => rows), close };
+    const r = await page(a);
+
+    const btnOld = () => row(r.container, 'ws_old').querySelector('.ws-close') as HTMLButtonElement;
+    const btnNew = () => row(r.container, 'ws_new').querySelector('.ws-close') as HTMLButtonElement;
+
+    await click(btnOld());
+    await click(btnNew());
+    expect(btnOld().disabled).toBe(true);
+    expect(btnNew().disabled).toBe(true);
+
+    resolveFirst({ state: 'queued' });
+    await flush();
+    expect(btnOld().disabled).toBe(false);
+    expect(btnNew().disabled).toBe(true);
+
+    resolveSecond({ state: 'queued' });
+    await flush();
+    expect(btnNew().disabled).toBe(false);
   });
 });
 
