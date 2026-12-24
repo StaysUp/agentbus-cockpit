@@ -79,6 +79,23 @@ describe('Select', () => {
     expect(outer).toHaveBeenCalledTimes(1);
   });
 
+  it('names its open menu and the active option, while the focus stays on the trigger', async () => {
+    const r = await render(<Picker />);
+    const sel = selectIn(r.container, 'x')!;
+    const target = (attr: string) => document.getElementById(sel.getAttribute(attr) ?? '');
+    const active = () => target('aria-activedescendant')?.getAttribute('data-value');
+    expect(sel.hasAttribute('aria-controls')).toBe(false);
+    await key(sel, 'ArrowDown'); // opens on the value
+    expect(target('aria-controls')).toBe(menu());
+    expect(active()).toBe('a');
+    await key(sel, 'ArrowDown'); // Beta is disabled: Gamma
+    expect(active()).toBe('c');
+    expect(document.activeElement).toBe(sel);
+    await key(sel, 'Escape');
+    expect(sel.hasAttribute('aria-controls')).toBe(false);
+    expect(sel.hasAttribute('aria-activedescendant')).toBe(false);
+  });
+
   it('a letter moves to the next option it starts, past a disabled one, and wraps', async () => {
     const r = await render(
       <Select

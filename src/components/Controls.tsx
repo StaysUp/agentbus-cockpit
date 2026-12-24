@@ -164,6 +164,7 @@ export const Select: React.FC<{
   const [active, setActive] = useState(-1);
   const btn = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
   const chosen = options.find((o) => o.value === value);
   const usable = (i: number) => i >= 0 && i < options.length && !options[i].disabled;
 
@@ -239,6 +240,8 @@ export const Select: React.FC<{
         aria-label={label}
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-controls={open ? menuId : undefined}
+        aria-activedescendant={open && options[active] ? optionId(menuId, active) : undefined}
         title={title}
         disabled={disabled}
         className={`ctl-select ${variant}${open ? ' open' : ''}${chosen ? '' : ' empty'}${className ? ` ${className}` : ''}`}
@@ -250,6 +253,7 @@ export const Select: React.FC<{
       </button>
       {open && btn.current && (
         <Menu
+          id={menuId}
           anchor={btn.current}
           label={label}
           options={options}
