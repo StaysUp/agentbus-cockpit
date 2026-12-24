@@ -72,6 +72,23 @@ describe('ReplayDataSource', () => {
     expect(session).toMatchObject({ title: title || 'Original prompt', turns: 1 });
   });
 
+  it('strips markdown only from the first-prompt fallback, keeping explicit names verbatim', async () => {
+    const fallback = new ReplayDataSource(jsonl([
+      ev({ kind: 'turn.started', text: '**Read first:** fix `app.js` [docs](https://x.test)\nsecond line' }),
+      ev({ kind: 'turn.completed' }),
+    ]));
+    const [fromPrompt] = await fallback.getSessions();
+    expect(fromPrompt.title).toBe('Read first: fix app.js docs');
+
+    const renamed = new ReplayDataSource(jsonl([
+      ev({ kind: 'turn.started', text: '**Read first:** fix `app.js`' }),
+      ev({ kind: 'turn.completed' }),
+      ev({ kind: 'session.renamed', title: 'fix_user_auth **v2**' }),
+    ]));
+    const [fromRename] = await renamed.getSessions();
+    expect(fromRename.title).toBe('fix_user_auth **v2**');
+  });
+
   it('extracts session details and turns inline', async () => {
     const detail = await openSession(dataSource, 'rec-tools');
     expect(detail).not.toBeNull();

@@ -1,4 +1,5 @@
 import { harnessName } from '../words';
+import { plainSessionTitle } from './plainTitle';
 // Call pairing within a turn, shared by the replay and live sources, and the
 // replay source's own grouping of a recorded file into turns and sessions.
 // The rules come from CLIENT_API.md, "Turns".
@@ -440,7 +441,11 @@ export function summarizeSession(
     client,
     folder: folder || undefined,
     ...(named?.folder_ref ? { folder_ref: named.folder_ref as string } : {}),
-    title: latestTitle(events, 'session.renamed') || latestTitle(events, 'session.created') || turns[0]?.prompt || sessionId,
+    title:
+      latestTitle(events, 'session.renamed') ||
+      latestTitle(events, 'session.created') ||
+      plainSessionTitle(turns[0]?.prompt ?? '') ||
+      sessionId,
     started: first?.time ?? '',
     last: last?.time ?? '',
     open: holds.size > 0,
