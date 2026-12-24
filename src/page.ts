@@ -62,6 +62,21 @@ export function setLeaveGuard(g: LeaveGuard | null): void {
   guard = g;
 }
 
+function currentAddress(): string {
+  return window.location.pathname + window.location.search + window.location.hash;
+}
+
+let onAddress: ((url: string) => void) | null = null;
+
+// replaceHash updates the current page's hash in place and notifies usePage so
+// a held Back returns to the same tab.
+export function replaceHash(hash: string): void {
+  if (window.location.hash === hash) return;
+  const url = `${window.location.pathname}${window.location.search}${hash}`;
+  window.history.replaceState(null, '', url);
+  onAddress?.(url);
+}
+
 // usePage is the page on screen and a way to go to another, which adds an
 // entry to the browser's history. A move the leave guard holds does not
 // happen until the guard makes it; Back is undone until then.
@@ -72,7 +87,12 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
   });
   const shown = useRef(page);
   shown.current = page;
+  const address = useRef(currentAddress());
   useEffect(() => {
+    const setAddr = (u: string) => {
+      address.current = u;
+    };
+    onAddress = setAddr;
     // Set while a held Back is let go: the browser goes back once more, to
     // where Back went, and that move needs no asking.
     let leaving = false;
@@ -81,23 +101,33 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
       const to = pageOf(window.location.pathname);
       if (leaving) {
         leaving = false;
+        address.current = currentAddress();
         setPage(to);
         return;
       }
       if (to !== shown.current && guard) {
         // The page stays: its address goes back on, as one entry after the
         // one Back went to. Leaving goes back over it, adding none.
-        window.history.pushState(null, '', PAGE_PATHS[shown.current]);
+        window.history.pushState(null, '', address.current);
         guard(() => {
           leaving = true;
           window.history.back();
         });
         return;
       }
+      address.current = currentAddress();
       setPage(to);
     };
+    const onHash = () => {
+      if (pageOf(window.location.pathname) === shown.current) address.current = currentAddress();
+    };
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    window.addEventListener('hashchange', onHash);
+    return () => {
+      if (onAddress === setAddr) onAddress = null;
+      window.removeEventListener('popstate', onPop);
+      window.removeEventListener('hashchange', onHash);
+    };
   }, []);
   // hash, such as '#keys', opens a Settings tab; a page already on
   // screen hears it as a hashchange.
@@ -117,6 +147,7 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
         window.history.pushState(null, '', url);
         if (to === shown.current) window.dispatchEvent(new HashChangeEvent('hashchange'));
       }
+      address.current = currentAddress();
       setPage(to);
     };
     if (to !== shown.current && guard) guard(move);

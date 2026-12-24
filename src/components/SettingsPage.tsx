@@ -12,7 +12,7 @@ import {
 } from "../data/settings";
 import { ColHead, PageFrame } from "./PageFrame";
 import { Button, SaveReset, Seg, Switch } from "./Controls";
-import { follow, setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
+import { follow, pageOf, replaceHash, setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
 import { ConfirmDialog } from "./Dialog";
 import { Loading, Notice } from "./Notice";
 
@@ -365,16 +365,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
   const [part, setPartState] = useState<Part>(() => tabOf(window.location.hash));
   useEffect(() => {
     const onHash = () => setPartState(tabOf(window.location.hash));
+    const onPop = () => {
+      if (pageOf(window.location.pathname) === "settings") onHash();
+    };
     window.addEventListener("hashchange", onHash);
-    window.addEventListener("popstate", onHash);
+    window.addEventListener("popstate", onPop);
     return () => {
       window.removeEventListener("hashchange", onHash);
-      window.removeEventListener("popstate", onHash);
+      window.removeEventListener("popstate", onPop);
     };
   }, []);
   const setPart = (k: Part) => {
     setPartState(k);
-    if (window.location.hash !== `#${k}`) window.history.replaceState(null, "", `${window.location.pathname}#${k}`);
+    replaceHash(`#${k}`);
   };
 
   // readAll reads the whole snapshot. A failure shows the API's words once,

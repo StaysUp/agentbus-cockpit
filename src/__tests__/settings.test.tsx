@@ -660,7 +660,24 @@ describe('the Settings page', () => {
     await act(async () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    expect(window.location.pathname).toBe('/settings');
+    expect(window.location.pathname + window.location.hash).toBe('/settings#sandbox');
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('sandbox');
+    expect(ask()).not.toBeNull();
+    // Cancelling Back keeps the open tab and its address.
+    await click([...ask()!.querySelectorAll('button')].find((x) => x.textContent === 'Cancel')!);
+    expect(ask()).toBeNull();
+    expect(window.location.pathname + window.location.hash).toBe('/settings#sandbox');
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('sandbox');
+    expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push\nrm');
+    // Switching tabs while dirty, then Back and Cancel, keeps the new tab.
+    await pick(container, '[data-part="limits"]');
+    expect(window.location.pathname + window.location.hash).toBe('/settings#limits');
+    window.history.pushState(null, '', '/');
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(window.location.pathname + window.location.hash).toBe('/settings#limits');
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('limits');
     expect(ask()).not.toBeNull();
     const entries = window.history.length;
     await click([...ask()!.querySelectorAll('button')].find((x) => x.textContent === 'Leave without saving')!);
@@ -674,6 +691,33 @@ describe('the Settings page', () => {
     const later = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(later);
     expect(later.defaultPrevented).toBe(false);
+  });
+
+  it('keeps the open tab on a real history.back() from /settings#sandbox after Cancel', async () => {
+    const { api } = fakeApi();
+    const { usePage } = await import('../page');
+    window.history.replaceState(null, '', '/');
+    const Pages: React.FC = () => {
+      const [page, go] = usePage();
+      return page === 'settings'
+        ? <SettingsPage api={api} onBack={() => go('cockpit')} />
+        : <button id="open-settings" onClick={() => go('settings')}>Settings</button>;
+    };
+    const { container } = await render(<Pages />);
+    await click(container.querySelector('#open-settings'));
+    await flush();
+    await pick(container, '[data-part="sandbox"]');
+    await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
+    await act(async () => {
+      window.history.back();
+    });
+    await until(() => document.querySelector('[role="alertdialog"]') !== null, 'leave dialog on Back');
+    await click([...document.querySelectorAll('[role="alertdialog"] button')].find((x) => x.textContent === 'Cancel')!);
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(window.location.pathname + window.location.hash).toBe('/settings#sandbox');
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('sandbox');
+    expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push\nrm');
+    window.history.replaceState(null, '', '/');
   });
 
   it('asked to leave while a save lands, it leaves once nothing is unsaved', async () => {
