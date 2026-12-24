@@ -28,11 +28,11 @@ const DELIM = /^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/;
 
 const blank = (s: string) => s.trim() === '';
 
-function closingFence(line: string, mark: string): boolean {
+function closingFence(line: string, mark: string, openerPad: string): boolean {
   let i = 0;
-  while (i < line.length && i < 4 && line[i] === ' ') i++;
-  if (i > 3) return false;
-  if (line[i] === '\t') i++;
+  while (i < line.length && (line[i] === ' ' || line[i] === '\t')) i++;
+  const pad = line.slice(0, i);
+  if (indentOf(pad) >= 4 && (indentOf(openerPad) < 4 || pad !== openerPad)) return false;
   const rest = line.slice(i);
   const fence = /^(`+|~+)[ \t]*$/.exec(rest);
   return !!fence && fence[1][0] === mark[0] && fence[1].length >= mark.length;
@@ -138,7 +138,7 @@ function parseBlocks(src: string, depth = 0): Block[] {
       i++;
       while (i < lines.length) {
         const l = lines[i];
-        if (closingFence(l, mark)) {
+        if (closingFence(l, mark, pad)) {
           i++;
           break;
         }
