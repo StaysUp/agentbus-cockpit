@@ -262,11 +262,18 @@ function jobSession(event: CockpitEvent): string | undefined {
   return typeof job === 'string' && job ? job : undefined;
 }
 
+// The sessions an events.dropped says lost events: every one, or those it lists.
+function droppedSessions(event: CockpitEvent): 'all' | string[] {
+  if (event.all_sessions === true) return 'all';
+  return Array.isArray(event.sessions) ? (event.sessions as unknown[]).filter((s): s is string => typeof s === 'string') : [];
+}
+
 // Whether a streamed event changes the turn list of `session`. A turn a runner
 // has taken is in it, working, before its turn.started.
 function changesTurns(event: CockpitEvent, session: string): boolean {
   if (event.kind === 'events.dropped') {
-    return event.all_sessions === true || (Array.isArray(event.sessions) && (event.sessions as unknown[]).includes(session));
+    const lost = droppedSessions(event);
+    return lost === 'all' || lost.includes(session);
   }
   if (event.kind === 'turn.taken' || event.kind === 'turn.ended') return (jobSession(event) ?? event.session) === session;
   return event.session === session && TURN_LIST_KINDS.has(event.kind);
@@ -604,6 +611,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const shownRef = useRef<Shown | null>(null);
   // Reads the apply preview of a session again (readPreview, below), for the stream.
   const readPreviewRef = useRef<(sessionId: string, fresh?: boolean) => void>(() => {});
+  // Reads again what missed events would have (readMissed, below).
+  const readMissedRef = useRef<(sessions: 'all' | string[]) => void>(() => {});
   shownRef.current = shown;
   // Events of the selected session that arrive while its turns load.
   const streamedRef = useRef<CockpitEvent[] | null>(null);
@@ -959,7 +968,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         }
         // A machine changed: the feed reads the runners again (useRunners).
         if (event.kind !== 'events.dropped' && listsOf(event).includes('runners')) return;
-        if (event.kind === 'events.dropped') setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
+        if (event.kind === 'events.dropped') readMissedRef.current(droppedSessions(event));
         // An event with no session (turn.asked, turn.ended) is in no session's
         // live turn.
         if (event.session) {
@@ -1087,6 +1096,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         setLiveTurns({});
         loadOpenTurns.current(snapshot);
         setReloadKey((k) => k + 1);
+        // Any start after the first follows a gap: the tab gave its stream
+        // back while hidden, a page without the stream was open, or the
+        // service could not resume. The gap's events never come.
+        if (snapshotGen.current > 1) readMissedRef.current('all');
       },
       (up) => {
         setStreamUp(up);
@@ -1228,8 +1241,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // after it. A reply for a session no longer on screen is dropped.
   const [preview, setPreview] = useState<{ session: string; p: ApplyPreview | null; error: string | null } | null>(null);
   const previewReads = useRef(new Map<string, { again: boolean; fresh: boolean }>());
-  // Counts the shown session's turn.ended events: an apply refused because the
-  // turn was not ready comes back on the next one.
+  // Sessions read again after a gap (readMissed): the gap may have held the
+  // turn.ended Apply waits for, so a read begun after it that finds the
+  // changes ready frees Apply. One that finds the turn not ready keeps it
+  // waiting; that turn's turn.ended, on the stream again, frees it.
+  const gapReads = useRef(new Set<string>());
+  // Counts the shown session's turn.ended events, and the reads after a gap
+  // that found its changes ready: an apply refused because the turn was not
+  // ready comes back on the next one.
   const [turnEnds, setTurnEnds] = useState(0);
   // Turns a Discard dropped, learned live from workspace.discarded events (and
   // from a discard this cockpit made). The conversation marks them "Discarded".
@@ -1248,10 +1267,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   markDiscardedRef.current = markDiscarded;
   const readPreview = useCallback(
     (sessionId: string, fresh?: boolean) => {
-      if (!dataSource.getWorkspaceChanges) return;
       // The preview is of the session's workspace, which GET /sessions folds in.
       const workspace = allSessionsRef.current?.find((x) => x.id === sessionId)?.workspace;
-      if (!workspace) return;
+      if (!dataSource.getWorkspaceChanges || !workspace) {
+        gapReads.current.delete(sessionId);
+        return;
+      }
       const reads = previewReads.current;
       const inflight = reads.get(sessionId);
       if (inflight) {
@@ -1263,6 +1284,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         return;
       }
       reads.set(sessionId, { again: false, fresh: false });
+      const afterGap = gapReads.current.delete(sessionId);
       const done = (next: (cur: typeof preview) => typeof preview) => {
         if (selectedSessionRef.current === sessionId) setPreview(next);
         const st = reads.get(sessionId);
@@ -1270,7 +1292,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         if (st?.again) readPreviewRef.current(sessionId, st.fresh);
       };
       dataSource.getWorkspaceChanges(workspace, fresh).then(
-        (p) => done(() => ({ session: sessionId, p, error: null })),
+        (p) => {
+          if (afterGap) setTurnEnds((n) => n + 1);
+          done(() => ({ session: sessionId, p, error: null }));
+        },
         (err) =>
           done((cur) => ({
             session: sessionId,
@@ -1284,6 +1309,24 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     [dataSource]
   );
   readPreviewRef.current = readPreview;
+  // Events were missed: the stream started again from a new snapshot, or the
+  // service dropped some (events.dropped). Whatever they would have read again
+  // is read now. The list and the shown session's turns have their own paths
+  // (the snapshot, reloadKey, changesTurns). This reads the settings (the
+  // agents among them) and, when the shown session may have lost events, its
+  // Changes bar, which frees Apply if it was waiting for a turn.ended and the
+  // changes are now ready (gapReads). A missed
+  // settings.changed would have named the newest version, so that version is
+  // no longer known: Settings reads again rather than take what it holds as
+  // the newest.
+  readMissedRef.current = (sessions: 'all' | string[]) => {
+    setSettingsVersion(undefined);
+    setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
+    const shownId = shownRef.current?.session.id;
+    if (!shownId || (sessions !== 'all' && !sessions.includes(shownId))) return;
+    gapReads.current.add(shownId);
+    readPreview(shownId);
+  };
   // The right panel shows the apply preview instead of a turn.
   const [applyOpen, setApplyOpen] = useState(false);
   // The turn panel's chosen tabs, kept here so they outlive the panel while
