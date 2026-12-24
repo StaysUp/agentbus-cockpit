@@ -6,7 +6,7 @@ import { AgentsColumn } from '../components/AgentsColumn';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { useRunners } from '../components/RunnersList';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { pageOf, tabOf } from '../page';
+import { pageOf, replacePageHash, setLeaveGuard, tabOf, usePage } from '../page';
 import { ApiTurn } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { versionLabel } from '../utils/format';
@@ -626,5 +626,38 @@ describe('signing a machine in, and removing one', () => {
     ]);
     expect(calls[1][1]!.body).toBe('{"code":"BCDF-GHJK"}');
     expect((calls[1][1]!.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+});
+
+describe('leaving Settings with Back', () => {
+  it('keeps the current tab hash when the leave guard holds Back', async () => {
+    window.history.replaceState(null, '', '/settings#agents');
+    let held = false;
+    function Harness() {
+      const [page] = usePage();
+      return <div data-page={page} />;
+    }
+    const r = await render(<Harness />);
+    expect(r.container.querySelector('[data-page]')!.getAttribute('data-page')).toBe('settings');
+
+    await act(async () => {
+      replacePageHash('#sandbox');
+    });
+    expect(window.location.pathname + window.location.hash).toBe('/settings#sandbox');
+
+    setLeaveGuard(() => {
+      held = true;
+    });
+    try {
+      await act(async () => {
+        window.history.replaceState(null, '', '/');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      expect(held).toBe(true);
+      expect(window.location.pathname + window.location.hash).toBe('/settings#sandbox');
+      expect(r.container.querySelector('[data-page]')!.getAttribute('data-page')).toBe('settings');
+    } finally {
+      setLeaveGuard(null);
+    }
   });
 });
