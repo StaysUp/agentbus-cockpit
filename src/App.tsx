@@ -440,9 +440,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
 
   // The agents form: closed (null), or open for a new agent or on one to
   // edit. stale: the agent on edit was changed elsewhere since it opened.
-  const [agentsDialog, setAgentsDialog] = useState<{ edit?: SavedAgent; stale?: boolean } | null>(null);
-  // Opens a saved agent's dialog from a send its mode refused.
-  const openAgent = (a: SavedAgent) => setAgentsDialog({ edit: a });
+  // token identifies each opened editor instance; gen counts matching
+  // settings.changed events so an in-flight Reload never overwrites a newer
+  // editor or clears a warning that arrived while the GET was pending.
+  const agentsDialogSeq = useRef(0);
+  const [agentsDialog, setAgentsDialog] = useState<{ edit?: SavedAgent; stale?: boolean; token?: number; gen?: number } | null>(null);
+  const agentsDialogRef = useRef(agentsDialog);
+  agentsDialogRef.current = agentsDialog;
+  // Opens a saved agent's dialog from a send its mode refused or Edit.
+  const openAgent = (a: SavedAgent) => setAgentsDialog({ edit: a, token: ++agentsDialogSeq.current, gen: 0 });
   // How many settings.changed events named each setting (agents,
   // permissions, instructions). One rule: whatever an event names, its
   // reader reads again from the API, so a change made anywhere shows at once.
@@ -926,7 +932,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           const sv = (event as { settings_version?: unknown }).settings_version;
           if (typeof sv === 'number') setSettingsVersion((cur) => Math.max(cur ?? 0, sv));
           if (name === 'agents') {
-            setAgentsDialog((d) => (d?.edit && !d.stale && agentNamed(event.keys, d.edit.id) ? { ...d, stale: true } : d));
+            setAgentsDialog((d) =>
+              d?.edit && agentNamed(event.keys, d.edit.id)
+                ? { ...d, stale: true, gen: (d.gen ?? 0) + 1 }
+                : d,
+            );
           }
           return;
         }
@@ -2102,7 +2112,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         setAgentsMenu(false);
       }}
       onAddAgent={canKeepAgents ? () => setAgentsDialog({}) : undefined}
-      onEditAgent={canKeepAgents && dataSource.updateAgent ? (a) => setAgentsDialog({ edit: a }) : undefined}
+      onEditAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
       onRemoveAgent={canKeepAgents && dataSource.removeAgent ? removeAgent : undefined}
       removesHome={removes}
       version={version ? versionLabel(version) : undefined}
@@ -2126,8 +2136,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       reloadAgent={
         dataSource.getAgent
           ? async (id) => {
+              const started = agentsDialogRef.current;
+              const startedToken = started?.token;
+              const startedGen = started?.gen ?? 0;
               const fresh = await dataSource.getAgent!(id);
-              setAgentsDialog((d) => (d ? { ...d, edit: fresh, stale: false } : d));
+              setAgentsDialog((d) => {
+                if (!d || d.token !== startedToken) return d;
+                const unchanged = (d.gen ?? 0) === startedGen;
+                return { ...d, edit: fresh, stale: unchanged ? false : true };
+              });
               return fresh;
             }
           : undefined

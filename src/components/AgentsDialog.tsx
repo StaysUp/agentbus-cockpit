@@ -222,6 +222,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const roleInput = useRef<HTMLInputElement>(null);
   const [roleBusy, setRoleBusy] = useState(false);
   const [roleError, setRoleError] = useState<string | null>(null);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -439,14 +446,15 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     setError(null);
     try {
       const fresh = await reloadAgent(editing);
+      if (!alive.current) return;
       setLoaded(fresh);
       setForm(formOf(fresh));
       setConflict(false);
       onChanged?.();
     } catch (err) {
-      setError((err as Error).message);
+      if (alive.current) setError((err as Error).message);
     } finally {
-      setReloading(false);
+      if (alive.current) setReloading(false);
     }
   };
 
