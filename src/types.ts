@@ -186,6 +186,9 @@ export interface TurnOrigin {
 export interface Answer {
   text: string;
   time: string;
+  // Set when the reply is the summary the agent wrote as its history was
+  // compacted, not an answer to the person: that summary (historySummary.ts).
+  summary?: string;
 }
 
 // One turn's whole text, from GET /api/v0/turns/{id}: the prompt, the last

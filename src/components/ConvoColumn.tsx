@@ -3,6 +3,7 @@ import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
 import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnOrigin, WorkspaceMode } from '../types';
 import { useNow } from '../utils/useNow';
+import { HistorySummary } from './HistorySummary';
 import { Markdown } from './Markdown';
 import { clip, formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
@@ -737,26 +738,30 @@ const TurnBlock = React.memo(function TurnBlock({
           </div>
         ))}
 
-        {earlierAnswers.map((a, i) => (
-          <React.Fragment key={i}>
-            <div className="m-agent md-reply earlier">
-              <Markdown text={a.text} files={files} />
-              {/* An earlier reply is markdown too; copy its own source. */}
-              {!turn.replyTruncated && (
-                <div className="m-copy-row">
-                  <CopyButton text={a.text} copiedLabel="Copied" />
-                </div>
-              )}
-            </div>
-            <div className="tb-foot">
-              <span className="tb-stat">
-                <time dateTime={a.time} title={new Date(a.time).toLocaleString()}>
-                  {formatWhen(a.time)}
-                </time>
-              </span>
-            </div>
-          </React.Fragment>
-        ))}
+        {earlierAnswers.map((a, i) =>
+          a.summary !== undefined ? (
+            <HistorySummary key={i} summary={a.summary} time={a.time} files={files} />
+          ) : (
+            <React.Fragment key={i}>
+              <div className="m-agent md-reply earlier">
+                <Markdown text={a.text} files={files} />
+                {/* An earlier reply is markdown too; copy its own source. */}
+                {!turn.replyTruncated && (
+                  <div className="m-copy-row">
+                    <CopyButton text={a.text} copiedLabel="Copied" />
+                  </div>
+                )}
+              </div>
+              <div className="tb-foot">
+                <span className="tb-stat">
+                  <time dateTime={a.time} title={new Date(a.time).toLocaleString()}>
+                    {formatWhen(a.time)}
+                  </time>
+                </span>
+              </div>
+            </React.Fragment>
+          )
+        )}
 
         {showLive && (
           <div className="m-live">

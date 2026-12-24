@@ -7,6 +7,7 @@ import { hasIntegrations, IntegrationsApi, integrationsApi } from './integration
 import { AgentCreate, AgentPackage, packageOf, packagesOf, PackageSummary } from './packages';
 import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
 import {
+  Answer,
   QueuedTurn,
   ConnectView,
   SecretStatus,
@@ -56,6 +57,7 @@ import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrows
 import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
+import { compactedAfter, summaryText } from './historySummary';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
 import { statusError } from './turnNotReady';
@@ -199,6 +201,9 @@ export class LiveDataSource implements DataSource {
   // The session-list read in flight, and the one read queued after it.
   private listRunning: Promise<Snapshot> | null = null;
   private listNext: Promise<Snapshot> | null = null;
+  // The replies known to be history summaries, by session, turn and time
+  // (markReplies).
+  private summaries = new Set<string>();
 
   constructor(config: LiveDataSourceConfig = {}) {
     this.baseUrl = config.baseUrl || 'http://127.0.0.1:8787';
@@ -538,13 +543,36 @@ export class LiveDataSource implements DataSource {
     const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const t = ((await res.json()) as { turn?: ApiTurn }).turn;
-    const replies = Array.isArray(t?.replies) ? t.replies.filter((r) => typeof r?.text === 'string' && r.text !== '') : [];
+    const given = Array.isArray(t?.replies) ? t.replies.filter((r) => typeof r?.text === 'string' && r.text !== '') : [];
+    const replies = await this.markReplies(session, turn, given);
+    // A turn that ended right after a compaction has the summary as its reply.
+    const last = replies.at(-1);
+    const reply = last?.summary !== undefined && last.text === t?.reply ? undefined : t?.reply;
     return {
       prompt: extractCleanPrompt(t?.prompt ?? ''),
-      reply: t?.reply || undefined,
+      reply: reply || undefined,
       replies: replies.length ? replies : undefined,
       output: typeof t?.output === 'string' && t.output !== '' ? t.output : undefined,
     };
+  }
+
+  // The turn's replies, each history summary among them marked. The single
+  // turn does not say which reply is one; the turn's events do. Only a reply
+  // with a summary's shape costs that read. Only a yes is kept: a compaction
+  // can still come, and a runner's events can arrive after the run's end.
+  private async markReplies(session: string, turn: string, replies: Answer[]): Promise<Answer[]> {
+    const key = (a: Answer) => `${session}\n${turn}\n${a.time}`;
+    const open = replies.filter((a) => summaryText(a.text) !== undefined && !this.summaries.has(key(a)));
+    if (open.length > 0) {
+      try {
+        const events = (await this.getTurn(session, turn))?.events ?? [];
+        for (const a of open) if (compactedAfter(events, a.time)) this.summaries.add(key(a));
+      } catch (err) {
+        // The replies are still the turn's text: shown as they are.
+        console.warn(`Reading turn ${turn} events failed:`, err);
+      }
+    }
+    return replies.map((a) => (this.summaries.has(key(a)) ? { ...a, summary: summaryText(a.text) } : a));
   }
 
   // GET /api/v0/agents: the saved agents, in the order they were made.

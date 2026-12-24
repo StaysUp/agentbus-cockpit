@@ -14,6 +14,7 @@ import {
   TurnState,
   Usage,
 } from '../types';
+import { markSummaries } from './historySummary';
 
 // A turn's origin as turn.started and GET /api/v0/turns send it.
 export interface ApiOrigin {
@@ -182,7 +183,7 @@ export function turnDetail(rawEvents: CockpitEvent[]): TurnDetail {
     rawPrompt,
     prompt: rawPrompt === undefined ? undefined : extractCleanPrompt(rawPrompt),
     agentResponse: text,
-    answers: turnAnswers(events, modelCalls),
+    answers: markSummaries(turnAnswers(events, modelCalls), events),
   };
 }
 

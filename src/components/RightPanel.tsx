@@ -15,6 +15,7 @@ import {
   turnStateClass,
   toolInputSummary,
 } from '../utils/format';
+import { HistorySummary } from './HistorySummary';
 import { Markdown } from './Markdown';
 import { Loading } from './Notice';
 import { Session, STATE } from '../words';
@@ -354,6 +355,10 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
       </section>
     );
   }
+  // The last answer is the turn's reply, shown on its own, unless it is a
+  // history summary: a turn can end right after a compaction.
+  const answers = turn.answers ?? detail.answers ?? [];
+  const earlierAnswers = answers.at(-1)?.summary === undefined ? answers.slice(0, -1) : answers;
 
   // `isOpen` is the row's own computed state: a ledger row can be open through
   // its request or through its reply or result.
@@ -622,20 +627,24 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                 Prefer it so a turn's whole reply is not replaced by the events'
                 partial text. */}
             {/* Each earlier answer first, oldest first, as the chat shows them. */}
-            {(turn.answers ?? detail.answers ?? []).slice(0, -1).map((a, i) => (
-              <React.Fragment key={i}>
-                <div className="m-agent md-reply result-md earlier">
-                  <Markdown text={a.text} files={{ session: turn.sessionId, workspace: session?.workspace, folder: turn.folder }} />
-                </div>
-                <div className="tb-foot">
-                  <span className="tb-stat">
-                    <time dateTime={a.time} title={new Date(a.time).toLocaleString()}>
-                      {formatWhen(a.time)}
-                    </time>
-                  </span>
-                </div>
-              </React.Fragment>
-            ))}
+            {earlierAnswers.map((a, i) =>
+              a.summary !== undefined ? (
+                <HistorySummary key={`${turn.id} ${a.time}`} summary={a.summary} time={a.time} files={{ session: turn.sessionId, workspace: session?.workspace, folder: turn.folder }} />
+              ) : (
+                <React.Fragment key={i}>
+                  <div className="m-agent md-reply result-md earlier">
+                    <Markdown text={a.text} files={{ session: turn.sessionId, workspace: session?.workspace, folder: turn.folder }} />
+                  </div>
+                  <div className="tb-foot">
+                    <span className="tb-stat">
+                      <time dateTime={a.time} title={new Date(a.time).toLocaleString()}>
+                        {formatWhen(a.time)}
+                      </time>
+                    </span>
+                  </div>
+                </React.Fragment>
+              )
+            )}
             {(turn.reply ?? detail.agentResponse) ? (
               // Formatted as the chat shows it.
               <div className="m-agent md-reply result-md">

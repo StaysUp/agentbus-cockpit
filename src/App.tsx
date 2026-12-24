@@ -185,7 +185,7 @@ const TURN_LIST_KINDS = new Set([
 // output (run.ended). A runner can hand its record to control after control
 // ended the turn's job, so these can come after the turn already reads
 // completed. On each, a text read before it is out of date and is read again.
-const TEXT_KINDS = new Set(['model.responded', 'turn.completed', 'run.ended']);
+const TEXT_KINDS = new Set(['model.responded', 'turn.completed', 'history.compacted', 'run.ended']);
 
 // Kinds that change what applying a conversation would write: a turn's job
 // ended, its changes recorded, or an apply done. On these the preview is read
@@ -668,6 +668,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     },
     [dataSource]
   );
+  // Read the text of these turns again, and show it.
+  const rereadTexts = useCallback(
+    (sessionId: string, rows: Turn[], ids: ReadonlySet<string>) =>
+      loadTexts(sessionId, rows.filter((t) => ids.has(t.id)), ids).then((texts) =>
+        setShown((cur) => (cur && cur.session.id === sessionId ? { ...cur, texts: { ...cur.texts, ...texts } } : cur))
+      ),
+    [loadTexts]
+  );
   // The chat scrolled near these turns: read the text of those not read yet,
   // once each, and show it.
   const nearReads = useRef<Set<string>>(new Set());
@@ -966,10 +974,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         } else if (s && event.turn && event.session === s.session.id && TEXT_KINDS.has(event.kind) && s.texts[event.turn]) {
           // The list already counts the event, so no list read comes: read
           // the turn's text alone.
-          const sid = s.session.id;
-          loadTexts(sid, s.session.turnsList.filter((t) => t.id === event.turn), new Set([event.turn])).then((texts) =>
-            setShown((cur) => (cur && cur.session.id === sid ? { ...cur, texts: { ...cur.texts, ...texts } } : cur))
-          );
+          rereadTexts(s.session.id, s.session.turnsList, new Set([event.turn]));
         }
         // A turn that ends, records its changes or is applied changes what
         // an apply would write: the bar above the message box reads it again.
@@ -1837,7 +1842,11 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       }
       setSelectedTurnId(pick?.id ?? null);
       if (!sameSession) setSelection(null);
+      const late = streamed.filter((e) => e.session === sessionId && !countedIn(cursor, e));
+      const outdated = new Set(late.flatMap((e) => (e.turn && TEXT_KINDS.has(e.kind) && texts[e.turn] ? [e.turn] : [])));
       if (streamed.some((e) => changesTurns(e, sessionId) && !countedIn(cursor, e))) refreshTurns.current(sessionId);
+      // As on the live path: no list read comes, so the texts are read alone.
+      else if (outdated.size > 0) rereadTexts(sessionId, list.turns, outdated);
     })().catch((err) => {
       if (active) console.warn(`Reading session ${sessionId} failed:`, err);
     });
