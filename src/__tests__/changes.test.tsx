@@ -812,6 +812,71 @@ describe('One rule for Apply, Discard and Update: send, wait, show the outcome o
     r.unmount();
   });
 
+  // One action's words are about the workspace as it was then: the next action
+  // takes them away, so they never stand beside its own result.
+  it('an Apply takes away what an earlier update or discard said', async () => {
+    const { queue, readOutcome } = actions();
+    const update = vi.fn(async () => queue({ state: 'updated' }) as UpdateState);
+    const discard = vi.fn(async () => queue({ state: 'failed', error: 'the copy could not be reset' }) as DiscardState);
+    const apply = vi.fn(async () => queue({ state: 'applied' }) as ApplyState);
+    const panel = (p: ApplyPreview) => <ApplyPanel preview={p} apply={apply} readOutcome={readOutcome} discard={discard} update={update} />;
+    const r = await render(panel({ ...preview, conflicts: [{ path: 'a.txt', why: 'the file changed' }] }));
+    await click(button(r.container, 'Update from my folder'));
+    await flush();
+    await act(async () => r.root.render(panel(preview)));
+    // The words stay through the preview the update itself asks for.
+    expect(r.container.textContent).toContain('Updated from your folder');
+    await click(r.container.querySelector('.ap-discard'));
+    await click(r.container.querySelector('.ap-discard-go'));
+    await flush();
+    expect(r.container.textContent).toContain('The discard did not run');
+    expect(r.container.textContent).not.toContain('Updated from your folder');
+    await click(r.container.querySelector('.ap-discard-no'));
+    await click(button(r.container, 'Apply'));
+    await flush();
+    expect(r.container.textContent).toContain('Applied. Your folder matches this session.');
+    expect(r.container.textContent).not.toContain('The discard did not run');
+    r.unmount();
+  });
+
+  it('a Discard takes away the error of an earlier apply', async () => {
+    const { queue, readOutcome } = actions();
+    const apply = vi.fn(async (): Promise<ApplyState> => {
+      throw new Error('the machine with this folder is offline');
+    });
+    const discard = vi.fn(async () => queue({ state: 'discarded', dropped_turns: ['T1'] }) as DiscardState);
+    const panel = (p: ApplyPreview) => <ApplyPanel preview={p} apply={apply} readOutcome={readOutcome} discard={discard} />;
+    const r = await render(panel(preview));
+    await click(button(r.container, 'Apply'));
+    await flush();
+    expect(r.container.textContent).toContain('the machine with this folder is offline');
+    await click(r.container.querySelector('.ap-discard'));
+    await click(r.container.querySelector('.ap-discard-go'));
+    await flush();
+    await act(async () => r.root.render(panel(nothing)));
+    expect(r.container.textContent).toContain('Nothing to apply');
+    expect(r.container.textContent).not.toContain('the machine with this folder is offline');
+    r.unmount();
+  });
+
+  it('an Update takes away the error of an earlier discard', async () => {
+    const { queue, readOutcome } = actions();
+    const discard = vi.fn(async () => queue({ state: 'failed', error: 'the copy could not be reset' }) as DiscardState);
+    const update = vi.fn(async () => queue({ state: 'updated' }) as UpdateState);
+    const conflicted = { ...preview, conflicts: [{ path: 'a.txt', why: 'the file changed' }] };
+    const r = await render(<ApplyPanel preview={conflicted} readOutcome={readOutcome} discard={discard} update={update} />);
+    await click(r.container.querySelector('.ap-discard'));
+    await click(r.container.querySelector('.ap-discard-go'));
+    await flush();
+    expect(r.container.textContent).toContain('The discard did not run');
+    await click(r.container.querySelector('.ap-discard-no'));
+    await click(button(r.container, 'Update from my folder'));
+    await flush();
+    expect(r.container.textContent).toContain('Updated from your folder');
+    expect(r.container.textContent).not.toContain('The discard did not run');
+    r.unmount();
+  });
+
   it('an update waiting behind a turn says so from its outcome, then "Updated" from the outcome too', async () => {
     vi.useFakeTimers();
     let ended = false;

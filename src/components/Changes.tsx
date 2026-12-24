@@ -432,13 +432,23 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   const follow = (s: { state?: string; event?: string }, onWait?: (o: WorkspaceOutcome) => void) =>
     followOutcome(s, readOutcome, { pollMs, onWait, active: () => mounted.current });
 
+  // What an earlier action said is about the workspace as it was then. Each
+  // action takes it away when it starts, so it never stands beside the new
+  // result ("Applied." over an old error).
+  const clearSaid = () => {
+    setApplyError(null);
+    setDiscardError(null);
+    setUpdateError(null);
+    setUpdateMsg(null);
+  };
+
   const doApply = async () => {
     if (!apply || !preview?.turn) return;
     const turn = preview.turn;
     const at = Date.now();
     const endsAt = turnEndsRef.current;
     setAsked({ turn, state: null });
-    setApplyError(null);
+    clearSaid();
     setFinishingAt(null);
     try {
       const s = await apply(turn);
@@ -463,7 +473,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
     if (!discard) return;
     const at = Date.now();
     setDiscarding(true);
-    setDiscardError(null);
+    clearSaid();
     try {
       const o = await follow(await discard());
       if (o.state === 'gone') return;
@@ -494,8 +504,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
     if (!update) return;
     const at = Date.now();
     setUpdating(true);
-    setUpdateError(null);
-    setUpdateMsg(null);
+    clearSaid();
     try {
       const o = await follow(await update(), (w) => setUpdateMsg(waitWords(w, UPDATE_WAITING)));
       if (o.state === 'gone') return;
@@ -536,8 +545,7 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
       if (gen.current === asked) takeUpdate(null);
     };
     setMerging(true);
-    setUpdateError(null);
-    setUpdateMsg(null);
+    clearSaid();
     try {
       const o = await follow(await update('merge'), (w) => {
         // Merge is held, not asked for twice, while it waits.
