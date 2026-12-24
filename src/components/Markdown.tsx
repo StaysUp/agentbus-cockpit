@@ -28,6 +28,16 @@ const DELIM = /^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/;
 
 const blank = (s: string) => s.trim() === '';
 
+function closingFence(line: string, mark: string): boolean {
+  let i = 0;
+  while (i < line.length && i < 4 && line[i] === ' ') i++;
+  if (i > 3) return false;
+  if (line[i] === '\t') i++;
+  const rest = line.slice(i);
+  const fence = /^(`+|~+)[ \t]*$/.exec(rest);
+  return !!fence && fence[1][0] === mark[0] && fence[1].length >= mark.length;
+}
+
 // A line's indent in columns; a tab moves to the next multiple of four.
 function indentOf(s: string): number {
   let col = 0;
@@ -128,8 +138,7 @@ function parseBlocks(src: string, depth = 0): Block[] {
       i++;
       while (i < lines.length) {
         const l = lines[i];
-        const close = l.trim();
-        if (close.length >= mark.length && close === mark[0].repeat(close.length)) {
+        if (closingFence(l, mark)) {
           i++;
           break;
         }

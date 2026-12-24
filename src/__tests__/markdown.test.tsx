@@ -31,6 +31,13 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('does not close an outer fence on a fence indented four spaces', async () => {
+    const r = await md('```markdown\nouter\n    ```\ninner\n```');
+    const codes = Array.from(r.container.querySelectorAll('pre > code')).map((c) => c.textContent);
+    expect(codes).toEqual(['outer\n    ```\ninner']);
+    r.unmount();
+  });
+
   it('renders inline code, and markup inside it stays text', async () => {
     const r = await md('See `/Users/test/.local/share/agentbus-mac/sessions/03e730ac3461128a` and ``a `tick` **b**``.');
     const codes = Array.from(r.container.querySelectorAll('p > code')).map((c) => c.textContent);
