@@ -41,6 +41,14 @@ function fakeControl(start: SecretStatus[] = []) {
   return { api, kept };
 }
 
+function holdNextRead(api: SecretsApi) {
+  let finish!: (list: SecretStatus[]) => void;
+  vi.mocked(api.list).mockReturnValueOnce(new Promise((resolve) => {
+    finish = resolve;
+  }));
+  return finish;
+}
+
 async function type(input: HTMLInputElement, value: string) {
   await act(async () => {
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
@@ -129,20 +137,65 @@ describe('the Secrets page', () => {
     expect(state(c, 'model/gemini')).toBe('not set');
   });
 
+  it.each(['set', 'replace', 'remove'])('keeps the version seen at %s when another row refreshes the list', async (action) => {
+    const name = 'model/anthropic';
+    const version = action === 'set' ? undefined : '1';
+    const { api, kept } = fakeControl(version ? [{ name, set: true, version }] : []);
+    const c = await page(api);
+
+    // Save a different row, but let its list read finish after the action opens.
+    const other = row(c, 'model/openrouter')!;
+    await click(other.querySelector('.key-set'));
+    await type(field(c)!, FAKE2);
+    const finish = holdNextRead(api);
+    await click(other.querySelector('.key-save'));
+
+    const target = row(c, name)!;
+    await click(target.querySelector(`.key-${action}`));
+    if (action === 'replace') await type(field(c)!, FAKE);
+    kept.set(name, { name, set: true, version: '2', set_by: OTHER });
+    await act(async () => finish([...kept.values()]));
+    expect(target.querySelector('.cs-until')?.textContent).toBe('by laptop');
+
+    if (action === 'remove') {
+      await click(target.querySelector('.confirm-go'));
+      expect(api.remove).toHaveBeenCalledWith(name, version);
+    } else {
+      if (action === 'replace') await click(target.querySelector('.key-reset'));
+      await type(field(c)!, FAKE);
+      await click(target.querySelector('.key-save'));
+      expect(api.put).toHaveBeenLastCalledWith(name, FAKE, version);
+    }
+    expect(kept.get(name)?.version).toBe('2');
+    expect(c.querySelector('.secrets-stale')).not.toBeNull();
+
+    if (action === 'remove') {
+      expect(target.querySelector('.confirm-go')).toBeNull();
+      expect(target.querySelector('.form-error')?.textContent).toContain('version changed');
+      await click(target.querySelector('.key-remove'));
+      await click(target.querySelector('.confirm-go'));
+      expect(api.remove).toHaveBeenLastCalledWith(name, '2');
+      expect(kept.has(name)).toBe(false);
+    }
+  });
+
   it('on a 412 shows the API words, says it changed elsewhere, reads the list again, and clears the field', async () => {
     const f = fakeControl([{ name: 'model/anthropic', set: true, version: '1' }]);
     const c = await page(f.api);
     await click(row(c, 'model/anthropic')!.querySelector('.key-replace'));
     // Changed elsewhere meanwhile.
     f.kept.set('model/anthropic', { name: 'model/anthropic', set: true, set_by: OTHER, version: '2' });
-    const reads = (f.api.list as ReturnType<typeof vi.fn>).mock.calls.length;
+    const finish = holdNextRead(f.api);
     await type(field(c)!, FAKE);
     await click(c.querySelector('.key-save'));
-    await flush();
+    expect(field(c)?.disabled).toBe(true);
+    expect(field(c)?.value).toBe('');
+    expect(c.textContent).not.toContain('The list was read again.');
+    await act(async () => finish([...f.kept.values()]));
+    expect(field(c)?.disabled).toBe(false);
     expect(f.api.put).toHaveBeenCalledWith('model/anthropic', FAKE, '1');
     expect(row(c, 'model/anthropic')?.querySelector('.form-error')?.textContent).toContain('version changed');
     expect(c.querySelector('.secrets-stale')?.textContent).toBe('It changed elsewhere. The list was read again.');
-    expect((f.api.list as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(reads);
     expect(row(c, 'model/anthropic')?.querySelector('.cs-until')?.textContent).toBe('by laptop');
     // The typed value is gone from the field and the page.
     expect(field(c)?.value).toBe('');
@@ -154,6 +207,34 @@ describe('the Secrets page', () => {
     expect(f.api.put).toHaveBeenLastCalledWith('model/anthropic', FAKE, '2');
     expect(c.querySelector('.secrets-stale')).toBeNull();
     expect(c.innerHTML).not.toContain(FAKE);
+  });
+
+  it('lets a failed conflict refresh be read again without losing other edits', async () => {
+    const name = 'model/anthropic';
+    const { api, kept } = fakeControl([{ name, set: true, version: '1' }]);
+    const c = await page(api);
+    const other = row(c, 'model/openrouter')!;
+    await click(other.querySelector('.key-set'));
+    await type(field(c)!, FAKE2);
+    await click(row(c, name)!.querySelector('.key-replace'));
+    await type(field(c)!, FAKE);
+    kept.set(name, { name, set: true, version: '2' });
+    vi.mocked(api.list).mockRejectedValueOnce(new Error('Read failed'));
+    await click(row(c, name)!.querySelector('.key-save'));
+    expect(field(c)?.disabled).toBe(false);
+    expect(c.textContent).toContain('Read failed');
+    expect(c.textContent).not.toContain('The list was read again.');
+    const finish = holdNextRead(api);
+    await click([...c.querySelectorAll('button')].find((b) => b.textContent === 'Read again'));
+    expect(field(c)?.disabled).toBe(true);
+    expect(other.querySelector('input')?.disabled).toBe(false);
+    await act(async () => finish([...kept.values()]));
+    expect(field(c)?.disabled).toBe(false);
+    expect(other.querySelector('input')?.value).toBe(FAKE2);
+    await type(field(c)!, FAKE);
+    await click(row(c, name)!.querySelector('.key-save'));
+    expect(api.put).toHaveBeenLastCalledWith(name, FAKE, '2');
+    expect(c.textContent).not.toContain('Read failed');
   });
 
   it("shows a refused value in the API's words, with the field kept open and empty", async () => {
