@@ -68,19 +68,32 @@ describe('NextStep', () => {
     const connect = vi.fn();
     const start = vi.fn();
     const a = await render(<NextStep step={{ kind: 'add-agent' }} onAddAgent={add} />);
-    expect(a.container.querySelector('.form-hint')?.textContent).toContain('Add your first agent');
+    expect(a.container.querySelector('.next-step-title')?.textContent).toBe('Add your first agent.');
+    expect(a.container.querySelector('.next-step-text')?.textContent).toContain('An agent is a saved setup for a coding tool.');
     await click(a.container.querySelector('.next-step-go')!);
     expect(add).toHaveBeenCalled();
     const c = await render(<NextStep step={{ kind: 'sign-in', agent: CLAUDE }} onSignIn={connect} />);
-    expect(c.container.querySelector('.form-hint')?.textContent).toContain(
-      'Sign in to Claude Code on the machine that runs the turn, then start a session.',
+    expect(c.container.querySelector('.next-step-title')?.textContent).toBe('Finish setting up your agent.');
+    expect(c.container.querySelector('.next-step-text')?.textContent).toBe(
+      'Sign in to Claude Code on the machine that will run it.',
     );
     expect(c.container.querySelector('.form-hint')?.textContent).not.toMatch(/connect/i);
+    const keyAgent: SavedAgent = { id: 'key-agent', name: 'API agent', harness: 'claude', access: 'api' };
+    const k = await render(<NextStep step={{ kind: 'sign-in', agent: keyAgent }} onSignIn={connect} />);
+    expect(k.container.querySelector('.next-step-title')?.textContent).toBe('Finish setting up your agent.');
+    expect(k.container.querySelector('.next-step-text')?.textContent).toBe('Set the API key for API agent so it can run.');
     await click(c.container.querySelector('.next-step-go')!);
     expect(connect).toHaveBeenCalledWith('claude');
     const s = await render(<NextStep step={{ kind: 'start', agent: CODEX }} onNewSession={start} />);
+    expect(s.container.querySelector('.next-step-title')?.textContent).toBe('Start your first session.');
+    expect(s.container.querySelector('.next-step-text')?.textContent).toContain('Pick a project folder');
+    expect(s.container.querySelector('.next-step-go')?.textContent).toBe('New session');
     await click(s.container.querySelector('.next-step-go')!);
     expect(start).toHaveBeenCalledWith('codex');
+    const sub = await render(<NextStep step={{ kind: 'sign-in', agent: CLAUDE }} onSignIn={connect} />);
+    expect(sub.container.querySelector('.next-step-go')?.textContent).toBe('Open Machines');
+    const api = await render(<NextStep step={{ kind: 'sign-in', agent: { id: 'key-agent', name: 'API agent', harness: 'claude', access: 'api' } }} onSignIn={connect} />);
+    expect(api.container.querySelector('.next-step-go')?.textContent).toBe('Set API key');
   });
   it('leaves out a button the source cannot act on', async () => {
     const r = await render(<NextStep step={{ kind: 'add-agent' }} />);

@@ -2417,9 +2417,21 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         agents={savedAgents}
         empty={personSessions.length === 0}
         emptyState={
-          columns.narrow && noAgentYet
-            ? <NextStepHint step={{ kind: 'add-agent' }} onAddAgent={() => setAgentsDialog({})} />
-            : undefined
+          columns.narrow && firstStep ? (
+            <NextStepHint
+              step={firstStep}
+              onAddAgent={canKeepAgents ? () => setAgentsDialog({}) : undefined}
+              onSignIn={
+                openSignIn
+                  ? (id) => {
+                      const agent = savedAgents?.find((x) => x.id === id);
+                      if (agent) openSignIn(agent);
+                    }
+                  : undefined
+              }
+              onNewSession={(agent) => setNewSession({ agent })}
+            />
+          ) : undefined
         }
         noAgentYet={noAgentYet}
         showArchived={showArchived}

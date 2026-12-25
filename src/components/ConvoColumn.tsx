@@ -1976,6 +1976,16 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             })}
           </div>
         )}
+        {focusOnOpen && turnCount === 0 && (
+          <div className="first-task" aria-label="First session guidance">
+            <strong className="first-task-title">Give your agent a task.</strong>
+            <p>Tell your agent what to do. Your first message will start this session.</p>
+            <div className="first-task-context">
+              <span><b>Agent:</b> {agentNameOf(ownAgent, agents) || agentName || 'Selected agent'}</span>
+              <span><b>Folder:</b> {sessionFolder || 'Selected project folder'}</span>
+            </div>
+          </div>
+        )}
         {approvals}
         {applyBar?.tooBig ? (
           <div className="apply-bar too-big">
