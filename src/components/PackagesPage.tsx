@@ -5,7 +5,7 @@ import { DataSource, SavedAgent } from '../types';
 import { formatWhen } from '../utils/format';
 import type { FootProps } from './ColumnFoot';
 import { AgentIcon, IntegrationIcon } from './Icons';
-import { InfoPanel, InfoPart, LongText } from './InfoPanel';
+import { Facts, InfoPanel, InfoPart, LongText } from './InfoPanel';
 import { Needs } from './Need';
 import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
@@ -140,6 +140,14 @@ export const PackagesPage: React.FC<
       <InfoPanel key={`${keyOf(info.p)}/${info.need.title}`} title={`${info.p.title}: ${info.need.title}`} text={info.need.how} onClose={close} />
     ) : (
       <InfoPanel key={keyOf(info.p)} title={info.p.title} onClose={close}>
+        <Facts
+          of={[
+            ['Version', `v${info.p.version}`],
+            ['Its key may', info.p.kind === 'agent' && policyParts(info.p.needs.policy).allow],
+            ['Its key may not', info.p.kind === 'agent' && policyParts(info.p.needs.policy).forbid],
+            ['Added', info.p.kind === 'integration' && formatWhen(value?.added.find((i) => i.name === info.p.package)?.added)],
+          ]}
+        />
         <PackageText kind={info.p.kind} name={info.p.package} needs={needsOf(info.p.needs)} read={source.packageText!.bind(source)} />
       </InfoPanel>
     )

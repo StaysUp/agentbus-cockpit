@@ -34,7 +34,7 @@ const PAGES: [string, () => React.ReactElement, string, string][] = [
   ['an agent', () => <AgentsPage foot={{ nav: NAV }} agents={AGENTS} onEditAgent={go} />, '[data-agent="a_1"]', 'Asks the others.'],
   ['a model key', () => <ModelsPage nav={NAV} api={secretsApi} agents={AGENTS} />, '[data-secret="model/anthropic"]', 'Used byBob'],
   ['an app', () => <AppsPage nav={NAV} api={appsApi} />, '[data-app="list_turns"]', 'Lists turns.'],
-  ['a machine', () => <MachinesPage nav={NAV} machines={{ runners: RUNNERS, error: null, setTurnsAtOnce: async () => undefined }} />, '[data-runner="run_a"]', 'gpu'],
+  ['a machine', () => <MachinesPage nav={NAV} machines={{ runners: RUNNERS, error: null, setTurnsAtOnce: async () => undefined }} />, '[data-runner="run_a"]', 'Turns at once'],
 ];
 
 const pane = (c: HTMLElement) => c.querySelector('.pg-side .info-panel');

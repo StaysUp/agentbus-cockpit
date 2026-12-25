@@ -121,6 +121,8 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
       key={shown.id}
       r={shown}
       onClose={close}
+      setTurnsAtOnce={setTurnsAtOnce}
+      onSet={reload}
       folders={foldersOf(shown)}
       commands={commands && { list: cmdsOf(shown), taskOf, stop: onStopCommand }}
       workspaces={
@@ -451,10 +453,12 @@ function overlayWords(o: boolean | string | undefined): string | undefined {
 const RunnerDetail: React.FC<{
   r: RunnerInfo;
   onClose: () => void;
+  setTurnsAtOnce?: (id: string, n: number | null) => Promise<unknown>;
+  onSet?: () => void;
   folders: FolderInfo[];
   workspaces?: RunnerWorkspaces;
   commands?: { list: ApiCommand[]; taskOf?: (workspace: string) => string | undefined; stop?: (id: string) => Promise<'stopping' | 'not-running'> };
-}> = ({ r, onClose, folders, workspaces, commands }) => {
+}> = ({ r, onClose, setTurnsAtOnce, onSet, folders, workspaces, commands }) => {
   const connector = r.role === 'connector';
   const chips = (xs: string[], none: string) =>
     xs.length ? xs.map((x) => <span key={x} className="rn-chip">{x}</span>) : <span className="dim">{none}</span>;
@@ -509,6 +513,20 @@ const RunnerDetail: React.FC<{
       )}
       <table className="grid pg-kv">
         <tbody>
+          {!connector && (
+            <tr>
+              <td>Turns at once</td>
+              <td>
+                <TurnsAtOnce r={r} set={setTurnsAtOnce} onSet={onSet} />
+                {r.delegated && (
+                  <span className="dim">
+                    {' '}
+                    {r.delegated.busy ?? 0} busy, {r.delegated.waiting ?? 0} waiting
+                  </span>
+                )}
+              </td>
+            </tr>
+          )}
           {!connector && (overlay || r.copies?.overlay_why) && (
             <tr data-key="copies.overlay">
               <td>Overlay copies</td>

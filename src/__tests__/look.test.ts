@@ -46,6 +46,15 @@ describe('one look', () => {
     expect(rowOwn).toEqual([]);
   });
 
+  it('a list keeps its rows in place beside the pane: no value stacks there', () => {
+    // Else the rows under the pointer move as the pane opens, and a second
+    // click in the same spot picks another row.
+    const beside = all.filter(([sel]) => sel.includes('.pg-main:not(.wide) .rows.cols .row-d'));
+    expect(beside.map(([, body]) => body.trim())).toEqual(['display: none;']);
+    const stacks = css.slice(css.indexOf('@container (max-width: 44rem)')).split('\n}\n')[0].split('\n').slice(1);
+    expect(stacks.filter((l) => !l.trim().startsWith('.wide '))).toEqual([]);
+  });
+
   it('every list row takes the shared class', () => {
     // A queued turn is not a row to pick: it opens nothing.
     const rows = /className=\{?[`"]((?:prow|tb)(?=[\s`"$])[^`"]*)[`"]/g;

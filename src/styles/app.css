@@ -1402,18 +1402,23 @@ button.row-name:focus-visible { outline: none; }
 .rows.cols .row-d { line-height: 1.25rem; max-width: 16rem; font-variant-numeric: tabular-nums; }
 .rows.cols .row-acts { justify-content: flex-end; }
 .rows.cols .row-more { grid-column: 1 / -1; }
-/* A table of many columns in a narrow page, or beside the side panel: each row
-   stacks, and a value follows its heading. A value it does not have is left out. */
+/* Beside the right pane a list keeps its rows' places and heights and shows no
+   values: the pane has them. So a second click in the same spot is on the same
+   row, and closes it. */
+.pg-main:not(.wide) .rows.cols .row-d, .pg-main:not(.wide) .rows.cols > .row-h > :not(:first-child) { display: none; }
+.pg-main:not(.wide) .rows.cols .row-acts { grid-column: -2 / -1; }
+/* A table of many columns in a narrow page: each row stacks, and a value
+   follows its heading. A value it does not have is left out. */
 .pg-main > .pg-body { container-type: inline-size; }
 @container (max-width: 44rem) {
-  .rows.cols.many { display: flex; }
-  .rows.cols.many > .row-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .rows.cols.many > .row { display: flex; }
-  .rows.cols.many .row-acts { order: 1; }
-  .rows.cols.many .row-d { order: 2; flex: 1 0 100%; max-width: none; display: flex; gap: 0.75rem; padding-left: calc(1.875rem + var(--in, 0rem)); }
-  .rows.cols.many .row-d.none { display: none; }
-  .rows.cols.many .row-d::before { content: attr(data-col); flex: 0 0 6.5rem; color: var(--ink3); }
-  .rows.cols.many .row-more { order: 3; }
+  .wide .rows.cols.many { display: flex; }
+  .wide .rows.cols.many > .row-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .wide .rows.cols.many > .row { display: flex; }
+  .wide .rows.cols.many .row-acts { order: 1; }
+  .wide .rows.cols.many .row-d { order: 2; flex: 1 0 100%; max-width: none; display: flex; gap: 0.75rem; padding-left: calc(1.875rem + var(--in, 0rem)); }
+  .wide .rows.cols.many .row-d.none { display: none; }
+  .wide .rows.cols.many .row-d::before { content: attr(data-col); flex: 0 0 6.5rem; color: var(--ink3); }
+  .wide .rows.cols.many .row-more { order: 3; }
 }
 .rows.cols .row-n { flex-wrap: wrap; }
 .rows.cols .row-name { white-space: normal; overflow-wrap: anywhere; }
