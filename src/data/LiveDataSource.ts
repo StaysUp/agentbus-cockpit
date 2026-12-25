@@ -57,6 +57,7 @@ import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrows
 import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
+import { plainSessionTitle } from './plainTitle';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
 import { AuthSession, createAuthSession, isUnauthorized, stopIfEnded } from './connection';
@@ -280,7 +281,7 @@ export class LiveDataSource implements DataSource {
         for (const s of (data.sessions || []) as SessionSummary[]) {
           sessions.push({
             ...s,
-            title: s.title || s.id,
+            title: plainSessionTitle(s.title ?? '') || s.id,
             archived: isArchived((s as { archived?: unknown }).archived) || undefined,
             // The latest turn's state, for display only, under its A2A name.
             state: turnState(s.state),
