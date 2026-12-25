@@ -1,30 +1,33 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { RunnerInfo, SavedAgent, SecretStatus, SubscriptionList } from '../types';
 import { ColumnFoot, type FootProps } from './ColumnFoot';
-import { PlanUsage, usageOf } from './PlanUsage';
+import { PlanUsage, planLine, usageOf } from './PlanUsage';
 import { AgentStatus, signInOf } from './SignInDot';
 import { FoldButton, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
+import { CopyButton } from './Icons';
+import { Facts, InfoPanel, InfoPart, LongText } from './InfoPanel';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
-import { agentHome } from '../data/agentHome';
+import { agentHome, HOME_WORD } from '../data/agentHome';
 import { agentMode, MODE_WORD } from '../data/agentMode';
+import { formatWhen } from '../utils/format';
+import { harnessName } from '../words';
 
-// The agents, in one list: the Agents column of the cockpit, where one is
-// picked for a new session, and the Agents page (/agents), with a column for
-// each value. Both have the same rows, "+ New", Edit and Remove.
+// The agents, in one list: the Agents column of the cockpit, where the one
+// picked is also the one "+ New" in Sessions starts on, and the Agents page
+// (/agents), with a column for each value. Both have the same rows, the same
+// detail in the right pane (AgentPane), "+ New", Edit and Remove.
 
 interface AgentsListProps {
   agents: SavedAgent[];
-  // Picks one: the column marks it for "+ New" in Sessions.
+  // Picks one, or lets it go when it is the one picked.
   selectedAgentId?: string | null;
   onSelectAgent?: (agentId: string) => void;
   // Given only when the source keeps saved agents. A remove answers with the
   // API's words when it is refused.
   onEditAgent?: (agent: SavedAgent) => void;
   onRemoveAgent?: (agentId: string) => Promise<void>;
-  // Removing an agent removes its own home too (data/lifecycle.ts).
-  removesHome?: boolean;
   // The subscriptions control keeps (GET /api/v0/subscriptions), for how
   // much of each agent's plan is left; undefined before
   // the first read, null when the service keeps none.
@@ -44,7 +47,6 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   onSelectAgent,
   onEditAgent,
   onRemoveAgent,
-  removesHome,
   subscriptions,
   secrets,
   machines,
@@ -74,7 +76,7 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
                 icon={<span className={`mark ${a.harness}`}>{agentMark(a)}</span>}
                 name={a.name}
                 status={<AgentStatus agent={a} signIn={signInOf(a, secrets, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />}
-                line={wide ? roleLine(a) : <span title={roleLine(a) || undefined}>{savedLine(a)}</span>}
+                line={wide ? roleLine(a) : savedLine(a)}
                 data={wide ? [modeWord(a), accessWord(a), a.model || undefined, plan] : plan ? [plan] : []}
                 on={selectedAgentId === a.id}
                 onSelect={onSelectAgent && (() => onSelectAgent(a.id))}
@@ -96,9 +98,12 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
           className="ag-remove-ask"
           title={`Remove ${removing.name}?`}
           line={
-            removesHome && agentHome(removing) === 'agent'
-              ? 'Its sessions stay. Its own home is removed from every machine. You can add the agent again.'
-              : 'Its sessions stay. You can add the agent again.'
+            <>
+              <p>
+                This removes its key{agentHome(removing) === 'agent' && ' and its own home'}, and its sessions take no more turns; their history stays.
+              </p>
+              <p>This cannot be undone.</p>
+            </>
           }
           action="Remove"
           busyAction="Removing…"
@@ -107,6 +112,53 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
         />
       )}
     </>
+  );
+};
+
+// AgentPane is an agent's detail in the right pane, the same in the cockpit
+// and on the Agents page.
+export const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<AgentsListProps, 'subscriptions' | 'secrets' | 'machines' | 'onOpenSignIn'>> = ({
+  agent: a,
+  onClose,
+  subscriptions,
+  secrets,
+  machines,
+  onOpenSignIn,
+}) => {
+  const now = new Date();
+  const plan = usageOf(a, subscriptions, machines, now) ?? [];
+  return (
+    <InfoPanel
+      title={a.name}
+      status={<AgentStatus agent={a} signIn={signInOf(a, secrets, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />}
+      onClose={onClose}
+    >
+      <Facts
+        of={[
+          ['Tool', harnessName(a.harness)],
+          ['Mode', modeWord(a)],
+          ['Access', accessWord(a)],
+          ['Model', a.model],
+          ['Plan', plan.map((p) => <div key={p.window}>{planLine(p, now)}</div>)],
+          ['Setup', HOME_WORD[agentHome(a)]],
+          ['Package', a.from && `${a.from.package} v${a.from.version}`],
+          ['Its key', a.key_id && <code>{a.key_id}</code>],
+          ['Made', formatWhen(a.created)],
+          ['Changed', formatWhen(a.updated)],
+          [
+            'Id',
+            <>
+              <code>{a.id}</code> <CopyButton text={a.id} />
+            </>,
+          ],
+        ]}
+      />
+      {a.description?.trim() && (
+        <InfoPart title="Instructions">
+          <LongText text={a.description} />
+        </InfoPart>
+      )}
+    </InfoPanel>
   );
 };
 
@@ -133,15 +185,37 @@ export const AgentsColumn: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list 
 };
 
 // The Agents page (/agents).
-export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list }) => (
-  <PageFrame
-    {...foot}
-    title="Agents"
-    current="agents"
-    action={onAddAgent && <NewButton className="add-agent" label="New agent" onClick={onAddAgent} />}
-    main={<AgentsList {...list} wide />}
-  />
-);
+const atHash = () => window.location.hash.slice(1) || null;
+
+export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list }) => {
+  // An agent may be opened by its address, /agents#<id>, as an agent's key does.
+  // The address follows what is picked, and the page follows the address.
+  const [picked, setPicked] = useState<string | null>(atHash);
+  useEffect(() => {
+    const onHash = () => setPicked(atHash());
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+    };
+  }, []);
+  const pick = (id: string | null) => {
+    setPicked(id);
+    window.history.replaceState(null, '', `${window.location.pathname}${id ? `#${id}` : ''}`);
+  };
+  const shown = list.agents.find((a) => a.id === picked);
+  return (
+    <PageFrame
+      {...foot}
+      title="Agents"
+      current="agents"
+      action={onAddAgent && <NewButton className="add-agent" label="New agent" onClick={onAddAgent} />}
+      main={<AgentsList {...list} wide selectedAgentId={picked} onSelectAgent={(id) => pick(picked === id ? null : id)} />}
+      side={shown && <AgentPane key={shown.id} {...list} agent={shown} onClose={() => pick(null)} />}
+    />
+  );
+};
 
 // The letter on an agent's mark: its harness's, else its name's first.
 function agentMark(a: SavedAgent): string {

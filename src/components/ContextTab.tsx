@@ -103,7 +103,7 @@ const Fold: React.FC<{
   return (
     <div className={`ctx-fold ${open ? 'open' : ''} ${className}`}>
       <button
-        className="ctx-row"
+        className="ctx-row pick"
         aria-expanded={open}
         onClick={() => {
           setOpen((o) => !o);

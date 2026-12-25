@@ -199,7 +199,7 @@ describe('the picked machine', () => {
   };
   const turn = (t: Partial<ApiTurn>): ApiTurn => ({ id: 't', session: 's', agent: 'claude', folder: '', prompt: '', state: 'submitted', ...t });
 
-  it('shows the first machine, and another on a click, with only what it reported', async () => {
+  it('shows the picked machine, and another on a click, with only what it reported', async () => {
     const r = await render(<MachinesView runners={[full, runners[1], runners[2]]} error={null} />);
     const side = () => r.container.querySelector('.pg-side')!;
     expect(r.container.querySelector('[aria-label="Machines"] .row.on')!.getAttribute('data-runner')).toBe('run_a');
@@ -438,7 +438,9 @@ describe('the Machines page in the app', () => {
     expect(r.container.querySelector('[data-runner="run_a"] input[aria-label="Turns at once on mac"]')).not.toBeNull();
     expect(r.container.querySelector('[data-runner="run_c"] input[aria-label="Turns at once on box"]')).not.toBeNull();
     expect(r.container.querySelector('[data-runner="run_b"] input')).toBeNull();
-    // The picked machine beside the list.
+    // No machine is picked until a click on one; then it is beside the list.
+    expect(r.container.querySelector('.pg-side')).toBeNull();
+    await click(r.container.querySelector('[data-runner="run_a"]'));
     expect(r.container.querySelector('.pg-side .rn-detail')).not.toBeNull();
     // Queue is the other view, at its own address.
     await click(r.container.querySelector('.pg-list [data-part="queue"]'));
@@ -528,23 +530,25 @@ describe('signing a machine in, and removing one', () => {
     const ask = r.container.querySelector('.rn-remove-ask')!;
     expect(ask.getAttribute('role')).toBe('alertdialog');
     expect(ask.querySelector('.nd-title')!.textContent).toBe('Remove box?');
+    expect(ask.querySelector('.nd-note')!.textContent).toBe('It gets no work and its sessions stop. To bring it back, run agentbus join on it.');
     await click(ask.querySelector('.confirm-go'));
     await flush();
     expect(a.remove).toHaveBeenCalledWith('run_c');
     confirm.mockRestore();
   });
 
-  it('falls back to the first runner when the picked one leaves the list', async () => {
+  it('shows nothing once the picked one leaves the list', async () => {
     const r = await render(<MachinesView runners={runners} pending={pending} error={null} />);
     await click(r.container.querySelector('[data-pending]'));
     expect(r.container.querySelector('.pg-side .colhead')!.textContent).toBe('vmwaiting for approval');
     await act(async () => r.root.render(<MachinesView runners={runners} pending={[]} error={null} />));
-    expect(r.container.querySelector('.pg-side .colhead')!.textContent).toBe('macmachine');
+    expect(r.container.querySelector('.pg-side .colhead')).toBeNull();
   });
 
   it('shows no buttons for a source that cannot decide', async () => {
     const r = await render(<MachinesView runners={[runners[2]]} pending={pending} error={null} />);
-    expect(r.container.querySelectorAll('.pg-side button')).toHaveLength(0);
+    await click(r.container.querySelector('[data-pending]'));
+    expect([...r.container.querySelectorAll('.pg-side button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Close']);
   });
 
   it('calls the routes with the token', async () => {

@@ -222,7 +222,7 @@ describe('making a key', () => {
     expect(c.querySelector('.key-value')?.textContent).toBe(VALUE);
     expect(window.location.pathname).toBe('/keys');
     // Another page, by its link.
-    await click(c.querySelector('.side-links a[href="/models"]'));
+    await click(c.querySelector('.pg-tabs a[href="/models"]'));
     expect(window.location.pathname).toBe('/keys');
     expect(c.querySelector('.key-value')?.textContent).toBe(VALUE);
     expect(unload()).toBe(true);
@@ -335,17 +335,17 @@ describe('the list', () => {
       [SIGNIN.id, 'A cockpit sign-in'],
     ]);
     // Every key below the root is set in under it.
-    const main = (id: string) => row(c, id).querySelector('.row-main') as HTMLElement;
-    expect(main(ROOT.id).style.paddingLeft).toBe('');
-    expect(main(CHILD.id).style.paddingLeft).not.toBe('');
+    const setIn = (id: string) => (row(c, id) as HTMLElement).style.getPropertyValue('--in');
+    expect(setIn(ROOT.id)).toBe('');
+    expect(setIn(CHILD.id)).toBe('1.25rem');
     expect(keyTree(ALL).map((n) => [n.k.id, n.below.map((b) => b.k.id)])).toEqual([[ROOT.id, [CHILD.id, NONE.id, AGENT.id, SIGNIN.id]]]);
     // A sign-in has no lines of its own to change.
     expect(row(c, SIGNIN.id).querySelector('.act-edit')).toBeNull();
-    // The rest is behind the info icon: its id, and the keys above it.
-    await click(row(c, CHILD.id).querySelector('.act-info'));
+    // A click shows the rest: its id, and the keys above it.
+    await click(row(c, CHILD.id));
     expect(c.querySelector('.info-panel code')?.textContent).toBe(CHILD.id);
     expect(c.querySelector('.info-panel')?.textContent).toContain(`first key, ${ROOT.id}`);
-    await click(row(c, AGENT.id).querySelector('.act-info'));
+    await click(row(c, AGENT.id));
     expect(c.querySelector('.info-panel')?.textContent).toContain('It has no value');
   });
 
@@ -459,7 +459,7 @@ describe('revoking a key', () => {
     await flushTurns();
     expect(s.calls.some((x) => x.path === `/api/v0/keys/${ROOT.id}/made`)).toBe(true);
     expect(ask(c)?.querySelector('.key-ends')?.textContent).toContain(`key ci, ${CHILD.id}; agent Writer`);
-    expect(ask(c)?.textContent).toContain('Running turns finish.');
+    expect([...ask(c)!.querySelectorAll('.nd-note > p')].map((p) => p.textContent)).toEqual(['It stops working now, with every key below it.', 'This cannot be undone: make a new key instead.']);
     expect(ask(c)?.querySelector('.key-goes-on')?.textContent).toBe('t_0123456789abcdef (working). Open one to stop it.');
     expect(ask(c)?.textContent).toContain('This cockpit is signed in with a key below it.');
     expect(s.calls.some((x) => x.method === 'DELETE')).toBe(false);
@@ -468,17 +468,48 @@ describe('revoking a key', () => {
     expect(window.location.pathname).toBe('/');
   });
 
-  it("an agent's key says the agent's work ends, then revokes and reads the list again", async () => {
+  it('revokes, then reads the list again', async () => {
     const s = service(NEW);
     const c = await open();
-    await click(row(c, AGENT.id).querySelector('.act-remove'));
+    await click(row(c, NONE.id).querySelector('.act-remove'));
     await flushTurns();
-    expect(ask(c)?.textContent).toContain("It is the key of agent Writer: the agent's work ends, and it takes no new turn.");
     expect(ask(c)?.textContent).not.toContain('signed in');
     await click([...ask(c)!.querySelectorAll('button')].find((b) => b.textContent === 'Remove')!);
     await flushTurns();
-    expect(s.calls.filter((x) => x.method === 'DELETE').map((x) => x.path)).toEqual([`/api/v0/keys/${AGENT.id}`]);
-    expect(row(c, AGENT.id)).toBeNull();
+    expect(s.calls.filter((x) => x.method === 'DELETE').map((x) => x.path)).toEqual([`/api/v0/keys/${NONE.id}`]);
+    expect(row(c, NONE.id)).toBeNull();
+  });
+
+  it("offers no Remove on an agent's own key: the agent is what is removed", async () => {
+    service(NEW);
+    const c = await open();
+    expect(row(c, AGENT.id).querySelector('.act-remove')).toBeNull();
+    expect(row(c, NONE.id).querySelector('.act-remove')).not.toBeNull();
+  });
+
+  it("an agent's key says it ends with its agent, and opens that agent, where it is removed", async () => {
+    const agent = { id: AGENT.agent, name: 'Writer', harness: 'claude', access: 'subscription', mode: 'copy', key_id: AGENT.id, ready: true };
+    const TOOL: ApiKey = { ...AGENT, id: 'key_00000000000000ce', name: 'agent claude', agent: 'claude' };
+    service(NEW, [...ALL, TOOL], (method, path) => (method === 'GET' && path === '/api/v0/agents' ? json({ agents: [agent] }) : undefined));
+    const c = await open();
+    // A tool's own key has no agent on the Agents page to point to.
+    await click(row(c, TOOL.id));
+    expect(c.querySelector('.info-panel')!.textContent).toContain('With the key above it. Turns that name claude and no saved agent use it.');
+    expect(row(c, TOOL.id).querySelector('.act-remove')).toBeNull();
+    await click(row(c, AGENT.id));
+    expect(c.querySelector('.info-panel')!.textContent).toContain('With its agent: Writer');
+    await click(c.querySelector('.key-open-agent'));
+    await flushTurns();
+    expect(window.location.pathname + window.location.hash).toBe(`/agents#${AGENT.agent}`);
+    expect(c.querySelector(`[data-agent="${AGENT.agent}"]`)!.classList.contains('on')).toBe(true);
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('Writer');
+    expect(c.querySelector(`[data-agent="${AGENT.agent}"] .act-remove`)).not.toBeNull();
+    // Closing the detail clears it from the address; the address opens it again.
+    await click(c.querySelector('.info-close'));
+    expect(window.location.hash).toBe('');
+    window.history.replaceState(null, '', `/agents#${AGENT.agent}`);
+    await act(async () => void window.dispatchEvent(new HashChangeEvent('hashchange')));
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('Writer');
   });
 });
 

@@ -149,7 +149,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                 </thead>
                 <tbody>
                   {call.tools.map((tc) => (
-                    <tr key={tc.requested.id} className="ev" onClick={() => onOpenEvent?.(turn, tc.requested.id)}>
+                    <tr key={tc.requested.id} className="ev pick" onClick={() => onOpenEvent?.(turn, tc.requested.id)}>
                       <td>
                         <button
                           type="button"

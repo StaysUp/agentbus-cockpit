@@ -176,9 +176,6 @@ describe('the sign-in dot in the cockpit', () => {
     const { src, listSecrets } = source();
     const r = await render(<App dataSource={src} />);
     await until(() => rowDot(r.container, 'codex') !== null, 'the dots');
-    // Codex is picked, as the newest session ran on it; the dot is clicked
-    // on another agent's row.
-    expect(r.container.querySelector('#agents [data-agent="codex"]')!.classList.contains('on')).toBe(true);
     const reads = listSecrets.mock.calls.length;
     await click(rowDot(r.container, 'or'));
     await flush();
@@ -193,7 +190,6 @@ describe('the sign-in dot in the cockpit', () => {
     await until(() => rowDot(r.container, 'codex') !== null, 'the cockpit again');
     expect(listSecrets.mock.calls.length).toBeGreaterThan(reads);
     expect(r.container.querySelector('#agents [data-agent="or"]')!.classList.contains('on')).toBe(false);
-    expect(r.container.querySelector('#agents [data-agent="codex"]')!.classList.contains('on')).toBe(true);
   });
 
   it('reads the secrets again on coming back, so a key set in Models shows', async () => {

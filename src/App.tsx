@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { noteAttention } from './utils/tabAttention';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
-import { AgentsColumn, AgentsPage } from './components/AgentsColumn';
+import { AgentPane, AgentsColumn, AgentsPage } from './components/AgentsColumn';
 import type { FootProps } from './components/ColumnFoot';
 import { agentNameOf, authorHarnesses, ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { AgentDraft, AgentSaved, AgentsDialog, saysMore } from './components/AgentsDialog';
@@ -82,7 +82,7 @@ import {
 // Machines needs the runners route. A source without them shows the cockpit at
 // that address instead. Settings is the cockpit's own, so it needs none.
 function ownPageShown(page: string, d: DataSource): boolean {
-  if (page === 'apps') return !!(d.listApps && d.getApp && d.addApp && d.removeApp);
+  if (page === 'apps') return !!(d.listApps && d.getApp && d.addApp);
   if (page === 'machines') return !!(d.readRunners || d.listRunners);
   if (page === 'agents') return !!d.listAgents;
   if (page === 'models') return !!(d.listSecrets && d.putSecret && d.removeSecret);
@@ -377,8 +377,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // column lists all of them, whatever agent is selected: a session can use
   // many agents. null until the first list arrives.
   const [allSessions, setAllSessions] = useState<SessionSummary[] | null>(null);
-  // The saved agent selected in the Agents column: "+ Session" starts on it.
-  // It does not filter the sessions. null means nothing is selected.
+  // The saved agent picked in the Agents column: the right pane shows it, and
+  // "+ New" in Sessions starts on it. It does not filter the sessions. null
+  // means none is picked, as when the pane is closed or shows a turn.
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
@@ -444,6 +445,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // The one click in the chat that opens the panel: a turn.
   const clickTurn = (turn: Turn) => {
     selectTurnLevel(turn);
+    setSelectedAgentId(null);
     setApplyOpen(false);
     columns.forward('turn');
   };
@@ -452,6 +454,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const closePanel = () => columns.back('turn');
   const closePanelRef = useRef(closePanel);
   closePanelRef.current = closePanel;
+  // The right pane holds one thing: closing it lets the picked agent go.
+  useEffect(() => {
+    if (!panelOpen) setSelectedAgentId(null);
+  }, [panelOpen]);
   // The Agents column is a menu on a narrow screen: open or not.
   const [agentsMenu, setAgentsMenu] = useState(false);
   const agentsMenuRef = useRef(false);
@@ -479,8 +485,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // The saved agents: the rows of the Agents column, the picker beside Send
   // and each turn's agent name. Read at the start, whenever the agents form
   // closes, after a remove (agentsKey), and on coming back to the cockpit.
-  const [savedAgents, setSavedAgents] = useState<SavedAgent[] | undefined>(undefined);
   const [agentsKey, setAgentsKey] = useState(0);
+  const [savedAgents, setSavedAgents] = useState<SavedAgent[] | undefined>(undefined);
   // The subscriptions control keeps, for how much of each agent's plan is
   // left: read with the agents. Undefined before the first read, null when
   // the service keeps none.
@@ -1150,22 +1156,12 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const sessionsPolled = !!dataSource.subscribe && wish !== 'no' && feed.polled && !feed.up;
   useListRead(feed, 'sessions', sessionsPolled ? pollSessions : undefined, SESSIONS_POLL_MS, false);
 
-  // After any list change, keep the agent and session if they still exist;
-  // otherwise take the newest session, and the saved agent it started on
-  // (none when that agent is not saved). With no session, the first saved
-  // agent. Nothing is picked before the sessions are read: a saved agent
-  // listed first would otherwise be kept once they arrive.
-  useEffect(() => {
-    if (allSessions === null) return;
-    const saved = savedAgents ?? [];
-    const has = (id?: string | null) => !!id && saved.some((a) => a.id === id);
-    // The newest session the person started, to match what the list selects:
-    // a hidden asked child (another agent) must not set the + Session agent.
-    const newest = openFirst;
-    setSelectedAgentId((cur) =>
-      has(cur) ? cur : newest ? (has(newest.first_agent_id) ? newest.first_agent_id! : null) : (saved[0]?.id ?? null)
-    );
-  }, [allSessions, personSessions, savedAgents, openFirst]);
+  // The agent "+ New" in Sessions starts on when none is picked: the saved
+  // agent the newest session the person started ran on, or the first saved
+  // agent while there is no session. A hidden asked child does not set it.
+  const usualAgentId = openFirst ? savedAgents?.find((a) => a.id === openFirst.first_agent_id)?.id : savedAgents?.[0]?.id;
+  // After any list change, keep the session if it still exists; otherwise
+  // take the newest one.
   useEffect(() => {
     // Keep a session chosen by hand even when it is an asked one off the list
     // (opened from its ask's origin link); only fall back to a person session.
@@ -1356,8 +1352,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     };
   }, [dataSource, sessionCount, picking]);
   useEffect(() => {
-    // API keys names each agent's key by its agent.
-    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'agents' && page !== 'map' && page !== 'keys')) return;
+    // API keys names each agent's key by its agent, and Models who uses a key.
+    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'agents' && page !== 'map' && page !== 'keys' && page !== 'models')) return;
     let active = true;
     dataSource.listAgents().then(
       (list) => active && setSavedAgents(list),
@@ -1408,12 +1404,11 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // no tool routes.
   const appsApi = useMemo<AppsApi | undefined>(() => {
     const d = dataSource;
-    if (!d.listApps || !d.getApp || !d.addApp || !d.removeApp) return undefined;
+    if (!d.listApps || !d.getApp || !d.addApp) return undefined;
     return {
       listApps: () => d.listApps!(),
       getApp: (name) => d.getApp!(name),
       addApp: (def) => d.addApp!(def),
-      removeApp: (name) => d.removeApp!(name),
     };
   }, [dataSource]);
   // The model keys and the integrations' tokens, when the source keeps them.
@@ -1564,6 +1559,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   }, [dataSource]);
   const removeAgent = async (id: string) => {
     await dataSource.removeAgent!(id);
+    if (id === selectedAgentId) closePanel();
     setAgentsKey((k) => k + 1);
   };
   // A draft's first message: the session and its first turn. The one place
@@ -2047,6 +2043,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const previewTooBig = refusedTooBig(shownPreview?.error);
   const openApply = () => {
     setApplyOpen(true);
+    setSelectedAgentId(null);
     columns.forward('turn');
     // Opening the apply view takes a fresh preview: the folder may have
     // changed since the reused one was taken.
@@ -2212,7 +2209,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     onAddAgent: canKeepAgents ? () => setAgentsDialog({}) : undefined,
     onEditAgent: canKeepAgents && dataSource.updateAgent ? (a: SavedAgent) => setAgentsDialog({ edit: a }) : undefined,
     onRemoveAgent: canKeepAgents && dataSource.removeAgent ? removeAgent : undefined,
-    removesHome: removes,
     subscriptions: subs,
     secrets,
     machines: runners.runners,
@@ -2222,13 +2218,19 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     <AgentsColumn
       {...agentsProps}
       selectedAgentId={selectedAgentId}
-      // Selecting an agent only marks it, for "+ Session": the session on
-      // screen and the list stay.
       onSelectAgent={(id) => {
-        setSelectedAgentId(id);
         setAgentsMenu(false);
+        if (id === selectedAgentId) return closePanel();
+        setSelectedAgentId(id);
+        columns.forward('turn');
       }}
     />
+  );
+  const pickedAgent = savedAgents?.find((a) => a.id === selectedAgentId);
+  const agentPane = pickedAgent && (
+    <section id="right">
+      <AgentPane key={pickedAgent.id} {...agentsProps} agent={pickedAgent} onClose={closePanel} />
+    </section>
   );
   // The agent dialog, opened by the Agents column's New and Edit: drawn on
   // the cockpit, the map and the Agents page alike.
@@ -2277,6 +2279,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           // (or none).
           onClose={() => goPage('cockpit')}
         />
+        {agentPane}
         {agentsDialogEl}
       </div>
     );
@@ -2301,10 +2304,11 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           goPage('cockpit');
           openSession(id);
         }}
+        onOpenAgent={nav.agents && ((id) => goPage('agents', `#${id}`))}
       />
     );
   }
-  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} />;
+  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} agents={savedAgents} />;
   if (pageShown && page === 'integrations') return <IntegrationsPage {...foot} source={dataSource} secrets={secretsApi} onNew={nav.packages} />;
   if (pageShown && page === 'packages') {
     const onAgent = (a: SavedAgent, here: boolean) => {
@@ -2388,7 +2392,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         // With no agent saved yet, New waits: the column and the chat say to add one first.
         onNewSession={
           canStart && (!canKeepAgents || (savedAgents?.length ?? 0) > 0)
-            ? () => setNewSession({ agent: savedAgents?.find((a) => a.id === selectedAgentId)?.id })
+            ? () => setNewSession({ agent: pickedAgent?.id ?? usualAgentId })
             : undefined
         }
         onRename={renameSession}
@@ -2479,7 +2483,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           selectedTurn={selectedTurn}
           onSelectTurn={clickTurn}
           level={shownLevel}
-          panelOpen={panelOpen}
+          // No turn looks picked while the pane shows an agent.
+          panelOpen={panelOpen && !pickedAgent}
           agentName={nameOf(sessionView.agent)}
           agents={savedAgents}
           agentStatus={agentStatus}
@@ -2544,7 +2549,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           the chat, and a click on it closes the panel (styles/narrow.css). */}
       {panelOpen && <div className="panel-scrim" aria-hidden="true" onClick={closePanel} />}
       <div className="panel-slot" hidden={!panelOpen}>
-      {applyOpen && previewSession ? (
+      {agentPane ? (
+        agentPane
+      ) : applyOpen && previewSession ? (
         <ApplyPanel
           key={previewSession}
           preview={shownPreview?.p ?? null}

@@ -668,7 +668,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                 return (
                   <React.Fragment key={e.id}>
                     <tr
-                      className={`ev ${isOpen ? 'sel' : ''} ${isDenied ? 'denied' : ''}`}
+                      className={`ev pick ${isOpen ? 'on' : ''} ${isDenied ? 'denied' : ''}`}
                       onClick={() => toggleEventDetail(e.id)}
                     >
                       <td className="c">
@@ -732,7 +732,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                   return (
                     <React.Fragment key={req.id}>
                       <tr
-                        className={`ev ${isOpen ? 'sel' : ''}`}
+                        className={`ev pick ${isOpen ? 'on' : ''}`}
                         onClick={() => toggleEventDetail(req.id, isOpen)}
                       >
                         <td className="c">

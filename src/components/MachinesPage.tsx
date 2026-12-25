@@ -69,14 +69,7 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ machines, ...foot })
         <div className="colbody pg-body">{machines ? mv.list : <p className="empty">This service keeps no machines.</p>}</div>
       </>
     );
-    side = mv.detail ?? (
-      <>
-        <ColHead title="Machine" />
-        <div className="colbody pg-body">
-          <p className="empty">No machine yet.</p>
-        </div>
-      </>
-    );
+    side = mv.detail;
   }
 
   return (

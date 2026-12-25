@@ -90,7 +90,7 @@ describe('RightPanel collapse', () => {
     expect(open()).toBe(0);
     await click(r.container.querySelector('#d-body tr.ev'));
     expect(open()).toBe(1);
-    await click(r.container.querySelector('#d-body tr.ev.sel'));
+    await click(r.container.querySelector('#d-body tr.ev.on'));
     expect(open()).toBe(0);
     await act(async () => rerender!());
     expect(open()).toBe(0);
@@ -115,7 +115,7 @@ describe('RightPanel ledger rows', () => {
   it('R3#3 a model row opened through its reply collapses on one click', async () => {
     const r = await openedThrough('Model calls', (t) => t.detail!.modelCalls[0].responded!.id);
     expect(r.container.querySelectorAll('#d-body tr.ev-open')).toHaveLength(1);
-    await click(r.container.querySelector('#d-body tr.ev.sel'));
+    await click(r.container.querySelector('#d-body tr.ev.on'));
     expect(r.container.querySelectorAll('#d-body tr.ev-open')).toHaveLength(0);
     r.unmount();
   });
