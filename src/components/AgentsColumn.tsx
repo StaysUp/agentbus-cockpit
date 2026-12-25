@@ -105,6 +105,9 @@ export const AgentsColumn: React.FC<AgentsColumnProps> = ({
                 </b>
                 <span className="q-l">{savedLine(a)}</span>
                 <PlanUsage usage={usageOf(a, subscriptions, machines)} />
+                {a.ready !== undefined && (
+                  <span className={`ag-ready cs-status ${a.ready ? 'ok' : 'warn'}`}>{a.ready ? 'ready' : a.why || 'not ready'}</span>
+                )}
               </span>
             </>
           );

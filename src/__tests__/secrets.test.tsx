@@ -86,13 +86,6 @@ describe('the Secrets page', () => {
     expect(row(c, 'model/gemini')?.querySelector('.key-set')?.textContent).toBe('Set');
     // No value field until Set is pressed.
     expect(field(c)).toBeNull();
-
-    // Integrations: the GitHub token, at its own address.
-    await click(c.querySelector('[data-part="integrations"]'));
-    await flush();
-    expect(window.location.hash).toBe('#integrations');
-    expect([...c.querySelectorAll('.secret-row')].map((x) => x.getAttribute('data-secret'))).toEqual(['integration/github']);
-    expect(state(c, 'integration/github')).toBe('not set');
   });
 
   it('sets a new secret with If-None-Match (no version), and the value is never in the page after sending', async () => {

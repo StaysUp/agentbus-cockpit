@@ -226,14 +226,15 @@ describe('a key that stops working in an open tab', () => {
   });
 });
 
-// The integrations and archive calls (0.7.2) end the sign-in like any other.
+// The integrations, packages and archive calls end the sign-in like any other.
 const WITH_BOTH = {
   paths: { ...OPENAPI.paths, '/api/v0/integrations': { get: {}, post: {} }, '/api/v0/integrations/{id}': { delete: {} } },
   components: {
     schemas: {
       ...OPENAPI.components.schemas,
-      IntegrationView: { properties: { remote: {}, secret_version: {} } },
-      IntegrationRequest: { properties: { from: {}, with: {} } },
+      IntegrationView: { properties: { ready: {} } },
+      IntegrationRequest: { properties: { from: {} } },
+      PackageFacts: { properties: { needs: {} } },
       EventFields: { properties: { kind: { anyOf: [{ enum: ['files.removed'] }] } } },
     },
   },
@@ -241,8 +242,8 @@ const WITH_BOTH = {
 describe('integrations and archiving', () => {
   const calls: [string, string, (d: LiveDataSource) => Promise<unknown>][] = [
     ['listing integrations', '/api/v0/integrations', async (d) => (await d.integrations())!.list()],
-    ['reading their packages', '/api/v0/packages', async (d) => (await d.integrations())!.packages()],
-    ['adding one', '/api/v0/integrations', async (d) => (await d.integrations())!.add('github', {})],
+    ['listing packages', '/api/v0/packages', (d) => d.listPackages()],
+    ['adding one', '/api/v0/integrations', async (d) => (await d.integrations())!.add('github')],
     ['removing one', '/api/v0/integrations/github', async (d) => (await d.integrations())!.remove('github')],
     ['archiving', '/api/v0/sessions/one', (d) => d.archiveSession('one', true)],
     ['reading an archive', '/api/v0/sessions/one/events', (d) => d.getArchiveEvents('one')],
@@ -274,7 +275,7 @@ describe('integrations and archiving', () => {
     window.history.replaceState(null, '', '/secrets#integrations');
     const { container: c } = await render(<Cockpit />);
     await flushTurns();
-    expect([...c.querySelectorAll('[data-part]')].map((x) => x.textContent)).toEqual(['Models', 'Integrations', 'API keys']);
+    expect([...c.querySelectorAll('[data-part]')].map((x) => x.textContent)).toEqual(['Models', 'Packages', 'Integrations', 'API keys']);
     expect(c.querySelector('.pg-main')?.textContent).toContain(FORBID('listIntegrations'));
     for (const part of ['keys', 'models']) {
       await click(c.querySelector(`[data-part="${part}"]`));

@@ -7,7 +7,7 @@ import type { TurnState } from './data/turnState';
 import type { MessageState, Sent } from './data/steer';
 import type { IntegrationsApi, SavedFor } from './data/integrations';
 import type { ApiKey, CostRow, KeyMade, KeyPolicy, KeyRequest, MadeKey } from './data/apiKeys';
-import type { AgentCreate, AgentPackage, MadeFrom, PackageSummary } from './data/packages';
+import type { AgentCreate, AgentPackage, CatalogPackage, MadeFrom, PackageSummary } from './data/packages';
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
@@ -480,6 +480,10 @@ export interface SavedAgent extends Omit<AgentFields, 'mode'> {
   from?: MadeFrom;
   // Its own key, made with it (0.7.3): GET /api/v0/keys lists it.
   key_id?: string;
+  // Whether what its package needs is met, and why not, in the service's
+  // words (0.7.3).
+  ready?: boolean;
+  why?: string;
 }
 
 // POST /api/v0/turns: a saved agent and a folder, with the first message.
@@ -926,7 +930,7 @@ export interface SecretStatus {
   source?: string;
   // Sent back in If-Match to replace or remove it.
   version?: string;
-  // On a save's reply (0.7.3): what it did for the secret's integration.
+  // On a save's reply (0.7.3): the integration that takes it.
   integration?: SavedFor;
 }
 
@@ -1093,6 +1097,8 @@ export interface DataSource {
   // has no packages route (404). GET /api/v0/packages/agent/{name}: one.
   listAgentPackages?(): Promise<PackageSummary[]>;
   getAgentPackage?(name: string): Promise<AgentPackage>;
+  // GET /api/v0/packages: every package Add can make, with what it needs.
+  listPackages?(): Promise<CatalogPackage[]>;
   updateAgent?(id: string, f: AgentFields): Promise<SavedAgent>;
   removeAgent?(id: string): Promise<void>;
   // A control that adds the person's own subscription to their runners'
@@ -1110,8 +1116,7 @@ export interface DataSource {
   // If-None-Match: * without a version, If-Match with one; removeSecret
   // sends If-Match. A refusal throws the API's words, with its status.
   listSecrets?(): Promise<SecretStatus[] | null>;
-  // hosts: where the person said an integration's token may go.
-  putSecret?(name: string, value: string, version?: string, hosts?: string[]): Promise<SecretStatus>;
+  putSecret?(name: string, value: string, version?: string): Promise<SecretStatus>;
   removeSecret?(name: string, version: string): Promise<void>;
   // The integrations (data/integrations.ts); null on a service without them.
   integrations?(): Promise<IntegrationsApi | null>;

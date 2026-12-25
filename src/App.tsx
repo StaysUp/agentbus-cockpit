@@ -1441,7 +1441,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     if (!d.listSecrets || !d.putSecret || !d.removeSecret) return undefined;
     return {
       list: () => d.listSecrets!(),
-      put: (n, v, version, hosts) => d.putSecret!(n, v, version, hosts),
+      put: (n, v, version) => d.putSecret!(n, v, version),
       remove: (n, version) => d.removeSecret!(n, version),
     };
   }, [dataSource]);
@@ -2301,6 +2301,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       <SecretsPage
         api={secretsApi}
         integrations={dataSource}
+        onOpenAgent={(a) => {
+          goPage('cockpit');
+          // In the list now: the read that has it may come after the sessions,
+          // and an agent not in the list is not kept selected.
+          setSavedAgents((l) => [...(l ?? []).filter((x) => x.id !== a.id), a]);
+          setSelectedAgentId(a.id);
+          if (columns.narrow) setAgentsMenu(true);
+        }}
         keys={keysApi}
         agentName={(id) => savedAgents?.find((a) => a.id === id)?.name}
         onOpenSession={(id) => {

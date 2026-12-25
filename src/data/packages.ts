@@ -1,10 +1,43 @@
-// Agent packages (DESIGN_packages 5.1, 5.2, 6.1): a named, versioned
+// The catalog (PackagesView) lists what each package needs. The rest is
+// agent packages (DESIGN_packages 5.1, 5.2, 6.1): a named, versioned
 // definition an agent can start from. The cockpit lists them, reads one, and
 // creates the agent with POST /api/v0/agents {"from": {...}, ...}. The body's
 // own fields lie over the package's, so the cockpit sends only what the
 // person set or changed. Nothing compares versions afterwards.
 
+import type { KeyPolicy } from './apiKeys';
 import { AgentFields, WorkspaceMode } from '../types';
+
+// What a package needs, each with how to meet it and whether it is met now,
+// in the service's words. A secret's met is absent for a caller who may not
+// know. policy is the lines an agent made from it gets on its key.
+export interface PackageNeeds {
+  secret?: { how: string; met?: boolean };
+  runner?: { name: string; how: string; met: boolean }[];
+  policy?: KeyPolicy;
+}
+
+// One row of GET /api/v0/packages that Add can make.
+export interface CatalogPackage {
+  kind: 'agent' | 'integration';
+  package: string;
+  title: string;
+  summary: string;
+  version: number;
+  needs: PackageNeeds;
+}
+
+// The list reply's agents and integrations. Any other kind, such as a policy,
+// makes nothing, so it is left out.
+export function catalogOf(data: unknown): CatalogPackage[] {
+  const rows = (data as { packages?: unknown } | null)?.packages;
+  if (!Array.isArray(rows)) return [];
+  return (rows as (Partial<CatalogPackage> | null)[]).flatMap((p) =>
+    p && typeof p.package === 'string' && (p.kind === 'agent' || p.kind === 'integration')
+      ? [{ kind: p.kind, package: p.package, title: p.title || p.package, summary: p.summary ?? '', version: num(p.version), needs: p.needs ?? {} }]
+      : [],
+  );
+}
 
 // One row of GET /api/v0/packages?kind=agent (PackageFacts): facts only,
 // with the first line of the description as summary.

@@ -737,6 +737,10 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 #agents .ag-t .q-l { overflow: hidden; text-overflow: ellipsis; }
 /* The usage line stays on one line. */
 #agents .ag-t .plan-line { white-space: nowrap; }
+/* Whether its package's needs are met: one word, or why not, in full. */
+#agents .ag-t .ag-ready { white-space: normal; overflow-wrap: anywhere; }
+#agents .ag-t .ag-ready.ok { color: var(--green); }
+#agents .ag-t .ag-ready.warn { color: var(--amber); }
 #agents .ag-act { flex-basis: 100%; display: flex; align-items: center; gap: 0.25rem; padding-left: 2.125rem; color: var(--ink3); font-size: var(--fs-xs); font-weight: 400; }
 #agents .agent .form-error { flex-basis: 100%; padding-left: 2.125rem; font-weight: 400; white-space: normal; }
 
@@ -1117,11 +1121,9 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 
 /* Settings, Subscriptions: one card per sign-in or key. */
 .subs-list { display: flex; flex-direction: column; gap: 0.5rem; }
-/* Integrations: a card's facts and its form. */
+/* Integrations and Packages: a card's facts. */
 .int-card .kvs { margin: 0; font-size: var(--fs-s); }
 .int-card .kvs > span { min-width: 0; overflow-wrap: anywhere; }
-.int-dialog { width: 28rem; max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
-.int-one { font-size: var(--fs-s); }
 /* The agent form names the one sign-in or key its access uses. */
 .agent-form .connect-step { margin: 0; }
 

@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { DataSource, SecretSetter, SecretStatus } from '../types';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DataSource, SavedAgent, SecretSetter, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
 import { ApiKeysApi } from '../data/apiKeys';
 import { ApiKeysView, NewKeyDialog } from './ApiKeys';
@@ -8,7 +8,8 @@ import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { Loading, Notice } from './Notice';
 import { ColHead, PageFrame } from './PageFrame';
-import { INTEGRATIONS_SIDE, IntegrationsView, saidNo, useIntegrations } from './IntegrationsView';
+import { INTEGRATIONS_SIDE, IntegrationsView, useIntegrations } from './IntegrationsView';
+import { PACKAGES_SIDE, PackagesApi, PackagesView } from './PackagesView';
 import { follow } from '../page';
 import { harnessName, KEPT, PRODUCT } from '../words';
 
@@ -22,16 +23,14 @@ import { harnessName, KEPT, PRODUCT } from '../words';
 // Only whether it is set is shown, with when and by whom. Set and remove
 // only.
 //
-// Its third view is AgentBus's own API keys (ApiKeys.tsx), where the service's
-// keys hold policies.
+// Beside them: the packages (PackagesView.tsx), the integrations
+// (IntegrationsView.tsx) and AgentBus's own API keys (ApiKeys.tsx).
 
 // What the page needs: the list (null: a service that keeps none), and the
 // writes. A write the API refuses throws its words, with its status.
 export interface SecretsApi {
   list: () => Promise<SecretStatus[] | null>;
-  // hosts: where the person said an integration's token may go. Rejects with
-  // notSent when they were asked and said no.
-  put: (name: string, value: string, version?: string, hosts?: string[]) => Promise<SecretStatus>;
+  put: (name: string, value: string, version?: string) => Promise<SecretStatus>;
   remove: (name: string, version: string) => Promise<void>;
 }
 
@@ -65,17 +64,17 @@ const MODELS: Known[] = Object.entries(MODEL_KEYS).map(([v, k]) => ({
   note: k.harness ? `Used by ${harnessName(k.harness)} agents on an API key.` : 'Used by agents on OpenRouter.',
 }));
 
-const INTEGRATIONS: Known[] = [
-  { name: 'integration/github', label: 'GitHub token', placeholder: 'github_pat_…', note: 'Used by agents that call GitHub.' },
+// The views, in order. Packages and Integrations show on a service that has
+// them, API keys on one whose keys hold lines.
+type View = 'models' | 'packages' | 'integrations' | 'keys';
+const VIEWS: [View, string][] = [
+  ['models', 'Models'],
+  ['packages', 'Packages'],
+  ['integrations', 'Integrations'],
+  ['keys', 'API keys'],
 ];
-
-type View = 'models' | 'integrations' | 'keys';
-const viewOf = (hash: string): View => (hash === '#integrations' ? 'integrations' : hash === '#keys' ? 'keys' : 'models');
+const viewOf = (hash: string): View => VIEWS.find(([v]) => hash === `#${v}`)?.[0] ?? 'models';
 const hashOf = (v: View) => (v === 'models' ? '' : `#${v}`);
-const VIEWS: [View, string, Known[], string][] = [
-  ['models', 'Models', MODELS, 'model/'],
-  ['integrations', 'Integrations', INTEGRATIONS, 'integration/'],
-];
 
 const SIDE = [
   `${PRODUCT} adds each secret to the calls that need it. No runner or agent holds it. ${KEPT.replace('It stays', 'Each one stays')}`,
@@ -152,7 +151,6 @@ const SecretRow: React.FC<RowProps> = ({ known, status, api, onWritten, onStale 
 
   const refused = (e: unknown) => {
     if (!alive.current) return;
-    if (saidNo(e)) return setOpen(false);
     setError((e as Error).message);
     if (statusOf(e) === 412) onStale();
   };
@@ -361,7 +359,10 @@ interface SecretsPageProps {
   // Absent: a source without the secrets routes.
   api?: SecretsApi;
   // Where the integrations are read from, on a service that has them.
-  integrations?: Pick<DataSource, 'integrations'>;
+  // The packages, and an agent made from one.
+  integrations?: Pick<DataSource, 'integrations' | 'listPackages' | 'createAgent'>;
+  // Opens the Agents panel on an agent just made.
+  onOpenAgent?: (a: SavedAgent) => void;
   // Absent: a source without API keys.
   keys?: ApiKeysApi;
   // Opens a session in the cockpit, where a turn's Stop is.
@@ -379,10 +380,9 @@ interface SecretsPageProps {
   disconnectLabel?: string;
 }
 
-// The page: Models (/secrets), Integrations (/secrets#integrations) and API
-// keys (/secrets#keys), each at its own address, as the Machines page's views
-// are.
-export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: source, keys, onOpenSession, agentName, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel }) => {
+// The page: Models (/secrets), and each other view at its own hash, as the
+// Machines page's views are.
+export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: source, onOpenAgent, keys, onOpenSession, agentName, onBack, onApps, onMachines, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel }) => {
   const [asked, setViewState] = useState<View>(() => viewOf(window.location.hash));
   // Whether this service's keys hold policies: undefined until it says, or
   // why it could not be read. One that has none shows the page as before.
@@ -398,11 +398,14 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: sou
       active = false;
     };
   }, [keys]);
-  const view = asked === 'keys' && offered === false ? 'models' : asked;
-  // A service whose keys hold no lines has no keys view: its address says so.
+  // Null: a service without integrations, which has no packages view either.
+  const integrations = useIntegrations(source);
+  const gone = asked === 'keys' ? offered === false : asked !== 'models' && integrations === null;
+  const view = gone ? 'models' : asked;
+  // A service without a view: its address says so.
   useEffect(() => {
-    if (asked === 'keys' && offered === false && window.location.hash === '#keys') window.history.replaceState(null, '', window.location.pathname);
-  }, [asked, offered]);
+    if (gone && window.location.hash === `#${asked}`) window.history.replaceState(null, '', window.location.pathname);
+  }, [asked, gone]);
   useEffect(() => {
     const onHash = () => setViewState(viewOf(window.location.hash));
     window.addEventListener('hashchange', onHash);
@@ -422,7 +425,7 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: sou
   const [making, setMaking] = useState(false);
   const [sent, setSent] = useState(0);
 
-  const names: [View, string][] = [...VIEWS.map(([v, name]): [View, string] => [v, name]), ...(offered === true ? [['keys', 'API keys'] as [View, string]] : [])];
+  const names = VIEWS.filter(([v]) => (v === 'keys' ? offered === true : v === 'models' || !!integrations));
   const list = names.map(([v, name]) => (
     <a
       key={v}
@@ -435,11 +438,26 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: sou
       <span className="pr-n">{name}</span>
     </a>
   ));
-  const [, title, known, prefix] = VIEWS.find(([v]) => v === view) ?? VIEWS[0];
+  const title = VIEWS.find(([v]) => v === view)![1];
 
-  // Null: a service without integrations, which shows the secrets alone.
-  const integrations = useIntegrations(source);
-  const added = view === 'integrations' && !!api && integrations !== null;
+  const onOpenAgentRef = useRef(onOpenAgent);
+  onOpenAgentRef.current = onOpenAgent;
+  const packages = useMemo<PackagesApi | null>(() => {
+    if (!source?.listPackages || !integrations) return null;
+    return {
+      list: () => source.listPackages!(),
+      added: async () => (await integrations.list()).map((i) => i.name),
+      // What it makes is changed where its kind lives: go there.
+      add: async (p) => {
+        if (p.kind === 'integration') {
+          await integrations.add(p.package);
+          return () => setView('integrations');
+        }
+        const a = await source.createAgent!({ from: { package: p.package } });
+        return () => onOpenAgentRef.current?.(a);
+      },
+    };
+  }, [source, integrations]);
 
   const main = view === 'keys' ? (
     keys && offered === true ? (
@@ -450,18 +468,35 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: sou
         <div className="colbody pg-body">{typeof offered === 'string' ? <Notice kind="error">{offered}</Notice> : <Loading />}</div>
       </>
     )
-  ) : added ? (
+  ) : view === 'packages' ? (
+    packages ? (
+      <PackagesView title={title} api={packages} />
+    ) : (
+      <>
+        <ColHead title={title} />
+        <div className="colbody pg-body">
+          <Loading />
+        </div>
+      </>
+    )
+  ) : view === 'integrations' && api ? (
     <IntegrationsView
       title={title}
-      api={integrations}
+      api={integrations ?? undefined}
       secrets={api}
-      tokens={(a) => <SecretsList api={a} known={known} prefix={prefix} />}
+      tokens={(a, of) => (
+        <SecretsList
+          api={a}
+          known={of.map((i) => ({ name: i.secret, label: `${i.title} token`, placeholder: '', note: `Used by agents that call ${i.title}.` }))}
+          prefix="integration/"
+        />
+      )}
     />
   ) : (
     <>
       <ColHead title={title} />
       <div className="colbody pg-body">
-        {api ? <SecretsList key={view} api={api} known={known} prefix={prefix} /> : <p className="empty">This service keeps no secrets.</p>}
+        {api ? <SecretsList api={api} known={MODELS} prefix="model/" /> : <p className="empty">This service keeps no secrets.</p>}
       </div>
     </>
   );
@@ -469,7 +504,7 @@ export const SecretsPage: React.FC<SecretsPageProps> = ({ api, integrations: sou
     <>
       <ColHead title="How it applies" />
       <div className="colbody pg-body">
-        {(view === 'keys' ? KEYS_SIDE : [...(added && integrations ? INTEGRATIONS_SIDE : []), ...SIDE]).map((t, i) => (
+        {(view === 'keys' ? KEYS_SIDE : view === 'packages' ? PACKAGES_SIDE : [...(view === 'integrations' ? INTEGRATIONS_SIDE : []), ...SIDE]).map((t, i) => (
           <p className="pg-note" key={i}>
             {t}
           </p>

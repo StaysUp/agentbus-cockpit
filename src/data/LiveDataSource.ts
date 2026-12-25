@@ -3,9 +3,9 @@ import { messageOf, MessageState, sentOf, STEER_API, takesSteer } from './steer'
 import { tellsLists, tellsMachines, Told } from './listEvents';
 import { ARCHIVE_KINDS, archiveRemoves } from './lifecycle';
 import { sessionAgentBody, takesSessionAgent } from './sessionAgent';
-import { hasIntegrations, IntegrationsApi, integrationsApi, savesAdd } from './integrations';
+import { hasIntegrations, IntegrationsApi, integrationsApi } from './integrations';
 import { ApiKey, apiKeysOf, CostRow, KeyMade, KeyPolicy, KeyRequest, MadeKey, takesCosts, takesKeyPolicy } from './apiKeys';
-import { AgentCreate, AgentPackage, packageOf, packagesOf, PackageSummary } from './packages';
+import { AgentCreate, AgentPackage, CatalogPackage, catalogOf, packageOf, packagesOf, PackageSummary } from './packages';
 import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
 import {
   QueuedTurn,
@@ -594,6 +594,13 @@ export class LiveDataSource implements DataSource {
     return packagesOf(await res.json());
   }
 
+  // GET /api/v0/packages: the catalog, each with what it needs.
+  async listPackages(): Promise<CatalogPackage[]> {
+    const res = await this.request(`${this.baseUrl}/api/v0/packages`, { headers: this.headers() });
+    if (!res.ok) throw new Error(await apiError(res));
+    return catalogOf(await res.json());
+  }
+
   // GET /api/v0/packages/agent/{name}: one agent package, whole.
   async getAgentPackage(name: string): Promise<AgentPackage> {
     const res = await this.request(`${this.baseUrl}/api/v0/packages/agent/${encodeURIComponent(name)}`, { headers: this.headers() });
@@ -673,15 +680,14 @@ export class LiveDataSource implements DataSource {
   // PUT /api/v0/secrets/<kind>/<name>: the value in the body only, never in
   // a URL. A new secret sends If-None-Match: *; a replace sends its version,
   // quoted, in If-Match. 200 with the status and its new version.
-  // hosts: where the person said an integration's token may go.
-  async putSecret(name: string, value: string, version?: string, hosts?: string[]): Promise<SecretStatus> {
+  async putSecret(name: string, value: string, version?: string): Promise<SecretStatus> {
     const headers: Record<string, string> = { ...this.headers(), 'Content-Type': 'application/json' };
     if (version === undefined) headers['If-None-Match'] = '*';
     else headers['If-Match'] = quoted(version);
     const res = await this.request(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
       method: 'PUT',
       headers,
-      body: JSON.stringify({ value, ...(hosts ? { hosts } : {}) }),
+      body: JSON.stringify({ value }),
     });
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
     const st = (await res.json().catch(() => ({}))) as Partial<SecretStatus>;
@@ -711,7 +717,7 @@ export class LiveDataSource implements DataSource {
       });
       if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
       return res.status === 204 ? undefined : res.json();
-    }, savesAdd(openapi));
+    });
   }
 
   // Whether keys hold lines that change, and whether costs are summed

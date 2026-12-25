@@ -36,7 +36,7 @@ const ENDED = 'The sign-in ended without connecting.';
 
 // The head of a sign-in or key card: its name and state on the left, its
 // actions on the right, on one row. The state is coloured only by status.
-export const CardHead: React.FC<{ name: string; ok: boolean; state: string; detail?: string; children?: React.ReactNode }> = ({
+export const CardHead: React.FC<{ name: string; ok: boolean; state?: string; detail?: string; children?: React.ReactNode }> = ({
   name,
   ok,
   state,
@@ -46,7 +46,7 @@ export const CardHead: React.FC<{ name: string; ok: boolean; state: string; deta
   <div className="cs-head">
     <span className="cs-name">
       <b>{name}</b>
-      <span className={`cs-status ${ok ? 'ok' : 'warn'}`}>{state}</span>
+      {state && <span className={`cs-status ${ok ? 'ok' : 'warn'}`}>{state}</span>}
       {detail && <span className="cs-until">{detail}</span>}
     </span>
     <span className="cs-acts">{children}</span>

@@ -510,7 +510,7 @@ describe('a service older than 0.7.3', () => {
   it('shows the Secrets page as before, at the keys address too, and never reads the keys', async () => {
     const { calls } = service(OLDER);
     const c = await open('#keys');
-    expect([...c.querySelectorAll('[data-part]')].map((x) => x.textContent)).toEqual(['Models', 'Integrations']);
+    expect([...c.querySelectorAll('[data-part]')].map((x) => x.textContent)).toEqual(['Models']);
     expect(c.querySelector('[data-secret="model/anthropic"]')).not.toBeNull();
     expect(calls.some((x) => x.path.startsWith('/api/v0/keys') || x.path.startsWith('/api/v0/costs'))).toBe(false);
     expect(window.location.hash).toBe('');
