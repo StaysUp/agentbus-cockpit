@@ -717,7 +717,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                   <th className="c"></th>
                   <th>#</th>
                   <th className="r">In</th>
-                  <th className="r">Cache</th>
+                  <th className="r wrap">Cache read</th>
+                  <th className="r wrap">Cache write</th>
                   <th className="r">Out</th>
                   <th>Stop reason</th>
                   <th className="r">Latency</th>
@@ -752,6 +753,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                         <td>{idx + 1}</td>
                         <td className="r">{res?.usage?.input_tokens ?? 0}</td>
                         <td className="r">{res?.usage?.cache_read_tokens ?? 0}</td>
+                        <td className="r">{res?.usage?.cache_write_tokens ?? 0}</td>
                         <td className="r">{res?.usage?.output_tokens ?? 0}</td>
                         <td>
                           {callFailed(res) && <span className="bad">{STATE.failed} </span>}
@@ -765,7 +767,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                       {isOpen && (
                         <tr className="ev-open">
                           <td></td>
-                          <td colSpan={7}>
+                          <td colSpan={8}>
                             <div className="ev-in">
                             {onSelectCall && (
                               <button className="open-call" onClick={() => onSelectCall(turn, req.id)}>
