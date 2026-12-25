@@ -90,8 +90,14 @@ function envProgram(words: string[], start: number): string | undefined {
 }
 
 export function programOf(line: string): Program {
-  let rest = line.split('\n').find((l) => !RUNS_NOTHING.test(l)) ?? '';
-  for (let m = LEADING_CD.exec(rest); m; m = LEADING_CD.exec(rest)) rest = rest.slice(m[0].length);
+  let rest = '';
+  for (const raw of line.split('\n')) {
+    if (RUNS_NOTHING.test(raw)) continue;
+    rest = raw;
+    for (let m = LEADING_CD.exec(rest); m; m = LEADING_CD.exec(rest)) rest = rest.slice(m[0].length);
+    if (!RUNS_NOTHING.test(rest)) break;
+    rest = '';
+  }
   const first = rest.match(WORD) ?? [];
   const at = first.findIndex((w) => !ASSIGNMENT.test(w));
   const base = (w: string) => w.replace(/^["']|["']$/g, '').split('/').filter(Boolean).pop() ?? '';

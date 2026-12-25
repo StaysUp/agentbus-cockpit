@@ -61,6 +61,17 @@ describe('the program a line runs', () => {
     expect(programOf('make gate && cd /x').name).toBe('make');
     expect(programOf('cd /x').name).toBe('cd');
   });
+  it('continues across newlines after a leading cd joined by && or ;', () => {
+    expect(programOf('cd /repo &&\ngit status')).toEqual({ name: 'git', verb: 'running' });
+    expect(programOf('cd /repo;\ncoderabbit review')).toEqual({ name: 'coderabbit', verb: 'reviewing' });
+    expect(programOf('cd /repo &&\r\n# check status\r\n  npm test\r\n')).toEqual({ name: 'npm', verb: 'running' });
+    expect(programOf('cd /a;\n  cd /b &&\n  make gate')).toEqual({ name: 'make', verb: 'running' });
+    expect(programOf('cd /repo && # move into repo\ngit status')).toEqual({ name: 'git', verb: 'running' });
+    // Without && or ; the cd line itself is the first command.
+    expect(programOf('cd /x\ngit status').name).toBe('cd');
+    expect(programOf('cd /x').name).toBe('cd');
+    expect(programOf('cd /repo &&').name).toBe('command');
+  });
   it('skips blank lines and comments before the command', () => {
     expect(programOf('# run the tests\nnpm test')).toEqual({ name: 'npm', verb: 'running' });
     expect(programOf('\n  \n\tnpm test').name).toBe('npm');
