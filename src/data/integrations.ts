@@ -4,7 +4,7 @@
 // one. Its token is set after, as the secret integration/<name>. The types
 // are the parts of the service's replies it shows.
 
-// tool:read, tool:send or tool:delete.
+// tool:read, tool:write, tool:send or tool:delete.
 export interface IntegrationTool {
   name: string;
   kind: string;

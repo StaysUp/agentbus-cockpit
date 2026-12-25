@@ -29,7 +29,7 @@ afterEach(() => {
 const AGENTS: SavedAgent[] = [
   { id: 'a_cto', name: 'CTO', harness: 'claude', access: 'subscription', mode: 'direct', description: 'Plans the work and asks the others' },
   { id: 'a_b', name: 'Builder', harness: 'claude', access: 'subscription', model: 'opus', mode: 'copy', description: 'Writes the code' },
-  { id: 'a_r', name: 'Reviewer', harness: 'codex', access: 'subscription', mode: 'sandbox' },
+  { id: 'a_r', name: 'Reviewer', harness: 'codex', access: 'subscription', mode: 'sandbox' as never },
   { id: 'a_old', name: 'Old', harness: 'claude', access: 'subscription' },
 ];
 
@@ -48,9 +48,9 @@ describe('1. the Agents column: mode in words, role on hover', () => {
     expect(line('a_cto').textContent).toMatch(/^Direct · /);
     expect(line('a_cto').getAttribute('title')).toBe('Plans the work and asks the others');
     expect(line('a_b').textContent).toMatch(/^Copy · /);
-    expect(line('a_r').textContent).toMatch(/^Sandbox · /);
+    expect(line('a_r').textContent).toMatch(/^Copy · /);
     // A service that keeps no mode: none is said.
-    expect(line('a_old').textContent).not.toMatch(/Copy|Direct|Sandbox/);
+    expect(line('a_old').textContent).not.toMatch(/Copy|Direct/);
     expect(line('a_b').textContent).not.toContain('Writes the code');
   });
 });
@@ -282,7 +282,6 @@ describe('Stop on the running turn, whatever its status line says', () => {
     },
     { name: 'waiting on a background command', events: background, live: 'finishing', reply: 'Started it.' },
     { name: 'waiting for the agent to exit', events: [...answered, e('turn.completed', 3, { exchange: 'x1' })], live: 'finishing', reply: 'Done.' },
-    { name: 'holding for approval', events: [...answered, tool({ command: 'rm x' })], live: 'tools', state: 'waiting-for-approval' },
   ];
   const turn = (n: number, fields: Partial<Turn> = {}) =>
     ({ id: `T${n}`, turnNumber: n, sessionId: 's', startedAt: at(0), prompt: `p ${n}`, state: 'completed', agent: 'claude', agentId: 'claude', usage: createEmptyUsage(), ...fields }) as Turn;

@@ -28,7 +28,7 @@ describe('Role file in New agent', () => {
   it('fills only name and description, preserves the selected mode and model, and creates a normal agent', async () => {
     const r = await open();
     await flush();
-    await click(document.querySelector('[data-mode="sandbox"]'));
+    await click(document.querySelector('[data-mode="copy"]'));
     const model = field('model');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(model, 'opus');
@@ -40,7 +40,7 @@ describe('Role file in New agent', () => {
     expect(field('description').value).toBe('Checks changes: scope and tests.');
     expect(model.value).toBe('opus');
     await click(document.querySelector('.agent-form button[type=submit]'));
-    expect(r.create).toHaveBeenCalledWith({ name: 'Release reviewer', description: 'Checks changes: scope and tests.', mode: 'sandbox', harness: 'claude', access: 'subscription', home: 'person', model: 'opus' });
+    expect(r.create).toHaveBeenCalledWith({ name: 'Release reviewer', description: 'Checks changes: scope and tests.', mode: 'copy', harness: 'claude', access: 'subscription', home: 'person', model: 'opus' });
     r.unmount();
   });
 
@@ -67,7 +67,7 @@ describe('Role file in New agent', () => {
 
   const pkg: AgentPackage = {
     kind: 'agent', package: 'reviewer', version: 1,
-    spec: { name: 'Package reviewer', description: 'Package description', model: 'opus', mode: 'sandbox' },
+    spec: { name: 'Package reviewer', description: 'Package description', model: 'opus', mode: 'copy' },
   };
   const roleButton = () => document.querySelector<HTMLButtonElement>('.ad-role-row button')!;
   const saveButton = () => document.querySelector<HTMLButtonElement>('.agent-form button[type=submit]')!;
@@ -91,7 +91,7 @@ describe('Role file in New agent', () => {
     await until(() => field('name').value === 'File reviewer', 'loaded role after package');
     expect(field('description').value).toBe('File description');
     expect(field('model').value).toBe('opus');
-    expect(document.querySelector('[data-mode="sandbox"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(document.querySelector('[data-mode="copy"]')?.getAttribute('aria-checked')).toBe('true');
     expect(selectIn(document, 'package')?.textContent).toContain(pkg.package);
     await click(document.querySelector('.agent-form button[type=submit]'));
     expect(r.create).toHaveBeenCalledWith(expect.objectContaining({ from: { package: pkg.package }, name: 'File reviewer', description: 'File description' }));

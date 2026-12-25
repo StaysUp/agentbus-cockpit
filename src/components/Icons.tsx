@@ -12,7 +12,6 @@ import {
   CircleCheck,
   CircleDashed,
   CircleDot,
-  CirclePause,
   CircleStop,
   CircleX,
   Clock,
@@ -95,7 +94,7 @@ export const TickIcon: React.FC = () => <Check size={13} strokeWidth={2.5} aria-
 
 export const CloseIcon: React.FC = () => <X size={16} strokeWidth={2.2} aria-hidden="true" />;
 
-// ShieldIcon marks a session that runs in a copy of the folder (Copy or Sandbox).
+// ShieldIcon marks a session that runs in a copy of the folder.
 export const ShieldIcon: React.FC = () => <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />;
 
 // LockIcon marks an archived session, hidden from the list.
@@ -146,10 +145,7 @@ export const CopyButton: React.FC<{ text: string; copiedLabel?: string }> = ({ t
 };
 
 // What a copy session's shield says on hover.
-export const MODE_TIP: Record<'copy' | 'sandbox', string> = {
-  copy: 'Copy: runs in a copy of the folder; apply its changes when ready',
-  sandbox: 'Sandbox: runs in a copy of the folder, under your permission rules; apply its changes when ready',
-};
+export const COPY_TIP = 'Copy: its edits land in a copy of the folder; apply them when ready';
 
 type Glyph = React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: 'true' }>;
 
@@ -164,7 +160,6 @@ const turn = (state: TurnState, Icon: Glyph) => ({ Icon, tone: stateTone(state),
 const STATUS: Record<StatusState, { Icon: Glyph; tone: string; word: string }> = {
   submitted: turn('submitted', CircleDashed),
   working: turn('working', CircleDot),
-  'waiting-for-approval': turn('waiting-for-approval', CirclePause),
   completed: turn('completed', CircleCheck),
   failed: turn('failed', CircleX),
   canceled: turn('canceled', CircleStop),
@@ -220,7 +215,7 @@ export const SessionStatus: React.FC<{
   // dot shows, "working" says nothing more and is left out.
   state?: TurnState;
   // What is under way, for the running dot (data/tree.ts doingLook): its
-  // colour (toneOf: green working, amber held for you, grey the rest) and its tooltip. With
+  // colour (toneOf: green working, grey the rest) and its tooltip. With
   // a tone the dot carries the state, so the state icon is left out.
   tone?: Tone;
   word?: string;

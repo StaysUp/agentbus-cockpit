@@ -34,7 +34,7 @@ const RUNNER_WHY = 'a runner lacks browseros. Install it from its site.';
 const FORBID = [{ action: 'delete' }, { action: 'applyWorkspace' }];
 
 const TOOLS = [
-  { name: 'create_pull_request', kind: 'tool:send' },
+  { name: 'create_pull_request', kind: 'tool:write' },
   { name: 'get_commit', kind: 'tool:read' },
   { name: 'get_job_logs', kind: 'tool:read' },
 ];
@@ -386,6 +386,7 @@ describe('Integrations', () => {
     expect(wrong(card(c))).toBeUndefined();
     await press(card(c)!.querySelector('.act-info'));
     expect(tools(c)).toContain('Readsget_commit');
+    expect(tools(c)).toContain('Writescreate_pull_request');
     expect(tools(c)).toContain('Not offeredget_job_logs');
     expect(c.querySelector('.info-panel .kvs code')?.textContent).toBe('$AGENTBUS_URL/api/v0/integrations/github/git/<owner>/<repo>.git');
     const puts = s.log.filter((r) => r.method === 'PUT');
@@ -406,6 +407,22 @@ describe('Integrations', () => {
     await press(c.querySelector('.int-remove-ask .confirm-go'));
     expect(writes(s).map((w) => w.slice(0, 2))).toEqual([['DELETE', '/api/v0/secrets/integration/github']]);
     expect(wrong(card(c))).toBe('Token needed');
+  });
+
+  it('its token changed elsewhere: Remove works on the second press, with the version read since', async () => {
+    const s = service();
+    s.kept = true;
+    s.secret = { version: 'v1', value: GOOD };
+    const c = await open('/integrations');
+    await click(card(c)!.querySelector('.act-edit'));
+    await click(card(c)!.querySelector('.key-remove'));
+    s.secret = { version: 'v2', value: GOOD };
+    s.fail['DELETE /api/v0/secrets/integration/github'] = { status: 412, error: 'version changed' };
+    await press(c.querySelector('.int-remove-ask .confirm-go'));
+    delete s.fail['DELETE /api/v0/secrets/integration/github'];
+    await press(c.querySelector('.int-remove-ask .confirm-go'));
+    expect(s.log.filter((r) => r.method === 'DELETE').map((r) => r.headers['If-Match'])).toEqual(['"v1"', '"v2"']);
+    expect(c.querySelector('.int-remove-ask')).toBeNull();
   });
 
   it('one removed elsewhere meanwhile: the token is refused in the service\'s words, and asks nothing', async () => {

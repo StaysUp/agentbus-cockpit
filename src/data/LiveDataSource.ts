@@ -27,9 +27,6 @@ import {
   RunnerInfo,
   RunnersRead,
   VersionInfo,
-  HeldApproval,
-  ApprovalGone,
-  ApprovalDecision,
   SessionList,
   SessionSummary,
   ShellRun,
@@ -54,13 +51,12 @@ import {
 } from '../types';
 import { FolderInfo } from './folders';
 import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrowse';
-import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
 import { AuthSession, createAuthSession, isUnauthorized, stopIfEnded } from './connection';
-import { statusError } from './turnNotReady';
+import { apiError, statusError } from './turnNotReady';
 
 export interface LiveDataSourceConfig {
   baseUrl?: string; // defaults to http://127.0.0.1:8787
@@ -861,63 +857,12 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
   }
 
-  // The settings routes, each with the ETag its answer carried. A write
-  // sends it back in If-Match: a change made elsewhere since is a 412.
-  private async versioned<T>(method: string, path: string, etag?: string, body?: unknown): Promise<Versioned<T>> {
-    const headers: Record<string, string> = { ...this.headers() };
-    if (etag !== undefined) headers['If-Match'] = etag;
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await this.request(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-    // Never '*' in its place: that would overwrite a change made elsewhere.
-    const tag = res.headers.get('ETag');
-    if (!tag) throw new Error('agentbus sent no ETag (an older AgentBus, or a proxy that drops it)');
-    const v = Number(res.headers.get('Settings-Version') ?? '');
-    const version = res.headers.has('Settings-Version') && Number.isSafeInteger(v) ? v : undefined;
-    return { value: await res.json(), etag: tag, ...(version === undefined ? {} : { version }) };
+  // GET /api/v0/settings: the one settings route left. It changes nothing.
+  async getSettings(): Promise<{ created?: string }> {
+    const res = await this.request(`${this.baseUrl}/api/v0/settings`, { headers: this.headers() });
+    if (!res.ok) throw new Error(await apiError(res));
+    return res.json();
   }
-
-  async getSettings(): Promise<Versioned<SettingsInfo>> {
-    return this.versioned('GET', '/api/v0/settings');
-  }
-
-  async getPolicy(): Promise<Versioned<Policy>> {
-    return this.versioned('GET', '/api/v0/settings/permissions');
-  }
-
-  async putPolicy(p: Policy, etag: string): Promise<Versioned<Policy>> {
-    return this.versioned('PUT', '/api/v0/settings/permissions', etag, p);
-  }
-
-  async patchPolicy(change: Policy, etag: string): Promise<Versioned<Policy>> {
-    return this.versioned('PATCH', '/api/v0/settings/permissions', etag, change);
-  }
-
-  async getInstructions(): Promise<Versioned<string>> {
-    const r = await this.versioned<{ text: string }>('GET', '/api/v0/settings/instructions');
-    return { ...r, value: r.value.text ?? '' };
-  }
-
-  // GET and PUT /api/v0/settings/compaction: the compaction points and the
-  // history budget. A PUT sends every field as read with the one changed: a
-  // field left out goes back to its default.
-  async getCompaction(): Promise<Versioned<Compaction>> {
-    return this.versioned<Compaction>('GET', '/api/v0/settings/compaction');
-  }
-
-  async putCompaction(c: Compaction, etag: string): Promise<Versioned<Compaction>> {
-    return this.versioned<Compaction>('PUT', '/api/v0/settings/compaction', etag, c);
-  }
-
-  async putInstructions(text: string, etag: string): Promise<Versioned<string>> {
-    const r = await this.versioned<{ text: string }>('PUT', '/api/v0/settings/instructions', etag, { text });
-    return { ...r, value: r.value.text ?? text };
-  }
-
 
   // PATCH /api/v0/sessions/<id>: a new name for the session. It answers with
   // the session.renamed it stored; the list names the session by it.
@@ -1022,7 +967,7 @@ export class LiveDataSource implements DataSource {
     else if (req.folder) wsBody.folder = req.folder;
     if (req.machine) wsBody.machine = req.machine;
     // The mode is sent explicitly, so the record carries the person's choice:
-    // direct, copy or sandbox (the older sandbox true/false is not sent).
+    // direct or copy.
     wsBody.mode = req.mode ?? 'copy';
     const typed = 'folder' in wsBody || 'folders' in wsBody;
     const key = req.idempotency_key || (typed ? newKey() : undefined);
@@ -1431,27 +1376,6 @@ export class LiveDataSource implements DataSource {
     return this.send<RunnerInfo>('PUT', `/api/v0/runners/${encodeURIComponent(id)}/turns-at-once`, { turns_at_once: n });
   }
 
-  // GET /api/v0/approvals: the commands waiting for a person.
-  async listApprovals(): Promise<HeldApproval[] | null> {
-    const res = await this.request(`${this.baseUrl}/api/v0/approvals`, { headers: this.headers() });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(await apiError(res));
-    const data = await res.json();
-    return Array.isArray(data.approvals) ? (data.approvals as HeldApproval[]) : [];
-  }
-
-  // POST /api/v0/approvals/{id}: once, always or refuse. 409 or 404 means
-  // another answer already took it.
-  async decideApproval(id: string, decision: ApprovalDecision): Promise<void> {
-    const res = await this.request(`${this.baseUrl}/api/v0/approvals/${encodeURIComponent(id)}`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision }),
-    });
-    if (res.status === 409 || res.status === 404) throw new Error(ApprovalGone);
-    if (!res.ok) throw new Error(await apiError(res));
-  }
-
   // GET /api/v0/openapi.json, read once for every question asked of it, with
   // the build it was read under: undefined when the version could not be read.
   private described?: Promise<{ build?: string; openapi: unknown }>;
@@ -1672,18 +1596,6 @@ function secretPath(name: string): string {
 // A version as If-Match takes it: in double quotes, once.
 function quoted(v: string): string {
   return v.startsWith('"') || v.startsWith('W/') ? v : `"${v}"`;
-}
-
-async function apiError(res: Response): Promise<string> {
-  const text = await res.text().catch(() => '');
-  try {
-    const body = JSON.parse(text);
-    const msg = body?.error ?? body?.message;
-    if (typeof msg === 'string' && msg) return msg;
-  } catch {
-    // Not JSON: use the text.
-  }
-  return text.trim() || `agentbus answered ${res.status}`;
 }
 
 // Reads a text/event-stream body and calls onEvent for each `data:` message.

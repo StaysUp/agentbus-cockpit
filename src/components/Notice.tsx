@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
+import { KEY_ID } from '../data/apiKeys';
+import { follow, PAGE_PATHS } from '../page';
 import { LOADING } from '../words';
 
 // One look for every message that is not data: an error is red, a warning
@@ -19,14 +21,43 @@ export const Notice: React.FC<{
   const base = { error: 'form-error', warn: 'form-warn', hint: 'form-hint' }[kind];
   const cls = `${base}${className ? ` ${className}` : ''}`;
   const r = role;
+  const words = React.Children.map(children, (c) => (typeof c === 'string' ? <KeyLinks text={c} /> : c));
   return inline ? (
     <span className={cls} role={r} title={title}>
-      {children}
+      {words}
     </span>
   ) : (
     <div className={cls} role={r} title={title}>
-      {children}
+      {words}
     </div>
+  );
+};
+
+// Opens a key on the API keys page. Absent where that page is not to be had: a
+// key's id is then text.
+export const OpenKey = createContext<((id: string) => void) | undefined>(undefined);
+
+// Text with each key it names as a link to that key: a refusal names the key
+// whose line refused.
+export const KeyLinks: React.FC<{ text: string }> = ({ text }) => {
+  const open = useContext(OpenKey);
+  if (!open) return text;
+  return text.split(new RegExp(`(${KEY_ID.source})`)).map((part, i) =>
+    i % 2 ? (
+      <a
+        key={i}
+        className="key-link"
+        href={`${PAGE_PATHS.keys}#${part}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          follow(() => open(part))(e);
+        }}
+      >
+        {part}
+      </a>
+    ) : (
+      part
+    ),
   );
 };
 
@@ -35,7 +66,7 @@ export const Notice: React.FC<{
 export const WithCode: React.FC<{ text: string }> = ({ text }) => (
   <>
     {text.split(/(`[^`]+`)/).map((part, i) =>
-      part.startsWith('`') && part.endsWith('`') && part.length > 1 ? <code key={i}>{part.slice(1, -1)}</code> : part,
+      part.startsWith('`') && part.endsWith('`') && part.length > 1 ? <code key={i}>{part.slice(1, -1)}</code> : <KeyLinks key={i} text={part} />,
     )}
   </>
 );

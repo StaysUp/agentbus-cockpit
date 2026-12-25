@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { modeOf, SessionDetail, Turn } from '../types';
 import { clip, formatDuration, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
-import { CopyButton, MODE_TIP, ShieldIcon } from './Icons';
+import { COPY_TIP, CopyButton, ShieldIcon } from './Icons';
 import { PanelHead } from './PanelHead';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { Session } from '../words';
@@ -85,8 +85,8 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
           {modeOf(session) !== 'direct' && (
             <>
               <span>Mode</span>
-              <span className="s-mode-val" title={MODE_TIP[modeOf(session) as 'copy' | 'sandbox']}>
-                <ShieldIcon /> {modeOf(session) === 'sandbox' ? 'Sandbox' : 'Copy'}
+              <span className="s-mode-val" title={COPY_TIP}>
+                <ShieldIcon /> Copy
               </span>
             </>
           )}

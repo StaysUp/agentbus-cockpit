@@ -72,9 +72,9 @@ button for it, so people using the cockpit never land there.
 ## Using it
 
 - **An agent is a saved setup**: a harness (Claude Code, Codex or Antigravity), how it reaches a
-  model (a subscription connected in Settings, or the OpenRouter key set in Settings), the
-  model and a name. Press **+ New** beside **Agents** to make one. A subscription agent
-  starts with no model, so the tool picks its own. To pin one, type a name in **Model**
+  model (its tool's own sign-in, or a key set in Models), the model and a name. Press **+ New**
+  beside **Agents** to make one. A subscription agent starts with no model, so the tool picks its
+  own. To pin one, type a name in **Model**
   or use the arrow keys to browse suggestions and press Enter to choose one.
 - **+ Session** picks a machine, then a folder on it, and the first message. The session works on
   its own copy of the folder. Your folder does not change until a turn is applied.
@@ -87,33 +87,27 @@ button for it, so people using the cockpit never land there.
   test". The answer comes back as the next turn.
 - **Click a turn** to see its result, prompt, events, every model call with its cost, and its tools.
 
-## Runners and Settings
+## Machines, keys and Settings
 
-**Runners** (at the foot of the Agents column) lists each machine, whether it is online, and whether
-it can build a session's sandbox. A machine that ran `agentbus login` waits there: type the code it
+**Machines** (at the foot of the Agents column) lists each machine and whether it is online. A
+machine that ran `agentbus login` waits there: type the code it
 shows and press Approve. An offline machine can be removed. The steps are in
 [docs/RUNNER_PROTOCOL.md](https://github.com/staysup/agentbus/blob/main/docs/RUNNER_PROTOCOL.md).
 
 ![The Runners page: a machine waiting for approval](docs/assets/cockpit-runners.png)
 
-**Settings** holds what every turn may do and the instructions every turn gets, the same on every
-machine. Each setting has its own control, in groups: Permissions, Config, Isolation and
-Limits. A save sends only what you changed. The policy as JSON is under **Advanced**.
+**API keys** lists every key, and each agent's own. The lines on a key say what it may do, and
+nothing waits for a person: a call runs or is refused at once. A refusal names the key and the line,
+and links to that key.
 
-![The Settings page](docs/assets/cockpit-settings.png)
+**Models** keeps the keys of OpenRouter and of each vendor. A key is sent once and never shown
+again. No runner or agent holds it. An agent on a subscription uses its tool's own sign-in on the
+machine that runs it, which **Machines** shows.
 
-Connect each subscription once, in **Settings** under Subscriptions (or in a subscription agent's
-form), before its first turn. **Connect** runs the harness's own login on control. The token stays
-on control and is never shown. Every turn uses it, on one machine (`agentbus up`) as on many: a
-tool's own sign-in on the machine is not used. A code the login rejects says so at once, and
-**Cancel** stops a connect that is running.
+An agent's **Mode** says where its edits land: in your folder, or in a copy. **Runs with no box**
+takes the wall off a Direct agent, if its key allows it.
 
-For OpenRouter agents, paste your OpenRouter key once in the same place (**OpenRouter key**,
-**Save**). It is a password field: the key is sent once and never shown again. The row then says
-"set", with **Replace** and **Remove**. Control adds the key to each OpenRouter call; no runner or
-agent holds it. The agent form has no field for a key: Settings is the one place. An agent saved
-before this may still name an environment variable for its key, and control still reads it; a key
-set in Settings wins.
+**Settings** holds the cockpit's own preferences, kept in your browser. It sets nothing in AgentBus.
 
 The agent form's **Model** offers the models the agent's access can use now, with their names where
 the source gives one. It says where the list came from and when, and **Refresh** reads it again. You

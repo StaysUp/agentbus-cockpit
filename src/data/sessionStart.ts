@@ -1,7 +1,7 @@
 // How a new session is opened (0.6.15, his call 2026-12-09 05:45: "mode and
 // workspace, with no point of drift"). The person picks the agent only; the
-// service picks the workspace from the agent's mode: a copy for a Copy or
-// Sandbox agent, the folder itself for a Direct one. So POST /api/v0/sessions
+// service picks the workspace from the agent's mode: a copy for a Copy
+// agent, the folder itself for a Direct one. So POST /api/v0/sessions
 // gets the agent and the folder, and no workspace.
 //
 // The new route takes one folder. So a session in several folders, and any

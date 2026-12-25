@@ -29,7 +29,7 @@ export const closeStalled = (askedMs: number, now: number) => {
   return `Asked ${min} min ago and not closed yet. It may wait behind a running turn, or the runner may be away. Close asks again.`;
 };
 
-// The workspaces the page shows: sandbox ones whose copy is still there
+// The workspaces the page shows: those whose copy is still there
 // (Close is for a copy only), newest first. Undefined before the first read,
 // null on a service without the route.
 //

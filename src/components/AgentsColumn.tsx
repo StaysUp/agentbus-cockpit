@@ -158,7 +158,7 @@ const savedLine = (a: SavedAgent) => [modeWord(a), accessWord(a), a.model].filte
 
 const modeWord = (a: SavedAgent) => {
   const m = agentMode(a);
-  return m && MODE_WORD[m];
+  return m && `${MODE_WORD[m]}${m === 'direct' && a.box === 'none' ? ', no box' : ''}`;
 };
 
 // A saved agent's role in one line: the first of its description, which holds

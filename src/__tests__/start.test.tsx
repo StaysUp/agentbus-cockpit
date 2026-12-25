@@ -656,7 +656,7 @@ describe('Where it runs follows the agent', () => {
 
   it('an older service gets a workspace first, in the agent’s mode, then the session in it', async () => {
     for (const [mode, sent] of [
-      ['sandbox', 'sandbox'],
+      ['copy', 'copy'],
       ['direct', 'direct'],
       [undefined, 'copy'],
     ] as const) {
@@ -741,7 +741,7 @@ describe('The mode mark', () => {
   it('is on the agent, not the session: no session row carries a mode mark, whatever its mode', async () => {
     const svc = fakeService({
       sessions: [
-        row('box', { sandbox: true, mode: 'sandbox' }),
+        row('box', { sandbox: true, mode: 'copy' }),
         row('copy', { sandbox: true, mode: 'copy', last: '2026-11-05T09:02:00Z' }),
         row('plain', { sandbox: false, mode: 'direct', last: '2026-11-05T09:01:00Z' }),
       ],
@@ -1919,6 +1919,7 @@ describe('Agents', () => {
       'Name',
       'Description (optional)',
       'Mode',
+      'Box',
       'Setup',
       'Harness',
       'Access',

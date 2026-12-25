@@ -6,7 +6,7 @@
 // person set or changed. Nothing compares versions afterwards.
 
 import type { KeyPolicy } from './apiKeys';
-import { AgentFields, WorkspaceMode } from '../types';
+import { AgentFields } from '../types';
 
 // How to meet a need, and whether it is met now, in the service's words. how
 // is the long text agents read; short is one line for a person, and url where
@@ -198,10 +198,6 @@ export function startsOf(p: AgentPackage, k: keyof AgentSpec): string[] {
   const input = inputName(p.spec[k]);
   return (input && p.inputs?.properties?.[input]?.enum) || [];
 }
-
-const MODES: WorkspaceMode[] = ['direct', 'copy', 'sandbox'];
-export const modeOf = (v: string | undefined): WorkspaceMode | undefined =>
-  MODES.includes(v as WorkspaceMode) ? (v as WorkspaceMode) : undefined;
 
 const SPEC_FIELDS = ['name', 'description', 'harness', 'access', 'model', 'mode'] as const;
 

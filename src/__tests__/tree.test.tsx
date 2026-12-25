@@ -479,9 +479,8 @@ describe('the map', () => {
 });
 
 describe('one colour per state, from one helper', () => {
-  it('green working, amber held for you, red failed, grey the rest', () => {
+  it('green working, red failed, grey the rest', () => {
     expect(toneOf('working')).toBe('run');
-    expect(toneOf('waiting-for-approval')).toBe('warn');
     expect(toneOf('failed')).toBe('bad');
     for (const st of ['submitted', 'completed', 'canceled'] as const) expect(toneOf(st)).toBe('dim');
   });

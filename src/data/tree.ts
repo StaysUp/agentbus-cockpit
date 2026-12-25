@@ -20,10 +20,10 @@ export const SHELL_HARNESS = 'shell';
 const SHELL = SHELL_HARNESS;
 
 // What a session does now:
-//   working / waiting-for-approval / submitted  its own turn, at work or queued
+//   working / submitted  its own turn, at work or queued
 //   waiting    its own turns are done, but a session it asked is not
 //   done       nothing under way; state is its latest turn's
-export type Doing = 'working' | 'waiting-for-approval' | 'submitted' | 'waiting' | 'done';
+export type Doing = 'working' | 'submitted' | 'waiting' | 'done';
 
 export interface TreeNode {
   id: string;
@@ -78,10 +78,7 @@ function own(s: SessionSummary, turns: ApiTurn[]): Pick<TreeNode, 'doing' | 'sin
     const ms = v ? Date.parse(v) : NaN;
     return isNaN(ms) ? undefined : ms;
   };
-  if (atWork) {
-    const st = turnState(atWork.state) as TurnState;
-    return { doing: st === 'waiting-for-approval' ? st : 'working', sinceMs: at(atWork.started), turns: stop };
-  }
+  if (atWork) return { doing: 'working', sinceMs: at(atWork.started), turns: stop };
   if (queued) return { doing: 'submitted', sinceMs: at(queued.asked), turns: stop, wait: waitOf(queued) };
   // The turn list holds the session's latest turn, and it is over.
   const newest = Math.max(0, ...turns.map((t) => t.number ?? 0));
@@ -93,8 +90,7 @@ function own(s: SessionSummary, turns: ApiTurn[]): Pick<TreeNode, 'doing' | 'sin
   // newest turns only, read a moment after an event): the row's own state, kept
   // current by the stream.
   const row = turnState(s.state);
-  if (row === 'working' || row === 'waiting-for-approval') return { doing: row, turns: stop };
-  if (s.open) return { doing: 'working', turns: stop };
+  if (row === 'working' || s.open) return { doing: 'working', turns: stop };
   if (row === 'submitted') return { doing: 'submitted', turns: stop };
   return { doing: 'done', turns: stop };
 }
@@ -152,11 +148,10 @@ export function turnsBelow(n: TreeNode): string[] {
 
 // A dot's colour class, one meaning each, from the theme's own state
 // colours (app.css .live): run is the cockpit's green running dot
-// (--green-dot), warn amber for a call held for you (--amber-dot), bad red
-// for failed (--bad), dim grey for the rest (--ink3): queued, waiting on its
+// (--green-dot), bad red for failed (--bad), dim grey for the rest (--ink3): queued, waiting on its
 // asks, completed, canceled. The list, Waiting on and the map all take it
 // from here.
-export type Tone = 'run' | 'warn' | 'bad' | 'dim';
+export type Tone = 'run' | 'bad' | 'dim';
 
 export function toneOf(st: TurnState): Tone {
   return TONE[st];
@@ -165,7 +160,6 @@ export function toneOf(st: TurnState): Tone {
 const TONE: Record<TurnState, Tone> = {
   submitted: 'dim',
   working: 'run',
-  'waiting-for-approval': 'warn',
   completed: 'dim',
   failed: 'bad',
   canceled: 'dim',

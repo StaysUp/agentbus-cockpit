@@ -6,7 +6,7 @@ import { AgentsColumn } from '../components/AgentsColumn';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { useRunners } from '../components/RunnersList';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { pageOf, tabOf } from '../page';
+import { pageOf } from '../page';
 import { ApiTurn } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { versionLabel } from '../utils/format';
@@ -58,10 +58,6 @@ describe('the pages', () => {
     expect(pageOf('/machines')).toBe('machines');
     expect(pageOf('/runners')).toBe('cockpit');
     expect(pageOf('/settings/')).toBe('settings');
-    // Machines is no Settings tab.
-    expect(tabOf('#machines')).toBe('apply');
-    expect(tabOf('')).toBe('apply');
-    expect(tabOf('#runners')).toBe('apply');
     expect(pageOf('/')).toBe('cockpit');
     expect(pageOf('/sessions/x')).toBe('cockpit');
   });
@@ -419,17 +415,10 @@ describe('the links at the foot of the Agents column', () => {
 });
 
 describe('the Machines page in the app', () => {
-  // A source with runners and the settings routes, the policy in memory.
   const source = () => {
-    const tagged = <T,>(value: T) => ({ value, etag: '"1"' });
     return Object.assign(new ReplayDataSource(jsonl([ev({ seq: 1, session: 'st', kind: 'session.registered', agent: 'claude', folder: '/w' })])), {
       listRunners: vi.fn(async () => runners.map((r) => ({ ...r, capacity: 4, capacity_set: false }))),
       setTurnsAtOnce: vi.fn(async () => runners[0]),
-      getSettings: vi.fn(async () => tagged({ version: 1 })),
-      getPolicy: vi.fn(async () => tagged({ allow: [], ask: [], forbid: [], agent_api: { apply: false } })),
-      patchPolicy: vi.fn(async () => tagged({})),
-      getInstructions: vi.fn(async () => tagged('')),
-      putInstructions: vi.fn(async () => tagged('')),
     });
   };
   const onMachinesPage = (r: { container: HTMLElement }) => {
@@ -460,29 +449,7 @@ describe('the Machines page in the app', () => {
     await click(link(r.container, 'Settings'));
     await flush();
     expect(window.location.pathname).toBe('/settings');
-    expect(r.container.querySelector('.pg-list [data-part="machines"]')).toBeNull();
     expect(r.container.querySelector('.rn-machines')).toBeNull();
-  });
-});
-
-describe('the Sandbox tab', () => {
-  it('names the rule that never runs Forbid, as the API does', async () => {
-    window.history.replaceState(null, '', '/settings#sandbox');
-    const tagged = <T,>(value: T) => ({ value, etag: '"1"' });
-    const src = Object.assign(new ReplayDataSource(jsonl([ev({ seq: 1, session: 'st', kind: 'session.registered', agent: 'claude', folder: '/w' })])), {
-      getSettings: vi.fn(async () => tagged({ version: 1 })),
-      getPolicy: vi.fn(async () => tagged({ allow: [], ask: [], forbid: [], agent_api: { apply: false } })),
-      patchPolicy: vi.fn(async () => tagged({})),
-      getInstructions: vi.fn(async () => tagged('')),
-      putInstructions: vi.fn(async () => tagged('')),
-    });
-    const r = await render(<App dataSource={src} />);
-    await flush();
-    await flush();
-    const page = r.container.querySelector('#page[aria-label="Settings"]')!;
-    expect(page.textContent).toContain('Forbid');
-    expect(page.textContent).toContain('Forbid wins, then Ask, then Allow.');
-    expect(page.textContent).not.toContain('Refuse');
   });
 });
 

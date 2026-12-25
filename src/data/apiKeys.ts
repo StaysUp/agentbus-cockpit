@@ -248,6 +248,20 @@ export const ruleOf = (body: unknown): string | undefined => {
   return typeof r === 'string' && r ? r : undefined;
 };
 
+// A refusal's words: the service's own, which name the key, then the line of
+// that key that refused, when the words do not hold it.
+export function refusalWords(body: unknown): string | undefined {
+  const b = isObject(body) ? body : {};
+  const words = b.error ?? b.message;
+  if (typeof words !== 'string' || !words) return undefined;
+  const rule = ruleOf(body);
+  return rule && !words.includes(rule) ? `${words} The line: ${rule}.` : words;
+}
+
+// The id of a key in the service's words. mode_copy, in a record from 0.7.3, is
+// none.
+export const KEY_ID = /\bkey_[0-9a-f]{16}\b/;
+
 // The one refusal that is about the key and not about what was asked: its
 // lines, or a key's above it, cannot be read. It is refused everything.
 export const holdsNoPolicy = (rule: string) => /\bholds no policy\b/.test(rule);

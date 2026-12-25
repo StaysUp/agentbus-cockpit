@@ -1,7 +1,7 @@
 // Where the cockpit connects, kept for this tab only. The token goes in
 // sessionStorage (cleared when the tab closes), never localStorage, never a URL.
 
-import { holdsNoPolicy, ruleOf } from './apiKeys';
+import { holdsNoPolicy, refusalWords, ruleOf } from './apiKeys';
 
 export const DEFAULT_ADDRESS = 'http://127.0.0.1:8787';
 
@@ -155,8 +155,9 @@ async function check(c: Connection, pageOrigin: string, signal: AbortSignal): Pr
   if (res.status === 401) return 'The token was refused.';
   if (res.status === 403) {
     // A key's lines refuse it: the service names the line, beside its words.
-    const body = (await res.json().catch(() => null)) as { error?: unknown } | null;
-    if (typeof body?.error === 'string' && ruleOf(body)) return keyRefused(body.error);
+    const body: unknown = await res.json().catch(() => null);
+    const words = ruleOf(body) && refusalWords(body);
+    if (words) return keyRefused(words);
   }
   if (!res.ok) return `AgentBus at ${c.address} answered ${res.status}.`;
   // A 200 from something else (a web page on that port) is not agentbus.
@@ -226,10 +227,10 @@ export function isUnauthorized(err: unknown): boolean {
 // as it was.
 export async function stopIfEnded(auth: AuthSession, res: Response, needed = false): Promise<void> {
   if (res.status !== 403) return;
-  const body = (await res.clone().json().catch(() => null)) as { error?: unknown } | null;
-  const words = body?.error;
+  const body: unknown = await res.clone().json().catch(() => null);
+  const words = refusalWords(body);
   const rule = ruleOf(body);
-  if (typeof words !== 'string' || !rule || !(holdsNoPolicy(rule) || needed)) return;
+  if (!words || !rule || !(holdsNoPolicy(rule) || needed)) return;
   auth.stop(words);
   throw Object.assign(new Error(words), { status: 403, signInEnded: true });
 }

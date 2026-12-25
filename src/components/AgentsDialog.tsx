@@ -1,26 +1,27 @@
-import { ApiKeysApi } from '../data/apiKeys';
-import { AgentKey } from './ApiKeys';
+import { ApiKeysApi, policyWords } from '../data/apiKeys';
+import { AgentKey, LineDrafts } from './ApiKeys';
 import React, { useEffect, useRef, useState } from "react";
-import { Button, buttonClass, Combo, ComboChoice, FieldLabel, Seg, Select } from "./Controls";
+import { Button, buttonClass, Combo, ComboChoice, FieldLabel, Seg, Select, Switch } from "./Controls";
 import { Dialog, DialogActions } from "./Dialog";
-import { Loading, Notice } from "./Notice";
+import { KeyLinks, Loading, Notice } from "./Notice";
 import { accessLabel, harnessName, MODE_NOTE, PRODUCT } from "../words";
-import { agentMode, DEFAULT_AGENT_MODE } from "../data/agentMode";
+import { agentMode, DEFAULT_AGENT_MODE, MODE_WORD } from "../data/agentMode";
 import { agentHome, DEFAULT_AGENT_HOME, HOME_WORD } from "../data/agentHome";
-import { AccessOption, AgentFields, AgentHome, Harness, ModelList, RunnerInfo, SavedAgent, SecretStatus, WorkspaceMode } from "../types";
+import { AccessOption, AgentFields, AgentHome, Harness, ModelList, modeOf, RunnerInfo, SavedAgent, SecretStatus, WorkspaceMode } from "../types";
 import { Status, type StatusState } from "./Icons";
 import { Row, Rows } from "./Row";
 import { MODEL_KEYS, modelSecret } from "../data/modelKeys";
 import { follow, PAGE_PATHS } from "../page";
 import { ineligibleWords, ownSignIn, usesOwnLogin } from "./SignInDot";
 import { OPENROUTER_EMPTY, orderModels } from "../data/openRouterModels";
-import { AgentCreate, AgentPackage, fromPackageBody, given, modeOf, PackageSummary, startsOf } from "../data/packages";
+import { AgentCreate, AgentPackage, fromPackageBody, given, PackageSummary, startsOf } from "../data/packages";
 import { MadeFrom, PackagePicker } from "./PackagePicker";
 import { readRoleFile } from "../data/roleFile";
 
 // The "+ Agent" form, and the same form to edit a saved agent: Name (filled
 // from harness and model until the person types one) and Description first,
-// then Mode (data/agentMode.ts; Direct for a new agent), then Setup
+// then Mode (data/agentMode.ts; Direct for a new agent), then whether it runs
+// with no box, then Setup
 // (data/agentHome.ts; set on create, read-only on edit),
 // then Harness, then Access (only what that harness offers), then Model (what
 // that harness and access offer; any id for OpenRouter). Only what works is offered: a
@@ -34,8 +35,11 @@ interface AgentsDialogProps {
   onClose: () => void;
   // The agent to edit; absent, the form makes a new one.
   edit?: SavedAgent;
-  // Called after a save, so other screens can list the agents again.
-  onChanged?: () => void;
+  // Called after a save, with the agent as the service answered it.
+  onChanged?: (a: SavedAgent) => void;
+  // What was typed, held for the form while another page is open (Models, from
+  // its own link): a form opened with one goes on from it.
+  kept?: React.RefObject<AgentDraft | null>;
   // The secrets control keeps (GET /api/v0/secrets): whether the key of an
   // agent on OpenRouter or a vendor's API key is set. onOpenModels opens
   // the Models page, where it is set. Absent: no key card.
@@ -58,6 +62,12 @@ interface AgentsDialogProps {
   // AgentBus's own keys: the agent's key's lines and what it inherits.
   // Absent: a service whose keys hold no lines.
   keys?: ApiKeysApi;
+  drafts?: LineDrafts;
+}
+
+export interface AgentDraft {
+  form: FormState;
+  pkg: AgentPackage | null;
 }
 
 // What a harness, an access and a model are called on screen.
@@ -87,8 +97,10 @@ interface FormState {
   named: boolean;
   // What the agent is for, in a few words. Optional.
   description: string;
-  // Where it runs: Direct, Copy or Sandbox. Direct for a new agent.
+  // Where its edits land. Direct for a new agent.
   mode: WorkspaceMode;
+  // It asks to run with no box. Never for a new agent.
+  noBox: boolean;
   // Whose setup it uses: set when it is made, fixed after.
   home: AgentHome;
 }
@@ -142,6 +154,7 @@ function freshForm(harnesses: Harness[]): FormState {
     named: false,
     description: "",
     mode: DEFAULT_AGENT_MODE,
+    noBox: false,
     home: DEFAULT_AGENT_HOME,
   };
   f.name = autoName(f, harnesses);
@@ -157,8 +170,8 @@ function formOf(a: SavedAgent): FormState {
     name: a.name,
     named: true,
     description: a.description ?? "",
-    // An agent saved before modes opens on Copy, as it always has.
     mode: agentMode(a) ?? "copy",
+    noBox: a.box === "none",
     home: agentHome(a),
   };
 }
@@ -206,6 +219,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   loadPackages,
   readPackage,
   keys,
+  drafts,
+  kept,
 }) => {
   const [harnesses, setHarnesses] = useState<Harness[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -214,8 +229,15 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const editing = edit?.id ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Its key's lines have a Save of their own. Lines typed here and not saved go
+  // when the form is cancelled; those another page holds stay.
+  const [heldLines] = useState(() => !!edit?.key_id && !!drafts?.has(edit.key_id));
+  const cancel = () => {
+    if (edit?.key_id && !heldLines) drafts?.delete(edit.key_id);
+    onClose();
+  };
   // The package the form was filled from; null starts blank, as before.
-  const [pkg, setPkg] = useState<AgentPackage | null>(null);
+  const [pkg, setPkg] = useState<AgentPackage | null>(kept?.current?.pkg ?? null);
   // True while a chosen package is still being read: Create waits for it so
   // the form never sends Blank or the previous package while the new one loads.
   const [readingPkg, setReadingPkg] = useState(false);
@@ -229,7 +251,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       (hs) => {
         if (!active) return;
         setHarnesses(hs);
-        setForm(edit ? formOf(edit) : freshForm(hs));
+        setForm(kept?.current?.form ?? (edit ? formOf(edit) : freshForm(hs)));
       },
       (err: Error) => active && setLoadError(err.message),
     );
@@ -239,6 +261,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     // The form is made once, for the agent the dialog opened on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadHarnesses]);
+
+  useEffect(() => {
+    if (kept && form) kept.current = { form, pkg };
+  }, [kept, form, pkg]);
 
   // The list of models for the form's harness and access, read when either
   // changes; a typed name is still taken, and none is the tool's default.
@@ -327,13 +353,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // fillFrom puts a package's fields over a blank form: each field the
   // package gives (its own value, or its input's default or first choice),
   // where the harness and access work here. What it leaves open keeps the
-  // blank form's value. Setup is not a package field, so the pick keeps the
-  // person's choice. The person can change all of it before Create.
+  // blank form's value. Setup and the box are not package fields, so the pick
+  // keeps the person's choice. The person can change all of it before Create.
   const fillFrom = (p: AgentPackage | null) => {
     setPkg(p);
     setRoleError(null);
     const f = freshForm(hs);
-    if (form) f.home = form.home;
+    if (form) Object.assign(f, { home: form.home, noBox: form.noBox });
     if (p) {
       const h = startsOf(p, "harness").map((n) => hs.find((x) => x.name === n && usable(x))).find(Boolean);
       if (h && h.name !== f.harness) {
@@ -349,7 +375,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       }
       const model = given(p, "model");
       if (model !== undefined) f.model = model;
-      f.mode = modeOf(given(p, "mode")) ?? f.mode;
+      const mode = given(p, "mode");
+      if (mode) f.mode = modeOf({ mode });
       f.description = given(p, "description") ?? "";
       const name = given(p, "name");
       if (name) {
@@ -370,6 +397,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     };
     // Home is sent on create only: the service refuses a change on PUT.
     if (!editing) out.home = f.home;
+    // Never a policy: without one the service gives a new Copy agent's key its
+    // two lines, and an empty one would leave the key open.
+    if (f.noBox) out.box = "none";
+    else if (edit?.box) out.box = "";
     if (f.model.trim()) out.model = f.model.trim();
     // On an edit an empty description is sent, so it clears a stored one;
     // a new agent sends one only when given.
@@ -411,20 +442,23 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       setError(`The description is ${leftWords(left)}.`);
       return;
     }
+    // A form that closed over them would read as if they held.
+    if (edit?.key_id && drafts?.has(edit.key_id)) {
+      setError("The lines of its key are not saved. Save or reset them first.");
+      return;
+    }
     setBusy(true);
     setError(null);
-    let saved = false;
+    let saved: SavedAgent | null = null;
     try {
-      if (editing) await updateAgent(editing, fields(form));
-      else await createAgent(pkg ? fromPackageBody(pkg, fields(form)) : fields(form));
-      saved = true;
+      saved = await (editing ? updateAgent(editing, fields(form)) : createAgent(pkg ? fromPackageBody(pkg, fields(form)) : fields(form)));
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setBusy(false);
     }
     if (saved) {
-      onChanged?.();
+      onChanged?.(saved);
       onClose();
     }
   };
@@ -460,7 +494,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       title={editing ? `Edit ${edit?.name}` : "New agent"}
       label={editing ? "Edit agent" : "New agent"}
       className="agents-dialog"
-      onClose={onClose}
+      onClose={cancel}
       busy={busy || roleBusy}
     >
         {loadError && <Notice kind="error">{loadError}</Notice>}
@@ -543,15 +577,19 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   label="Mode"
                   dataKey="mode"
                   value={form.mode}
-                  options={[
-                    { value: "direct", label: "Direct" },
-                    { value: "copy", label: "Copy" },
-                    { value: "sandbox", label: "Sandbox" },
-                  ]}
+                  options={(["direct", "copy"] as const).map((m) => ({ value: m, label: MODE_WORD[m] }))}
                   onChange={(v) => update({ mode: v as WorkspaceMode })}
                 />
                 <span className="nd-note">{MODE_NOTE[form.mode]}</span>
               </div>
+              {/* In a copy the box always stays, so there is only an ask to take back. */}
+              {(form.mode === "direct" || form.noBox) && (
+                <div className="nd-field">
+                  <FieldLabel name="Box" />
+                  <Switch name="box" label="Runs with no box" on={form.noBox} onChange={(v) => update({ noBox: v })} />
+                  <span className="nd-note">With no box, its commands can write outside your folder.</span>
+                </div>
+              )}
               <div className="nd-field">
                 <FieldLabel name="Setup" />
                 <Seg
@@ -684,7 +722,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   Changed elsewhere since you opened it. Saving writes what this form holds.
                 </Notice>
               )}
-              {keys && <AgentKey api={keys} keyId={edit?.key_id} />}
+              {keys && <AgentKey api={keys} keyId={edit?.key_id} drafts={drafts} />}
               {error && <Notice kind="error">{error}</Notice>}
               <DialogActions>
                 <Button kind="primary" type="submit" className="ad-save" disabled={busy || readingPkg || roleBusy || !form.harness || !form.access}>
@@ -697,6 +735,32 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     </Dialog>
   );
 };
+
+// Whether the reply to a save says more than that it was saved: lines on the
+// agent's key, or a warning.
+export const saysMore = (a: SavedAgent) => !!(a.warnings?.length || a.policy?.allow || a.policy?.forbid?.length);
+
+// AgentSaved is what that reply says, after the form has closed.
+export const AgentSaved: React.FC<{ agent: SavedAgent; onClose: () => void }> = ({ agent, onClose }) => (
+  <Dialog title={`${agent.name} saved`} onClose={onClose} className="agent-form agent-saved">
+    <div className="nd-field">
+      <FieldLabel name="Its key" />
+      <span className="nd-note key-policy">
+        {agent.policy && policyWords(agent.policy).join(" ")} {agent.key_id && <KeyLinks text={agent.key_id} />}
+      </span>
+    </div>
+    {agent.warnings?.map((w) => (
+      <Notice key={w} kind="warn">
+        {w}
+      </Notice>
+    ))}
+    <DialogActions cancel={false}>
+      <Button kind="primary" className="saved-done" onClick={onClose}>
+        Done
+      </Button>
+    </DialogActions>
+  </Dialog>
+);
 
 // The sign-in or the key an agent uses, as one row: its name, and what is
 // wrong with it when something is.

@@ -1,6 +1,5 @@
 // The tab title's count of things that happened while the cockpit tab was
-// hidden: a turn that ended, a command that began to wait for a person. It
-// shows as "(2) AgentBus" and clears when the tab is visible again. While the
+// hidden: a turn that ended. It shows as "(2) AgentBus" and clears when the tab is visible again. While the
 // tab is visible nothing is counted, and the title is never touched.
 
 let base: string | null = null;

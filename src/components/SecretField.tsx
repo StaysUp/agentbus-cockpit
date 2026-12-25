@@ -86,6 +86,7 @@ export const SecretField: React.FC<{
   // Its status in the list; absent: not set.
   status?: SecretStatus;
   put: SecretsApi['put'];
+  // Both may come after the field has closed: the list is read again then too.
   onSaved: () => void;
   // The write was refused as changed elsewhere (412): read the list again.
   onStale: () => void;
@@ -114,10 +115,9 @@ export const SecretField: React.FC<{
     setValue('');
     put(name, v, status?.set ? status.version : undefined)
       .then(
-        () => alive.current && onSaved(),
+        onSaved,
         (e: Error) => {
-          if (!alive.current) return;
-          setError(e.message);
+          if (alive.current) setError(e.message);
           if (statusOf(e) === 412) onStale();
         },
       )

@@ -30,7 +30,8 @@ export const PackagesPage: React.FC<
   FootProps & {
     source: Source;
     // Take the person to what Add made.
-    onAgent: (a: SavedAgent) => void;
+    // here says the page is still open, so the add may go on to the Agents page.
+    onAgent: (a: SavedAgent, here: boolean) => void;
     onIntegration: () => void;
   }
 > = ({ source, onAgent, onIntegration, ...foot }) => {
@@ -69,7 +70,8 @@ export const PackagesPage: React.FC<
         if (alive.current) onIntegration();
       } else {
         const a = await source.createAgent!({ from: { package: p.package } });
-        if (alive.current) onAgent(a);
+        // Told on any page, so what its key may do is not missed.
+        onAgent(a, alive.current);
       }
     } catch (e) {
       if (alive.current) setRefused({ key: keyOf(p), why: (e as Error).message });

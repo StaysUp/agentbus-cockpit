@@ -27,13 +27,15 @@ const usedBy = (vendor: string) => {
 export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...foot }) => {
   const { value: list, error, reload } = useRead(api.list);
   const [editing, setEditing] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<SecretStatus | null>(null);
+  // The key being removed, by name: its version is the one last read.
+  const [removingName, setRemoving] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   // A write was refused as changed elsewhere (412).
   const [stale, setStale] = useState(false);
-  const saved = () => {
+  const saved = (name?: string) => {
     setStale(false);
-    setEditing(null);
+    // Another row's field may be open by now.
+    setEditing((x) => (x === name ? null : x));
     setMaking(false);
     reload();
   };
@@ -42,6 +44,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...
     reload();
   };
   const keys = list?.filter((s) => s.set && s.name.startsWith(PREFIX)) ?? [];
+  const removing = keys.find((s) => s.name === removingName);
   const free = Object.keys(MODEL_KEYS).filter((v) => !keys.some((s) => vendorOf(s) === v));
 
   const main = (
@@ -72,7 +75,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...
                 actions={
                   <>
                     <RowAction act="edit" name={label} open={editing === s.name} onClick={() => setEditing((x) => (x === s.name ? null : s.name))} />
-                    <RowAction act="remove" name={label} onClick={() => setRemoving(s)} />
+                    <RowAction act="remove" name={label} onClick={() => setRemoving(s.name)} />
                   </>
                 }
               >
@@ -83,7 +86,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...
                     placeholder={MODEL_KEYS[vendor]?.placeholder}
                     status={s}
                     put={api.put}
-                    onSaved={saved}
+                    onSaved={() => saved(s.name)}
                     onStale={onStale}
                     onCancel={() => setEditing(null)}
                   />
@@ -105,7 +108,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...
         action={list && free.length > 0 && <NewButton label="New model key" className="new-model" onClick={() => setMaking(true)} />}
         main={main}
       />
-      {making && <NewModelKey vendors={free} put={api.put} onSaved={saved} onStale={onStale} onClose={() => setMaking(false)} />}
+      {making && <NewModelKey vendors={free} put={api.put} onSaved={() => saved()} onStale={onStale} onClose={() => setMaking(false)} />}
       {removing && (
         <ConfirmDialog
           className="key-remove-ask"
@@ -120,7 +123,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...
               if (statusOf(e) === 412) onStale();
               throw e;
             }
-            saved();
+            saved(removing.name);
           }}
           onClose={() => setRemoving(null)}
         />
