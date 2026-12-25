@@ -26,6 +26,7 @@ import { ApiKeysPage, LineDrafts } from './components/ApiKeys';
 import { IntegrationsPage } from './components/IntegrationsPage';
 import { TokensPage } from './components/TokensPage';
 import { ModelsPage } from './components/ModelsPage';
+import { providersApiOf, withProviders } from './data/providers';
 import { PackagesPage } from './components/PackagesPage';
 import { ApiKeysApi } from './data/apiKeys';
 import { isUnauthorized } from './data/connection';
@@ -1298,8 +1299,19 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   );
   const loadTurn = useCallback((sessionId: string, turnId: string) => dataSource.getTurn(sessionId, turnId), [dataSource]);
   const canStart = !!(dataSource.createWorkspace && dataSource.startInWorkspace && dataSource.listAgents);
-  // The harnesses the service finds: the agent form reads them.
-  const loadHarnesses = useCallback(() => dataSource.getHarnesses!(), [dataSource]);
+  // The harnesses the service finds: the agent form reads them. Custom
+  // providers are added as access options; a refusal there leaves the
+  // harnesses readable rather than breaking the form.
+  const loadHarnesses = useCallback(async () => {
+    const hs = await dataSource.getHarnesses!();
+    if (!dataSource.listProviders) return hs;
+    try {
+      return withProviders(hs, await dataSource.listProviders());
+    } catch (err) {
+      console.warn('Reading custom providers failed:', err);
+      return hs;
+    }
+  }, [dataSource]);
   const loadModels = useCallback(
     (h: string, a: string, refresh?: boolean) => dataSource.getModels!(h, a, refresh),
     [dataSource],
@@ -1414,6 +1426,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       remove: (n, version) => d.removeSecret!(n, version),
     };
   }, [dataSource]);
+  const providersApi = useMemo(() => providersApiOf(dataSource), [dataSource]);
   const keysApi = useMemo<ApiKeysApi | undefined>(() => {
     const d = dataSource;
     if (!d.takesKeyPolicy || !d.listApiKeys || !d.ownApiKey || !d.createApiKey || !d.updateApiKey || !d.apiKeyMade || !d.revokeApiKey) return undefined;
@@ -2283,7 +2296,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       />
     );
   }
-  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} agents={savedAgents} />;
+  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} agents={savedAgents} providersApi={providersApi} />;
   if (pageShown && page === 'integrations') return <IntegrationsPage {...foot} source={dataSource} onNew={nav['packages#integrations']} onToken={nav.tokens} />;
   if (pageShown && page === 'tokens') return <TokensPage {...foot} source={dataSource} api={secretsApi!} />;
   if (pageShown && page === 'packages') {

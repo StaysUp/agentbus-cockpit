@@ -137,7 +137,7 @@ function autoName(f: FormState, harnesses: Harness[]): string {
 // OpenRouter or a provider such as xAI, which need one.
 function startModel(acc: AccessOption | undefined): string {
   if (!acc || acc.kind === "subscription" || acc.kind === "api") return "";
-  return acc.models[0] ?? "";
+  return (acc.models ?? [])[0] ?? "";
 }
 
 function freshForm(harnesses: Harness[]): FormState {
@@ -343,7 +343,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
           cur.access === f.access &&
           f.model !== "" &&
           !(ownVendor && cur.harness !== f.harness);
-        if (acc && !keep && !acc.models.includes(f.model))
+        if (acc && !keep && !(acc.models ?? []).includes(f.model))
           f.model = startModel(acc);
       }
       if (!f.named) f.name = autoName(f, hs);
@@ -648,7 +648,9 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                 />
               )}
               {secrets && openRouter && <KeyCard vendor="openrouter" secrets={secrets} onOpen={onOpenModels} />}
-              {secrets && apiKey && access?.key_name && <KeyCard vendor={access.key_name} secrets={secrets} onOpen={onOpenModels} />}
+              {secrets && apiKey && access?.key_name && (
+                <KeyCard vendor={access.key_name} label={access.label} secrets={secrets} onOpen={onOpenModels} />
+              )}
               <label>
                 <FieldLabel name="Model" optional />
                 {access?.any_model ? (
@@ -806,14 +808,22 @@ const OwnSignInCard: React.FC<{ harness: string; name: string; machines?: Runner
 };
 
 // KeyCard is the key an agent on a key uses, with a link to Models, where it
-// is set. The value is never typed here.
-const KeyCard: React.FC<{ vendor: string; secrets: SecretStatus[]; onOpen?: () => void }> = ({ vendor, secrets, onOpen }) => {
+// is set. The value is never typed here. label is the access's own name for a
+// kind this file does not know by vendor (a custom provider, whose label is
+// its own).
+const KeyCard: React.FC<{ vendor: string; label?: string; secrets: SecretStatus[]; onOpen?: () => void }> = ({
+  vendor,
+  label,
+  secrets,
+  onOpen,
+}) => {
+  const name = MODEL_KEYS[vendor]?.label ?? label ?? `${vendor} API key`;
   const st = secrets.find((x) => x.name === modelSecret(vendor));
   const reason = !st?.set ? "Not set" : st.unusable ? "It cannot be used. Set it again." : undefined;
   return (
     <SignInRow
       harness={vendor}
-      name={MODEL_KEYS[vendor]?.label ?? `${vendor} API key`}
+      name={name}
       state={!st?.set ? "needs" : st.unusable ? "refused" : undefined}
       reason={reason}
       line={reason}

@@ -370,6 +370,16 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .cs-input { display: flex; gap: 0.375rem; }
 .cs-input input { flex: 1; min-width: 0; }
 .cs-input input:disabled { opacity: 0.6; }
+/* The custom provider form in the Models dialog: each field with its own
+   small label, stacked. */
+.pv-form { display: flex; flex-direction: column; gap: 0.375rem; }
+.pv-form label { display: flex; flex-direction: column; gap: 0.1875rem; }
+.pv-form .pv-lab { font-size: var(--fs-xs); color: var(--ink3); }
+.pv-form input { font: inherit; font-size: var(--fs-s); line-height: 1rem; padding: 0.375rem 0.5rem; border: 1px solid var(--line2); border-radius: 0.375rem; background: var(--panel); color: var(--ink); font-family: var(--mono); }
+.pv-form input:focus { border-color: var(--ink3); }
+.pv-form input:disabled { opacity: 0.6; }
+.pv-form .nd-note { margin-top: 0; }
+.pv-form .form-error { margin: 0; }
 .nd-link { padding: 0; font-size: inherit; }
 /* A new API key (ApiKeys.tsx): its value wraps inside the dialog; its rules are code. */
 .key-value { overflow-wrap: anywhere; }
