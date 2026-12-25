@@ -57,6 +57,7 @@ import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrows
 import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
+import { endedBeforeStart } from './turnRows';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
 import { AuthSession, createAuthSession, isUnauthorized, stopIfEnded } from './connection';
@@ -110,8 +111,6 @@ export function isArchived(v: unknown): boolean {
   return v === true || (typeof v === 'string' && v !== '');
 }
 
-// A listed turn as the screens read it. n is its place, oldest first; the
-// turn's own number is used when the service gives it.
 // How many turns one read of a session's turns asks for: opening a session
 // reads this many, and each scroll to the top of what is shown, this many more.
 export const TURN_PAGE = 50;
@@ -382,7 +381,13 @@ export class LiveDataSource implements DataSource {
       k = held;
     }
     this.kept.set(sessionId, k);
-    const rows = [...k.rows].reverse().map((t, i) => turnRow(t, i + 1));
+    // An older service omits numbers. Only a turn that started takes one.
+    let nextNumber = 1;
+    const rows = [...k.rows].reverse().map((t) => {
+      const row = turnRow(t, nextNumber);
+      if (!endedBeforeStart(row)) nextNumber = row.turnNumber + 1;
+      return row;
+    });
     return { store: k.store, seq: k.seq, turns: rows, older: k.next !== null };
   }
 

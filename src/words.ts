@@ -63,6 +63,9 @@ export function accessLabel(kind: string, label?: string): string {
   return ACCESS_LABELS[kind] ?? (label || kind);
 }
 
+// In place of "Turn N", for a turn that ended before it started: it has no number.
+export const DID_NOT_START = 'Did not start';
+
 // The state words: one lowercase word per state, the same on the session
 // card, the chat, the panel, the queue and the runners.
 export const STATE = {
