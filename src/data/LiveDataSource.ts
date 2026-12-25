@@ -1700,6 +1700,8 @@ async function readStream(
     const lines = buffer.split('\n');
     buffer = lines.pop() || '';
     for (const raw of lines) {
+      // A callback can unsubscribe while this chunk still has events.
+      if (stop?.aborted) return;
       const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
       if (line === '') {
         // A blank line ends one message.
