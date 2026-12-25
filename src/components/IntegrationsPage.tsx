@@ -63,6 +63,10 @@ export const IntegrationsPage: React.FC<
   const toggle = (name: string, need?: string) => setInfo((x) => (x?.name === name && x.need === need ? null : { name, need }));
 
   const packageOf = (i: Integration) => value?.packages.find((p) => p.kind === 'integration' && p.package === i.from?.package);
+  // Nothing left to add: "+ New" would lead nowhere. Packages that could not be
+  // read keep it.
+  const offered = value?.packages.filter((p) => p.kind === 'integration') ?? [];
+  const allAdded = offered.length > 0 && offered.every((p) => value?.list.some((i) => i.name === p.package));
   const shown = info && value?.list.find((i) => i.name === info.name);
   const need = shown && info.need ? needsOf(packageOf(shown)?.needs).find((n) => n.title === info.need) : undefined;
   // One removed is not in the list to show.
@@ -178,7 +182,7 @@ export const IntegrationsPage: React.FC<
         {...foot}
         title="Integrations"
         current="integrations"
-        action={onNew && value && <NewButton label="New integration" className="new-integration" onClick={onNew} />}
+        action={onNew && value && !allAdded && <NewButton label="New integration" className="new-integration" onClick={onNew} />}
         main={main}
         side={side}
       />

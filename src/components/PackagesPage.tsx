@@ -114,7 +114,7 @@ export const PackagesPage: React.FC<
                         actions={
                           <>
                             {source.packageText && <RowAction act="info" name={p.title} open={!!info && !info.need && keyOf(info.p) === key} onClick={() => toggle(p)} />}
-                            {!has && <RowAction act="add" name={p.title} disabled={adding !== null} onClick={() => void add(p)} />}
+                            {!has && (kind === 'integration' || source.createAgent) && <RowAction act="add" name={p.title} disabled={adding !== null} onClick={() => void add(p)} />}
                           </>
                         }
                       >

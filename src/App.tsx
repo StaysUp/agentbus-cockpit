@@ -369,12 +369,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // Off the cockpit (Apps, Models), and in a hidden tab, the app holds no
   // stream (useTabShown says why). Settings keeps it: a settings.changed on it
   // reads the tab again. The map keeps it too: its nodes come and go with the
-  // sessions. Machines wants it for its machines and its queue.
+  // sessions. Agents keeps it for each agent's status and plan. Machines wants it for its machines and its queue.
   const [page, goPage] = usePage();
   const pageShown = ownPageShown(page, dataSource);
   const tabShown = useTabShown();
   const wish: StreamWish =
-    tabShown && (!pageShown || page === 'settings' || page === 'map') ? 'always' : tabShown && page === 'machines' ? 'if-it-tells' : 'no';
+    tabShown && (!pageShown || page === 'agents' || page === 'settings' || page === 'map') ? 'always' : tabShown && page === 'machines' ? 'if-it-tells' : 'no';
   const feed = useListFeed(dataSource, wish);
   // The turn list, read again when the feed says so.
   const queueView = useQueue(queue, feed);
@@ -1391,7 +1391,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // agent's turn ends (the stream calls readSubsRef), for how much of its
   // plan is left, and once a minute in case no turn tells.
   useEffect(() => {
-    if (!dataSource.listSubscriptions || agentsDialog !== null || (page !== 'cockpit' && page !== 'map')) return;
+    if (!dataSource.listSubscriptions || agentsDialog !== null || (page !== 'cockpit' && page !== 'agents' && page !== 'map')) return;
     let active = true;
     const read = () =>
       dataSource.listSubscriptions!().then(

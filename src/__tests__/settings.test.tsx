@@ -325,7 +325,7 @@ describe('the Settings page', () => {
     await flush();
     await pick(container, '[data-part="sandbox"]');
     const t = container.textContent!;
-    expect(t).toContain('One on no list waits too.');
+    expect(t).toContain('A command on no list waits too.');
     expect(t).not.toContain('is held for you.');
   });
 
