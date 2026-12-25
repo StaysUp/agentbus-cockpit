@@ -435,6 +435,22 @@ describe('Integrations', () => {
     expect(document.documentElement.outerHTML).not.toContain('github_pat_FAKE');
   });
 
+  it('how to make a token closes once the token is set, and the row opens and closes as any row', async () => {
+    const s = service();
+    s.kept = true;
+    s.knows = true;
+    const c = await open('/tokens');
+    await press(token(c)!.querySelector('.need .act-info'));
+    expect(c.querySelector('.info-panel')).not.toBeNull();
+    await setToken(c, GOOD);
+    expect(wrong(token(c))).toBeUndefined();
+    expect(c.querySelector('.info-panel')).toBeNull();
+    await press(token(c));
+    expect(c.querySelector('.info-panel')).not.toBeNull();
+    await press(token(c));
+    expect(c.querySelector('.info-panel')).toBeNull();
+  });
+
   it('its token alone can be removed, after asking, and the integration stays', async () => {
     const s = service();
     s.kept = true;

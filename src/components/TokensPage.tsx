@@ -62,11 +62,14 @@ export const TokensPage: React.FC<FootProps & { source: Pick<DataSource, 'integr
   const [info, setInfo] = useState<{ secret: string; how?: boolean } | null>(null);
   const toggle = (secret: string, how = false) => setInfo((x) => (x?.secret === secret && !!x.how === how ? null : { secret, how }));
   const shown = info && rows?.find((r) => r.secret === info.secret);
-  // One removed is not in the list to show.
-  useEffect(() => {
-    if (info && rows && !shown) setInfo(null);
-  }, [info, rows, shown]);
   const need = (r: TokenRow) => needsOf(r.pkg?.needs.secret && { secret: r.pkg.needs.secret }).find((n) => n.met === false);
+  const how = shown && info.how ? need(shown) : undefined;
+  // Nothing to show: a token's row that is gone, or how to make a token that is
+  // now set.
+  const over = !!info && !!rows && (!shown || (!!info.how && !how));
+  useEffect(() => {
+    if (over) setInfo(null);
+  }, [over]);
   const savedTitle = saved && (saved.title || saved.name);
   const onStale = () => {
     setStale(true);
@@ -152,7 +155,6 @@ export const TokensPage: React.FC<FootProps & { source: Pick<DataSource, 'integr
   );
 
   const close = () => setInfo(null);
-  const how = shown && info.how ? need(shown) : undefined;
   return (
     <>
       <PageFrame
@@ -162,6 +164,7 @@ export const TokensPage: React.FC<FootProps & { source: Pick<DataSource, 'integr
         main={main}
         side={
           shown &&
+          !over &&
           (how ? (
             <InfoPanel key={`${shown.secret}/how`} title={`${shown.title}: ${how.title}`} text={how.how} onClose={close} />
           ) : (
