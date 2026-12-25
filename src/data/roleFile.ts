@@ -13,7 +13,9 @@ export async function roleFields(markdown: string): Promise<RoleFields> {
   const front = lines.slice(1, end).join('\n');
   if (front.length > MAX_FRONT_MATTER) throw new Error('The front matter is too large.');
   // Most users never import a role file; don't load the parser until needed.
-  const { isMap, isScalar, parseDocument } = await import('yaml');
+  const { isMap, isScalar, parseDocument } = await import('yaml').catch(() => {
+    throw new Error("Couldn't load the file reader. Try again.");
+  });
   const doc = parseDocument(front, { uniqueKeys: true, schema: 'core' });
   // Unresolved tags on unused metadata are harmless: we never evaluate
   // those values. Other parser warnings, syntax errors and a tagged root
