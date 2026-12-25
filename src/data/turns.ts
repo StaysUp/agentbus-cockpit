@@ -247,13 +247,23 @@ function replayState(turnEvents: CockpitEvent[]): { state: TurnState; ended?: Co
   return { state: 'working' };
 }
 
+// A drop makes the session and every turn in it incomplete, even when
+// the report was filed under a different session.
+export function hasDroppedEvents(sessionId: string, events: CockpitEvent[]): boolean {
+  return events.some(
+    (e) =>
+      e.kind === 'events.dropped' &&
+      (e.all_sessions === true || (Array.isArray(e.sessions) && (e.sessions as unknown[]).includes(sessionId)))
+  );
+}
+
 // Group a session's events into turns, oldest first, each with its detail.
 // Events marked `probe` (the harness's own check, such as Claude Code's startup
 // quota check) carry no turn id and are never part of a turn.
 // With `turn` on the events, a turn is every event carrying that id, whenever it
 // arrived. Without it (files recorded before `turn` existed), a turn runs from one
 // turn.started to the next, or to its turn.completed.
-export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[] {
+export function buildTurns(sessionId: string, rawEvents: CockpitEvent[], dropped = hasDroppedEvents(sessionId, rawEvents)): Turn[] {
   const events = bySeq(rawEvents);
   const groups: { key: string; events: CockpitEvent[] }[] = [];
 
@@ -336,7 +346,7 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
       outcome: completed ? (completed.outcome as string) || 'completed' : undefined,
       usage,
       costUsd: cost.usd,
-      costComplete: cost.complete,
+      costComplete: cost.complete && !dropped,
       startedSeq: turnStart.seq,
       detail,
     };
@@ -344,15 +354,11 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
 }
 
 // Session summary from its events alone, for the replay source.
-// `dropReports` is every events.dropped in the source, whichever session it
-// was filed under: a report filed under another session (such as `default`)
-// can still name this one, or say all_sessions. Without it, only this
-// session's own events are looked at.
 export function summarizeSession(
   sessionId: string,
   rawEvents: CockpitEvent[],
   turns: Turn[],
-  dropReports?: CockpitEvent[]
+  dropped = hasDroppedEvents(sessionId, rawEvents)
 ): SessionSummary {
   const events = bySeq(rawEvents);
   const first = events[0];
@@ -390,12 +396,6 @@ export function summarizeSession(
   // (a probe's call costs money too, though it belongs to no turn). Incomplete
   // if any call is, or if an events.dropped names this session or says all_sessions.
   const cost = turnCost(events);
-  const dropped = (dropReports ?? events).some(
-    (e) =>
-      e.kind === 'events.dropped' &&
-      (e.all_sessions === true || (Array.isArray(e.sessions) && (e.sessions as unknown[]).includes(sessionId)))
-  );
-
   // The origin of the session's first turn.started, as GET /api/v0/sessions
   // reads it: kind asked marks a session an agent asked for (ask_agent).
   const origin = turnOrigin(events.find((e) => e.kind === 'turn.started')?.origin);
