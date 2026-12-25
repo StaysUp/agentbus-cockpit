@@ -522,6 +522,22 @@ describe('LiveDataSource', () => {
     expect(got[0].seq).toBe(8);
   });
 
+  it('stops delivering events from the same chunk on unsubscribe', async () => {
+    const chunk = [21, 22].map((seq) => `data: ${JSON.stringify(ev({ seq, kind: 'model.requested' }))}\n\n`).join('');
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(json({ store: 'st_1', seq: 20, sessions: [summary] }))
+      .mockResolvedValueOnce(new Response(chunk)));
+
+    const received: CockpitEvent[] = [];
+    const src = new LiveDataSource({ baseUrl: BASE });
+    const stop = src.subscribe((event) => {
+      received.push(event);
+      stop();
+    });
+    await until(() => received.length > 0, 'the first event');
+    expect(received.map((event) => event.seq)).toEqual([21]);
+  });
+
   it('R2#6 a failed fetch or a broken stream reconnects from the last store and seq, and stops on unsubscribe', async () => {
     vi.useFakeTimers();
     const streams: string[] = [];
