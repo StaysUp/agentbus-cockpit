@@ -1,5 +1,6 @@
 import { CockpitEvent, DataSource, SessionSummary, Turn, TurnDetail, TurnList } from '../types';
 import { buildTurns, summarizeSession } from './turns';
+import { compareApiTime } from './apiTime';
 
 // Reads a recorded .jsonl file. A file has no turn list, so the turns are
 // grouped from its events (./turns), and served through the same two calls
@@ -35,8 +36,9 @@ export class ReplayDataSource implements DataSource {
       this.turns.set(id, turns);
     }
 
-    // Newest activity first.
-    this.sessions.sort((a, b) => new Date(b.last).getTime() - new Date(a.last).getTime());
+    // Newest activity first (at the API's nanosecond precision); equal times
+    // are ordered by session id, as the live session list is.
+    this.sessions.sort((a, b) => compareApiTime(b.last, a.last) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
   async getSessions(): Promise<SessionSummary[]> {
