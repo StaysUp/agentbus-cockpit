@@ -2324,6 +2324,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           goPage('cockpit');
           openSession(id);
         }}
+        onOpenAgent={nav.agents && ((id) => goPage('agents', `#${id}`))}
       />
     );
   }

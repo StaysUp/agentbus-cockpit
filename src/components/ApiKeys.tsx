@@ -172,8 +172,10 @@ export const ApiKeysPage: React.FC<
     // Opens a session in the cockpit, where a turn's Stop is.
     onOpenTurn?: (session: string) => void;
     agents?: AgentNames;
+    // Opens an agent on the Agents page, the one place it is removed.
+    onOpenAgent?: (id: string) => void;
   }
-> = ({ api, offered, onOpenTurn, agents, ...foot }) => {
+> = ({ api, offered, onOpenTurn, agents, onOpenAgent, ...foot }) => {
   const [list, setList] = useState<ApiKey[] | null>(null);
   const [me, setMe] = useState<ApiKey | null>(null);
   const [costs, setCosts] = useState<Map<string, CostRow>>(() => new Map());
@@ -284,7 +286,7 @@ export const ApiKeysPage: React.FC<
         side={
           shown && (
             <InfoPanel key={shown.id} title={keyName(shown, agents)} onClose={() => setInfo(null)}>
-              <KeyFacts k={shown} all={list!} cost={costs.get(shown.id)} agents={agents} />
+              <KeyFacts k={shown} all={list!} cost={costs.get(shown.id)} agents={agents} onOpenAgent={onOpenAgent} />
             </InfoPanel>
           )
         }
@@ -298,7 +300,7 @@ export const ApiKeysPage: React.FC<
 };
 
 // A key's detail: its lines in words, what it made, its dates and its cost.
-const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow; agents?: AgentNames }> = ({ k, all, cost, agents }) => {
+const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow; agents?: AgentNames; onOpenAgent?: (id: string) => void }> = ({ k, all, cost, agents, onOpenAgent }) => {
   const up = k.inherits ?? (k.made_by ? [k.made_by] : []);
   const made = all.filter((x) => x.made_by === k.id);
   return (
@@ -313,7 +315,7 @@ const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow; agents?: Ag
         ['Cost, 7 days', cost && <WeekCost row={cost} />],
         ['Calls, 7 days', cost?.calls],
         ['Its calls', cost && cost.calls > 0 && missedWords(cost)],
-        ['Agent', k.agent],
+        ['Ends', k.agent && <EndsWith agent={k.agent} name={agents?.(k.agent)} onOpen={onOpenAgent} />],
         [
           'Id',
           <>
@@ -324,6 +326,23 @@ const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow; agents?: Ag
     />
   );
 };
+
+// An agent's key has no value, so it cannot leak: it ends with its agent, and
+// the agent is removed on the Agents page alone. A tool's own key, such as
+// claude's, is for turns that name the tool and no saved agent.
+const EndsWith: React.FC<{ agent: string; name?: string; onOpen?: (id: string) => void }> = ({ agent, name, onOpen }) =>
+  !agent.startsWith('a_') ? (
+    <>Not here: turns that name {agent} and no saved agent use it.</>
+  ) : name && onOpen ? (
+    <>
+      With its agent:{' '}
+      <Button kind="link" className="key-open-agent" onClick={() => onOpen(agent)}>
+        {name}
+      </Button>
+    </>
+  ) : (
+    <>With its agent, {name ?? agent}.</>
+  );
 
 // Revoke asks once, after it has read what would end (GET /keys/{id}/made):
 // the keys and agents below it, from their next use, and apart from that the

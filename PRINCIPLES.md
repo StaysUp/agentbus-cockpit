@@ -98,6 +98,11 @@ cannot be undone is allowed when it is a real need, and the confirm says
 so plainly. An agent and an API key are the two. Where remove is not
 offered there is no button, not a grey one.
 
+**One place to remove each thing.** An agent is removed on Agents, and its
+key ends with it. The key has no value, so it cannot leak: its row shows its
+lines, lets them change, and points to the agent. A person's own API key
+keeps its remove, since a leaked key must be stoppable.
+
 | Kind | Remove | What goes | How it comes back |
 |---|---|---|---|
 | Model key | Yes | Agents that use it stop at their next model call | Set the key again |
@@ -107,6 +112,6 @@ offered there is no button, not a grey one.
 | Session | Archive | Its row, and work in its copy not applied | Unarchive it: a fresh copy |
 | API key | Yes | The key and every key below it | It cannot: make a new key |
 | Agent | Yes | Its key, its own home if it has one, and new turns in its sessions | It cannot |
-| An agent's own key | No | | Remove the agent |
+| An agent's own key | No | | It ends with its agent, on Agents |
 | App | No, for now | | From 0.7.8 apps are packages, added and removed like the others |
 | Package | Nothing to remove | | It is a list of what can be added |

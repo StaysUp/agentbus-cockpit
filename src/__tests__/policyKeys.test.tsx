@@ -486,6 +486,25 @@ describe('revoking a key', () => {
     expect(row(c, AGENT.id).querySelector('.act-remove')).toBeNull();
     expect(row(c, NONE.id).querySelector('.act-remove')).not.toBeNull();
   });
+
+  it("an agent's key says it ends with its agent, and opens that agent, where it is removed", async () => {
+    const agent = { id: AGENT.agent, name: 'Writer', harness: 'claude', access: 'subscription', mode: 'copy', key_id: AGENT.id, ready: true };
+    const TOOL: ApiKey = { ...AGENT, id: 'key_00000000000000ce', name: 'agent claude', agent: 'claude' };
+    service(NEW, [...ALL, TOOL], (method, path) => (method === 'GET' && path === '/api/v0/agents' ? json({ agents: [agent] }) : undefined));
+    const c = await open();
+    // A tool's own key has no agent on the Agents page to point to.
+    await click(row(c, TOOL.id));
+    expect(c.querySelector('.info-panel')!.textContent).toContain('turns that name claude and no saved agent use it');
+    expect(row(c, TOOL.id).querySelector('.act-remove')).toBeNull();
+    await click(row(c, AGENT.id));
+    expect(c.querySelector('.info-panel')!.textContent).toContain('With its agent: Writer');
+    await click(c.querySelector('.key-open-agent'));
+    await flushTurns();
+    expect(window.location.pathname + window.location.hash).toBe(`/agents#${AGENT.agent}`);
+    expect(c.querySelector(`[data-agent="${AGENT.agent}"]`)!.classList.contains('on')).toBe(true);
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('Writer');
+    expect(c.querySelector(`[data-agent="${AGENT.agent}"] .act-remove`)).not.toBeNull();
+  });
 });
 
 describe('a refusal', () => {

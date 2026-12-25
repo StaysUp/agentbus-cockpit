@@ -186,7 +186,8 @@ export const AgentsColumn: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list 
 
 // The Agents page (/agents).
 export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list }) => {
-  const [picked, setPicked] = useState<string | null>(null);
+  // An agent may be opened by its address, /agents#<id>, as an agent's key does.
+  const [picked, setPicked] = useState<string | null>(() => window.location.hash.slice(1) || null);
   const shown = list.agents.find((a) => a.id === picked);
   return (
     <PageFrame
