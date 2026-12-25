@@ -1334,10 +1334,14 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .folded .col-fold { margin: 0; }
 /* While a column opens, what is in it already has the width it has when open
    (Sessions less its border), so the column uncovers it: no line wraps again
-   and nothing at the right edge, such as Map, slides over from the left. */
-#sessions { overflow-x: hidden; }
-#agents:not(.folded) > * { min-width: var(--col-side); }
-#sessions:not(.folded) > * { min-width: calc(var(--col-sess) - 1px); }
+   and nothing at the right edge, such as Map, slides over from the left.
+   Only where columns fold: on a phone with large text this width is wider
+   than the screen. */
+@media (min-width: 1201px) {
+  #sessions { overflow-x: hidden; }
+  #agents:not(.folded) > * { min-width: var(--col-side); }
+  #sessions:not(.folded) > * { min-width: calc(var(--col-sess) - 1px); }
+}
 #sessions.folded .colbody { display: none; }
 #agents.folded .colbody { display: none; }
 #agents.folded .brand-foot { margin-top: auto; }
