@@ -75,6 +75,19 @@ describe('replay pairing and grouping (CLIENT_API "Turns")', () => {
     expect(detail.turnsList[0].detail!.events.some((e) => e.kind.startsWith('session.'))).toBe(false);
   });
 
+  it.each([{ sessions: ['s1'] }, { all_sessions: true }])(
+    'a drop without a session marks costs incomplete without adding a session (%j)',
+    async (report) => {
+      const src = new ReplayDataSource(jsonl([
+        ev({ kind: 'turn.started', session: 's1', turn: 't1', text: 'hello' }),
+        ev({ kind: 'events.dropped', session: undefined, dropped: 1, ...report }),
+      ]));
+      const sessions = await src.getSessions();
+      expect(sessions.map((s) => s.id)).toEqual(['s1']);
+      expect(sessions[0].cost_complete).toBe(false);
+    }
+  );
+
   it('#6 reads agent and folder from session.registered before the client fallback', async () => {
     const events = [
       ev({ kind: 'session.registered', session: 's7', agent: 'codex', folder: '/Users/ana/Sites/x' }),
