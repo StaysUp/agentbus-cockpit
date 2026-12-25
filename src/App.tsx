@@ -1368,9 +1368,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     };
   }, [dataSource, agentsDialog, agentsKey, page, agentsChanges]);
   // Read with the agents, so the secrets (each agent's key-set) are read at
-  // the same moment.
+  // the same moment; and while an agent's form is open, which comes back from
+  // Models with a key that was set there.
   useEffect(() => {
-    if (!dataSource.listSecrets || agentsDialog !== null || (page !== 'cockpit' && page !== 'agents' && page !== 'map')) return;
+    if (!dataSource.listSecrets || (page !== 'cockpit' && page !== 'agents' && page !== 'map')) return;
     let active = true;
     dataSource.listSecrets().then(
       (list) => active && setSecrets(list),
@@ -2252,7 +2253,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       machines={runners.runners ?? undefined}
       onClose={() => {
         agentDraft.current = null;
-        if (agentsDialog.edit?.key_id) lineDrafts.current.delete(agentsDialog.edit.key_id);
         setAgentsDialog(null);
       }}
     />
@@ -2307,9 +2307,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} />;
   if (pageShown && page === 'integrations') return <IntegrationsPage {...foot} source={dataSource} secrets={secretsApi} onNew={nav.packages} />;
   if (pageShown && page === 'packages') {
-    const onAgent = (a: SavedAgent) => {
+    const onAgent = (a: SavedAgent, here: boolean) => {
       noteSaved(a);
-      goPage('agents');
+      if (here) goPage('agents');
     };
     return <PackagesPage {...foot} source={dataSource} onAgent={onAgent} onIntegration={() => goPage('integrations')} />;
   }

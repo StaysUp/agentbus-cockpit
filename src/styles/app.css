@@ -1324,8 +1324,7 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 .tb-foot .wait-stop { font-size: var(--fs-s); }
 
 /* A dot's state, one meaning per colour, from the theme (data/tree.ts
-   toneOf): green working (the running dot), amber held for you, red failed,
-   grey the rest. */
+   toneOf): green working (the running dot), red failed, grey the rest. */
 .live.run { background: var(--green-dot); box-shadow: 0 0 0 2px var(--green-bg); }
 .live.bad { background: var(--bad); box-shadow: 0 0 0 2px var(--bad-bg); }
 .live.dim { background: var(--ink3); box-shadow: none; }

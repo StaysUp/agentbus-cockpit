@@ -287,6 +287,91 @@ describe('nothing typed is lost', () => {
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
     expect(name().value).toBe('Builder');
   });
+
+  const openForm = (c: HTMLElement) => click(c.querySelector('[data-agent="a_b"] .act-edit'));
+  const keyLines = (c: HTMLElement) => c.querySelector('.agent-form [name="lines"]') as HTMLTextAreaElement | null;
+  const editKey = (c: HTMLElement) => click(c.querySelector('.agent-form .key-policy .act-edit'));
+
+  it("an agent's form does not save over its key's typed lines, and says so", async () => {
+    const s = service();
+    const c = await open('/agents');
+    await openForm(c);
+    await editKey(c);
+    await type(keyLines(c), TYPED);
+    await submit(c);
+    expect(sent(s, 'PUT /agents/a_b')).toHaveLength(0);
+    expect(c.querySelector('.agent-form')!.textContent).toContain('The lines of its key are not saved. Save or reset them first.');
+    expect(keyLines(c)!.value).toBe(TYPED);
+    await click(c.querySelector('.agent-form .key-edit .pg-reset'));
+    await submit(c);
+    expect(sent(s, 'PUT /agents/a_b')).toHaveLength(1);
+    expect(c.querySelector('.agent-form')).toBeNull();
+  });
+
+  it("cancelling an agent's form drops the lines typed in it, and keeps those typed on the API keys page", async () => {
+    service();
+    const c = await open('/agents');
+    await openForm(c);
+    await editKey(c);
+    await type(keyLines(c), TYPED);
+    await click(c.querySelector('.dlg-cancel'));
+    await back('/keys');
+    expect(lines(c, OWN.id)).toBeNull();
+    await click(edit(c, OWN.id));
+    await type(lines(c, OWN.id), TYPED);
+    await back('/agents');
+    await openForm(c);
+    expect(keyLines(c)!.value).toBe(TYPED);
+    await click(c.querySelector('.dlg-cancel'));
+    await back('/keys');
+    expect(lines(c, OWN.id)!.value).toBe(TYPED);
+  });
+
+  it('a key set in Models shows as set when the form is back', async () => {
+    const s = service();
+    const c = await open('/agents');
+    await openForm(c);
+    await click(c.querySelector('[data-access="api"]'));
+    expect(c.querySelector('.agent-form')!.textContent).toContain('Not set');
+    await follow(c.querySelector('.key-open'));
+    s.secrets = [{ name: 'model/anthropic', set: true, version: '1' } as SecretStatus];
+    await back('/agents');
+    expect(c.querySelector('.key-open')).not.toBeNull();
+    expect(c.querySelector('.agent-form')!.textContent).not.toContain('Not set');
+  });
+});
+
+describe('an agent added from a package', () => {
+  const PACKS = {
+    paths: { ...KEYED.paths, '/api/v0/integrations': { get: {}, post: {} }, '/api/v0/integrations/{id}': { get: {}, delete: {} } },
+    components: {
+      schemas: {
+        IntegrationView: { properties: { name: {}, ready: {}, why: {} } },
+        IntegrationRequest: { properties: { from: {} } },
+        PackageFacts: { properties: { package: {}, needs: {} } },
+      },
+    },
+  };
+  const PACKED = { kind: 'agent', package: 'builder', title: 'Builder', summary: 'Builds.', version: 1, source: 'builtin', needs: {} };
+
+  it('shows the lines its key got though its page was left before the answer, and moves nobody', async () => {
+    let answer: (r: Response) => void = () => undefined;
+    service((call) => {
+      if (call === 'GET /openapi.json') return json(PACKS);
+      if (call === 'GET /packages') return json({ packages: [PACKED] });
+      if (call === 'GET /integrations') return json({ integrations: [] });
+      if (call === 'POST /agents') return new Promise<Response>((r) => (answer = r));
+      return undefined;
+    });
+    const c = await open('/packages');
+    await click(c.querySelector('[data-package="agent/builder"] .act-add'));
+    await back('/settings');
+    await act(async () => answer(json({ ...BUILDER, id: 'a_new', mode: 'copy', policy: COPY_LINES }, 201)));
+    await flushTurns();
+    expect(window.location.pathname).toBe('/settings');
+    await back('/agents');
+    expect(c.querySelector('.agent-saved')!.textContent).toContain('May not change permissions');
+  });
 });
 
 describe('a model key changed elsewhere', () => {

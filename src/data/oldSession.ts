@@ -27,8 +27,9 @@ export function setOldAfterDays(days: number): void {
 
 // What the mark of an old session says, by its last activity; null while it
 // is not old, or when its last activity is not known. The caller leaves out a
-// session with a turn running or waiting.
-export function oldWord(last: string | undefined, now: number): string | null {
+// session with a turn running or waiting. A list reads the days once, for all
+// its rows.
+export function oldWord(last: string | undefined, now: number, after = oldAfterDays()): string | null {
   const days = Math.floor((now - Date.parse(last ?? '')) / DAY_MS);
-  return days >= oldAfterDays() ? `Old: no activity for ${days} days` : null;
+  return days >= after ? `Old: no activity for ${days} days` : null;
 }

@@ -229,6 +229,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const editing = edit?.id ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Its key's lines have a Save of their own. Lines typed here and not saved go
+  // when the form is cancelled; those another page holds stay.
+  const [heldLines] = useState(() => !!edit?.key_id && !!drafts?.has(edit.key_id));
+  const cancel = () => {
+    if (edit?.key_id && !heldLines) drafts?.delete(edit.key_id);
+    onClose();
+  };
   // The package the form was filled from; null starts blank, as before.
   const [pkg, setPkg] = useState<AgentPackage | null>(kept?.current?.pkg ?? null);
   // True while a chosen package is still being read: Create waits for it so
@@ -435,6 +442,11 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       setError(`The description is ${leftWords(left)}.`);
       return;
     }
+    // A form that closed over them would read as if they held.
+    if (edit?.key_id && drafts?.has(edit.key_id)) {
+      setError("The lines of its key are not saved. Save or reset them first.");
+      return;
+    }
     setBusy(true);
     setError(null);
     let saved: SavedAgent | null = null;
@@ -482,7 +494,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       title={editing ? `Edit ${edit?.name}` : "New agent"}
       label={editing ? "Edit agent" : "New agent"}
       className="agents-dialog"
-      onClose={onClose}
+      onClose={cancel}
       busy={busy || roleBusy}
     >
         {loadError && <Notice kind="error">{loadError}</Notice>}
