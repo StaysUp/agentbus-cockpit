@@ -73,7 +73,7 @@ async function signIn(c: HTMLElement, token: string, address?: string) {
 }
 const box = (c: HTMLElement) => c.querySelector('#convo textarea') as HTMLTextAreaElement;
 const sendBox = (c: HTMLElement) => submit(c.querySelector('#c-reply form'));
-const cards = (c: HTMLElement, where = '.unsent') => [...c.querySelectorAll(`${where} .connect-step`)].map((x) => [x.querySelector('.cs-name b')!.textContent, x.querySelector('.ctx-text')!.textContent]);
+const cards = (c: HTMLElement, where = '.unsent') => [...c.querySelectorAll(`${where} .row`)].map((x) => [x.querySelector('.row-name')!.textContent, x.querySelector('.ctx-text')!.textContent]);
 // The key ends: the stream breaks and its next request is refused.
 async function endKey(s: ReturnType<typeof service>, c: HTMLElement) {
   s.ended = true;
@@ -88,7 +88,7 @@ async function endKey(s: ReturnType<typeof service>, c: HTMLElement) {
   expect(c.querySelector('form.connect')).not.toBeNull();
 }
 const offers = (c: HTMLElement) => cards(c, '.unsent-offer');
-const words = (c: HTMLElement) => [...c.querySelectorAll('.unsent .cs-status')].map((x) => x.textContent);
+const words = (c: HTMLElement) => [...c.querySelectorAll('.unsent [data-state]')].map((x) => x.getAttribute('aria-label'));
 const turnsSent = (s: ReturnType<typeof service>) => s.posts.filter((p) => p.path === '/api/v0/turns').map((p) => p.body);
 async function newSession(c: HTMLElement, folder = '/w') {
   await click(c.querySelector('#sessions button.new-session'));
@@ -167,7 +167,7 @@ describe('text that was not sent when the key ended', () => {
       ['For Fix the parser', 'the next one'],
     ]);
     // The service refused it, so it was not sent.
-    expect(words(c)).toEqual(['not sent', 'not sent']);
+    expect(words(c)).toEqual(['Not sent', 'Not sent']);
     s.send = undefined;
     await signIn(c, FRESH);
     await click(c.querySelector('[data-session="one"]'));
@@ -250,7 +250,7 @@ describe('text that was not sent when the key ended', () => {
     await type(box(c), 'run it');
     await sendBox(c);
     await endKey(s, c);
-    expect(words(c)).toEqual(['may not have been sent']);
+    expect(words(c)).toEqual(['May not have been sent']);
     s.send = undefined;
     return { s, c };
   }
@@ -301,10 +301,10 @@ describe('text that was not sent when the key ended', () => {
     await reopen(c, false);
     s.alsoEnded = FRESH;
     await endKey(s, c);
-    expect(words(c)).toEqual(['may not have been sent']);
+    expect(words(c)).toEqual(['May not have been sent']);
     unmountAll();
     const { container } = await render(<Cockpit />);
-    expect(words(container)).toEqual(['may not have been sent']);
+    expect(words(container)).toEqual(['May not have been sent']);
     s.alsoEnded = '';
     await reopen(container, false);
     await sendBox(container);
@@ -417,7 +417,7 @@ describe('text that was not sent when the key ended', () => {
     expect(box(c).value).toBe('');
     await click(c.querySelector('button.disconnect'));
     expect(cards(c)).toEqual([['For Fix the parser', 'for the first service']]);
-    expect(c.querySelector('.unsent .cs-until')?.textContent).toBe('http://127.0.0.1:8787');
+    expect(c.querySelector('.unsent .row-line')?.textContent).toBe('http://127.0.0.1:8787');
   });
 
   it('is not kept by Disconnect, which the person chose', async () => {

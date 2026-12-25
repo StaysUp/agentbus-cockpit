@@ -89,18 +89,17 @@ describe('agy ineligible, as a sign-in', () => {
   it('the New agent card says not eligible, on which machine', async () => {
     const r = await render(dialog([agyMachine('ineligible')]));
     await flush();
-    const card = document.querySelector('.own-signin')!;
-    expect(card.querySelector('.cs-status')!.textContent).toBe('not eligible: verify this Google account');
-    expect(card.textContent).toContain('on mac');
-    expect(card.textContent).toContain('with an eligible account');
+    const card = document.querySelector('.sign-in-row')!;
+    expect(card.querySelector('[data-state]')!.getAttribute('aria-label')).toBe('On mac, not eligible: verify this Google account');
+    expect(card.textContent).toContain('On mac, not eligible: verify this Google account.');
     r.unmount();
   });
 
   it("the New agent card says can't check for a tool with no status", async () => {
     const r = await render(dialog([agyMachine('unknown', 'no_status_command')]));
     await flush();
-    const card = document.querySelector('.own-signin')!;
-    expect(card.querySelector('.cs-status')!.textContent).toBe("can't check");
+    const card = document.querySelector('.sign-in-row')!;
+    expect(card.querySelector('[data-state]')!.getAttribute('aria-label')).toBe("Can't check on mac");
     expect(card.textContent).not.toContain('eligible');
     r.unmount();
   });

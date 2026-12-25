@@ -44,7 +44,7 @@ describe('one look', () => {
 
   it('every list row takes the shared class', () => {
     // A queued turn is not a row to pick: it opens nothing.
-    const rows = /className=\{?[`"]((?:prow|sess|side-chat|tb)(?=[\s`"$])[^`"]*)[`"]/g;
+    const rows = /className=\{?[`"]((?:prow|tb)(?=[\s`"$])[^`"]*)[`"]/g;
     const missing: string[] = [];
     for (const [f, src] of Object.entries(tsx)) {
       for (let m = rows.exec(src); m; m = rows.exec(src)) if (!/\bpick\b/.test(m[1]) && !m[1].startsWith('tb pending')) missing.push(`${f}: ${m[1]}`);
@@ -112,15 +112,15 @@ describe('the rename pencil', () => {
     // His call, 2026-11-17: clicking the name renames, so the pencil stays out
     // of sight until its card or the header is hovered, or it has keyboard focus.
     const all = rules(css);
-    const base = all.filter(([sel]) => sel === '.s-rename, .c-rename').map(([, body]) => body).join(';');
+    const base = all.filter(([sel]) => sel === '.c-rename').map(([, body]) => body).join(';');
     expect(base).toMatch(/opacity:\s*0\b/);
     expect(base).toMatch(/color:\s*var\(--ink3\)/);
-    const shown = all.find(([sel, body]) => sel.includes('.sess-row:hover .s-rename') && /opacity:\s*1\b/.test(body))?.[0] ?? '';
-    for (const sel of ['.sess-row:hover .s-rename', '#c-head:hover .c-rename', '.s-rename:focus-visible', '.c-rename:focus-visible']) {
-      expect(shown).toContain(sel);
+    const opens = (sel: string) => all.some(([x, body]) => x.split(',').some((y) => y.trim() === sel) && /opacity:\s*1\b/.test(body));
+    for (const sel of ['#c-head:hover .c-rename', '.c-rename:focus-visible', '#sessions .row:hover .row-acts', '#sessions .row-acts:focus-within', '#agents .row:hover .row-acts', '#agents .row-acts:focus-within']) {
+      expect(opens(sel), sel).toBe(true);
     }
     // Still in the page, so it can be reached by keyboard: never removed.
-    const removed = all.filter(([sel, body]) => /\.(s|c)-rename\b/.test(sel) && /visibility:\s*hidden|display:\s*none/.test(body));
+    const removed = all.filter(([sel, body]) => /\.c-rename\b|\.row-acts\b/.test(sel) && /visibility:\s*hidden|display:\s*none/.test(body));
     expect(removed).toEqual([]);
   });
 });

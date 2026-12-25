@@ -10,7 +10,7 @@ import { Notice } from './Notice';
 export const NextStep: React.FC<{
   step: Step;
   onAddAgent?: () => void;
-  // Opens where the agent signs in: Machines for a plan, Secrets for a key.
+  // Opens where the agent signs in: Machines for a plan, Models for a key.
   onSignIn?: (agentId: string) => void;
   onNewSession?: (agentId?: string) => void;
 }> = ({ step, onAddAgent, onSignIn, onNewSession }) => {
@@ -28,7 +28,7 @@ export const NextStep: React.FC<{
       text = plan
         ? `Sign in to ${harnessName(step.agent.harness)} on the machine that runs the turn, then start a ${SESSION}.`
         : `Set ${step.agent.name}'s key to start a ${SESSION}.`;
-      label = plan ? 'Machines' : 'Keys';
+      label = plan ? 'Machines' : 'Models';
       act = onSignIn && (() => onSignIn(step.agent.id));
       break;
     }

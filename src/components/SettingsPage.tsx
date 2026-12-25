@@ -10,6 +10,7 @@ import {
   SettingsInfo,
   Versioned,
 } from "../data/settings";
+import type { FootProps } from "./ColumnFoot";
 import { ColHead, PageFrame } from "./PageFrame";
 import { Button, SaveReset, Seg, Switch } from "./Controls";
 import { follow, setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
@@ -18,8 +19,8 @@ import { Loading, Notice } from "./Notice";
 
 // The Settings page (/settings): what a person sets, and only that. Nothing
 // live and nothing read-only: the machines and the queue are the Machines
-// page, and the keys are the Secrets page. Five tabs, each at its own address
-// (/settings#sandbox): Agents, Limits, Context, Sandbox and Advanced. Every
+// page, and every other kind has its own. Five tabs, each at its own address
+// (/settings#sandbox): Apply, Limits, Context, Sandbox and Advanced. Every
 // setting of the policy is a plain control on its tab; Context also holds the
 // instructions every turn gets; Advanced the whole policy as JSON. The page shows one snapshot (the policy and the instructions, read
 // together) with the person's edits over it. With nothing unsaved, a change
@@ -28,28 +29,14 @@ import { Loading, Notice } from "./Notice";
 // saves on its own, each part with its own ETag; a part changed elsewhere in
 // between is refused (412).
 //
-// One description per thing: the list shows only each tab's name, each
-// setting has one line, and every tab has the right column ("How it applies")
-// saying what the tab is about and how its settings apply.
+// One description per thing: the list shows only each tab's name, and each
+// setting has one line.
 //
 // A save sends only the keys the person changed (PATCH), never a full copy with the defaults filled in: a copy
 // would keep every default at today's value after a later build changes it.
 
-interface SettingsPageProps {
+interface SettingsPageProps extends FootProps {
   api: SettingsApi;
-  onBack: () => void;
-  // The foot nav targets, passed through to PageFrame: the sibling pages and
-  // the Feedback box. The Settings row is left out here (this is that page).
-  onApps?: () => void;
-  onMachines?: () => void;
-  onSecrets?: () => void;
-  onSettings?: () => void;
-  version?: string;
-  // The AgentBus card at the foot, the same as the cockpit's.
-  sourceLabel?: string;
-  streamUp?: boolean;
-  onDisconnect?: () => void;
-  disconnectLabel?: string;
   // How many settings.changed events named each setting (permissions,
   // instructions), counted by the cockpit from its stream. A count that moves
   // is a change made elsewhere.
@@ -104,17 +91,13 @@ const TOOL = "tool:";
 const pkey = (c: Control): string => c.policyKey ?? c.key;
 const isTool = (s: string): boolean => s.startsWith(TOOL);
 
-type GroupId = "sandbox" | "agents" | "limits" | "context";
+type GroupId = "sandbox" | "apply" | "limits" | "context";
 type Part = SettingsTab;
 
 interface Group {
   id: GroupId;
   name: string;
   controls: Control[];
-  // "How it applies": what the tab is about and how its settings apply.
-  side: string[];
-  // A line of it only for a service whose policy holds key.
-  sideIf?: { key: string; line: string };
 }
 
 // The history budget's one line, under its control on Context.
@@ -131,7 +114,7 @@ export const PUT_AWAY_LINE =
 // Retention's one line, under its control on Limits (jobs/lifecycle.go in the
 // framework).
 export const ARCHIVE_IDLE_LINE =
-  "Archives a session with no turn or message for this long, which removes its home and its copy. 0 is off, and it stays off unless you set a number of days.";
+  "Archives a session with no turn or message for this long, which removes its home and its copy. A message brings it back. 0 is off.";
 
 const GROUPS: Group[] = [
   {
@@ -141,37 +124,25 @@ const GROUPS: Group[] = [
       // Commands and tools are one stored list each; the Tools boxes hold the
       // same list's entries that carry the TOOL prefix, shown without it.
       { key: "allow", policyKey: "allow", of: "cmd", name: "Allow", head: "Commands", kind: { t: "list", mono: true }, dflt: ["*", "tool:*"],
-        line: "Commands agents may run without asking, one per line." },
+        line: "Commands Sandbox agents may run without asking, one per line. * is every one." },
       { key: "ask", policyKey: "ask", of: "cmd", name: "Ask", kind: { t: "list", mono: true }, dflt: [],
-        line: "Commands that wait for you, one per line." },
+        line: "Commands that wait for you in Sandbox, one per line. One on no list waits too." },
       { key: "forbid", policyKey: "forbid", of: "cmd", name: "Forbid", kind: { t: "list", mono: true }, dflt: [],
-        line: "Commands they may never run, one per line." },
+        line: "Commands no agent may run, in any mode, one per line. Forbid wins, then Ask, then Allow." },
       { key: "allow.tool", policyKey: "allow", of: "tool", name: "Allow", head: "Tools", kind: { t: "list", mono: true }, dflt: ["*", "tool:*"],
-        line: "Tools agents may use without asking, one per line." },
+        line: "Tools Sandbox agents may use without asking, one per line. * is every one." },
       { key: "ask.tool", policyKey: "ask", of: "tool", name: "Ask", kind: { t: "list", mono: true }, dflt: [],
-        line: "Tools that wait for you, one per line." },
+        line: "Tools that wait for you in Sandbox, one per line. One on no list waits too." },
       { key: "forbid.tool", policyKey: "forbid", of: "tool", name: "Forbid", kind: { t: "list", mono: true }, dflt: [],
-        line: "Tools they may never use, one per line." },
-    ],
-    side: [
-      "Forbid applies in every session. Allow and Ask apply only in Sandbox sessions: Direct and Copy sessions never ask.",
-      "AgentBus decides every command and tool: Forbid wins, then Ask, then Allow.",
-      "By default Allow holds * (every command) and tool:* (every tool), so with the default rules nothing is held.",
-      "A command or tool is held for you only when you narrow Allow and it matches none of the lists.",
-      "On a held command or tool, Allow once lets it run that turn only; Always allow adds it to the allow list.",
+        line: "Tools no agent may use, in any mode, one per line. Forbid wins, then Ask, then Allow." },
     ],
   },
   {
-    id: "agents",
-    name: "Agents",
+    id: "apply",
+    name: "Apply",
     controls: [
       { key: "agent_api.apply", name: "Agents may apply", kind: { t: "switch" }, dflt: false,
         line: "An agent may apply a turn's changes to your folder, in every mode. You always may." },
-    ],
-    side: [
-      "What an agent may do through AgentBus during a turn.",
-      "Off: only you apply a turn's changes to your folder.",
-      "A change applies from the next turn. A running turn keeps the rules it started with.",
     ],
   },
   {
@@ -185,15 +156,6 @@ const GROUPS: Group[] = [
       { key: "workspaces.archive_idle_days", name: "Archive an idle session after", kind: { t: "number", whole: true }, unit: "days", optional: true, dflt: 0,
         line: ARCHIVE_IDLE_LINE },
     ],
-    side: [
-      "How much a turn may cost, and how long a finished copy is kept.",
-      "The cost counts every model call of your turn and of the work it asks for. A change applies from the next request.",
-      "A copy with changes not applied is never put away.",
-    ],
-    sideIf: {
-      key: "workspaces.archive_idle_days",
-      line: "With a number of days set, idle sessions are looked for once a day. A message brings an archived session back.",
-    },
   },
   {
     id: "context",
@@ -202,19 +164,7 @@ const GROUPS: Group[] = [
       { key: "context.history_budget", name: "History budget", kind: { t: "percent" }, unit: "% of the window", optional: true, dflt: 0.4,
         line: BUDGET_LINE },
     ],
-    side: [
-      "What each turn carries besides your message.",
-      "The history budget is AgentBus's own limit. It is not where the agent's CLI compacts: that is the CLI's setting.",
-      "Instructions reach every turn from the next one on. Words that stay the same let the model's cache work.",
-    ],
   },
-];
-
-// The right column of Advanced, which holds no controls of GROUPS.
-const ADVANCED_SIDE = [
-  "The whole policy as JSON, with the keys that have no row of their own.",
-  "Save sends only the keys you changed. A key you leave out keeps its value.",
-  "A change applies from the next turn. A running turn keeps the rules it started with.",
 ];
 
 const CONTROLS = GROUPS.flatMap((g) => g.controls);
@@ -315,7 +265,7 @@ const minVersion = (...vs: (number | undefined)[]): number | undefined => {
   return known.length ? Math.min(...known) : undefined;
 };
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps, onMachines, onSecrets, onSettings, version, sourceLabel, streamUp, onDisconnect, disconnectLabel, changes, settingsVersion }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({ api, changes, settingsVersion, ...foot }) => {
   // The page shows one snapshot, and the person's edits over it. A read
   // replaces the whole snapshot, and only while nothing is unsaved (or right
   // after a save). Nothing is merged into an edit.
@@ -661,10 +611,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     setMessage(null);
   };
 
-  // The left column: the six tabs, in order, each saved on its own. Only
+  // The left column: the tabs, in order, each saved on its own. Only
   // the name: each setting says what it does on its own row.
   const NAMES: Record<Part, string> = {
-    agents: "Agents",
+    apply: "Apply",
     limits: "Limits",
     context: "Context",
     sandbox: "Sandbox",
@@ -742,20 +692,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         onReset={() => reset(part)}
       />
     </span>
-  );
-
-  // The right column of every tab: what it is about and how it applies.
-  const sidePanel = (lines: string[]) => (
-    <>
-      {head("How it applies")}
-      <div className="colbody pg-body">
-        {lines.map((t, i) => (
-          <p className="pg-note" key={i}>
-            {t}
-          </p>
-        ))}
-      </div>
-    </>
   );
 
   const head = (title: React.ReactNode, action?: React.ReactNode) => <ColHead title={title} action={action} />;
@@ -890,7 +826,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
   };
 
   let main: React.ReactNode;
-  let side: React.ReactNode;
   const group = GROUPS.find((g) => g.id === part);
   if (group) {
     const { errors } = groupChange(group);
@@ -934,7 +869,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         </div>
       </>
     );
-    side = sidePanel(group.sideIf && group.sideIf.key in flatRead ? [...group.side, group.sideIf.line] : group.side);
   } else {
     main = (
       <>
@@ -944,7 +878,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
           {ready && (
             <>
               {note("advanced")}
-                            <textarea
+              <p className="pg-note">The whole policy, as JSON. A key you leave out keeps its value.</p>
+              <textarea
                 name="policy"
                 className="st-code pg-code"
                 aria-label="Policy"
@@ -958,7 +893,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
         </div>
       </>
     );
-    side = sidePanel(ADVANCED_SIDE);
   }
 
   const leaveAsk = asking && (
@@ -994,22 +928,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, onBack, onApps,
     {leaveAsk}
     {reloadDialog}
     <PageFrame
+      {...foot}
       title="Settings"
       current="settings"
       subtitle={info?.changed ? `Last changed ${shortWhen(info.changed)}` : undefined}
-      onBack={onBack}
-      onApps={onApps}
-      onMachines={onMachines}
-      onSecrets={onSecrets}
-      onSettings={onSettings}
-      version={version}
-      sourceLabel={sourceLabel}
-      streamUp={streamUp}
-      onDisconnect={onDisconnect}
-      disconnectLabel={disconnectLabel}
       list={list}
       main={main}
-      side={side}
     />
     </>
   );

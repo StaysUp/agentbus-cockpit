@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// AgentBus's own keys (/secrets#keys, 0.7.3): the tree of keys, agents' keys
+// AgentBus's own keys (/keys, 0.7.3): the tree of keys, agents' keys
 // told apart, a key made by name with optional lines, lines changed with the
 // version read (a 409 keeps what was typed), a revoke that first shows what it
 // ends and what goes on, a week's cost on a row, a refusal that names its
@@ -97,8 +97,8 @@ function service(openapi: unknown, keys: ApiKey[] = ALL, on: (method: string, pa
   return { calls, kept };
 }
 
-async function open(hash = '#keys') {
-  window.history.replaceState(null, '', `/secrets${hash}`);
+async function open() {
+  window.history.replaceState(null, '', '/keys');
   const r = await render(<App dataSource={new LiveDataSource({ baseUrl: BASE, token: 't' })} />);
   await flushTurns();
   return r.container;
@@ -141,7 +141,7 @@ describe('making a key', () => {
     await click(c.querySelector('.new-key'));
     await flushTurns();
     // The cockpit is signed in with a sign-in: the key it acts with is above.
-    expect(c.querySelector('.key-new .key-inherits')?.textContent).toContain(`Everything first key, ${ROOT.id}, may do. Keeps everything the keys above it allow.`);
+    expect(c.querySelector('.key-new .key-inherits')?.textContent).toContain(`What first key, ${ROOT.id}, may do. Keeps everything the keys above it allow.`);
     expect(c.querySelector('.key-new select, .key-new [name="policy"]')).toBeNull();
     expect(make(c).disabled).toBe(true);
     await type(c.querySelector('[name="key-name"]'), 'ci');
@@ -203,7 +203,7 @@ describe('making a key', () => {
       return e.defaultPrevented;
     };
     window.history.replaceState(null, '', '/');
-    window.history.pushState(null, '', '/secrets#keys');
+    window.history.pushState(null, '', '/keys');
     const c = await open();
     await click(c.querySelector('.new-key'));
     await flushTurns();
@@ -220,13 +220,10 @@ describe('making a key', () => {
     // Back again, with the key on screen.
     await untilPopstate(() => window.history.back(), 'Back with the key shown');
     expect(c.querySelector('.key-value')?.textContent).toBe(VALUE);
-    expect(window.location.pathname + window.location.hash).toBe('/secrets#keys');
-    // Another view of the same page, by its address.
-    await act(async () => {
-      window.history.replaceState(null, '', '/secrets');
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
-    });
-    expect(c.querySelector('[data-secret="model/anthropic"]')).not.toBeNull();
+    expect(window.location.pathname).toBe('/keys');
+    // Another page, by its link.
+    await click(c.querySelector('.side-links a[href="/models"]'));
+    expect(window.location.pathname).toBe('/keys');
     expect(c.querySelector('.key-value')?.textContent).toBe(VALUE);
     expect(unload()).toBe(true);
     // After Done, the page can be left.
@@ -240,7 +237,7 @@ describe('making a key', () => {
   it('a make that is refused holds nothing', async () => {
     service(NEW, ALL, (m) => (m === 'POST' ? json({ error: 'too many keys' }, 409) : undefined));
     window.history.replaceState(null, '', '/');
-    window.history.pushState(null, '', '/secrets#keys');
+    window.history.pushState(null, '', '/keys');
     const c = await open();
     await click(c.querySelector('.new-key'));
     await flushTurns();
@@ -260,7 +257,7 @@ describe('making a key', () => {
       return real(u, i);
     });
     window.history.replaceState(null, '', '/');
-    window.history.pushState(null, '', '/secrets#keys');
+    window.history.pushState(null, '', '/keys');
     const c = await open();
     await click(c.querySelector('.new-key'));
     await flushTurns();
@@ -320,36 +317,44 @@ describe('making a key', () => {
   });
 });
 
+// A row's values, by the headings of the list: what it may, what it may not,
+// its cost and calls of the week, and when it was last used.
+const values = (c: HTMLElement, id: string) => [...row(c, id).querySelectorAll('.row-d')].map((x) => x.textContent);
+const lines = (c: HTMLElement, id: string) => values(c, id).slice(0, 2);
+
 describe('the list', () => {
   it('is the tree it is, with agents, sign-ins and the root told apart', async () => {
     service(NEW);
     const c = await open();
-    const kinds = [...c.querySelectorAll('.key-row')].map((r) => [r.getAttribute('data-key'), r.getAttribute('data-kind')]);
+    const kinds = [...c.querySelectorAll('[data-key]')].map((r) => [r.getAttribute('data-key'), r.querySelector('.row-ic [role="img"]')?.getAttribute('aria-label')]);
     expect(kinds).toEqual([
-      [ROOT.id, 'root'],
-      [CHILD.id, 'API key'],
-      [NONE.id, 'API key'],
-      [AGENT.id, 'agent'],
-      [SIGNIN.id, 'sign-in'],
+      [ROOT.id, 'The root key'],
+      [CHILD.id, 'An API key'],
+      [NONE.id, 'An API key'],
+      [AGENT.id, "An agent's key"],
+      [SIGNIN.id, 'A cockpit sign-in'],
     ]);
-    // Every key below the root sits in the root's own list.
-    expect(row(c, CHILD.id).closest('.key-level')?.closest('.key-node')?.querySelector('.key-row')?.getAttribute('data-key')).toBe(ROOT.id);
+    // Every key below the root is set in under it.
+    const main = (id: string) => row(c, id).querySelector('.row-main') as HTMLElement;
+    expect(main(ROOT.id).style.paddingLeft).toBe('');
+    expect(main(CHILD.id).style.paddingLeft).not.toBe('');
     expect(keyTree(ALL).map((n) => [n.k.id, n.below.map((b) => b.k.id)])).toEqual([[ROOT.id, [CHILD.id, NONE.id, AGENT.id, SIGNIN.id]]]);
-    expect(row(c, AGENT.id).textContent).toContain('The key of agent a_0123456789abcdef. It has no value');
-    expect(row(c, SIGNIN.id).textContent).toContain(`It holds first key, ${ROOT.id} in a browser and has no lines of its own`);
-    expect(row(c, SIGNIN.id).querySelector('.key-change')).toBeNull();
-    expect(row(c, SIGNIN.id).textContent).toContain('This cockpit is signed in with it.');
-    expect(row(c, ROOT.id).textContent).toContain('This cockpit acts with it, through its sign-in.');
-    expect(row(c, ROOT.id).textContent).not.toContain('signed in with it');
-    expect(row(c, CHILD.id).querySelector('.key-from')?.textContent).toBe(`Inside what first key, ${ROOT.id} allows.`);
+    // A sign-in has no lines of its own to change.
+    expect(row(c, SIGNIN.id).querySelector('.act-edit')).toBeNull();
+    // The rest is behind the info icon: its id, and the keys above it.
+    await click(row(c, CHILD.id).querySelector('.act-info'));
+    expect(c.querySelector('.info-panel code')?.textContent).toBe(CHILD.id);
+    expect(c.querySelector('.info-panel')?.textContent).toContain(`first key, ${ROOT.id}`);
+    await click(row(c, AGENT.id).querySelector('.act-info'));
+    expect(c.querySelector('.info-panel')?.textContent).toContain('It has no value');
   });
 
   it('says no allow and an empty allow apart', async () => {
     service(NEW);
     const c = await open();
-    expect(row(c, AGENT.id).querySelector('.key-policy')?.textContent).toBe('Keeps everything the keys above it allow.');
-    expect(row(c, NONE.id).querySelector('.key-policy')?.textContent).toBe('Allows nothing.');
-    expect(row(c, CHILD.id).querySelector('.key-policy')?.textContent).toBe('Allows only: read. May not change permissions.');
+    expect(lines(c, AGENT.id)).toEqual(['all its maker may', '—']);
+    expect(lines(c, NONE.id)).toEqual(['nothing', '—']);
+    expect(lines(c, CHILD.id)).toEqual(['read', 'change permissions']);
     expect(policyWords(undefined)).toEqual(['Its lines cannot be read, so it allows nothing.']);
     expect(policyWords({ allow: [{ action: 'read' }, { what: 'odd' } as never] })).toEqual(['Allows only: read and {"what":"odd"}.']);
   });
@@ -357,9 +362,13 @@ describe('the list', () => {
   it("shows a week's cost on a row, and says what is not counted, never as $0", async () => {
     const s = service(NEW);
     const c = await open();
-    expect(row(c, AGENT.id).querySelector('.key-cost')?.textContent).toBe('Its turns this week: ≥$1.25, 9 model calls, 2 not counted in full: 2 x (no known price).');
-    expect(row(c, CHILD.id).querySelector('.key-cost')?.textContent).toBe('Work it started this week: cost not known, 3 model calls, 3 not counted in full: 2 y (priced in part), 1 (no usage in the reply).');
-    expect(row(c, NONE.id).querySelector('.key-cost')).toBeNull();
+    const cost = (id: string) => values(c, id).slice(2, 4);
+    const missed = (id: string) => row(c, id).querySelectorAll('.row-d')[2].querySelector('[title]')?.getAttribute('title');
+    expect(cost(AGENT.id)).toEqual(['≥$1.25', '9']);
+    expect(missed(AGENT.id)).toBe('2 of 9 not counted in full: 2 x (no known price)');
+    expect(cost(CHILD.id)).toEqual(['not known', '3']);
+    expect(missed(CHILD.id)).toBe('3 of 3 not counted in full: 2 y (priced in part), 1 (no usage in the reply)');
+    expect(cost(NONE.id)).toEqual(['—', '—']);
     expect(c.querySelector('.pg-main')?.textContent).not.toContain('$0');
     const asked = s.calls.filter((x) => x.path.startsWith('/api/v0/costs')).map((x) => new URL(x.path, BASE).searchParams.get('by'));
     expect(asked.sort()).toEqual(['acting_key', 'starting_key']);
@@ -403,7 +412,7 @@ describe('reading costs', () => {
 
 describe('changing lines', () => {
   async function edit(c: HTMLElement, id: string, text: string) {
-    await click(row(c, id).querySelector('.key-change'));
+    await click(row(c, id).querySelector('.act-edit'));
     await type(row(c, id).querySelector('[name="lines"]'), text);
   }
   const save = (c: HTMLElement, id: string) => click(row(c, id).querySelector('.key-save'));
@@ -418,7 +427,7 @@ describe('changing lines', () => {
     expect(patch.path).toBe(`/api/v0/keys/${CHILD.id}`);
     expect(patch.body).toEqual({ version: 3, policy: { allow: [{ action: 'read', on: 'Agent::Ghost' }] } });
     expect(row(c, CHILD.id).querySelector('.key-warnings')?.textContent).toBe('Agent::Ghost names no agent yet');
-    expect(row(c, CHILD.id).querySelector('.key-policy')?.textContent).toBe('Allows only: read on agent Ghost.');
+    expect(lines(c, CHILD.id)).toEqual(['read on agent Ghost', '—']);
   });
 
   it('a 409 shows the API words and the lines in force, keeps what was typed, and Save then sends their version', async () => {
@@ -446,7 +455,7 @@ describe('revoking a key', () => {
   it('shows what ends and what goes on before it asks, and opens a turn that goes on', async () => {
     const s = service(NEW);
     const c = await open();
-    await click(row(c, ROOT.id).querySelector('.key-revoke'));
+    await click(row(c, ROOT.id).querySelector('.act-remove'));
     await flushTurns();
     expect(s.calls.some((x) => x.path === `/api/v0/keys/${ROOT.id}/made`)).toBe(true);
     expect(ask(c)?.querySelector('.key-ends')?.textContent).toContain(`key ci, ${CHILD.id}; agent Writer`);
@@ -462,11 +471,11 @@ describe('revoking a key', () => {
   it("an agent's key says the agent's work ends, then revokes and reads the list again", async () => {
     const s = service(NEW);
     const c = await open();
-    await click(row(c, AGENT.id).querySelector('.key-revoke'));
+    await click(row(c, AGENT.id).querySelector('.act-remove'));
     await flushTurns();
     expect(ask(c)?.textContent).toContain("It is the key of agent Writer: the agent's work ends, and it takes no new turn.");
     expect(ask(c)?.textContent).not.toContain('signed in');
-    await click([...ask(c)!.querySelectorAll('button')].find((b) => b.textContent === 'Revoke')!);
+    await click([...ask(c)!.querySelectorAll('button')].find((b) => b.textContent === 'Remove')!);
     await flushTurns();
     expect(s.calls.filter((x) => x.method === 'DELETE').map((x) => x.path)).toEqual([`/api/v0/keys/${AGENT.id}`]);
     expect(row(c, AGENT.id)).toBeNull();
@@ -507,12 +516,11 @@ describe('a service older than 0.7.3', () => {
     expect(takesKeyPolicy(undefined)).toBe(false);
   });
 
-  it('shows the Secrets page as before, at the keys address too, and never reads the keys', async () => {
+  it('has no API keys page in the nav, and never reads the keys', async () => {
     const { calls } = service(OLDER);
-    const c = await open('#keys');
-    expect([...c.querySelectorAll('[data-part]')].map((x) => x.textContent)).toEqual(['Models']);
-    expect(c.querySelector('[data-secret="model/anthropic"]')).not.toBeNull();
+    const c = await open();
+    expect(c.querySelector('.side-links a[href="/keys"]')).toBeNull();
+    expect(c.querySelector('.new-key')).toBeNull();
     expect(calls.some((x) => x.path.startsWith('/api/v0/keys') || x.path.startsWith('/api/v0/costs'))).toBe(false);
-    expect(window.location.hash).toBe('');
   });
 });

@@ -12,7 +12,9 @@ import { ColHead } from './PageFrame';
 import { RunnersState } from './RunnersList';
 import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
+import { MachineIcon, Status } from './Icons';
 import { Notice } from './Notice';
+import { Row, RowAction, Rows } from './Row';
 import { cantCheck, ineligibleWords, loginOf } from './SignInDot';
 import { useWorkspaces, WorkspacesApi, WorkspacesTable } from './Workspaces';
 import { FolderInfo } from '../data/folders';
@@ -110,7 +112,7 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
       {runners === null && <p className="empty runners-none">This service keeps no machines.</p>}
       {error && <Notice kind="error">{error}</Notice>}
       {runners && (
-        <MachinesTable runners={runners} selected={shown?.id} onSelect={setPicked} setTurnsAtOnce={setTurnsAtOnce} onSet={reload} />
+        <MachinesTable runners={runners} selected={shown?.id} onSelect={setPicked} setTurnsAtOnce={setTurnsAtOnce} onSet={reload} onRemove={actions?.remove} onRemoved={after} />
       )}
     </>
   );
@@ -120,8 +122,6 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
     <RunnerDetail
       key={shown.id}
       r={shown}
-      actions={actions}
-      onDone={after}
       folders={foldersOf(shown)}
       commands={commands && { list: cmdsOf(shown), taskOf, stop: onStopCommand }}
       workspaces={
@@ -132,56 +132,77 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
   return { list, detail, queue: <Queue queue={queue} /> };
 }
 
-// The machines, one row each: online, its CLIs logged in, its turns at once
-// (set here), and its delegated turns busy and waiting. A click picks one.
+// The machines, one row each: its CLIs logged in, its turns at once (set
+// here), and its delegated turns busy and waiting. A click picks one. One that
+// is offline can be removed.
 const MachinesTable: React.FC<{
   runners: RunnerInfo[];
   selected?: string;
   onSelect: (id: string) => void;
   setTurnsAtOnce?: (id: string, n: number | null) => Promise<unknown>;
   onSet?: () => void;
-}> = ({ runners, selected, onSelect, setTurnsAtOnce, onSet }) => {
+  onRemove?: (id: string) => Promise<unknown>;
+  onRemoved: () => void;
+}> = ({ runners, selected, onSelect, setTurnsAtOnce, onSet, onRemove, onRemoved }) => {
+  // Remove asks first: its sessions take no more turns after it.
+  const [removing, setRemoving] = useState<RunnerInfo | null>(null);
   if (runners.length === 0) return <p className="empty runners-none">No machines yet. Run <code>agentbus join</code> on one.</p>;
   return (
-    <table className="grid rn-machines" aria-label="Machines">
-      <thead>
-        <tr>
-          <th>Machine</th>
-          <th>Seen</th>
-          <th>Logged in</th>
-          <th title="Turns agents started that it runs at once">Turns at once</th>
-          <th>Busy</th>
-          <th>Waiting</th>
-        </tr>
-      </thead>
-      <tbody>
+    <>
+      <Rows label="Machines" className="rn-machines" columns={['Logged in', 'Turns at once', 'Busy', 'Waiting']}>
         {runners.map((r) => {
-          const on = selected === r.id;
           const inCLIs = r.harnesses.filter((h) => h.found && loginOf(h) === 'yes').map((h) => harnessName(h.name));
           const connector = r.role === 'connector';
           return (
-            <tr key={r.id} data-runner={r.id} className={`ev${on ? ' sel' : ''}${r.online ? '' : ' off'}`} aria-current={on} onClick={() => onSelect(r.id)}>
-              <td>
-                <i className={`rn-dot ${r.online ? 'online' : 'offline'}`} aria-label={r.online ? 'online' : 'offline'} />
-                <Button kind="link" className="rn-name" onClick={() => onSelect(r.id)} title={r.id}>
-                  {r.name}
-                </Button>
-                {r.older_protocol ? <div className="note bad">runs an older AgentBus</div> : null}
-              </td>
-              <td className="t">{r.online ? STATE.online : `${STATE.offline} · ${formatAgo(r.last_seen) || 'never'}`}</td>
-              <td className="dim">{connector ? 'connector' : inCLIs.length > 0 ? inCLIs.join(', ') : 'none'}</td>
-              <td onClick={(e) => e.stopPropagation()}>
-                {connector ? <span className="dim">—</span> : <TurnsAtOnce r={r} set={setTurnsAtOnce} onSet={onSet} />}
-              </td>
-              <td className="t">{r.delegated?.busy ?? '—'}</td>
-              <td className="t">{r.delegated?.waiting ?? '—'}</td>
-            </tr>
+            <Row
+              key={r.id}
+              data-runner={r.id}
+              icon={<MachineIcon />}
+              name={r.name}
+              status={<MachineStatus r={r} />}
+              line={connector ? 'connector' : undefined}
+              on={selected === r.id}
+              onSelect={() => onSelect(r.id)}
+              data={[
+                inCLIs.join(', ') || undefined,
+                connector ? undefined : (
+                  <span onClick={(e) => e.stopPropagation()}>
+                    <TurnsAtOnce r={r} set={setTurnsAtOnce} onSet={onSet} />
+                  </span>
+                ),
+                r.delegated?.busy,
+                r.delegated?.waiting,
+              ]}
+              actions={onRemove && !r.online && <RowAction act="remove" name={r.name} onClick={() => setRemoving(r)} />}
+            />
           );
         })}
-      </tbody>
-    </table>
+      </Rows>
+      {removing && onRemove && (
+        <ConfirmDialog
+          className="rn-remove-ask"
+          title={`Remove ${removing.name}?`}
+          line="It gets no more work, and its sessions take no more turns. Its record stays."
+          action="Remove"
+          busyAction="Removing…"
+          onConfirm={async () => {
+            await onRemove(removing.id);
+            onRemoved();
+          }}
+          onClose={() => setRemoving(null)}
+        />
+      )}
+    </>
   );
 };
+
+// What is wrong with a machine, if anything.
+const MachineStatus: React.FC<{ r: RunnerInfo }> = ({ r }) =>
+  !r.online ? (
+    <Status state="offline" reason={`Offline, last seen ${formatAgo(r.last_seen) || 'never'}`} />
+  ) : r.older_protocol ? (
+    <Status state="refused" reason="It runs an older AgentBus" />
+  ) : null;
 
 // TurnsAtOnce is one machine's turns at once: the number, which the person
 // may change (1 to 64), and Default, which returns it to the machine's own
@@ -460,21 +481,11 @@ function overlayWords(o: boolean | string | undefined): string | undefined {
 
 const RunnerDetail: React.FC<{
   r: RunnerInfo;
-  actions?: RunnerActions;
-  onDone: () => void;
   folders: FolderInfo[];
   workspaces?: RunnerWorkspaces;
   commands?: { list: ApiCommand[]; taskOf?: (workspace: string) => string | undefined; stop?: (id: string) => Promise<'stopping' | 'not-running'> };
-}> = ({ r, actions, onDone, folders, workspaces, commands }) => {
+}> = ({ r, folders, workspaces, commands }) => {
   const connector = r.role === 'connector';
-  // Remove asks first: its sessions take no more turns after it.
-  const [asking, setAsking] = useState(false);
-  useEffect(() => setAsking(false), [r.id]);
-  const remove = async () => {
-    if (!actions) return;
-    await actions.remove(r.id);
-    onDone();
-  };
   const chips = (xs: string[], none: string) =>
     xs.length ? xs.map((x) => <span key={x} className="rn-chip">{x}</span>) : <span className="dim">{none}</span>;
   const overlay = overlayWords(r.copies?.overlay);
@@ -483,28 +494,21 @@ const RunnerDetail: React.FC<{
     <ColHead
       title={
         <>
-          <i className={`rn-dot ${r.online ? 'online' : 'offline'}`} />
           {r.name}
+          <MachineStatus r={r} />
         </>
       }
       sub={connector ? 'connector' : 'machine'}
     />
     <div className="colbody pg-body rn-detail" data-runner={r.id}>
       <div className="tab-sum">
-        <b className={r.online ? 'ok' : 'dim'}>{r.online ? STATE.online : STATE.offline}</b>
-        {/* Online says it was seen in the last minute. */}
         {!r.online && (
           <>
-            <Sep />
-            last seen {formatAgo(r.last_seen) || 'never'}
+            {STATE.offline}, last seen {formatAgo(r.last_seen) || 'never'}
+            {r.reported_at && <Sep />}
           </>
         )}
-        {r.reported_at && (
-          <>
-            <Sep />
-            reported {formatAgo(r.reported_at) || 'now'}
-          </>
-        )}
+        {r.reported_at && <>reported {formatAgo(r.reported_at) || 'now'}</>}
       </div>
       {r.older_protocol ? (
         <Notice kind="error">This machine runs an older AgentBus. It takes no work until it is updated there.</Notice>
@@ -630,25 +634,6 @@ const RunnerDetail: React.FC<{
           {commands && <CommandsTable commands={commands.list} taskOf={commands.taskOf} onStop={commands.stop} />}
           <WorkspacesTable rows={workspaces.rows} taskOf={workspaces.taskOf} folders={workspaces.folders} close={workspaces.close} closing={workspaces.closing} stalled={workspaces.stalled} onClosing={workspaces.onClosing} outcome={workspaces.outcome} onClosed={workspaces.onClosed} />
         </>
-      )}
-      {actions && !r.online && (
-        <p className="rn-remove">
-          <Button kind="secondary" className="rn-remove-go" onClick={() => setAsking(true)}>
-            Remove
-          </Button>{' '}
-          <span className="dim">Offline. Remove takes it off this list.</span>
-        </p>
-      )}
-      {asking && (
-        <ConfirmDialog
-          className="rn-remove-ask"
-          title={`Remove ${r.name}?`}
-          line="It gets no more work, and its sessions take no more turns. Its record stays."
-          action="Remove"
-          busyAction="Removing…"
-          onConfirm={remove}
-          onClose={() => setAsking(false)}
-        />
       )}
     </div>
     </>

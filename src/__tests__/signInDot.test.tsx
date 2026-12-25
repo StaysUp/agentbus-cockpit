@@ -2,7 +2,7 @@
 // A sign-in dot on each saved agent, and beside the picker near Send: green
 // when it can run, yellow when it cannot yet. An agent on a plan reads its
 // tool's own sign-in from what the machines report; one on a key reads the
-// secrets. A click opens Machines for a plan, Secrets for a key.
+// secrets. A click opens Machines for a plan, Models for a key.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -79,9 +79,9 @@ function source(secrets: SecretStatus[] = NONE, agents: () => SavedAgent[] = () 
 }
 
 
-const rowDot = (c: HTMLElement, id: string) => c.querySelector(`#agents [data-agent="${id}"] .signin-dot`) as HTMLElement | null;
+const rowDot = (c: HTMLElement, id: string) => c.querySelector(`#agents [data-agent="${id}"]  [data-state]`) as HTMLElement | null;
 // The session's agent's dot, beside its name in the conversation's header.
-const sendDot = (c: HTMLElement) => c.querySelector('#c-head .c-agent .signin-dot') as HTMLElement | null;
+const sendDot = (c: HTMLElement) => c.querySelector('#c-head .c-agent [data-state]') as HTMLElement | null;
 
 afterEach(() => {
   unmountAll();
@@ -127,21 +127,21 @@ describe('signInOf', () => {
     const unknown = [{ ...MACHINES[0], harnesses: [{ name: 'claude', found: true, login: 'unknown' }] }];
     expect(signInOf(claude, NONE, unknown)).toBeUndefined();
   });
-  it('is green for an OpenRouter agent with its key set in Secrets, and asks to set again one that cannot be used', () => {
-    expect(signInOf(router, NONE)).toEqual({ ok: false, title: 'OpenRouter key is not set — open Secrets to add it' });
+  it('is green for an OpenRouter agent with its key set in Models, and asks to set again one that cannot be used', () => {
+    expect(signInOf(router, NONE)).toEqual({ ok: false, title: 'OpenRouter key is not set: add it in Models' });
     expect(signInOf(router, OR_SET)).toEqual({ ok: true, title: 'OpenRouter key is set' });
     expect(signInOf(router, [{ name: 'model/openrouter', set: true, unusable: true }])).toEqual({
       ok: false,
-      title: 'OpenRouter key cannot be used — set it again in Secrets',
+      title: 'OpenRouter key cannot be used: set it again in Models',
     });
     // Another secret is not its key.
     expect(signInOf(router, [{ name: 'model/anthropic', set: true }])?.ok).toBe(false);
     expect(signInOf(router, undefined)).toBeUndefined();
     expect(signInOf(router, null)).toBeUndefined();
   });
-  it('shows an api agent from its vendor key in Secrets', () => {
+  it('shows an api agent from its vendor key in Models', () => {
     const api = { ...claude, access: 'api' };
-    expect(signInOf(api, NONE)).toEqual({ ok: false, title: 'Anthropic API key is not set — open Secrets to add it' });
+    expect(signInOf(api, NONE)).toEqual({ ok: false, title: 'Anthropic API key is not set: add it in Models' });
     expect(signInOf(api, [{ name: 'model/anthropic', set: true }])).toEqual({ ok: true, title: 'Anthropic API key is set' });
     expect(signInOf(api, undefined)).toBeUndefined();
   });
@@ -153,36 +153,31 @@ describe('the sign-in dot in the cockpit', () => {
     src.listRunners = async () => [{ ...MACHINES[0], online: false }];
     const r = await render(<App dataSource={src} />);
     await until(() => rowDot(r.container, 'claude') !== null, 'the dot');
-    expect(rowDot(r.container, 'claude')?.getAttribute('data-signin')).toBe('no');
+    expect(rowDot(r.container, 'claude')).not.toBeNull();
     expect(rowDot(r.container, 'claude')?.getAttribute('title')).toBe('Claude Code has no online signed-in machine; mac is offline');
   });
 
-  it('marks each saved agent green or yellow, with a title that says which', async () => {
+  it('marks only an agent that cannot run, with why', async () => {
     const { src } = source();
     const r = await render(<App dataSource={src} />);
-    await until(() => rowDot(r.container, 'codex') !== null, 'the dots');
-    const ok = rowDot(r.container, 'claude')!;
-    expect(ok.getAttribute('data-signin')).toBe('ok');
-    expect(ok.classList.contains('pending')).toBe(false);
-    expect(ok.getAttribute('title')).toBe('Claude Code is signed in on mac');
+    await until(() => rowDot(r.container, 'codex') !== null, 'the status');
+    expect(rowDot(r.container, 'claude')).toBeNull();
     const no = rowDot(r.container, 'codex')!;
-    expect(no.getAttribute('data-signin')).toBe('no');
-    expect(no.classList.contains('pending')).toBe(true);
     expect(no.getAttribute('title')).toBe('Codex is not signed in on mac');
-    expect(rowDot(r.container, 'or')!.getAttribute('data-signin')).toBe('no');
+    expect(no.getAttribute('aria-label')).toBe('Codex is not signed in on mac');
+    expect(rowDot(r.container, 'or')).not.toBeNull();
     // No Connect button on agents.
     expect([...r.container.querySelectorAll('#agents button')].some((b) => /connect/i.test(b.textContent ?? ''))).toBe(false);
   });
 
-  it('turns an OpenRouter agent green when its key is set in Secrets', async () => {
+  it('says nothing of an OpenRouter agent when its key is set in Models', async () => {
     const { src } = source(OR_SET);
     const r = await render(<App dataSource={src} />);
-    await until(() => rowDot(r.container, 'or') !== null, 'the dot');
-    expect(rowDot(r.container, 'or')!.getAttribute('data-signin')).toBe('ok');
-    expect(rowDot(r.container, 'or')!.getAttribute('title')).toBe('OpenRouter key is set');
+    await until(() => rowDot(r.container, 'codex') !== null, 'the status');
+    expect(rowDot(r.container, 'or')).toBeNull();
   });
 
-  it('opens Secrets when clicked, without picking the agent', async () => {
+  it('opens Models when clicked, without picking the agent', async () => {
     const { src, listSecrets } = source();
     const r = await render(<App dataSource={src} />);
     await until(() => rowDot(r.container, 'codex') !== null, 'the dots');
@@ -192,10 +187,9 @@ describe('the sign-in dot in the cockpit', () => {
     const reads = listSecrets.mock.calls.length;
     await click(rowDot(r.container, 'or'));
     await flush();
-    // An OpenRouter agent's dot opens Secrets, where its key is set.
-    expect(window.location.pathname).toBe('/secrets');
-    await until(() => r.container.querySelector('[data-secret="model/openrouter"]') !== null, 'the Secrets page');
-    expect(r.container.querySelector('[data-part="models"]')!.getAttribute('aria-current')).toBe('true');
+    // An OpenRouter agent's status opens Models, where its key is set.
+    expect(window.location.pathname).toBe('/models');
+    expect(r.container.querySelector('#page[aria-label="Models"]')).not.toBeNull();
     // Back on the cockpit, the secrets are read again.
     await act(async () => {
       window.history.replaceState(null, '', '/');
@@ -207,32 +201,32 @@ describe('the sign-in dot in the cockpit', () => {
     expect(r.container.querySelector('#agents [data-agent="codex"]')!.classList.contains('on')).toBe(true);
   });
 
-  it('reads the secrets again on coming back, so a key set in Secrets shows', async () => {
+  it('reads the secrets again on coming back, so a key set in Models shows', async () => {
     let secrets: SecretStatus[] = NONE;
     const { src } = source();
     src.listSecrets = async () => secrets;
     const r = await render(<App dataSource={src} />);
     await until(() => rowDot(r.container, 'or') !== null, 'the dot');
-    expect(rowDot(r.container, 'or')!.getAttribute('data-signin')).toBe('no');
+    expect(rowDot(r.container, 'or')).not.toBeNull();
     await click(rowDot(r.container, 'or'));
     await flush();
-    expect(window.location.pathname).toBe('/secrets');
-    // The key is now set in Secrets: the secrets read says so.
+    expect(window.location.pathname).toBe('/models');
+    // The key is now set in Models: the secrets read says so.
     secrets = OR_SET;
     await act(async () => {
       window.history.replaceState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    await until(() => rowDot(r.container, 'or')?.getAttribute('data-signin') === 'ok', 'the dot turning green');
-    // And removed: the read says so, and the dot turns yellow again.
-    await click(rowDot(r.container, 'or'));
+    await until(() => rowDot(r.container, 'codex') !== null && rowDot(r.container, 'or') === null, 'the status going');
+    // And removed: the read says so, and the status is back.
+    await click(r.container.querySelector('.side-links a[href="/models"]'));
     await flush();
     secrets = NONE;
     await act(async () => {
       window.history.replaceState(null, '', '/');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    await until(() => rowDot(r.container, 'or')?.getAttribute('data-signin') === 'no', 'the dot turning yellow');
+    await until(() => rowDot(r.container, 'or') !== null, 'the status coming back');
   });
 
   it('opens Settings on its first part from the Settings link', async () => {
@@ -244,7 +238,7 @@ describe('the sign-in dot in the cockpit', () => {
       link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
     });
     await flush();
-    expect(r.container.querySelector('[data-part="agents"]')!.getAttribute('aria-current')).toBe('true');
+    expect(r.container.querySelector('[data-part="apply"]')!.getAttribute('aria-current')).toBe('true');
   });
 
   it('shows the session’s agent’s dot beside its name in the header', async () => {
@@ -252,9 +246,9 @@ describe('the sign-in dot in the cockpit', () => {
     // A plan agent's dot opens Machines, where each machine's login is.
     const r = await render(<App dataSource={src} />);
     await until(() => sendDot(r.container) !== null, 'the send-box dot');
-    expect(sendDot(r.container)!.getAttribute('data-signin')).toBe('no');
+    expect(sendDot(r.container)).not.toBeNull();
     expect(sendDot(r.container)!.getAttribute('title')).toBe('Codex is not signed in on mac');
-    expect(r.container.querySelector('#c-reply .signin-dot')).toBeNull();
+    expect(r.container.querySelector('#c-reply .c-agent [data-state]')).toBeNull();
     await click(sendDot(r.container));
     await flush();
     expect(window.location.pathname).toBe('/machines');
@@ -276,8 +270,8 @@ describe('the sign-in card of a plan agent', () => {
       <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={AGY} />,
     );
     await flush();
-    const card = container.querySelector('.own-signin[data-harness="agy"]');
-    expect(card?.querySelector('.cs-status')?.textContent).toBe("can't check");
+    const card = container.querySelector('.sign-in-row [data-harness="agy"]');
+    expect(card?.querySelector('[data-state]')?.getAttribute('aria-label')).toMatch(/^Can't check/);
     expect(card?.textContent).not.toContain('no report');
   });
 });

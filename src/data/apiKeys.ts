@@ -230,6 +230,17 @@ export function policyWords(p: KeyPolicy | undefined): string[] {
   return out;
 }
 
+// A key's own lines as two values, for a row's columns: what it may do, and
+// what it may not.
+export function policyParts(p: KeyPolicy | undefined): { allow: string; forbid?: string } {
+  const part = (v: unknown): string | undefined => {
+    if (v === undefined) return undefined;
+    if (!Array.isArray(v)) return JSON.stringify(v);
+    return v.map(ruleWords).join(', ');
+  };
+  return { allow: (part(p?.allow) ?? 'all its maker may') || 'nothing', forbid: part(p?.forbid) || undefined };
+}
+
 // What a 403 a policy gave carries: the line that refused, with its key.
 // Any other refusal has no rule.
 export const ruleOf = (body: unknown): string | undefined => {

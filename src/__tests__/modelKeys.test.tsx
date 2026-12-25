@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// The Secrets page: every model key and the GitHub token listed whether set
-// or not, set and remove only, and a typed value never shown again.
+// The Models page: the model keys that are set, one made with "+ New",
+// replaced and removed, and a typed value never shown again.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SecretsApi, SecretsPage } from '../components/SecretsPage';
+import { ModelsPage } from '../components/ModelsPage';
+import { SecretsApi } from '../components/SecretField';
 import { pageOf } from '../page';
 import { SecretSetter, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
@@ -50,8 +51,21 @@ async function type(input: HTMLInputElement, value: string) {
 }
 
 const row = (c: HTMLElement, name: string) => c.querySelector(`[data-secret="${name}"]`) as HTMLElement | null;
-const state = (c: HTMLElement, name: string) => row(c, name)?.querySelector('.cs-status')?.textContent;
-const field = (c: HTMLElement) => c.querySelector('.secret-row input[type="password"]') as HTMLInputElement | null;
+// Its data, by the headings of the list.
+const data = (c: HTMLElement, name: string) => [...row(c, name)!.querySelectorAll('.row-d')].map((x) => x.textContent);
+const field = (c: HTMLElement) => c.querySelector('input[type="password"]') as HTMLInputElement | null;
+// "+ New", with the vendor picked.
+async function openNew(c: HTMLElement, label: string) {
+  await click(c.querySelector('.new-model'));
+  await click(c.querySelector('[role="dialog"] [aria-haspopup="listbox"]'));
+  await click([...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes(label)));
+}
+async function submit(c: HTMLElement) {
+  await act(async () => {
+    c.querySelector('[role="dialog"]')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  await flush();
+}
 
 afterEach(() => {
   unmountAll();
@@ -59,47 +73,51 @@ afterEach(() => {
 });
 
 async function page(api: SecretsApi) {
-  window.history.replaceState(null, '', '/secrets');
-  const r = await render(<SecretsPage api={api} onBack={() => undefined} />);
+  window.history.replaceState(null, '', '/models');
+  const r = await render(<ModelsPage api={api} nav={{}} />);
   await flush();
   return r.container;
 }
 
-describe('the Secrets page', () => {
+describe('the Models page', () => {
   it('is its own address', () => {
-    expect(pageOf('/secrets')).toBe('secrets');
+    expect(pageOf('/models')).toBe('models');
+    // No old address is kept.
+    expect(pageOf('/secrets')).toBe('cockpit');
   });
 
-  it('lists every model key, set or not, with when and by whom, and asks to set again one that cannot be used', async () => {
+  it('lists the keys that are set, with when and by whom, and says what is wrong with one that cannot be used', async () => {
     const { api } = fakeControl([
       { name: 'model/anthropic', set: true, set_at: '2026-12-20T08:00:00Z', set_by: PERSON, version: '1' },
       { name: 'model/openai', set: true, unusable: true, version: '2' },
     ]);
     const c = await page(api);
-    const names = [...c.querySelectorAll('.secret-row')].map((x) => x.getAttribute('data-secret'));
-    expect(names).toEqual(['model/anthropic', 'model/openai', 'model/gemini', 'model/openrouter', 'model/xai']);
-    expect(state(c, 'model/anthropic')).toBe('set');
-    expect(row(c, 'model/anthropic')?.querySelector('.cs-until')?.textContent).toBe(`since ${formatWhen('2026-12-20T08:00:00Z')}, by first key`);
-    expect(state(c, 'model/openai')).toBe('set it again');
-    expect(row(c, 'model/openai')?.querySelector('.key-replace')?.textContent).toBe('Set again');
-    expect(state(c, 'model/gemini')).toBe('not set');
-    expect(row(c, 'model/gemini')?.querySelector('.key-set')?.textContent).toBe('Set');
-    // No value field until Set is pressed.
+    expect([...c.querySelectorAll('[data-secret]')].map((x) => x.getAttribute('data-secret'))).toEqual(['model/anthropic', 'model/openai']);
+    expect(data(c, 'model/anthropic')).toEqual([formatWhen('2026-12-20T08:00:00Z'), 'first key']);
+    // Nothing is said of a key that works.
+    expect(row(c, 'model/anthropic')!.querySelector('[data-state]')).toBeNull();
+    const bad = row(c, 'model/openai')!.querySelector('[data-state]')!;
+    expect(bad.getAttribute('aria-label')).toContain('cannot be used');
+    expect(bad.getAttribute('title')).toBe(bad.getAttribute('aria-label'));
+    // No value field until Edit is pressed.
     expect(field(c)).toBeNull();
   });
 
-  it('sets a new secret with If-None-Match (no version), and the value is never in the page after sending', async () => {
-    const { api } = fakeControl();
+  it('+ New sets a key with If-None-Match (no version), and the value is never in the page after sending', async () => {
+    const { api } = fakeControl([{ name: 'model/openai', set: true, version: '2' }]);
     const c = await page(api);
-    await click(row(c, 'model/anthropic')!.querySelector('.key-set'));
+    await click(c.querySelector('.new-model'));
+    await click(c.querySelector('[role="dialog"] [aria-haspopup="listbox"]'));
+    // Only a vendor with no key.
+    expect([...document.querySelectorAll('[role="option"]')].map((o) => o.textContent)).not.toContain('OpenAI API key');
+    await click([...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes('Anthropic')));
     const input = field(c)!;
     expect(input.type).toBe('password');
     expect(input.autocomplete).toBe('off');
     await type(input, ` ${FAKE}\n`);
-    await click(c.querySelector('.key-save'));
-    await flush();
-    expect(api.put).toHaveBeenCalledWith('model/anthropic', FAKE, undefined);
-    expect(state(c, 'model/anthropic')).toBe('set');
+    await submit(c);
+    expect(api.put).toHaveBeenCalledWith('model/anthropic', FAKE);
+    expect(row(c, 'model/anthropic')).not.toBeNull();
     expect(field(c)).toBeNull();
     expect(c.innerHTML).not.toContain(FAKE);
   });
@@ -107,32 +125,32 @@ describe('the Secrets page', () => {
   it('replaces a set secret with If-Match on its version', async () => {
     const { api } = fakeControl([{ name: 'model/openrouter', set: true, version: '7' }]);
     const c = await page(api);
-    await click(row(c, 'model/openrouter')!.querySelector('.key-replace'));
+    await click(row(c, 'model/openrouter')!.querySelector('.act-edit'));
     await type(field(c)!, FAKE2);
     await act(async () => {
       field(c)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     });
     await flush();
     expect(api.put).toHaveBeenCalledWith('model/openrouter', FAKE2, '7');
-    expect(state(c, 'model/openrouter')).toBe('set');
+    expect(field(c)).toBeNull();
     expect(c.innerHTML).not.toContain(FAKE2);
   });
 
   it('removes a secret with If-Match, after asking', async () => {
     const { api } = fakeControl([{ name: 'model/gemini', set: true, version: '5' }]);
     const c = await page(api);
-    await click(row(c, 'model/gemini')!.querySelector('.key-remove'));
+    await click(row(c, 'model/gemini')!.querySelector('.act-remove'));
     expect(api.remove).not.toHaveBeenCalled();
     await click(document.querySelector('.confirm-go'));
     await flush();
     expect(api.remove).toHaveBeenCalledWith('model/gemini', '5');
-    expect(state(c, 'model/gemini')).toBe('not set');
+    expect(row(c, 'model/gemini')).toBeNull();
   });
 
   it('on a 412 shows the API words, says it changed elsewhere, reads the list again, and clears the field', async () => {
     const f = fakeControl([{ name: 'model/anthropic', set: true, version: '1' }]);
     const c = await page(f.api);
-    await click(row(c, 'model/anthropic')!.querySelector('.key-replace'));
+    await click(row(c, 'model/anthropic')!.querySelector('.act-edit'));
     // Changed elsewhere meanwhile.
     f.kept.set('model/anthropic', { name: 'model/anthropic', set: true, set_by: OTHER, version: '2' });
     const reads = (f.api.list as ReturnType<typeof vi.fn>).mock.calls.length;
@@ -143,7 +161,7 @@ describe('the Secrets page', () => {
     expect(row(c, 'model/anthropic')?.querySelector('.form-error')?.textContent).toContain('version changed');
     expect(c.querySelector('.secrets-stale')?.textContent).toBe('It changed elsewhere. The list was read again.');
     expect((f.api.list as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(reads);
-    expect(row(c, 'model/anthropic')?.querySelector('.cs-until')?.textContent).toBe('by laptop');
+    expect(data(c, 'model/anthropic')[1]).toBe('laptop');
     // The typed value is gone from the field and the page.
     expect(field(c)?.value).toBe('');
     expect(c.innerHTML).not.toContain(FAKE);
@@ -162,12 +180,11 @@ describe('the Secrets page', () => {
       throw Object.assign(new Error('the value must be one line of 16 to 512 characters with no spaces'), { status: 400 });
     });
     const c = await page(api);
-    await click(row(c, 'model/xai')!.querySelector('.key-set'));
+    await openNew(c, 'xAI');
     await type(field(c)!, 'a b');
-    await click(c.querySelector('.key-save'));
-    await flush();
-    expect(row(c, 'model/xai')?.querySelector('.form-error')?.textContent).toContain('no spaces');
-    expect(state(c, 'model/xai')).toBe('not set');
+    await submit(c);
+    expect(c.querySelector('[role="dialog"] .form-error')?.textContent).toContain('no spaces');
+    expect(row(c, 'model/xai')).toBeNull();
     expect(field(c)?.value).toBe('');
     expect(c.querySelector('.secrets-stale')).toBeNull();
   });
@@ -184,13 +201,13 @@ describe('the Secrets page', () => {
       { name: 'model/xai', set: true, set_at: at, set_by: { kind: 'robot' }, version: '1' },
     ]);
     const c = await page(api);
-    const when = `since ${formatWhen(at)}`;
-    const detail = (name: string) => row(c, name)?.querySelector('.cs-until')?.textContent;
-    expect(detail('model/anthropic')).toBe(`${when}, by first key`);
-    expect(detail('model/openai')).toBe(`${when}, by an API key`);
-    expect(detail('model/gemini')).toBe(`${when}, by an agent`);
-    expect(detail('model/openrouter')).toBe(`${when}, by AgentBus`);
-    expect(detail('model/xai')).toBe(when);
+    const when = formatWhen(at);
+    const detail = (name: string) => data(c, name).join(', ');
+    expect(detail('model/anthropic')).toBe(`${when}, first key`);
+    expect(detail('model/openai')).toBe(`${when}, an API key`);
+    expect(detail('model/gemini')).toBe(`${when}, an agent`);
+    expect(detail('model/openrouter')).toBe(`${when}, AgentBus`);
+    expect(detail('model/xai')).toBe(`${when}, —`);
     expect(c.textContent).not.toContain('[object Object]');
     expect(c.textContent).not.toContain('key_0123456789abcdef');
   });
@@ -210,30 +227,28 @@ describe('the Secrets page', () => {
         finishEarlier = () => outcome === 'fails' ? reject(new Error('old list failed')) : resolve(old);
       });
     });
-    await click(row(c, 'model/anthropic')!.querySelector('.key-set'));
+    await openNew(c, 'Anthropic');
     await type(field(c)!, FAKE);
-    await click(c.querySelector('.key-save'));
-    await flush();
+    await submit(c);
     expect(read).toHaveBeenCalledTimes(2);
 
     // A second write succeeds and the newer read sees both secrets.
-    await click(row(c, 'model/openrouter')!.querySelector('.key-set'));
+    await openNew(c, 'OpenRouter');
     await type(field(c)!, FAKE2);
-    await click(c.querySelector('.key-save'));
-    await flush();
+    await submit(c);
     expect(read).toHaveBeenCalledTimes(3);
-    expect(state(c, 'model/anthropic')).toBe('set');
-    expect(state(c, 'model/openrouter')).toBe('set');
+    expect(row(c, 'model/anthropic')).not.toBeNull();
+    expect(row(c, 'model/openrouter')).not.toBeNull();
 
     // An earlier response must not undo either row or add a stale error.
     await act(async () => finishEarlier());
-    expect(state(c, 'model/anthropic')).toBe('set');
-    expect(state(c, 'model/openrouter')).toBe('set');
+    expect(row(c, 'model/anthropic')).not.toBeNull();
+    expect(row(c, 'model/openrouter')).not.toBeNull();
     expect(c.textContent).not.toContain('old list failed');
   });
 
   it('says so on a service that keeps no secrets', async () => {
     const c = await page({ list: async () => null, put: vi.fn(), remove: vi.fn() });
-    expect(c.textContent).toContain('This service keeps no secrets.');
+    expect(c.textContent).toContain('This service keeps no model keys.');
   });
 });

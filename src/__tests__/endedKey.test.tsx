@@ -184,7 +184,7 @@ describe('a key that stops working in an open tab', () => {
     sessionStorage.setItem('agentbus.mode', 'live');
     sessionStorage.setItem('agentbus.address', ADDR);
     sessionStorage.setItem('agentbus.token', OLD);
-    window.history.replaceState(null, '', '/secrets#keys');
+    window.history.replaceState(null, '', '/keys');
     const { container: c } = await render(<Cockpit />);
     await flushTurns();
     expect(c.querySelector('.pg-main .form-error')?.textContent).toContain(rule);
@@ -204,10 +204,10 @@ describe('a key that stops working in an open tab', () => {
     sessionStorage.setItem('agentbus.mode', 'live');
     sessionStorage.setItem('agentbus.address', ADDR);
     sessionStorage.setItem('agentbus.token', OLD);
-    window.history.replaceState(null, '', '/secrets#keys');
+    window.history.replaceState(null, '', '/keys');
     const { container: c } = await render(<Cockpit />);
     await flushTurns();
-    await click(c.querySelector(`[data-key="${ROOT.id}"] .key-revoke`));
+    await click(c.querySelector(`[data-key="${ROOT.id}"] .act-remove`));
     expect(c.querySelector('.confirm-warn')?.textContent).toContain('This cockpit is signed in with this key.');
     // Watched all the way: once the connect screen is up, the view is gone.
     let readAgain = false;
@@ -266,25 +266,24 @@ describe('integrations and archiving', () => {
     }
   });
 
-  it('a policy that refuses the integrations shows its rule on that view only, beside Models and API keys', async () => {
+  it('a policy that refuses the integrations shows its rule on that page only', async () => {
     const s = service();
     s.on = (p) => (p === '/api/v0/openapi.json' ? json(WITH_BOTH) : p === '/api/v0/packages' ? json({ packages: [] }) : p === '/api/v0/integrations' ? refused(403, FORBID('listIntegrations')) : undefined);
     sessionStorage.setItem('agentbus.mode', 'live');
     sessionStorage.setItem('agentbus.address', ADDR);
     sessionStorage.setItem('agentbus.token', OLD);
-    window.history.replaceState(null, '', '/secrets#integrations');
+    window.history.replaceState(null, '', '/integrations');
     const { container: c } = await render(<Cockpit />);
     await flushTurns();
-    expect([...c.querySelectorAll('[data-part]')].map((x) => x.textContent)).toEqual(['Models', 'Packages', 'Integrations', 'API keys']);
     expect(c.querySelector('.pg-main')?.textContent).toContain(FORBID('listIntegrations'));
     for (const part of ['keys', 'models']) {
-      await click(c.querySelector(`[data-part="${part}"]`));
+      await click(c.querySelector(`.side-links a[href="/${part}"]`));
       await flushTurns();
       expect(c.querySelector('.pg-main')?.textContent).not.toContain('may not listIntegrations');
     }
     expect(c.querySelector('form.connect')).toBeNull();
     s.on = () => refused(401, DENIED);
-    await click(c.querySelector('[data-part="integrations"]'));
+    await click(c.querySelector('.side-links a[href="/integrations"]'));
     await flushTurns();
     expect(c.querySelectorAll('form.connect')).toHaveLength(1);
     expect(c.querySelector('.connect-error')?.textContent).toBe(shown(KEY_REVOKED));

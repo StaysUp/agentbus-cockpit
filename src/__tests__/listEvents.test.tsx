@@ -530,7 +530,7 @@ describe("a failed read of a session's turns", () => {
     await pass(100, 100);
     expect(svc.n('/turns of s1')).toBe(1);
     svc.s.failSessions = ['s1'];
-    await act(async () => (r.container.querySelector('#sessions button[data-session="s2"]') as HTMLElement).click());
+    await act(async () => (r.container.querySelector('#sessions [data-session="s2"]') as HTMLElement).click());
     await pass(300, 100);
     expect(r.container.querySelector('#convo')?.getAttribute('data-session')).toBe('s2');
     svc.s.failSessions = ['s1', 's2'];
@@ -642,7 +642,7 @@ describe('the app opened on Machines', () => {
     expect(svc.n('/runners')).toBeGreaterThanOrEqual(6);
   });
 
-  const machineRow = (r: Rendered, id: string) => r.container.querySelector(`[aria-label="Machines"] tr[data-runner="${id}"]`);
+  const machineRow = (r: Rendered, id: string) => r.container.querySelector(`[aria-label="Machines"] [data-runner="${id}"]`);
 
   it('idle, reads the machines only once a minute, for what has no event', async () => {
     await openMachines();
@@ -714,19 +714,19 @@ describe('the app opened on Machines', () => {
     expect(svc.n('/runners')).toBeGreaterThanOrEqual(6);
   });
 
-  it('a machine that goes silent stays listed, offline; one that comes back shows online with no event', async () => {
+  it('a machine that goes silent stays listed, offline; one that comes back is said to be fine with no event', async () => {
     const r = await openMachines();
-    expect(machineRow(r, 'con_b')!.querySelector('.rn-dot.online')).not.toBeNull();
+    expect(machineRow(r, 'con_b')!.querySelector('[data-state]')).toBeNull();
     const seen = new Date().toISOString();
     await pass(70_000, 5000);
     svc.s.runners = [machine('con_a'), machine('con_b', { online: false, last_seen: seen })];
     svc.push({ kind: 'runner.gone', runner: 'con_b' });
     await pass(1000);
-    expect(machineRow(r, 'con_b')!.querySelector('.rn-dot.offline')).not.toBeNull();
-    expect(machineRow(r, 'con_b')!.textContent).toContain('1 min ago');
+    expect(machineRow(r, 'con_b')!.querySelector('[data-state="offline"]')).not.toBeNull();
+    expect(machineRow(r, 'con_b')!.querySelector('[data-state]')!.getAttribute('aria-label')).toContain('1 min ago');
     svc.s.runners = [machine('con_a'), machine('con_b')];
     await pass(RUNNERS_SLOW_MS + 1000, 5000);
-    expect(machineRow(r, 'con_b')!.querySelector('.rn-dot.online')).not.toBeNull();
+    expect(machineRow(r, 'con_b')!.querySelector('[data-state]')).toBeNull();
   });
 
   it('a machine that goes silent shows though the first read after its event fails', async () => {
@@ -738,7 +738,7 @@ describe('the app opened on Machines', () => {
     svc.s.failRunners = false;
     svc.s.runners = [machine('con_a'), machine('con_b', { online: false })];
     await pass(5000);
-    expect(machineRow(r, 'con_b')!.querySelector('.rn-dot.offline')).not.toBeNull();
+    expect(machineRow(r, 'con_b')!.querySelector('[data-state="offline"]')).not.toBeNull();
   });
 
   it('a machine that asks for work but stopped reporting its CLIs shows so within a minute', async () => {
@@ -841,7 +841,7 @@ describe('the AgentBus card on a page that holds no stream', () => {
 
   it.each([
     ['/apps', NEW_KINDS],
-    ['/secrets', NEW_KINDS],
+    ['/models', NEW_KINDS],
     ['/machines', [] as string[]],
   ])('%s shows the address, not disconnected', async (path, kinds) => {
     svc.s.kinds = [...OLD_KINDS, ...kinds];

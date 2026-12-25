@@ -1,4 +1,4 @@
-// The catalog (PackagesView) lists what each package needs. The rest is
+// The catalog (PackagesPage) lists what each package needs. The rest is
 // agent packages (DESIGN_packages 5.1, 5.2, 6.1): a named, versioned
 // definition an agent can start from. The cockpit lists them, reads one, and
 // creates the agent with POST /api/v0/agents {"from": {...}, ...}. The body's
@@ -8,14 +8,35 @@
 import type { KeyPolicy } from './apiKeys';
 import { AgentFields, WorkspaceMode } from '../types';
 
-// What a package needs, each with how to meet it and whether it is met now,
-// in the service's words. A secret's met is absent for a caller who may not
-// know. policy is the lines an agent made from it gets on its key.
+// How to meet a need, and whether it is met now, in the service's words. how
+// is the long text agents read; short is one line for a person, and url where
+// the step happens, when that is outside AgentBus. Both are absent on an
+// older service.
+interface HowTo {
+  how: string;
+  short?: string;
+  url?: string;
+  // Absent for a caller who may not know.
+  met?: boolean;
+}
+
+// What a package needs. policy is the lines an agent made from it gets on its
+// key.
 export interface PackageNeeds {
-  secret?: { how: string; met?: boolean };
-  runner?: { name: string; how: string; met: boolean }[];
+  secret?: HowTo;
+  runner?: (HowTo & { name: string })[];
   policy?: KeyPolicy;
 }
+
+// One need, with what it is.
+export interface Need extends HowTo {
+  title: string;
+}
+
+export const needsOf = (n: PackageNeeds | undefined): Need[] => [
+  ...(n?.secret ? [{ title: 'Token', ...n.secret }] : []),
+  ...(n?.runner ?? []).map((r) => ({ title: r.name, ...r })),
+];
 
 // One row of GET /api/v0/packages that Add can make.
 export interface CatalogPackage {

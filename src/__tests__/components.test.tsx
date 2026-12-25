@@ -381,7 +381,9 @@ describe('the session card', () => {
     expect(on.tagName).toBe('DIV');
     expect(on.querySelector('.s-id code')!.textContent).toBe('a');
     expect(on.querySelector('.s-id button.copy')).not.toBeNull();
-    const other = r.container.querySelector('button.sess')!;
+    // Both look like rows to pick, and the selected one like the one picked.
+    expect(r.container.querySelector('.sess.on')!.classList.contains('pick')).toBe(true);
+    const other = r.container.querySelector('.sess:not(.on)')!;
     expect(other.querySelector('.s-id')).toBeNull();
     expect(other.querySelector('.s-m')!.textContent).toMatch(/^1\.2k tokens · \d+ days? ago$/);
     expect(other.querySelector('.s-m')!.getAttribute('title')).toMatch(/^2 turns · last active /);

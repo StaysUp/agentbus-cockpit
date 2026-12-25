@@ -913,8 +913,8 @@ describe('The started turn', () => {
         await click(other ?? null);
         want = 's3';
       } else {
-        const codex = Array.from(r.container.querySelectorAll('#agents .agent, .side-chat.agent')).find(
-          (b) => b.querySelector('b')?.textContent?.toLowerCase().includes('codex')
+        const codex = Array.from(r.container.querySelectorAll('#agents .agent')).find(
+          (b) => b.querySelector('.row-name')?.textContent?.toLowerCase().includes('codex')
         );
         await click(codex ?? null);
         // A pick of an agent changes no session: the new session's conversation
@@ -2112,7 +2112,7 @@ describe('Agents', () => {
     const r = await mount(svc);
     await settle();
     await click(r.container.querySelector('#agents [data-agent="codex"]'));
-    await click(r.container.querySelector('#agents [data-agent="codex"] .ag-remove'));
+    await click(r.container.querySelector('#agents [data-agent="codex"] .act-remove'));
     // Remove asks first; while the remove is in flight the confirm waits.
     await click(r.container.querySelector('.ag-remove-ask .confirm-go'));
     expect((r.container.querySelector('.ag-remove-ask .confirm-go') as HTMLButtonElement).disabled).toBe(true);
@@ -2129,7 +2129,7 @@ describe('Agents', () => {
     const r = await mount(svc);
     await settle();
     await click(r.container.querySelector('#agents [data-agent="claude"]'));
-    await click(r.container.querySelector('#agents [data-agent="claude"] .ag-edit'));
+    await click(r.container.querySelector('#agents [data-agent="claude"] .act-edit'));
     await settle();
     const form = () => r.container.querySelector('.agent-form')!;
     expect((form().querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Claude Code');
@@ -2142,7 +2142,7 @@ describe('Agents', () => {
 
     await click(r.container.querySelector('#agents [data-agent="codex"]'));
     const confirm = vi.spyOn(window, 'confirm');
-    await click(r.container.querySelector('#agents [data-agent="codex"] .ag-remove'));
+    await click(r.container.querySelector('#agents [data-agent="codex"] .act-remove'));
     expect(svc.reqs.filter((q) => q.method === 'DELETE')).toEqual([]);
     expect(r.container.querySelector('.ag-remove-ask')!.getAttribute('role')).toBe('alertdialog');
     await click(r.container.querySelector('.ag-remove-ask .confirm-go'));
@@ -2465,8 +2465,8 @@ describe('The sessions list and rename', () => {
       rename: () => new Promise<Response>((resolve) => (finish = resolve)),
     });
     const r = await mount(svc);
-    const card = (s: string) => r.container.querySelector(`#sessions .sess[data-session="${s}"]`)!.closest('.sess-row')!;
-    const edit = (s: string) => click(card(s).querySelector('.s-rename'));
+    const card = (s: string) => r.container.querySelector(`#sessions .sess[data-session="${s}"]`)!;
+    const edit = (s: string) => click(card(s).querySelector('.act-edit'));
     const input = (s: string) => card(s).querySelector<HTMLInputElement>('.title-edit input')!;
     try {
       await edit('s1');
@@ -2503,7 +2503,7 @@ describe('The sessions list and rename', () => {
     const r = await mount(svc);
     const list = r.container.querySelector('#sessions')!;
     try {
-      await click(list.querySelector('.s-rename'));
+      await click(list.querySelector('.act-edit'));
       const input = list.querySelector<HTMLInputElement>('.title-edit input')!;
       await setValue(input, 'Saved name');
       await act(async () => {
@@ -2530,8 +2530,8 @@ describe('The sessions list and rename', () => {
       events: { s1: oneTurn('s1', 'one'), s2: oneTurn('s2', 'two') },
     });
     const r = await mount(svc);
-    const s2 = r.container.querySelector('#sessions .sess[data-session="s2"]')!.closest('.sess-row')!;
-    await click(s2.querySelector('.s-rename'));
+    const s2 = r.container.querySelector('#sessions .sess[data-session="s2"]')!;
+    await click(s2.querySelector('.act-edit'));
     const box = r.container.querySelector('#sessions .title-edit input') as HTMLInputElement;
     expect(box.value).toBe('other');
     await setValue(box, '  Login fix  ');
@@ -2549,9 +2549,9 @@ describe('The sessions list and rename', () => {
   });
 
   it.each([
-    { pencil: '#sessions .s-rename', isComposing: true, keyCode: 0 },
+    { pencil: '#sessions .act-edit', isComposing: true, keyCode: 0 },
     { pencil: '#c-head .c-rename', isComposing: true, keyCode: 0 },
-    { pencil: '#sessions .s-rename', isComposing: false, keyCode: 229 },
+    { pencil: '#sessions .act-edit', isComposing: false, keyCode: 229 },
     { pencil: '#c-head .c-rename', isComposing: false, keyCode: 229 },
   ])('Enter confirming an IME candidate keeps the name editor open ($pencil, isComposing=$isComposing, keyCode=$keyCode)', async ({ pencil, isComposing, keyCode }) => {
     const svc = fakeService({ sessions: [row('s1', { title: 'first words' })], events: { s1: oneTurn('s1', 'one') } });

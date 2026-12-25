@@ -21,13 +21,13 @@ describe('one look everywhere', () => {
       if (file.endsWith('Controls.tsx')) continue;
       expect(/>\s*\+ [A-Z][a-z]+\s*</.test(src), `${file} has its own "+ Thing" button`).toBe(false);
     }
-    for (const f of ['AppsPage.tsx', 'SessionsColumn.tsx', 'AgentsColumn.tsx']) {
+    for (const f of ['AppsPage.tsx', 'SessionsColumn.tsx', 'AgentsColumn.tsx', 'ApiKeys.tsx', 'ModelsPage.tsx', 'IntegrationsPage.tsx']) {
       expect(tsx[`../components/${f}`], f).toMatch(/<NewButton\b/);
     }
   });
 
   it('labels every page save "Save" and its undo "Reset", from the one SaveReset', () => {
-    for (const f of ['SettingsPage.tsx', 'MachinesTab.tsx', 'SecretsPage.tsx']) {
+    for (const f of ['SettingsPage.tsx', 'MachinesTab.tsx', 'SecretField.tsx']) {
       expect(tsx[`../components/${f}`], f).toMatch(/<SaveReset\b/);
     }
     for (const [file, src] of Object.entries(tsx)) {

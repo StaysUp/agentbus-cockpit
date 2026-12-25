@@ -135,7 +135,7 @@ describe('selection levels', () => {
     await click(r.container.querySelector('#agents .agent'));
     await flush();
     expect(panelOpen(r.container)).toBe(false);
-    await click(r.container.querySelector('#sessions button.sess'));
+    await click(r.container.querySelector('#sessions [data-session]'));
     await flush();
     await flush();
     expect(panelOpen(r.container)).toBe(false);

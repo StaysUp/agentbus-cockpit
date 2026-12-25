@@ -122,11 +122,11 @@ describe('a turn whose reply is in, waiting on one long tool call', () => {
 
 describe('a stream that drops', () => {
   it('the AgentBus card says so in words while it reconnects', async () => {
-    const up = await render(<ColumnFoot current="cockpit" streamUp sourceLabel="http://127.0.0.1:8787" />);
+    const up = await render(<ColumnFoot current="cockpit" nav={{}} streamUp sourceLabel="http://127.0.0.1:8787" />);
     expect(up.container.querySelector('.bc-addr')!.textContent).toBe('http://127.0.0.1:8787');
     expect(up.container.querySelector('.bc-down')).toBeNull();
     up.unmount();
-    const down = await render(<ColumnFoot current="cockpit" streamUp={false} sourceLabel="http://127.0.0.1:8787" />);
+    const down = await render(<ColumnFoot current="cockpit" nav={{}} streamUp={false} sourceLabel="http://127.0.0.1:8787" />);
     const note = down.container.querySelector('.bc-down[role="status"]')!;
     expect(note.textContent).toBe('Disconnected · reconnecting…');
     expect(note.getAttribute('title')).toBe('http://127.0.0.1:8787');

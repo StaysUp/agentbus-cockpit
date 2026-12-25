@@ -199,7 +199,7 @@ describe('Export', () => {
         return new Promise<unknown[]>(() => undefined);
       });
       const { r } = await open({ getSessionEvents, archiveSession: vi.fn() });
-      await click(r.container.querySelector('#sessions button.sess'));
+      await click(r.container.querySelector('#sessions [data-session]'));
       await flush();
       await click(r.container.querySelector('#c-head .c-export'));
       expect(signal!.aborted).toBe(false);
@@ -229,7 +229,7 @@ describe('Export', () => {
         return new Promise<unknown[]>(() => undefined);
       });
       const { r } = await open({ getSessionEvents, archiveSession: vi.fn() });
-      await click(r.container.querySelector('#sessions button.sess'));
+      await click(r.container.querySelector('#sessions [data-session]'));
       await flush();
       await click(r.container.querySelector('#c-head .c-export'));
       expect(signal!.aborted).toBe(false);

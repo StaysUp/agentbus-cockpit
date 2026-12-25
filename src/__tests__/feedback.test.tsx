@@ -17,7 +17,7 @@ async function setValue(el: Element | null, value: string) {
 // The column with a version, the Feedback box opened. The box is drawn on
 // document.body, so it is looked for there.
 async function openBox() {
-  await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} version="0.5.4" />);
+  await render(<AgentsColumn foot={{ nav: {}, version: '0.5.4' }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
   const link = [...document.querySelectorAll('.side-links .side-link')].find((x) => x.textContent === 'Feedback');
   await click(link);
   const box = document.querySelector('[role="dialog"][aria-label="Feedback"]') as HTMLElement;
@@ -45,7 +45,7 @@ describe('Feedback box', () => {
 
   it('is a quiet link at the foot of the Agents column, after Cockpit and Settings', async () => {
     await render(
-      <AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} onSettings={() => {}} />
+      <AgentsColumn foot={{ nav: { settings: () => {} } }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />
     );
     const names = [...document.querySelectorAll('#agents .brand-foot .side-links .side-link')].map((x) => x.textContent);
     expect(names).toEqual(['Cockpit', 'Settings', 'Feedback']);
@@ -204,7 +204,7 @@ describe('Feedback box', () => {
   });
 
   it('Escape gives focus back to the Feedback link, past the field that took it', async () => {
-    await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} version="0.5.4" />);
+    await render(<AgentsColumn foot={{ nav: {}, version: '0.5.4' }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
     const link = [...document.querySelectorAll('.side-links .side-link')].find((x) => x.textContent === 'Feedback') as HTMLElement;
     link.focus();
     await click(link);

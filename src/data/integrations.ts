@@ -1,6 +1,6 @@
 // Integrations (/api/v0/integrations): another service agents reach through
 // AgentBus, such as GitHub, with a secret AgentBus adds to each call. The
-// cockpit adds one from its package (PackagesView), lists them, and removes
+// cockpit adds one from its package (PackagesPage), lists them, and removes
 // one. Its token is set after, as the secret integration/<name>. The types
 // are the parts of the service's replies it shows.
 
@@ -17,6 +17,8 @@ export interface Integration {
   title?: string;
   // The secret's name, never its value. Absent when its service takes none.
   secret?: string;
+  // Whether it is saved; absent for a caller who may not know.
+  secret_set?: boolean;
   mcp?: { endpoint: string; tools: IntegrationTool[] };
   http?: { endpoint: string; paths: { name: string; method: string; match: string; kind: string }[] };
   // With a git form: the path its repositories are served at.
@@ -92,5 +94,3 @@ export function toolsOf(i: Integration): { served: IntegrationTool[]; missing: s
   const served = all.filter((t) => t.inputs);
   return { served, missing: served.length ? all.filter((t) => !t.inputs).map((t) => t.name) : [] };
 }
-
-export const opensPullRequests = (i: Integration) => toolsOf(i).served.some((t) => t.name === 'create_pull_request');

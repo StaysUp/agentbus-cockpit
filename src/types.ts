@@ -1099,6 +1099,9 @@ export interface DataSource {
   getAgentPackage?(name: string): Promise<AgentPackage>;
   // GET /api/v0/packages: every package Add can make, with what it needs.
   listPackages?(): Promise<CatalogPackage[]>;
+  // GET /api/v0/packages/{kind}/{name}: its whole description, for the info
+  // panel.
+  packageText?(kind: string, name: string): Promise<string>;
   updateAgent?(id: string, f: AgentFields): Promise<SavedAgent>;
   removeAgent?(id: string): Promise<void>;
   // A control that adds the person's own subscription to their runners'
@@ -1120,8 +1123,8 @@ export interface DataSource {
   removeSecret?(name: string, version: string): Promise<void>;
   // The integrations (data/integrations.ts); null on a service without them.
   integrations?(): Promise<IntegrationsApi | null>;
-  // AgentBus's own keys and their lines (data/apiKeys.ts), for the Secrets
-  // page and an agent's page. takesKeyPolicy and takesCosts: whether the
+  // AgentBus's own keys and their lines (data/apiKeys.ts), for the API
+  // keys page and an agent's page. takesKeyPolicy and takesCosts: whether the
   // service has them, from its OpenAPI description. createApiKey's reply holds
   // the key's value, once.
   takesKeyPolicy?(): Promise<boolean>;

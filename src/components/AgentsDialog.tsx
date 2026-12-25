@@ -8,8 +8,9 @@ import { accessLabel, harnessName, MODE_NOTE, PRODUCT } from "../words";
 import { agentMode, DEFAULT_AGENT_MODE } from "../data/agentMode";
 import { agentHome, DEFAULT_AGENT_HOME, HOME_WORD } from "../data/agentHome";
 import { AccessOption, AgentFields, AgentHome, Harness, ModelList, RunnerInfo, SavedAgent, SecretStatus, WorkspaceMode } from "../types";
-import { CardHead } from "./ConnectStep";
-import { MODEL_KEYS, modelSecret } from "./SecretsPage";
+import { Status, type StatusState } from "./Icons";
+import { Row, Rows } from "./Row";
+import { MODEL_KEYS, modelSecret } from "../data/modelKeys";
 import { follow, PAGE_PATHS } from "../page";
 import { ineligibleWords, ownSignIn, usesOwnLogin } from "./SignInDot";
 import { OPENROUTER_EMPTY, orderModels } from "../data/openRouterModels";
@@ -36,10 +37,10 @@ interface AgentsDialogProps {
   // Called after a save, so other screens can list the agents again.
   onChanged?: () => void;
   // The secrets control keeps (GET /api/v0/secrets): whether the key of an
-  // agent on OpenRouter or a vendor's API key is set. onOpenSecrets opens
-  // the Secrets page, where it is set. Absent: no key card.
+  // agent on OpenRouter or a vendor's API key is set. onOpenModels opens
+  // the Models page, where it is set. Absent: no key card.
   secrets?: SecretStatus[] | null;
-  onOpenSecrets?: () => void;
+  onOpenModels?: () => void;
   // The machines and what each reports of its CLIs' own sign-ins: an agent
   // on a plan uses its tool's own sign-in on the machine that runs the turn.
   machines?: RunnerInfo[];
@@ -198,7 +199,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   edit,
   onChanged,
   secrets,
-  onOpenSecrets,
+  onOpenModels,
   machines,
   stale,
   loadModels,
@@ -437,7 +438,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     if (m.label) modelLabels[m.id] = m.label;
   }
   const openRouter = form?.access === "openrouter";
-  // A key set in Secrets that the access uses: the vendor's (access "api")
+  // A key set in Models that the access uses: the vendor's (access "api")
   // or a provider's, such as xAI's (access "xai"). The service names it.
   const apiKey = form?.access === "api" || (!openRouter && !!access?.key_name);
   // Suggested ids from the harness, then the rest of the AgentBus catalogue.
@@ -501,7 +502,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                       if (file) void importRole(file);
                     }}
                   />
-                  <span className="nd-note">{roleBusy ? "Reading…" : "Fills Name and Description from front matter."}</span>
+                  {roleBusy && <span className="nd-note">Reading…</span>}
                   {roleError && <Notice kind="error" role="alert">{roleError}</Notice>}
                 </div>
               )}
@@ -561,10 +562,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     value: h,
                     label: HOME_WORD[h],
                     disabled: !!editing,
+                    title: editing ? "Set when the agent was made" : undefined,
                   }))}
                   onChange={(v) => update({ home: v as AgentHome })}
                 />
-                {editing && <span className="nd-note">Set when the agent was made.</span>}
               </div>
               <div className="nd-field">
                 <FieldLabel name="Harness" />
@@ -582,7 +583,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     }))}
                   onChange={(v) => update({ harness: v })}
                 />
-                {harness && !harness.found && <span className="nd-note">Not installed where {PRODUCT} runs.</span>}
+                {harness && !harness.found && <Status state="needs" reason={`Not installed where ${PRODUCT} runs`} />}
               </div>
               <div className="nd-field">
                 <FieldLabel name="Access" />
@@ -600,24 +601,16 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     }))}
                   onChange={(v) => update({ access: v })}
                 />
-                <span className="nd-note">
-                  {openRouter
-                    ? `${PRODUCT} adds your OpenRouter key to each call.`
-                    : apiKey
-                      ? `${PRODUCT} adds your ${MODEL_KEYS[access?.key_name ?? ""]?.label ?? access?.label ?? "API key"} to each call.`
-                      : `Uses ${hName}'s own sign-in on the machine that runs the turn.`}
-                </span>
               </div>
               {usesOwnLogin(access) && form.harness && (
                 <OwnSignInCard
                   harness={form.harness}
                   name={hName}
                   machines={machines}
-                  keysOffered={accessesOf(harness).some((x) => x.kind !== "subscription" && !x.disabled)}
                 />
               )}
-              {secrets && openRouter && <KeyCard vendor="openrouter" secrets={secrets} onOpen={onOpenSecrets} />}
-              {secrets && apiKey && access?.key_name && <KeyCard vendor={access.key_name} secrets={secrets} onOpen={onOpenSecrets} />}
+              {secrets && openRouter && <KeyCard vendor="openrouter" secrets={secrets} onOpen={onOpenModels} />}
+              {secrets && apiKey && access?.key_name && <KeyCard vendor={access.key_name} secrets={secrets} onOpen={onOpenModels} />}
               <label>
                 <FieldLabel name="Model" optional />
                 {access?.any_model ? (
@@ -705,68 +698,68 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   );
 };
 
+// The sign-in or the key an agent uses, as one row: its name, and what is
+// wrong with it when something is.
+const SignInRow: React.FC<{ name: string; state?: StatusState; reason?: string; line?: string; action?: React.ReactNode; harness: string }> = ({
+  name,
+  state,
+  reason,
+  line,
+  action,
+  harness,
+}) => (
+  <Rows label={name} className="sign-in-row">
+    <Row data-harness={harness} name={name} status={<Status state={state} reason={reason} />} line={line} actions={action} />
+  </Rows>
+);
+
 // OwnSignInCard is an agent on a plan's sign-in, as the machines report it:
 // its tool's own sign-in on each machine that runs turns. Nothing to connect
-// here: the person signs in to the tool on that machine. Where no machine
-// reports a sign-in and the harness offers a key, the line says so.
-const OwnSignInCard: React.FC<{
-  harness: string;
-  name: string;
-  machines?: RunnerInfo[];
-  keysOffered: boolean;
-}> = ({ harness, name, machines, keysOffered }) => {
+// here: the person signs in to the tool on that machine.
+const OwnSignInCard: React.FC<{ harness: string; name: string; machines?: RunnerInfo[] }> = ({ harness, name, machines }) => {
   const own = ownSignIn(harness, machines);
   if (!own) return null;
-  const ok = own.yes.length > 0;
-  // Signed in, with an account the vendor says cannot use the tool (agy):
-  // its own words, on the machines that report it.
-  const ineligible = !ok && own.no.length === 0 && own.ineligible.length > 0;
-  // A machine that has not reported the tool yet: checking. Else no machine
-  // reports the tool's sign-in: it has no status command the runner reads,
-  // so the cockpit can't check it.
-  const checking = !ok && own.no.length === 0 && !ineligible && own.checking.length > 0;
-  const offline = !ok && own.no.length === 0 && !ineligible && !checking && own.unknown.length === 0 && own.offline.length > 0;
-  const state = ok ? "signed in" : own.no.length > 0 ? "not signed in" : checking ? "checking" : offline ? "machine offline" : "can't check";
-  const on = ok ? own.yes : own.no.length > 0 ? own.no : offline ? own.offline : [];
-  // Advice only once a machine has said the tool is not signed in, or not
-  // eligible: before that nothing is known to be wrong.
-  const advise = own.no.length > 0 || ineligible || offline;
-  return (
-    <div className="connect-step own-signin" data-harness={harness} data-phase={ok ? "signed-in" : checking ? "checking" : "not-signed-in"}>
-      <CardHead
-        name={name}
-        ok={ok}
-        state={ineligible ? ineligibleWords(harness) : state}
-        detail={(ineligible ? own.ineligible : on).length > 0 ? `on ${(ineligible ? own.ineligible : on).join(", ")}` : undefined}
-      />
-      {!ok && advise && (
-        <span className="nd-note">
-          {offline
-            ? `Bring ${own.offline.join(", ")} online, or sign in to ${name} on another machine${keysOffered ? ", or pick a key under Access" : ""}.`
-            : `Sign in to ${name}${ineligible ? " with an eligible account" : ""} on the machine that runs the turn${keysOffered ? ", or pick a key under Access" : ""}.`}
-        </span>
-      )}
-    </div>
-  );
+  const on = (l: string[]) => l.join(", ");
+  // What is wrong, with how to put it right. Before a machine has said the
+  // tool is not signed in, nothing is known to be wrong.
+  const [state, reason, line]: [StatusState?, string?, string?] =
+    own.yes.length > 0
+      ? []
+      : own.no.length > 0
+        ? ["needs", `Not signed in on ${on(own.no)}`, `Sign in to ${name} on ${on(own.no)}.`]
+        : own.ineligible.length > 0
+          ? // Signed in, with an account the vendor says cannot use the tool.
+            ["needs", `On ${on(own.ineligible)}, ${ineligibleWords(harness)}`, `On ${on(own.ineligible)}, ${ineligibleWords(harness)}.`]
+          : own.checking.length > 0
+            ? ["checking", `Checking on ${on(own.checking)}`]
+            : own.unknown.length > 0
+              ? // No status command the runner reads.
+                ["checking", `Can't check on ${on(own.unknown)}`]
+              : own.offline.length > 0
+                ? ["offline", `${on(own.offline)} offline`, `Bring ${on(own.offline)} online, or sign in to ${name} on another machine.`]
+                : ["checking", "Can't check"];
+  return <SignInRow harness={harness} name={`${name}'s sign-in`} state={state} reason={reason} line={line ?? (own.yes.length > 0 ? `On ${on(own.yes)}` : reason)} />;
 };
 
-// KeyCard is the key an agent on a key uses, laid out as the sign-in card:
-// set or not, and a link to Secrets, where it is set. The value is never
-// typed here.
+// KeyCard is the key an agent on a key uses, with a link to Models, where it
+// is set. The value is never typed here.
 const KeyCard: React.FC<{ vendor: string; secrets: SecretStatus[]; onOpen?: () => void }> = ({ vendor, secrets, onOpen }) => {
-  const label = MODEL_KEYS[vendor]?.label ?? `${vendor} API key`;
   const st = secrets.find((x) => x.name === modelSecret(vendor));
-  const ok = !!st?.set && !st.unusable;
+  const reason = !st?.set ? "Not set" : st.unusable ? "It cannot be used. Set it again." : undefined;
   return (
-    <div className="connect-step key-row" data-harness={vendor} data-phase={ok ? "connected" : "not-connected"}>
-      <CardHead name={label} ok={ok} state={st?.set && st.unusable ? "set it again" : st?.set ? "set" : "not set"}>
-        {onOpen && (
-          <a className={buttonClass("secondary", true, "key-open")} href={PAGE_PATHS.secrets} onClick={follow(onOpen)}>
-            Open Secrets
+    <SignInRow
+      harness={vendor}
+      name={MODEL_KEYS[vendor]?.label ?? `${vendor} API key`}
+      state={!st?.set ? "needs" : st.unusable ? "refused" : undefined}
+      reason={reason}
+      line={reason}
+      action={
+        onOpen && (
+          <a className={buttonClass("secondary", true, "key-open")} href={PAGE_PATHS.models} onClick={follow(onOpen)}>
+            Models
           </a>
-        )}
-      </CardHead>
-      {!ok && <span className="nd-note">Set it in Secrets.</span>}
-    </div>
+        )
+      }
+    />
   );
 };

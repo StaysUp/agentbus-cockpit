@@ -79,6 +79,14 @@ enforces it.
 - **One Save and Reset.** Every page that edits something uses the shared `SaveReset` from
   `Controls.tsx`. The labels are exactly "Save" and "Reset". Reset shows only while there are
   unsaved changes, and puts back what is stored.
+- **One place per kind.** Agents, API keys, models, integrations, packages, apps and machines each
+  have their own page in the one nav (`PAGE_PATHS` in `src/page.ts`, `FootNav.tsx`).
+- **One row.** Every kind is listed with `Rows` and `Row` from `Row.tsx`: what it is, its name, its
+  status, one short line, the data in columns, then the actions (`RowAction`). No row of its own.
+- **One status.** `Status` in `Icons.tsx` maps a state to its icon, tone and words. It draws nothing
+  when all is well. The reason is its hover text and its accessible name.
+- **Long text opens in the side panel.** An info icon opens `InfoPanel.tsx` on the same page, as
+  text and never as HTML. What a package still needs is `Need.tsx`.
 - **"+ New" beside the header.** Wherever a page or column creates something, the shared
   `NewButton` sits beside its header and reads "+ New". No "+ App" or "+ Agent".
 - **One icon per action.** Every icon comes from `Icons.tsx`, one per action, used the same way

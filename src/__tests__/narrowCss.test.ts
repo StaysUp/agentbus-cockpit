@@ -39,8 +39,7 @@ describe('narrow.css', () => {
 
   it('session titles truncate to one line with an ellipsis and stay within their row', () => {
     const appCss = readFileSync(new URL('../styles/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    expect(appCss).toMatch(/\.sess-row\s*\{[^}]*min-width:\s*0/);
-    expect(appCss).toMatch(/\.sess\s*\{[^}]*min-width:\s*0[^}]*box-sizing:\s*border-box/);
-    expect(appCss).toMatch(/#sessions \.s-tt\s*\{[^}]*min-width:\s*0[^}]*white-space:\s*nowrap[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis/);
+    expect(appCss).toMatch(/\.row\s*\{[^}]*min-width:\s*0/);
+    expect(appCss).toMatch(/\.row-name\s*\{[^}]*min-width:\s*0[^}]*white-space:\s*nowrap[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis/);
   });
 });

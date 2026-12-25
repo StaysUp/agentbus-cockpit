@@ -174,13 +174,12 @@ describe('the Settings page', () => {
   // the right column only where a rule needs explaining.
   it('holds only what you set: no lead line, nothing live or read-only, and no tab names another', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     const names: Record<string, string> = {
       sandbox: 'Sandbox', agents: 'Agents', limits: 'Limits',
       context: 'Context', advanced: 'Advanced',
     };
-    const sides: string[] = [];
     for (const tab of SETTINGS_TABS) {
       await pick(container, `[data-part="${tab}"]`);
       await flush();
@@ -192,31 +191,30 @@ describe('the Settings page', () => {
       expect(container.querySelector('textarea[readonly], input[readonly], [aria-label="Saved policy"]'), tab).toBeNull();
       expect(container.querySelector('textarea:disabled, input:disabled'), tab).toBeNull();
       // The tab's own columns, not the tab list or the foot nav.
-      const text = [...container.querySelectorAll('.pg-main, .pg-side')].map((x) => x.textContent).join(' ');
+      const text = [...container.querySelectorAll('.pg-main')].map((x) => x.textContent).join(' ');
       for (const other of SETTINGS_TABS.filter((t) => t !== tab)) {
         expect(new RegExp(`\\b${names[other]}\\b`).test(text), `${tab} names ${names[other]}`).toBe(false);
       }
-      expect(container.querySelector('.pg-main a[href^="/settings"], .pg-side a[href^="/settings"]'), tab).toBeNull();
+      expect(container.querySelector('.pg-main a[href^="/settings"]'), tab).toBeNull();
       // A heading never stands alone.
       expect(container.querySelectorAll('.pg-main .pg-ctl-h').length, tab).not.toBe(1);
-      if (container.querySelector('.pg-side')) sides.push(tab);
+      // No column explains the tab.
+      expect(container.querySelector('.pg-side'), tab).toBeNull();
     }
-    // Every tab has its "How it applies" column, in one shape.
-    expect(sides).toEqual([...SETTINGS_TABS]);
   });
 
-  it('holds no Keys tab: keys are the Secrets page, its own address', async () => {
+  it('holds no Keys tab: keys are a page of their own', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     expect(container.querySelector('[data-part="keys"]')).toBeNull();
     expect(container.textContent).not.toMatch(/API key|OpenRouter key/);
-    expect(pageOf('/secrets')).toBe('secrets');
+    expect(pageOf('/keys')).toBe('keys');
   });
 
   it('shows no versions, but when the settings last changed in the header', async () => {
     const { api } = fakeApi({ version: 3, changed: '2026-11-12T09:00:00Z' });
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     const text = container.textContent ?? '';
     expect(text).toContain(`Last changed ${shortWhen('2026-11-12T09:00:00Z')}`);
@@ -226,21 +224,21 @@ describe('the Settings page', () => {
 
   it('says nothing of changes when the settings never changed', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     expect(container.textContent).not.toContain('Last changed');
     expect(container.textContent).toContain('Sandbox');
   });
 
-  it('has six tabs by name alone, a plain control for every setting, and no Grants', async () => {
+  it('has its tabs by name alone, a plain control for every setting, and no Grants', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     const parts = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => x.getAttribute('data-part'));
-    expect(parts).toEqual(['agents', 'limits', 'context', 'sandbox', 'advanced']);
+    expect(parts).toEqual(['apply', 'limits', 'context', 'sandbox', 'advanced']);
     // Each tab by its name alone: no line under it.
     const heads = [...container.querySelectorAll('.pg-list [data-part]')].map((x) => x.textContent);
-    expect(heads).toEqual(['Agents', 'Limits', 'Context', 'Sandbox', 'Advanced']);
+    expect(heads).toEqual(['Apply', 'Limits', 'Context', 'Sandbox', 'Advanced']);
     expect(container.querySelector('.pg-list .pr-m2')).toBeNull();
     // No OS differences anywhere on the page.
     for (const g of parts) {
@@ -258,7 +256,7 @@ describe('the Settings page', () => {
     expect([...SETTINGS_CONTROLS].sort()).toEqual(Object.keys(flatPolicy(policy())).filter((k) => !advancedOnly.includes(k)).sort());
     const groups: Record<string, string[]> = {
       sandbox: ['allow', 'ask', 'forbid', 'allow.tool', 'ask.tool', 'forbid.tool'],
-      agents: ['agent_api.apply'],
+      apply: ['agent_api.apply'],
       limits: ['limits.max_cost_usd_per_tree', 'workspaces.put_away_after_minutes', 'workspaces.archive_idle_days'],
       context: ['context.history_budget', 'instructions'],
     };
@@ -278,7 +276,9 @@ describe('the Settings page', () => {
     expect((container.querySelector('input[name="limits.max_cost_usd_per_tree"]') as HTMLInputElement).value).toBe('0');
     // The rules split into a Commands group and a Tools group.
     await pick(container, '[data-part="sandbox"]');
-    expect(container.querySelector('.pg-side')!.textContent).toContain('Forbid applies in every session. Allow and Ask apply only in Sandbox sessions: Direct and Copy sessions never ask.');
+    // Which rules hold in which mode is on the rule itself.
+    expect(container.querySelector('[data-key="forbid"]')!.textContent).toContain('in any mode');
+    for (const k of ['allow', 'ask']) expect(container.querySelector(`[data-key="${k}"]`)!.textContent).toContain('Sandbox');
     expect(container.textContent).not.toContain('Permissions');
     expect([...container.querySelectorAll('.pg-main .pg-ctl-h')].map((x) => x.textContent)).toEqual(['Commands', 'Tools']);
     expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push');
@@ -286,7 +286,7 @@ describe('the Settings page', () => {
     // no default marker stands beside it.
     expect((container.querySelector('textarea[name="forbid.tool"]') as HTMLTextAreaElement).placeholder).toBe('none');
     expect(container.querySelector('.pg-dflt')).toBeNull();
-    // Agents may apply is on Agents, not Sandbox.
+    // Agents may apply is on Apply, not Sandbox.
     expect(container.querySelector('[data-key="agent_api.apply"]')).toBeNull();
   });
 
@@ -294,7 +294,7 @@ describe('the Settings page', () => {
     const { api, state } = fakeApi();
     delete (state.policy as Record<string, unknown>).context;
     delete (state.policy as Record<string, unknown>).workspaces;
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="context"]');
     expect(container.querySelector('[data-key="context.history_budget"]')).toBeNull();
@@ -302,31 +302,30 @@ describe('the Settings page', () => {
     await pick(container, '[data-part="limits"]');
     expect(container.querySelector('[data-key="workspaces.put_away_after_minutes"]')).toBeNull();
     expect(container.querySelector('[data-key="workspaces.archive_idle_days"]')).toBeNull();
-    expect(container.querySelector('.pg-side')!.textContent).not.toMatch(/archive/i);
+    expect(container.querySelector('.pg-main')!.textContent).not.toMatch(/archive/i);
   });
 
-  it('puts Agents may apply on Agents, with one line, true in every mode', async () => {
+  it('puts Agents may apply on Apply, with one line, true in every mode', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
-    await pick(container, '[data-part="agents"]');
+    await pick(container, '[data-part="apply"]');
     expect(container.querySelector('[data-key="agent_api.apply"] .pg-note')!.textContent).toBe(
       "An agent may apply a turn's changes to your folder, in every mode. You always may."
     );
     expect(container.querySelector('.pg-dflt')).toBeNull();
-    expect(container.querySelector('.pg-side .colhead')!.textContent).toBe('How it applies');
+    expect(container.querySelector('.pg-side')).toBeNull();
     await pick(container, '[data-part="sandbox"]');
     expect(container.querySelector('[data-key="agent_api.apply"]')).toBeNull();
   });
 
-  it('says plainly that the default rules hold nothing', async () => {
+  it('says when a command waits, and never that one is held now', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="sandbox"]');
     const t = container.textContent!;
-    expect(t).toContain('with the default rules nothing is held.');
-    expect(t).toContain('held for you only when you narrow Allow');
+    expect(t).toContain('One on no list waits too.');
     expect(t).not.toContain('is held for you.');
   });
 
@@ -337,7 +336,7 @@ describe('the Settings page', () => {
   it('splits each rule list into Commands and Tools by the tool: prefix, and adds it back on save', async () => {
     const { api, state } = fakeApi();
     state.policy.allow = ['go test', 'tool:list_turns', 'tool:get_turn'];
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="sandbox"]');
     // Commands box: the plain command. Tools box: the tool rules without tool:.
@@ -363,7 +362,7 @@ describe('the Settings page', () => {
   // documents and Advanced shows) is stored with one prefix, never doubled.
   it('does not double a tool: prefix the person types into a Tools box', async () => {
     const { api, state } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="sandbox"]');
     // forbid starts ['git push']: commands box 'git push', tools box empty.
@@ -381,7 +380,7 @@ describe('the Settings page', () => {
   it('saves only the keys the person changed, never a full copy', async () => {
     const { api, state, etags } = fakeApi();
     const read = etags.policy();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="sandbox"]');
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
@@ -418,7 +417,7 @@ describe('the Settings page', () => {
 
   it('refuses a number that is not one, and names why', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="limits"]');
     const at = 'workspaces.put_away_after_minutes';
@@ -437,7 +436,7 @@ describe('the Settings page', () => {
 
   it('sets how many idle days archive a session: a stored 7 as it is, 0 for off', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="limits"]');
     const at = 'workspaces.archive_idle_days';
@@ -445,7 +444,7 @@ describe('the Settings page', () => {
     expect(row.querySelector('.pg-note')!.textContent).toBe(ARCHIVE_IDLE_LINE);
     expect(row.textContent).toContain('days');
     expect((row.querySelector('input') as HTMLInputElement).value).toBe('7');
-    expect(container.querySelector('.pg-side')!.textContent).toContain('A message brings an archived session back.');
+    expect(row.textContent).toContain('A message brings it back.');
     await setValue(container.querySelector(`input[name="${at}"]`), '0');
     await click(button(container, 'Save'));
     await flush();
@@ -455,7 +454,7 @@ describe('the Settings page', () => {
   it('archiving idle sessions is off by default: 0, as the other limits show off', async () => {
     const { api, state } = fakeApi();
     (state.policy as { workspaces: { archive_idle_days: number } }).workspaces.archive_idle_days = 0;
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="limits"]');
     const row = container.querySelector('[data-key="workspaces.archive_idle_days"]')!;
@@ -463,13 +462,12 @@ describe('the Settings page', () => {
     expect(input.value).toBe('0');
     // An empty box shows the default.
     expect(input.placeholder).toBe('0');
-    expect(row.querySelector('.pg-note')!.textContent).toContain('0 is off, and it stays off unless you set a number of days.');
-    expect(container.querySelector('.pg-side')!.textContent).toContain('With a number of days set, idle sessions are looked for once a day.');
+    expect(row.querySelector('.pg-note')!.textContent).toContain('0 is off.');
   });
 
   it('takes a number only as plain digits, in every number box', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     const boxes = [
       { part: 'limits', key: 'workspaces.put_away_after_minutes', error: 'A whole number, 0 or more.', ok: ['45', '0'] },
@@ -495,7 +493,7 @@ describe('the Settings page', () => {
 
   it('still refuses a share out of range', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="context"]');
     for (const text of ['0', '-5', '101']) {
@@ -507,7 +505,7 @@ describe('the Settings page', () => {
   it('shows a small saved number as plain digits, so it can be edited', async () => {
     const { api, state } = fakeApi();
     (state.policy as { limits: { max_cost_usd_per_tree: number } }).limits.max_cost_usd_per_tree = 0.0000001;
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="limits"]');
     const at = 'limits.max_cost_usd_per_tree';
@@ -518,7 +516,7 @@ describe('the Settings page', () => {
 
   it('refuses JSON that does not parse, and saves nothing when nothing changed', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="advanced"]');
     const area = container.querySelector('textarea[name="policy"]');
@@ -537,7 +535,7 @@ describe('the Settings page', () => {
 
   it('keeps an unsaved draft of another part when one part saves', async () => {
     const { api, state } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="context"]');
     await setValue(container.querySelector('textarea[name="instructions"]'), 'Draft, not saved.');
@@ -559,7 +557,7 @@ describe('the Settings page', () => {
 
   it('a draft kept across another part\'s save never writes back what that save changed', async () => {
     const { api, state } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     // An Advanced draft, then a Permissions save under it.
     await pick(container, '[data-part="advanced"]');
@@ -596,7 +594,7 @@ describe('the Settings page', () => {
 
   it('shows which parts hold unsaved changes, and opens Save only then', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     const dirty = () => [...container.querySelectorAll('.pg-list [data-part]')].filter((x) => x.querySelector('.pr-dirty')).map((x) => x.getAttribute('data-part'));
     expect(dirty()).toEqual([]);
@@ -627,7 +625,7 @@ describe('the Settings page', () => {
     window.history.replaceState(null, '', '/settings');
     const Pages: React.FC = () => {
       const [page, go] = usePage();
-      return page === 'settings' ? <SettingsPage api={api} onBack={() => go('cockpit')} /> : <div id="cockpit-shown" />;
+      return page === 'settings' ? <SettingsPage api={api} nav={{ cockpit: () => go('cockpit') }} /> : <div id="cockpit-shown" />;
     };
     const { container } = await render(<Pages />);
     await flush();
@@ -682,7 +680,7 @@ describe('the Settings page', () => {
     window.history.replaceState(null, '', '/settings');
     const Pages: React.FC = () => {
       const [page, go] = usePage();
-      return page === 'settings' ? <SettingsPage api={api} onBack={() => go('cockpit')} /> : <div id="cockpit-shown" />;
+      return page === 'settings' ? <SettingsPage api={api} nav={{ cockpit: () => go('cockpit') }} /> : <div id="cockpit-shown" />;
     };
     const { container } = await render(<Pages />);
     await flush();
@@ -713,7 +711,7 @@ describe('the Settings page', () => {
     window.history.replaceState(null, '', '/settings');
     const Pages: React.FC = () => {
       const [page, go] = usePage();
-      return page === 'settings' ? <SettingsPage api={api} onBack={() => go('cockpit')} /> : <div id="cockpit-shown" />;
+      return page === 'settings' ? <SettingsPage api={api} nav={{ cockpit: () => go('cockpit') }} /> : <div id="cockpit-shown" />;
     };
     const { container } = await render(<Pages />);
     await flush();
@@ -724,16 +722,14 @@ describe('the Settings page', () => {
     expect(container.querySelector('#cockpit-shown')).not.toBeNull();
   });
 
-  it('lays out as the mockup: the parts, the picked one, its detail', async () => {
+  it('lays out as the mockup: the parts, then the picked one', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
-    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('agents');
-    expect(container.querySelector('.pg-main .colhead')!.textContent).toContain('Agents');
-    expect(container.querySelector('.pg-side .colhead')!.textContent).toBe('How it applies');
-    // Advanced has the same right column as every tab.
+    expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('apply');
+    expect(container.querySelector('.pg-main .colhead')!.textContent).toContain('Apply');
     await pick(container, '[data-part="advanced"]');
-    expect(container.querySelector('.pg-side .colhead')!.textContent).toBe('How it applies');
+    expect(container.querySelector('.pg-side')).toBeNull();
     expect(container.querySelector('[aria-label="Saved policy"]')).toBeNull();
     expect((container.querySelector('textarea[name="policy"]') as HTMLTextAreaElement).value).toContain('"forbid"');
   });
@@ -743,7 +739,7 @@ describe('the Settings page', () => {
 
   it('no tab shows the home files, and nothing of Config shows anywhere', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     expect(container.querySelector('[data-part="config"]')).toBeNull();
     expect(container.textContent).not.toContain('Config');
@@ -759,7 +755,7 @@ describe('the Settings page', () => {
   it('a save of another tab never sends home_files, and keeps what the service holds', async () => {
     const { api, state } = fakeApi();
     state.policy = { ...state.policy, home_files: ['~/.aws/config'] } as Policy;
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     for (const [part, key, value] of [['sandbox', 'forbid', 'git push\nrm'], ['limits', 'limits.max_cost_usd_per_tree', '4']] as const) {
       await pick(container, `[data-part="${part}"]`);
@@ -774,7 +770,7 @@ describe('the Settings page', () => {
 
   it('home_files is still editable in Advanced', async () => {
     const { api, state } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="advanced"]');
     const area = container.querySelector('textarea[name="policy"]') as HTMLTextAreaElement;
@@ -789,7 +785,7 @@ describe('the Settings page', () => {
 
   it('saves the instructions on Context, alone', async () => {
     const { api, state, etags } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     const instructionsEtag = etags.instructions();
     await pick(container, '[data-part="context"]');
@@ -804,9 +800,9 @@ describe('the Settings page', () => {
 
   it('Agents may apply saves only its key', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
-    await pick(container, '[data-part="agents"]');
+    await pick(container, '[data-part="apply"]');
     await click(container.querySelector('[data-key="agent_api.apply"] button, [data-key="agent_api.apply"] [role="switch"]'));
     await click(button(container, 'Save'));
     await flush();
@@ -816,7 +812,7 @@ describe('the Settings page', () => {
   it('opens the tab its address names, and choosing a tab changes the address', async () => {
     window.history.replaceState(null, '', '/settings#limits');
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('limits');
     await pick(container, '[data-part="sandbox"]');
@@ -830,9 +826,9 @@ describe('the Settings page', () => {
     expect(container.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('context');
     // No name, or one not known, opens the first tab, Agents.
     window.history.replaceState(null, '', '/settings#nope');
-    const { container: c2 } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container: c2 } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
-    expect(c2.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('agents');
+    expect(c2.querySelector('.pg-list .on')!.getAttribute('data-part')).toBe('apply');
     window.history.replaceState(null, '', '/');
   });
 });
@@ -931,7 +927,7 @@ describe('the Settings page in the app', () => {
 describe('the history budget on Context', () => {
   it('shows the policy key as a share of the window with one plain line, and saves it like any key', async () => {
     const { api, state } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="context"]');
     const row = container.querySelector('[data-key="context.history_budget"]')!;
@@ -958,7 +954,7 @@ describe('the history budget on Context', () => {
     // Each part is written with its own ETag, as read.
     const policyEtag = etags.policy();
     const instructionsEtag = etags.instructions();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="context"]');
     await setValue(container.querySelector('input[name="context.history_budget"]'), '50');
@@ -976,7 +972,7 @@ describe('the history budget on Context', () => {
 describe('Save and Reset on Settings', () => {
   it('shows Reset only with unsaved changes, and Reset puts back what is stored', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     await pick(container, '[data-part="limits"]');
     const box = () => container.querySelector('input[name="limits.max_cost_usd_per_tree"]') as HTMLInputElement;
@@ -1001,7 +997,7 @@ describe('Save and Reset on Settings', () => {
 
   it('shows no default marker, and an empty number box shows its default as the placeholder', async () => {
     const { api } = fakeApi();
-    const { container } = await render(<SettingsPage api={api} onBack={() => {}} />);
+    const { container } = await render(<SettingsPage api={api} nav={{}} />);
     await flush();
     for (const tab of SETTINGS_TABS) {
       await pick(container, `[data-part="${tab}"]`);
@@ -1019,13 +1015,13 @@ describe('one snapshot of the settings', () => {
   // page renders the page with the stream's state: how many settings.changed
   // named each setting, and the highest version one named.
   async function page(api: SettingsApi) {
-    const r = await render(<SettingsPage api={api} onBack={() => {}} changes={{}} />);
+    const r = await render(<SettingsPage api={api} nav={{}} changes={{}} />);
     await flush();
     let n = 0;
     const changed = async (settingsVersion?: number, name = 'permissions') => {
       n++;
       await act(async () => {
-        r.root.render(<SettingsPage api={api} onBack={() => {}} changes={{ [name]: n }} settingsVersion={settingsVersion} />);
+        r.root.render(<SettingsPage api={api} nav={{}} changes={{ [name]: n }} settingsVersion={settingsVersion} />);
       });
       await flush();
     };

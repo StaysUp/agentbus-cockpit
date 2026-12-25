@@ -142,11 +142,11 @@ describe('New agent', () => {
     const set = document.querySelector('.new-dialog .ad-set')!;
     expect([...set.querySelectorAll(':scope > :is(label, .nd-field) > span:first-child')].map((s) => s.textContent)).toEqual(['Name', 'Description (optional)', 'Mode', 'Setup', 'Harness', 'Access', 'Model (optional)']);
     expect(document.querySelector('.new-dialog .ad-run, .new-dialog .pg-ctl-h, .new-dialog h3')).toBeNull();
-    // The sign-in block: the tool's name, its state, where; a row among the fields.
-    const block = set.querySelector(':scope > .connect-step.own-signin')!;
-    expect(block.querySelector('.cs-name > b')!.textContent).toBe('Claude Code');
-    expect(block.querySelector('.cs-status')!.textContent).toBe('signed in');
-    expect(block.querySelector('.cs-until')!.textContent).toBe('on mac');
+    // The sign-in block, a row among the fields: whose, and where. Nothing is
+    // said to be wrong with one that works.
+    const block = set.querySelector(':scope > .sign-in-row')!;
+    expect(block.textContent).toBe("Claude Code's sign-inOn mac");
+    expect(block.querySelector('[data-state]')).toBeNull();
     r.unmount();
   });
 });

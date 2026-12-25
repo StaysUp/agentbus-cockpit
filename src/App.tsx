@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { noteAttention } from './utils/tabAttention';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
-import { AgentsColumn } from './components/AgentsColumn';
+import { AgentsColumn, AgentsPage } from './components/AgentsColumn';
+import type { FootProps } from './components/ColumnFoot';
 import { agentNameOf, authorHarnesses, ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
 import { AgentsDialog } from './components/AgentsDialog';
@@ -10,7 +11,7 @@ import { AppsPage, AppsApi } from './components/AppsPage';
 import { MachinesPage } from './components/MachinesPage';
 import { MapPage } from './components/MapPage';
 import { useRunners } from './components/RunnersList';
-import { usePage } from './page';
+import { usePage, type Nav, type Page } from './page';
 import { Loading, Notice } from './components/Notice';
 import { UnsentCards } from './components/UnsentCards';
 import { NextStep as NextStepHint } from './components/NextStep';
@@ -22,11 +23,15 @@ import { BackButton } from './components/BackButton';
 import { type SettingsApi } from './data/settings';
 import { useTabShown } from './data/useTabShown';
 import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
-import { SecretsApi, SecretsPage } from './components/SecretsPage';
+import { SecretsApi } from './components/SecretField';
+import { ApiKeysPage } from './components/ApiKeys';
+import { IntegrationsPage } from './components/IntegrationsPage';
+import { ModelsPage } from './components/ModelsPage';
+import { PackagesPage } from './components/PackagesPage';
 import { ApiKeysApi } from './data/apiKeys';
 import { isUnauthorized } from './data/connection';
 import { Again, UnsentText } from './data/unsent';
-import { SignInDot, signInOf } from './components/SignInDot';
+import { AgentStatus, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
 import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './components/Changes';
 import { RightPanel, usePanelTabs } from './components/RightPanel';
@@ -81,7 +86,10 @@ import {
 function ownPageShown(page: string, d: DataSource): boolean {
   if (page === 'apps') return !!(d.listApps && d.getApp && d.addApp && d.removeApp);
   if (page === 'machines') return !!(d.readRunners || d.listRunners);
-  if (page === 'secrets') return !!(d.listSecrets && d.putSecret && d.removeSecret);
+  if (page === 'agents') return !!d.listAgents;
+  if (page === 'models') return !!(d.listSecrets && d.putSecret && d.removeSecret);
+  if (page === 'keys') return !!(d.takesKeyPolicy && d.listApiKeys && d.ownApiKey && d.createApiKey && d.updateApiKey && d.apiKeyMade && d.revokeApiKey);
+  if (page === 'integrations' || page === 'packages') return !!d.integrations;
   if (page === 'settings') return !!(d.getSettings && d.getPolicy && d.patchPolicy && d.getInstructions && d.putInstructions);
   if (page === 'map') return true;
   return false;
@@ -358,7 +366,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   );
   // Says when the turns, the ons, the approvals and the sent messages changed,
   // from the one stream (subscribe, below).
-  // Off the cockpit (Apps, Secrets), and in a hidden tab, the app holds no
+  // Off the cockpit (Apps, Models), and in a hidden tab, the app holds no
   // stream (useTabShown says why). Settings keeps it: a settings.changed on it
   // reads the tab again. The map keeps it too: its nodes come and go with the
   // sessions. Machines wants it for its machines and its queue.
@@ -481,7 +489,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // the service keeps none.
   const [subs, setSubs] = useState<SubscriptionList | null | undefined>(undefined);
   // The secrets control keeps, for the sign-in dot of an agent on a key:
-  // read with the agents, and again on coming back to the cockpit (Secrets
+  // read with the agents, and again on coming back to the cockpit (Models
   // is where a key is set). Undefined before the first read, null when the
   // service keeps none.
   const [secrets, setSecrets] = useState<SecretStatus[] | null | undefined>(undefined);
@@ -933,7 +941,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   useHiddenTurnWatch(dataSource, !tabShown, allSessions, !feed.polled);
   // Whether the live stream is up, for the AgentBus card's dot. Undefined
   // before it first says, while the page on screen holds no stream (Apps,
-  // Secrets, and Machines on an older service), and for a source that does
+  // Models, and Machines on an older service), and for a source that does
   // not stream: the card then shows the address and no dot.
   const [streamUp, setStreamUp] = useState<boolean | undefined>(undefined);
   const streamOn = feed.stream;
@@ -1355,8 +1363,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     };
   }, [dataSource, sessionCount, picking]);
   useEffect(() => {
-    // Secrets names each agent's key by its agent.
-    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'settings' && page !== 'map' && page !== 'secrets')) return;
+    // API keys names each agent's key by its agent.
+    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'agents' && page !== 'settings' && page !== 'map' && page !== 'keys')) return;
     let active = true;
     dataSource.listAgents().then(
       (list) => active && setSavedAgents(list),
@@ -1369,7 +1377,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // Read with the agents, so the secrets (each agent's key-set) are read at
   // the same moment.
   useEffect(() => {
-    if (!dataSource.listSecrets || agentsDialog !== null || (page !== 'cockpit' && page !== 'map')) return;
+    if (!dataSource.listSecrets || agentsDialog !== null || (page !== 'cockpit' && page !== 'agents' && page !== 'map')) return;
     let active = true;
     dataSource.listSecrets().then(
       (list) => active && setSecrets(list),
@@ -1428,14 +1436,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       removeApp: (name) => d.removeApp!(name),
     };
   }, [dataSource]);
-  const openApps = appsApi ? () => goPage('apps') : undefined;
-  // The Machines page, when the source lists runners.
-  const machinesShown = !!(dataSource.readRunners || dataSource.listRunners);
-  const openMachines = machinesShown ? () => goPage('machines') : undefined;
-  // The Settings link opens Settings on its first tab. Absent when the
-  // source has no Settings page.
-  const openSettings = () => goPage('settings');
-  // The Secrets page, when the source has the secrets routes.
+  // The model keys and the integrations' tokens, when the source keeps them.
   const secretsApi = useMemo<SecretsApi | undefined>(() => {
     const d = dataSource;
     if (!d.listSecrets || !d.putSecret || !d.removeSecret) return undefined;
@@ -1461,20 +1462,46 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       costs: d.listCosts ? async (by, from) => ((await sums) ? d.listCosts!(by, from) : []) : undefined,
     };
   }, [dataSource]);
-  const openSecrets = secretsApi ? () => goPage('secrets') : undefined;
+  // Whether this service's keys hold lines, and whether it has integrations,
+  // by its own description. Until it says, their pages are in the nav.
+  const [kinds, setKinds] = useState<{ keys?: boolean; integrations?: boolean }>({});
+  useEffect(() => {
+    let active = true;
+    setKinds({});
+    keysApi?.offered().then(
+      (keys) => active && setKinds((o) => ({ ...o, keys })),
+      // It could not say: the page asks, and shows the API's words.
+      () => active && setKinds((o) => ({ ...o, keys: true })),
+    );
+    dataSource.integrations?.().then(
+      (i) => active && setKinds((o) => ({ ...o, integrations: !!i })),
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [dataSource, keysApi]);
+  // The foot nav: the pages this source has.
+  const has = (p: Page) => p === 'cockpit' || (ownPageShown(p, dataSource) && !(p === 'keys' && kinds.keys === false) && !((p === 'integrations' || p === 'packages') && kinds.integrations === false));
+  const go = (p: Page) => (has(p) ? () => goPage(p) : undefined);
+  const nav: Nav = {
+    cockpit: go('cockpit'),
+    agents: go('agents'),
+    apps: go('apps'),
+    machines: go('machines'),
+    keys: go('keys'),
+    models: go('models'),
+    integrations: go('integrations'),
+    packages: go('packages'),
+    settings: go('settings'),
+  };
   // An agent on a plan opens Machines, where each machine's login is; one on
-  // a key opens Secrets.
-  const openSignIn =
-    machinesShown || secretsApi
-      ? (a: SavedAgent) => {
-          if (a.access === 'subscription') {
-            if (machinesShown) goPage('machines');
-          } else if (secretsApi) goPage('secrets');
-        }
-      : undefined;
+  // a key opens Models.
+  const signInPage = (a: SavedAgent) => (a.access === 'subscription' ? nav.machines : nav.models);
+  const openSignIn = nav.machines || nav.models ? (a: SavedAgent) => signInPage(a)?.() : undefined;
 
-  // The sign-in dot beside the agent picker near Send.
-  const agentDot = (a: SavedAgent) => <SignInDot signIn={signInOf(a, secrets, runners.runners)} onOpen={openSignIn && (() => openSignIn(a))} />;
+  // The status of the session's agent, beside its name.
+  const agentStatus = (a: SavedAgent) => <AgentStatus agent={a} signIn={signInOf(a, secrets, runners.runners)} onOpen={openSignIn && (() => openSignIn(a))} />;
   const runnerActions = useMemo(() => {
     const d = dataSource;
     if (!d.approveMachine || !d.refuseMachine || !d.removeRunner) return undefined;
@@ -2186,21 +2213,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const foot: FootProps = { nav, version: version ? versionLabel(version) : undefined, sourceLabel, streamUp, onDisconnect, disconnectLabel };
   // The pages of their own, each at its address. A source without the
   // page's routes shows the cockpit.
   if (pageShown && page === 'apps') {
     return (
       <AppsPage
         api={appsApi!}
-        onBack={() => goPage('cockpit')}
-        onMachines={openMachines}
-        onSecrets={openSecrets}
-        onSettings={settingsApi ? openSettings : undefined}
-        version={version ? versionLabel(version) : undefined}
-        sourceLabel={sourceLabel}
-        streamUp={streamUp}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
+        {...foot}
       />
     );
   }
@@ -2208,60 +2228,46 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     return (
       <SettingsPage
         api={settingsApi!}
-        onBack={() => goPage('cockpit')}
-        onApps={openApps}
-        onMachines={openMachines}
-        onSecrets={openSecrets}
-        onSettings={settingsApi ? openSettings : undefined}
-        version={version ? versionLabel(version) : undefined}
-        sourceLabel={sourceLabel}
-        streamUp={streamUp}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
+        {...foot}
         changes={settingsChanges}
         settingsVersion={settingsVersion}
       />
     );
   }
-  // The Agents column, the same on the cockpit and the map.
+  // The agents, in the column of the cockpit and the map, and on their page.
+  const agentsProps = {
+    foot,
+    agents: savedAgents ?? [],
+    onAddAgent: canKeepAgents ? () => setAgentsDialog({}) : undefined,
+    onEditAgent: canKeepAgents && dataSource.updateAgent ? (a: SavedAgent) => setAgentsDialog({ edit: a }) : undefined,
+    onRemoveAgent: canKeepAgents && dataSource.removeAgent ? removeAgent : undefined,
+    removesHome: removes,
+    subscriptions: subs,
+    secrets,
+    machines: runners.runners,
+    onOpenSignIn: openSignIn,
+  };
   const agentsColumn = () => (
     <AgentsColumn
-      agents={savedAgents ?? []}
+      {...agentsProps}
       selectedAgentId={selectedAgentId}
-      sourceLabel={sourceLabel}
-      streamUp={streamUp}
-      onDisconnect={onDisconnect}
-      disconnectLabel={disconnectLabel}
       // Selecting an agent only marks it, for "+ Session": the session on
       // screen and the list stay.
       onSelectAgent={(id) => {
         setSelectedAgentId(id);
         setAgentsMenu(false);
       }}
-      onAddAgent={canKeepAgents ? () => setAgentsDialog({}) : undefined}
-      onEditAgent={canKeepAgents && dataSource.updateAgent ? (a) => setAgentsDialog({ edit: a }) : undefined}
-      onRemoveAgent={canKeepAgents && dataSource.removeAgent ? removeAgent : undefined}
-      removesHome={removes}
-      version={version ? versionLabel(version) : undefined}
-      onApps={openApps}
-      onMachines={openMachines}
-      onSecrets={openSecrets}
-      onSettings={settingsApi ? openSettings : undefined}
-      subscriptions={subs}
-      secrets={secrets}
-      machines={runners.runners}
-      onOpenSignIn={openSignIn}
     />
   );
   // The agent dialog, opened by the Agents column's New and Edit: drawn on
-  // the cockpit and the map alike.
+  // the cockpit, the map and the Agents page alike.
   const agentsDialogEl = agentsDialog && canKeepAgents && (
     <AgentsDialog
       loadHarnesses={loadHarnesses}
       createAgent={(f) => dataSource.createAgent!(f)}
       updateAgent={(id, f) => dataSource.updateAgent!(id, f)}
       secrets={secrets}
-      onOpenSecrets={openSecrets}
+      onOpenModels={nav.models}
       loadModels={dataSource.getModels ? loadModels : undefined}
       loadPackages={dataSource.listAgentPackages ? loadPackages : undefined}
       readPackage={dataSource.getAgentPackage ? readPackage : undefined}
@@ -2296,49 +2302,37 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       </div>
     );
   }
-  if (pageShown && page === 'secrets') {
+  if (pageShown && page === 'agents') {
     return (
-      <SecretsPage
-        api={secretsApi}
-        integrations={dataSource}
-        onOpenAgent={(a) => {
-          goPage('cockpit');
-          // In the list now: the read that has it may come after the sessions,
-          // and an agent not in the list is not kept selected.
-          setSavedAgents((l) => [...(l ?? []).filter((x) => x.id !== a.id), a]);
-          setSelectedAgentId(a.id);
-          if (columns.narrow) setAgentsMenu(true);
-        }}
-        keys={keysApi}
-        agentName={(id) => savedAgents?.find((a) => a.id === id)?.name}
-        onOpenSession={(id) => {
+      <>
+        <AgentsPage {...agentsProps} />
+        {agentsDialogEl}
+      </>
+    );
+  }
+  if (pageShown && page === 'keys') {
+    return (
+      <ApiKeysPage
+        {...foot}
+        api={keysApi!}
+        offered={kinds.keys}
+        agents={(id) => savedAgents?.find((a) => a.id === id)?.name}
+        onOpenTurn={(id) => {
           goPage('cockpit');
           openSession(id);
         }}
-        onBack={() => goPage('cockpit')}
-        onApps={openApps}
-        onMachines={openMachines}
-        onSettings={settingsApi ? openSettings : undefined}
-        version={version ? versionLabel(version) : undefined}
-        sourceLabel={sourceLabel}
-        streamUp={streamUp}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
       />
     );
+  }
+  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} />;
+  if (pageShown && page === 'integrations') return <IntegrationsPage {...foot} source={dataSource} secrets={secretsApi} onNew={nav.packages} />;
+  if (pageShown && page === 'packages') {
+    return <PackagesPage {...foot} source={dataSource} onAgent={() => goPage('agents')} onIntegration={() => goPage('integrations')} />;
   }
   if (pageShown && page === 'machines') {
     return (
       <MachinesPage
-        onBack={() => goPage('cockpit')}
-        onApps={openApps}
-        onSecrets={openSecrets}
-        onSettings={settingsApi ? openSettings : undefined}
-        version={version ? versionLabel(version) : undefined}
-        sourceLabel={sourceLabel}
-        streamUp={streamUp}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
+        {...foot}
         machines={
           loadRunners
             ? {
@@ -2460,7 +2454,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           agentName={nameOf(draft.req.agent)}
           agents={savedAgents}
           defaultAgent={draft.req.agent}
-          agentDot={agentDot}
+          agentStatus={agentStatus}
           onRename={async (_id, t) => setDraft((d) => (d ? { ...d, title: t.trim() } : d))}
           onBack={() => columns.back('convo')}
         />
@@ -2504,7 +2498,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           panelOpen={panelOpen}
           agentName={nameOf(sessionView.agent)}
           agents={savedAgents}
-          agentDot={agentDot}
+          agentStatus={agentStatus}
           state={shownRow?.state}
           replyFacts={replyFacts}
           waits={runningAsks(tree, sessionView.id)}

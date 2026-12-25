@@ -298,9 +298,9 @@ describe('Remove an agent', () => {
   const agent = (home?: string) => ({ id: 'a_1', name: 'Ann', harness: 'claude', access: 'subscription', home }) as unknown as SavedAgent;
   async function line(home: string | undefined, removesHome: boolean) {
     const r = await render(
-      <AgentsColumn agents={[agent(home)]} selectedAgentId="a_1" onSelectAgent={() => {}} onRemoveAgent={async () => {}} removesHome={removesHome} />
+      <AgentsColumn foot={{ nav: {} }} agents={[agent(home)]} selectedAgentId="a_1" onSelectAgent={() => {}} onRemoveAgent={async () => {}} removesHome={removesHome} />
     );
-    await click(r.container.querySelector('.ag-remove'));
+    await click(r.container.querySelector('.act-remove'));
     const said = r.container.querySelector('.ag-remove-ask .nd-note')!.textContent;
     r.unmount();
     return said;

@@ -52,7 +52,9 @@ async function setTextarea(el: Element | null, value: string) {
   });
 }
 
-const rows = (c: HTMLElement) => [...c.querySelectorAll('.apps-row')] as HTMLElement[];
+const rows = (c: HTMLElement) => [...c.querySelectorAll('[data-app]')] as HTMLElement[];
+const names = (c: HTMLElement) => rows(c).map((x) => x.getAttribute('data-app'));
+const about = (c: HTMLElement, i: number) => click(rows(c)[i].querySelector('.act-info'));
 const button = (c: HTMLElement, text: string) =>
   [...c.querySelectorAll('button')].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
 
@@ -63,31 +65,29 @@ afterEach(() => {
 });
 
 describe('the Apps page', () => {
-  it('lists the apps by name, read once (no effect column)', async () => {
+  it('lists the apps by name, read once, without the text written for agents', async () => {
     const { api, calls } = fakeApi([def('list_turns'), def('apply_turn')]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
-    const list = rows(r.container);
-    expect(list.map((x) => x.querySelector('.apps-row-name')!.textContent)).toEqual(['list_turns', 'apply_turn']);
-    // An app carries no effect, so the row shows none.
-    expect(r.container.querySelector('.apps-tag')).toBeNull();
+    expect(names(r.container)).toEqual(['list_turns', 'apply_turn']);
+    // The description is written for agents: it waits behind the info icon.
+    expect(r.container.textContent).not.toContain('list_turns description');
     expect(calls.list).toBe(1);
   });
 
-  it('loads the full definition from the single app on a pick', async () => {
+  it('loads the full definition from the single app from its info icon', async () => {
     const withInputs = def('apply_turn', {
       run: { kind: 'api', method: 'POST', path: '/api/v0/turns/{id}/apply' },
       inputs: { type: 'object', properties: { turn: { type: 'string', description: 'the turn' } }, required: ['turn'] },
     });
     const { api, calls } = fakeApi([def('list_turns'), withInputs]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
-    await click(rows(r.container)[1]);
+    await about(r.container, 1);
     await flush();
-    // The middle column: the app's facts.
-    expect(r.container.querySelector('.apps-desc')!.textContent).toContain('apply_turn');
-    expect(r.container.querySelector('.apps-facts')!.textContent).toContain('AgentBus');
-    // The right column: what it runs and its inputs, from getApp.
+    // The side panel: its description, what it runs and its inputs, from getApp.
+    const panel = r.container.querySelector('.info-panel')!;
+    expect(panel.querySelector('.info-text')!.textContent).toBe('apply_turn description');
     expect(calls.got).toEqual(['apply_turn']);
     expect(r.container.querySelector('.apps-run')!.textContent).toContain('POST');
     expect(r.container.querySelector('.apps-run-p')!.textContent).toBe('/api/v0/turns/{id}/apply');
@@ -120,9 +120,9 @@ describe('the Apps page', () => {
       inputs: { type: 'object', properties: { agent: { type: 'string' }, prompt: { type: 'string' } }, required: ['agent', 'prompt'] },
     });
     const { api } = fakeApi([ask]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
-    await click(rows(r.container)[0]);
+    await about(r.container, 0);
     await flush();
     const ops = Array.from(r.container.querySelectorAll('.apps-op')).map((e) => e.textContent);
     expect(ops).toEqual(['startTurn', 'registerOn']);
@@ -142,9 +142,9 @@ describe('the Apps page', () => {
       },
     });
     const { api } = fakeApi([crafted]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
-    await click(rows(r.container)[0]);
+    await about(r.container, 0);
     await flush();
     const input = r.container.querySelector('.apps-inputs dt');
     expect(input).not.toBeNull();
@@ -154,20 +154,20 @@ describe('the Apps page', () => {
     expect(r.container.querySelector('.apps-inputs dd')!.textContent).toContain('a filter');
   });
 
-  it('adds a custom app and selects it', async () => {
+  it('adds a custom app and opens it', async () => {
     const { api, store } = fakeApi([def('list_turns')]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
     await click(button(r.container, 'New'));
     const ta = r.container.querySelector('textarea.apps-text');
     expect(ta).not.toBeNull();
     await setTextarea(ta, JSON.stringify(def('my_tool')));
-    await click(button(r.container, 'Add app'));
+    await click(button(r.container, 'Add'));
     await flush();
     expect(store.has('my_tool')).toBe(true);
-    // It is now listed and picked.
-    expect(rows(r.container).map((x) => x.querySelector('.apps-row-name')!.textContent)).toContain('my_tool');
-    expect(r.container.querySelector('.apps-row.on .apps-row-name')!.textContent).toBe('my_tool');
+    // It is now listed, and its panel is open.
+    expect(names(r.container)).toContain('my_tool');
+    expect(r.container.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('my_tool');
   });
 
   it('keeps a just-added app when a slow initial list returns after the refresh', async () => {
@@ -191,18 +191,18 @@ describe('the Apps page', () => {
       },
       removeApp: async () => {},
     };
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
     // The initial list is still pending; add an app (its refresh is read #2).
     await click(button(r.container, 'New'));
     await setTextarea(r.container.querySelector('textarea.apps-text'), JSON.stringify(def('my_tool')));
-    await click(button(r.container, 'Add app'));
+    await click(button(r.container, 'Add'));
     await flush();
-    expect(rows(r.container).map((x) => x.querySelector('.apps-row-name')!.textContent)).toContain('my_tool');
+    expect(names(r.container)).toContain('my_tool');
     // The slow first read returns an empty list last; it must be ignored.
     await act(async () => releaseFirst([]));
     await flush();
-    expect(rows(r.container).map((x) => x.querySelector('.apps-row-name')!.textContent)).toContain('my_tool');
+    expect(names(r.container)).toContain('my_tool');
   });
 
   it('runs one operation at a time: while an add is in flight the other controls are held', async () => {
@@ -224,34 +224,37 @@ describe('the Apps page', () => {
         }),
       removeApp: async () => {},
     };
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
     await click(button(r.container, 'New'));
     await setTextarea(r.container.querySelector('textarea.apps-text'), JSON.stringify(def('my_tool')));
-    await click(button(r.container, 'Add app'));
+    await click(button(r.container, 'Add'));
     await flush();
     // The add is pending: the controls that would start another action or
     // change the view are all disabled.
     expect((r.container.querySelector('textarea.apps-text') as HTMLTextAreaElement).disabled).toBe(true);
     expect(button(r.container, 'Adding…')!.disabled).toBe(true);
     expect(button(r.container, 'Cancel')!.disabled).toBe(true);
-    expect(button(r.container, 'New')!.disabled).toBe(true);
-    for (const row of rows(r.container)) expect((row as HTMLButtonElement).disabled).toBe(true);
-    // It lands: the list refreshes, the form closes and the new app is picked.
+    // It is a dialog over the page, and Esc does not close it.
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    });
+    expect(r.container.querySelector('[role="dialog"] textarea.apps-text')).not.toBeNull();
+    // It lands: the list refreshes, the form closes and the new app is open.
     await act(async () => releaseAdd());
     await flush();
-    expect(rows(r.container).map((x) => x.querySelector('.apps-row-name')!.textContent)).toContain('my_tool');
-    expect(r.container.querySelector('.apps-row.on .apps-row-name')!.textContent).toBe('my_tool');
+    expect(names(r.container)).toContain('my_tool');
+    expect(r.container.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('my_tool');
   });
 
   it('holds the API’s words when an add is refused, without adding', async () => {
     const { api, store } = fakeApi([def('list_turns')]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
     await click(button(r.container, 'New'));
     // A name already served: the fake refuses with the service's words.
     await setTextarea(r.container.querySelector('textarea.apps-text'), JSON.stringify(def('list_turns')));
-    await click(button(r.container, 'Add app'));
+    await click(button(r.container, 'Add'));
     await flush();
     expect(r.container.querySelector('.apps-add-err')!.textContent).toContain('already exists');
     expect(store.size).toBe(1);
@@ -259,11 +262,11 @@ describe('the Apps page', () => {
 
   it('says plainly when the definition is not JSON, and never calls the API', async () => {
     const { api, store } = fakeApi([]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
     await click(button(r.container, 'New'));
     await setTextarea(r.container.querySelector('textarea.apps-text'), '{ not json');
-    await click(button(r.container, 'Add app'));
+    await click(button(r.container, 'Add'));
     await flush();
     expect(r.container.querySelector('.apps-add-err')!.textContent).toContain('not valid JSON');
     expect(store.size).toBe(0);
@@ -271,22 +274,20 @@ describe('the Apps page', () => {
 
   it('removes an app after a confirm', async () => {
     const { api, store } = fakeApi([def('list_turns'), def('apply_turn')]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
-    await click(rows(r.container)[1]);
-    await flush();
-    await click(button(r.container, 'Remove'));
+    await click(rows(r.container)[1].querySelector('.act-remove'));
     // The confirm dialog opens; its Remove button does the delete.
     const confirm = [...document.querySelectorAll('.confirm button')].find((b) => b.textContent?.trim() === 'Remove');
     await click(confirm);
     await flush();
     expect(store.has('apply_turn')).toBe(false);
-    expect(rows(r.container).map((x) => x.querySelector('.apps-row-name')!.textContent)).toEqual(['list_turns']);
+    expect(names(r.container)).toEqual(['list_turns']);
   });
 
   it('shows the Apps row as current, with the sibling pages as links', async () => {
     const { api } = fakeApi([def('list_turns')]);
-    const r = await render(<AppsPage api={api} onBack={() => {}} onSettings={() => {}} />);
+    const r = await render(<AppsPage api={api} nav={{ cockpit: () => {}, settings: () => {} }} />);
     await flush();
     const current = r.container.querySelector('.side-link.pick.on');
     expect(current!.textContent).toContain('Apps');

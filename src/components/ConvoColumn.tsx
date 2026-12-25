@@ -94,8 +94,8 @@ interface ConvoColumnProps {
   // The agent a new session (no turn yet) was started on: its first message
   // goes there.
   defaultAgent?: string;
-  // The session's agent's sign-in dot, shown beside its name in the header.
-  agentDot?: (agent: SavedAgent) => React.ReactNode;
+  // What keeps the session's agent from running, shown beside its name in the header.
+  agentStatus?: (agent: SavedAgent) => React.ReactNode;
   // The state of the session's latest turn (A2A names), from its row: shown
   // as an icon in the header. Absent from a service that does not send it.
   state?: TurnState;
@@ -887,7 +887,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   offers,
   onDraftChange,
   agents,
-  agentDot,
+  agentStatus,
   defaultAgent,
   state,
   replyFacts,
@@ -1750,7 +1750,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 for, a link to the thread that asked. */}
             {ownAgent !== '' && (
               <span className="c-agent" data-agent={ownAgent}>
-                {agentDot && ownSaved && agentDot(ownSaved)}
+                {agentStatus && ownSaved && agentStatus(ownSaved)}
                 <span className="c-agent-name">{agentNameOf(ownAgent, agents)}</span>
               </span>
             )}

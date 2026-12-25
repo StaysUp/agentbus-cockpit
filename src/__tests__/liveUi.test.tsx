@@ -86,8 +86,8 @@ describe('live status on screen', () => {
     // cost on the title line.
     expect(q(r, '#sessions .s-status')).toBeNull();
     expect(q(r, '#sessions .sess .s-icons .live')).not.toBeNull();
-    expect(text(r, '#sessions .sess .s-m')).toMatch(/ · 12s$/);
-    expect(text(r, '#sessions .sess .s-cost')).toBe('$0.27');
+    // Its cost and how long it has run, once, on its line.
+    expect(text(r, '#sessions .sess .s-m')).toBe('$0.27 · 12s');
     // The chat: the prompt, then one line where the reply will be. The words
     // the agent put beside its tools are not shown.
     expect(r.container.querySelectorAll('#convo .tb .m-live')).toHaveLength(1);

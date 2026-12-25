@@ -54,37 +54,35 @@ afterEach(() => {
 
 describe('the pages', () => {
   it('names a page by its path, and any other path is the cockpit', () => {
-    // Machines is its own page; the old Runners address opens it.
+    // Machines is its own page; no old address is kept.
     expect(pageOf('/machines')).toBe('machines');
-    expect(pageOf('/runners')).toBe('machines');
+    expect(pageOf('/runners')).toBe('cockpit');
     expect(pageOf('/settings/')).toBe('settings');
     // Machines is no Settings tab.
-    expect(tabOf('#machines')).toBe('agents');
-    expect(tabOf('')).toBe('agents');
-    expect(tabOf('#runners')).toBe('agents');
+    expect(tabOf('#machines')).toBe('apply');
+    expect(tabOf('')).toBe('apply');
+    expect(tabOf('#runners')).toBe('apply');
     expect(pageOf('/')).toBe('cockpit');
     expect(pageOf('/sessions/x')).toBe('cockpit');
   });
 });
 
 describe('the machines on the Machines tab', () => {
-  it('shows each machine with a dot, when it was last seen, and the CLIs logged in', async () => {
+  it('shows each machine with the CLIs logged in, and what is wrong with one only when something is', async () => {
     const list: RunnerInfo[] = [
       { ...runners[0], harnesses: [{ name: 'claude', found: true, version: '2.1.319', login: 'yes' }, { name: 'codex', found: true, login: 'no' }] },
       runners[1],
       runners[2],
     ];
     const r = await render(<MachinesView runners={list} error={null} />);
-    const rows = Array.from(r.container.querySelectorAll('[aria-label="Machines"] tbody tr'));
+    const rows = Array.from(r.container.querySelectorAll('[aria-label="Machines"] [data-runner]'));
     expect(rows.map((x) => x.getAttribute('data-runner'))).toEqual(['run_a', 'run_b', 'run_c']);
-    expect(rows[0].querySelector('.rn-dot.online')).not.toBeNull();
-    expect(rows[0].textContent).toContain('online');
+    expect(rows[0].querySelector('[data-state]')).toBeNull();
+    expect(rows[0].textContent).not.toContain('online');
     expect(rows[0].textContent).toContain('Claude Code');
     expect(rows[0].textContent).not.toContain('Codex');
     expect(rows[1].textContent).toContain('connector');
-    expect(rows[2].querySelector('.rn-dot.offline')).not.toBeNull();
-    expect(rows[2].textContent).toContain('3 min ago');
-    expect(rows[2].textContent).toContain('none');
+    expect(rows[2].querySelector('[data-state="offline"]')!.getAttribute('aria-label')).toBe('Offline, last seen 3 min ago');
     r.unmount();
   });
 
@@ -132,7 +130,7 @@ describe('turns at once on each machine row', () => {
     const row = r.container.querySelector('[data-runner="run_a"]')!;
     expect((row.querySelector('input[aria-label="Turns at once on mac"]') as HTMLInputElement).value).toBe('5');
     expect(row.textContent).not.toContain('(default)');
-    const cells = [...row.querySelectorAll('td')].map((x) => x.textContent);
+    const cells = [...row.querySelectorAll('.row-d')].map((x) => x.textContent);
     expect(cells.slice(-2)).toEqual(['2', '1']);
     // Nothing typed: no Save, and no Default (it is the default).
     expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['mac']);
@@ -208,10 +206,9 @@ describe('the picked machine', () => {
   it('shows the first machine, and another on a click, with only what it reported', async () => {
     const r = await render(<MachinesView runners={[full, runners[1], runners[2]]} error={null} />);
     const side = () => r.container.querySelector('.pg-side')!;
-    expect(r.container.querySelector('[aria-label="Machines"] tr.sel')!.getAttribute('data-runner')).toBe('run_a');
+    expect(r.container.querySelector('[aria-label="Machines"] .row.on')!.getAttribute('data-runner')).toBe('run_a');
     expect(side().querySelector('.colhead')!.textContent).toBe('macmachine');
     const t = side().textContent!;
-    expect(t).toContain('online');
     // Each CLI by its product name, with its login and why it is unknown.
     const cli = (h: string) => side().querySelector(`.rn-harnesses [data-harness="${h}"]`)!.textContent!;
     expect(cli('claude')).toContain('Claude Code');
@@ -226,7 +223,7 @@ describe('the picked machine', () => {
     expect(t).toContain('darwin arm64');
     expect(t).toContain('gpu');
     // A connector has no CLIs; an offline machine says when it was last seen.
-    await click(r.container.querySelector('[data-runner="run_b"] .rn-name'));
+    await click(r.container.querySelector('[data-runner="run_b"] .row-name'));
     expect(side().querySelector('.colhead')!.textContent).toBe('macconnector');
     expect(side().querySelector('.rn-harnesses')).toBeNull();
     expect(side().textContent).toContain('takes no work.');
@@ -288,7 +285,7 @@ describe('the picked machine', () => {
 
   it('says a machine runs an older AgentBus', async () => {
     const r = await render(<MachinesView runners={[{ ...full, older_protocol: 10 }]} error={null} />);
-    expect(r.container.querySelector('[data-runner="run_a"]')!.textContent).toContain('runs an older AgentBus');
+    expect(r.container.querySelector('[data-runner="run_a"] [data-state]')!.getAttribute('aria-label')).toContain('runs an older AgentBus');
     expect(r.container.querySelector('.pg-side')!.textContent).toContain('This machine runs an older AgentBus. It takes no work until it is updated there.');
   });
 
@@ -377,7 +374,7 @@ describe('the AgentBus card', () => {
   });
 
   it('shows no version when the source has none', async () => {
-    const a = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
+    const a = await render(<AgentsColumn foot={{ nav: {} }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
     expect(a.container.querySelector('.bc-v')).toBeNull();
   });
 });
@@ -386,7 +383,7 @@ describe('the links at the foot of the Agents column', () => {
   it('shows Machines and Settings only when the source has them, and no Runners row', async () => {
     const onSettings = vi.fn();
     const onMachines = vi.fn();
-    const a = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} onMachines={onMachines} onSettings={onSettings} />);
+    const a = await render(<AgentsColumn foot={{ nav: { machines: onMachines, settings: onSettings } }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
     expect(link(a.container, 'Runners')).toBeUndefined();
     expect([...a.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Machines', 'Settings', 'Feedback']);
     const machinesLink = link(a.container, 'Machines')!;
@@ -398,7 +395,7 @@ describe('the links at the foot of the Agents column', () => {
     await click(settingsLink);
     expect(onSettings).toHaveBeenCalledTimes(1);
     a.unmount();
-    const b = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
+    const b = await render(<AgentsColumn foot={{ nav: {} }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
     expect(link(b.container, 'Settings')).toBeUndefined();
     // The current page's row stays, marked; Feedback is the one link every cockpit has.
     expect([...b.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Feedback']);
@@ -409,7 +406,7 @@ describe('the links at the foot of the Agents column', () => {
 
   it('leaves a click with a modifier key to the browser', async () => {
     const onSettings = vi.fn();
-    const a = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} onSettings={onSettings} />);
+    const a = await render(<AgentsColumn foot={{ nav: { settings: onSettings } }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
     const ev = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
     // The browser would open a new tab; jsdom cannot, so the test stops it here.
     const stop = (e: Event) => e.preventDefault();
@@ -439,25 +436,8 @@ describe('the Machines page in the app', () => {
     expect(window.location.pathname + window.location.hash).toBe('/machines');
     expect(r.container.querySelector('#page[aria-label="Machines"]')).not.toBeNull();
     expect(r.container.querySelector('.side-links [aria-current="page"]')!.textContent).toBe('Machines');
-    expect(r.container.querySelectorAll('#page table[aria-label="Machines"] tbody tr')).toHaveLength(3);
+    expect(r.container.querySelectorAll('#page .rn-machines [data-runner]')).toHaveLength(3);
   };
-
-  it('opens /machines from an old /runners link', async () => {
-    window.history.replaceState(null, '', '/runners');
-    const r = await render(<App dataSource={source()} />);
-    await flush();
-    await flush();
-    onMachinesPage(r);
-  });
-
-  it('opens /machines from an old /settings#machines link', async () => {
-    window.history.replaceState(null, '', '/settings#machines');
-    const r = await render(<App dataSource={source()} />);
-    await flush();
-    await flush();
-    onMachinesPage(r);
-    expect(r.container.querySelector('#page[aria-label="Settings"]')).toBeNull();
-  });
 
   it('shows Turns at once on each machine row, and the queue at /machines#queue', async () => {
     window.history.replaceState(null, '', '/machines');
@@ -573,12 +553,8 @@ describe('signing a machine in, and removing one', () => {
     const confirm = vi.spyOn(window, 'confirm');
     const list: RunnerInfo[] = [runners[0], runners[2]];
     const r = await render(<MachinesView runners={list} error={null} actions={a} />);
-    const main = () => r.container.querySelector('.pg-side')!;
-    expect([...main().querySelectorAll('button')].some((b) => b.textContent === 'Remove')).toBe(false);
-    await click(r.container.querySelector('[data-runner="run_c"]'));
-    expect(main().textContent).toContain('Offline. Remove takes it off this list.');
-    expect(main().textContent).not.toContain('credential');
-    await click([...main().querySelectorAll('button')].find((b) => b.textContent === 'Remove')!);
+    expect(r.container.querySelector('[data-runner="run_a"] .act-remove')).toBeNull();
+    await click(r.container.querySelector('[data-runner="run_c"] .act-remove'));
     // It asks first, in the cockpit's own dialog, never the browser's.
     expect(confirm).not.toHaveBeenCalled();
     expect(a.remove).not.toHaveBeenCalled();

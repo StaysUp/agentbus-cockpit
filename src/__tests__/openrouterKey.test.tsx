@@ -5,9 +5,9 @@ import { AgentsDialog } from '../components/AgentsDialog';
 import { Harness } from '../types';
 import { click, flush, render } from './helpers';
 
-// The OpenRouter key of an agent on OpenRouter: set in Secrets, shown in the
+// The OpenRouter key of an agent on OpenRouter: set in Models, shown in the
 // agent form as set or not.
-const row = (root: HTMLElement) => root.querySelector('.key-row[data-harness="openrouter"]');
+const row = (root: HTMLElement) => root.querySelector('[data-harness="openrouter"]');
 
 // A link's click as a browser sends it: cancelable, so the cockpit's own
 // move replaces the browser's.
@@ -33,7 +33,7 @@ describe('The OpenRouter agent form', () => {
 
   it('shows whether the key is set, with no field for it and no key variable field', async () => {
     const createAgent = vi.fn(async () => ({}) as never);
-    const onOpenSecrets = vi.fn();
+    const onOpenModels = vi.fn();
     let r = await render(
       <AgentsDialog
         loadHarnesses={async () => harnesses}
@@ -41,7 +41,7 @@ describe('The OpenRouter agent form', () => {
         updateAgent={vi.fn()}
         onClose={() => undefined}
         secrets={[]}
-        onOpenSecrets={onOpenSecrets}
+        onOpenModels={onOpenModels}
       />,
     );
     let container = r.container;
@@ -49,15 +49,14 @@ describe('The OpenRouter agent form', () => {
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(row(container)).not.toBeNull();
-    expect(container.textContent).toContain('AgentBus adds your OpenRouter key to each call.');
     expect(container.querySelector('details.ad-advanced')).toBeNull();
     expect(container.querySelector('input[name="key_env"]')).toBeNull();
     expect(container.textContent).not.toContain('Advanced');
-    expect(row(container)?.querySelector('.cs-status')?.textContent).toBe('not set');
+    expect(row(container)?.querySelector('[data-state]')?.getAttribute('aria-label')).toBe('Not set');
     expect(container.querySelector('input[type="password"]')).toBeNull();
-    // The link opens Secrets; it never submits the agent's form.
+    // The link opens Models; it never submits the agent's form.
     await follow(row(container)?.querySelector('.key-open'));
-    expect(onOpenSecrets).toHaveBeenCalledTimes(1);
+    expect(onOpenModels).toHaveBeenCalledTimes(1);
     expect(createAgent).not.toHaveBeenCalled();
 
     // Set, or set but unusable.
@@ -68,7 +67,7 @@ describe('The OpenRouter agent form', () => {
     await flush();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
-    expect(row(container)?.querySelector('.cs-status')?.textContent).toBe('set');
+    expect(row(container)?.querySelector('[data-state]')?.getAttribute('aria-label')).toBeUndefined();
     r = await render(
       <AgentsDialog
         loadHarnesses={async () => harnesses}
@@ -82,7 +81,7 @@ describe('The OpenRouter agent form', () => {
     await flush();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
-    expect(row(container)?.querySelector('.cs-status')?.textContent).toBe('set it again');
+    expect(row(container)?.querySelector('[data-state]')?.getAttribute('aria-label')).toContain('Set it again');
   });
 
   it('keeps the variable an agent saved before names, with no field for it', async () => {

@@ -6,7 +6,8 @@ import { SavedAgent, SessionSummary } from '../types';
 import { useNow } from '../utils/useNow';
 import { formatAgo, formatCost, formatTokens } from '../utils/format';
 import { Cost } from './Cost';
-import { CopyButton, MapIcon, MenuIcon, PencilIcon, SessionStatus } from './Icons';
+import { CopyButton, MapIcon, MenuIcon, SessionStatus } from './Icons';
+import { Row, RowAction, Rows } from './Row';
 import { oldWord } from '../data/oldSession';
 import { turnAtWork } from '../data/turnState';
 import { doingLook, endedState, TreeNode } from '../data/tree';
@@ -161,39 +162,35 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         {!empty && listAgent !== null && sessions.length === 0 && (
           <p className="empty no-agent-sessions">No {SESSIONS} of {agents?.find((a) => a.id === listAgent)?.name ?? 'this agent'}.</p>
         )}
-        {sessions.map((s) => {
+        {sessions.length > 0 && <Rows label={Sessions}>{sessions.map((s) => {
           const isSelected = selectedSessionId === s.id;
           const ago = formatAgo(s.last, now);
-          const status = statuses.get(s.id);
+          const atWork = statuses.get(s.id);
           // Its place in the tree: whether work is under way and what (the
           // dot's colour). The tree, which reads the turn list, wins over a
           // row that has not caught up; the row counts only without a node.
           const node = nodeOf?.(s.id);
           const look = node?.live ? doingLook(node, liveNow) : undefined;
-          const running = node ? node.live : !!s.open || !!status;
+          const running = node ? node.live : !!s.open || !!atWork;
           // Old only with nothing running or waiting. Without a node, the row's
           // own state says whether a turn is queued or at work.
-          const busy = running || !!status || (!node && !!s.state && (turnAtWork(s.state) || s.state === 'submitted'));
+          const busy = running || !!atWork || (!node && !!s.state && (turnAtWork(s.state) || s.state === 'submitted'));
           // Nothing under way: how its latest turn ended, from the tree (the
           // turn list wins over a row that has not caught up), as on the map.
           const shownState = node && !node.live && (node.ended ?? s.state) ? endedState(node) : s.state;
-          // Two short lines: the title with its status marks, then the cost
-          // (tokens when no cost is known) and how long its turn has run or
-          // when it was last active.
+          // Its one line: the cost (tokens when no cost is known), and how long
+          // its turn has run or when it was last active.
           const metaTitle = `${s.turns} ${s.turns === 1 ? 'turn' : 'turns'}${s.last ? ` · last active ${new Date(s.last).toLocaleString()}` : ''}`;
           const meta = (
             <span className="s-m" title={metaTitle}>
               {formatCost(s.cost_usd) ? <Cost usd={s.cost_usd} complete={s.cost_complete} /> : `${formatTokens(s.usage)} tokens`}
-              {status ? ` · ${formatElapsed(liveNow - status.startedMs)}` : ago ? ` · ${ago}` : ''}
+              {atWork ? ` · ${formatElapsed(liveNow - atWork.startedMs)}` : ago ? ` · ${ago}` : ''}
             </span>
           );
           const isEditing = editing === s.id && !!onRename;
-          // While its turn runs, the cost moves to the title line (as in the sketch).
-          // The selected card's name starts a rename when clicked.
-          {/* One slot of status marks after the name: running dot, state,
-              archived lock or old. The mode is the agent's, shown on its card. It goes inside the title span so it
-              flows right after the last word when the name wraps to two lines. */}
-          const statusIcons = (
+          // Archived, old, running and how its last turn ended, in the row's
+          // status slot. The mode is the agent's, on its row.
+          const status = (
             <SessionStatus
               running={running}
               tone={look?.cls}
@@ -203,69 +200,45 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
               state={shownState}
             />
           );
-          const title = (
-            <span className="s-t">
-              {isEditing ? (
-                <TitleEdit title={s.title} onSave={(t) => onRename!(s.id, t)} onDone={() => setEditing(null)} />
-              ) : isSelected && onRename ? (
-                <>
-                  <span className="s-tt s-tt-edit" title={`${s.title} · Rename`} onClick={() => setEditing(s.id)}>
+          // The selected row is the session's header: its name starts a
+          // rename, and it adds the session id with a copy button.
+          const pick = !isSelected && !isEditing;
+          return (
+            <Row
+              key={s.id}
+              className="sess"
+              data-session={s.id}
+              on={isSelected}
+              onSelect={pick ? () => onSelectSession(s.id) : undefined}
+              name={
+                isEditing ? (
+                  <TitleEdit title={s.title} onSave={(t) => onRename!(s.id, t)} onDone={() => setEditing(null)} />
+                ) : isSelected && onRename ? (
+                  <span className="s-tt s-tt-edit" title={`${s.title} · Edit`} onClick={() => setEditing(s.id)}>
                     {s.title}
                   </span>
-                  {statusIcons}
-                </>
-              ) : (
-                <>
+                ) : (
                   <span className="s-tt" title={s.title}>
                     {s.title}
                   </span>
-                  {statusIcons}
-                </>
-              )}
-              {/* A new session's row says $0 before its first reply is priced; show nothing until one is. */}
-              {status && formatCost(s.cost_usd) && !(s.cost_usd === 0 && status.costUsd === null) ? (
-                <Cost className="s-cost" usd={s.cost_usd} complete={s.cost_complete} />
-              ) : null}
-            </span>
+                )
+              }
+              status={status}
+              line={meta}
+              data={
+                isSelected
+                  ? [
+                      <span className="s-id">
+                        <code>{s.id}</code>
+                        <CopyButton text={s.id} />
+                      </span>,
+                    ]
+                  : []
+              }
+              actions={onRename && !isEditing && <RowAction act="edit" name={s.title} onClick={() => setEditing(s.id)} />}
+            />
           );
-          // A pencil, always shown, starts a rename. It sits beside the card, not
-          // in it, since a button cannot hold another.
-          const pencil =
-            onRename && !isEditing ? (
-              <button type="button" className="s-rename" aria-label="Rename" title="Rename" onClick={() => setEditing(s.id)}>
-                <PencilIcon />
-              </button>
-            ) : null;
-          // The selected card is the session's header: it adds the session id
-          // with a copy button. It is not a button, so the copy button can sit
-          // in it. A card being renamed is not a button either, so its box can.
-          if (isSelected || isEditing) {
-            return (
-              <div key={s.id} className="sess-row">
-                <div className={`sess pick${isSelected ? ' on' : ''}`} data-session={s.id}>
-                  {title}
-                  {meta}
-                  {isSelected && (
-                    <span className="s-id">
-                      <code>{s.id}</code>
-                      <CopyButton text={s.id} />
-                    </span>
-                  )}
-                </div>
-                {pencil}
-              </div>
-            );
-          }
-          return (
-            <div key={s.id} className="sess-row">
-              <button className="sess pick" data-session={s.id} onClick={() => onSelectSession(s.id)}>
-                {title}
-                {meta}
-              </button>
-              {pencil}
-            </div>
-          );
-        })}
+        })}</Rows>}
         {onToggleArchived && (
           <Button kind="quiet" small className="show-archived" onClick={onToggleArchived}>
             {showArchived ? 'Hide archived' : `Show archived${archivedCount ? ` (${archivedCount})` : ''}`}

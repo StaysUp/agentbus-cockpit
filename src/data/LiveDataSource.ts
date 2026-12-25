@@ -608,6 +608,15 @@ export class LiveDataSource implements DataSource {
     return packageOf(await res.json());
   }
 
+  // GET /api/v0/packages/{kind}/{name}: a package's whole description, the
+  // text agents read.
+  async packageText(kind: string, name: string): Promise<string> {
+    const res = await this.request(`${this.baseUrl}/api/v0/packages/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, { headers: this.headers() });
+    if (!res.ok) throw new Error(await apiError(res));
+    const d = ((await res.json()) as { description?: unknown }).description;
+    return typeof d === 'string' ? d : '';
+  }
+
   // PUT /api/v0/agents/<id>: the agent's fields replaced, its id kept.
   async updateAgent(id: string, f: AgentFields): Promise<SavedAgent> {
     return this.send('PUT', `/api/v0/agents/${encodeURIComponent(id)}`, f);

@@ -1,14 +1,15 @@
 import React from 'react';
 import { RunnerInfo, RunnerHarness, SavedAgent, SecretStatus } from '../types';
-import { MODEL_KEYS, modelSecret } from './SecretsPage';
+import { MODEL_KEYS, modelSecret } from '../data/modelKeys';
+import { Status } from './Icons';
 import { harnessName } from '../words';
 
-// A saved agent's sign-in, as one dot: green when it can run, yellow when
-// it cannot yet. Nothing is blocked by it; a turn that cannot sign in is
-// refused when it starts.
+// What keeps a saved agent from running, as its one status mark: its sign-in,
+// or a need of its package. Nothing is drawn when it can run. Nothing is
+// blocked by it; a turn that cannot sign in is refused when it starts.
 //
 // An agent on a plan uses its tool's own sign-in on the machine that runs
-// the turn, so its dot reads what each machine reports of that tool (GET
+// the turn, so this reads what each machine reports of that tool (GET
 // /api/v0/runners, login). An agent on a key reads the secrets control keeps
 // (GET /api/v0/secrets): its vendor's model/<vendor>.
 export interface SignIn {
@@ -107,7 +108,7 @@ export function ownSignIn(harness: string, machines: RunnerInfo[] | null | undef
   return out;
 }
 
-// signInOf is the dot for agent, or undefined when nothing can say yet: the
+// signInOf is the sign-in of agent, or undefined when nothing can say yet: the
 // machines or the secrets are not read (or the service keeps none), or the
 // agent's access is neither a plan nor a model key.
 export function signInOf(
@@ -131,36 +132,16 @@ export function signInOf(
   if (!vendor || !secrets) return undefined; // the one source; nothing to say until it is read
   const label = MODEL_KEYS[vendor].label;
   const st = secrets.find((s) => s.name === modelSecret(vendor));
-  if (st?.set && st.unusable) return { ok: false, title: `${label} cannot be used — set it again in Secrets` };
+  if (st?.set && st.unusable) return { ok: false, title: `${label} cannot be used: set it again in Models` };
   if (st?.set) return { ok: true, title: `${label} is set` };
-  return { ok: false, title: `${label} is not set — open Secrets to add it` };
+  return { ok: false, title: `${label} is not set: add it in Models` };
 }
 
-// SignInDot is the dot itself, in the Machines page's dot style. With onOpen
-// a click opens where to fix it: Machines for a plan, Secrets for a
-// key. It is a span with a button's role, as it sits inside an agent row that is itself a
-// button.
-export const SignInDot: React.FC<{ signIn: SignIn | undefined; onOpen?: () => void }> = ({ signIn, onOpen }) => {
-  if (!signIn) return null;
-  const cls = `rn-dot signin-dot${signIn.ok ? '' : ' pending'}${onOpen ? ' opens' : ''}`;
-  if (!onOpen) return <span className={cls} data-signin={signIn.ok ? 'ok' : 'no'} title={signIn.title} aria-label={signIn.title} role="img" />;
-  const open = (e: React.SyntheticEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    onOpen();
-  };
-  return (
-    <span
-      className={cls}
-      data-signin={signIn.ok ? 'ok' : 'no'}
-      title={signIn.title}
-      aria-label={signIn.title}
-      role="button"
-      tabIndex={0}
-      onClick={open}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') open(e);
-      }}
-    />
-  );
+// AgentStatus is that mark. onOpen goes to where a sign-in is put right:
+// Machines for a plan, Models for a key.
+export const AgentStatus: React.FC<{ agent: SavedAgent; signIn: SignIn | undefined; onOpen?: () => void }> = ({ agent, signIn, onOpen }) => {
+  const sign = signIn && !signIn.ok ? signIn.title : undefined;
+  const need = agent.ready === false ? agent.why || 'Not ready' : undefined;
+  if (!sign && !need) return null;
+  return <Status state="needs" reason={[sign, need].filter(Boolean).join('. ')} onOpen={sign ? onOpen : undefined} />;
 };
