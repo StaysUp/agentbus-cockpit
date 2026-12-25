@@ -274,12 +274,12 @@ describe('the Apps page', () => {
     expect(rows(r.container)[0].querySelector('.act-remove')).toBeNull();
   });
 
-  it('marks Packages in the menu, with the other panels as links', async () => {
+  it('marks Library in the menu, with the other panels as links', async () => {
     const { api } = fakeApi([def('list_turns')]);
     const r = await render(<AppsPage api={api} nav={{ cockpit: () => {}, settings: () => {} }} />);
     await flush();
     const current = r.container.querySelector('.side-link.pick.on');
-    expect(current!.textContent).toBe('Packages');
+    expect(current!.textContent).toBe('Library');
     const links = [...r.container.querySelectorAll('a.side-link')].map((a) => a.textContent?.trim());
     expect(links).toEqual(['Cockpit', 'Settings']);
   });

@@ -8,7 +8,7 @@ import type { WorkspaceOutcome } from '../data/outcome';
 import React, { useEffect, useState } from 'react';
 import { CloseState, PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
 import { formatAgo } from '../utils/format';
-import { InfoPanel } from './InfoPanel';
+import { Facts, InfoPanel, InfoPart } from './InfoPanel';
 import { RunnersState } from './RunnersList';
 import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
@@ -121,8 +121,6 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
       key={shown.id}
       r={shown}
       onClose={close}
-      setTurnsAtOnce={setTurnsAtOnce}
-      onSet={reload}
       folders={foldersOf(shown)}
       commands={commands && { list: cmdsOf(shown), taskOf, stop: onStopCommand }}
       workspaces={
@@ -343,7 +341,11 @@ const PendingList: React.FC<{ pending: PendingMachine[]; runners: RunnerInfo[]; 
   </div>
 );
 
-// One waiting machine: what it reported, and Approve with its code, or Refuse.
+// What a machine said of itself, in words.
+const osOf = (m: { os?: string; arch?: string }) => m.os && [m.os, m.arch].filter(Boolean).join(' ');
+const labelsOf = (m: { labels: string[] }) => m.labels.join(', ') || <span className="dim">none</span>;
+
+// One waiting machine: Approve with its code, or Refuse, then what it reported.
 const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?: RunnerActions; onDone: () => void; onClose: () => void }> = ({ p, moves, actions, onDone, onClose }) => {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -364,38 +366,6 @@ const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?:
         <p className="pg-note">
           This machine ran <code>agentbus join</code>. It takes no work until you approve it. Type the code it shows.
         </p>
-        <table className="grid pg-kv">
-          <tbody>
-            {p.machine && (
-              <tr>
-                <td>Machine</td>
-                <td>
-                  <code>{p.machine}</code>
-                  {moves && (
-                    <>
-                      {' '}
-                      <Sep /> listed as {moves.name}: approving moves it to this sign-in
-                    </>
-                  )}
-                </td>
-              </tr>
-            )}
-            <tr>
-              <td>OS</td>
-              <td>{p.os ? <span className="rn-chip">{[p.os, p.arch].filter(Boolean).join(' ')}</span> : <span className="dim">not reported</span>}</td>
-            </tr>
-            <tr>
-              <td>Labels</td>
-              <td>{p.labels.length ? p.labels.map((l) => <span key={l} className="rn-chip">{l}</span>) : <span className="dim">none</span>}</td>
-            </tr>
-            <tr>
-              <td>Asked</td>
-              <td>
-                {new Date(p.asked).toLocaleString()} <Sep /> waits until {new Date(p.expires).toLocaleTimeString()}
-              </td>
-            </tr>
-          </tbody>
-        </table>
         {actions && (
           <form
             className="rn-approve"
@@ -425,6 +395,34 @@ const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?:
           </form>
         )}
         {err && <Notice kind="error">{err}</Notice>}
+        <InfoPart title="About">
+          <Facts
+            of={[
+              [
+                'Machine',
+                p.machine && (
+                  <>
+                    <code>{p.machine}</code>
+                    {moves && (
+                      <>
+                        {' '}
+                        <Sep /> listed as {moves.name}: approving moves it to this sign-in
+                      </>
+                    )}
+                  </>
+                ),
+              ],
+              ['OS', osOf(p) || <span className="dim">not reported</span>],
+              ['Labels', labelsOf(p)],
+              [
+                'Asked',
+                <>
+                  {new Date(p.asked).toLocaleString()} <Sep /> waits until {new Date(p.expires).toLocaleTimeString()}
+                </>,
+              ],
+            ]}
+          />
+        </InfoPart>
     </InfoPanel>
   );
 };
@@ -453,15 +451,11 @@ function overlayWords(o: boolean | string | undefined): string | undefined {
 const RunnerDetail: React.FC<{
   r: RunnerInfo;
   onClose: () => void;
-  setTurnsAtOnce?: (id: string, n: number | null) => Promise<unknown>;
-  onSet?: () => void;
   folders: FolderInfo[];
   workspaces?: RunnerWorkspaces;
   commands?: { list: ApiCommand[]; taskOf?: (workspace: string) => string | undefined; stop?: (id: string) => Promise<'stopping' | 'not-running'> };
-}> = ({ r, onClose, setTurnsAtOnce, onSet, folders, workspaces, commands }) => {
+}> = ({ r, onClose, folders, workspaces, commands }) => {
   const connector = r.role === 'connector';
-  const chips = (xs: string[], none: string) =>
-    xs.length ? xs.map((x) => <span key={x} className="rn-chip">{x}</span>) : <span className="dim">{none}</span>;
   const overlay = overlayWords(r.copies?.overlay);
   return (
     <InfoPanel title={r.name} status={<MachineStatus r={r} />} sub={connector ? 'connector' : 'machine'} onClose={onClose}>
@@ -483,7 +477,16 @@ const RunnerDetail: React.FC<{
           A connector from before 0.5. It takes no work. Run <code>agentbus runner</code> on this machine instead.
         </p>
       )}
+      {/* What a person acts on is first; what the machine reported is below. */}
+      {workspaces && (
+        <>
+          {workspaces.error && <Notice kind="error">{workspaces.error}</Notice>}
+          {commands && <CommandsTable commands={commands.list} taskOf={commands.taskOf} onStop={commands.stop} />}
+          <WorkspacesTable rows={workspaces.rows} taskOf={workspaces.taskOf} folders={workspaces.folders} close={workspaces.close} closing={workspaces.closing} stalled={workspaces.stalled} onClosing={workspaces.onClosing} outcome={workspaces.outcome} onClosed={workspaces.onClosed} />
+        </>
+      )}
       {!connector && r.harnesses.length > 0 && (
+        <InfoPart title="CLIs">
         <table className="grid rn-harnesses" aria-label="CLIs">
           <thead>
             <tr>
@@ -510,73 +513,31 @@ const RunnerDetail: React.FC<{
             })}
           </tbody>
         </table>
+        </InfoPart>
       )}
-      <table className="grid pg-kv">
-        <tbody>
-          {!connector && (
-            <tr>
-              <td>Turns at once</td>
-              <td>
-                <TurnsAtOnce r={r} set={setTurnsAtOnce} onSet={onSet} />
-                {r.delegated && (
-                  <span className="dim">
-                    {' '}
-                    {r.delegated.busy ?? 0} busy, {r.delegated.waiting ?? 0} waiting
-                  </span>
-                )}
-              </td>
-            </tr>
-          )}
-          {!connector && (overlay || r.copies?.overlay_why) && (
-            <tr data-key="copies.overlay">
-              <td>Overlay copies</td>
-              <td>
-                {overlay ?? <span className="dim">not reported</span>}
-                {r.copies?.overlay_why && <span className="dim"> · {r.copies.overlay_why}</span>}
-              </td>
-            </tr>
-          )}
-          <tr>
-            <td>OS</td>
-            <td>{r.os ? chips([[r.os, r.arch].filter(Boolean).join(' ')], '') : <span className="dim">not reported yet</span>}</td>
-          </tr>
-          {r.inventory?.cpus ? (
-            <tr>
-              <td>CPUs</td>
-              <td className="t">{r.inventory.cpus}</td>
-            </tr>
-          ) : null}
-          <tr>
-            <td>Labels</td>
-            <td>{chips(r.labels, 'none')}</td>
-          </tr>
-          {r.enrolled && (
-            <tr>
-              <td>Enrolled</td>
-              <td>{new Date(r.enrolled).toLocaleString()}</td>
-            </tr>
-          )}
-          {r.machine && (
-            <tr>
-              <td>Machine</td>
-              <td>
-                <code>{r.machine}</code>
-              </td>
-            </tr>
-          )}
-          {r.id !== r.machine && (
-            <tr>
-              <td>Id</td>
-              <td>
-                <code>{r.id}</code>
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+      <InfoPart title="About">
+        <Facts
+          of={[
+            [
+              'Overlay copies',
+              !connector && (overlay || r.copies?.overlay_why) && (
+                <>
+                  {overlay ?? <span className="dim">not reported</span>}
+                  {r.copies?.overlay_why && <span className="dim"> · {r.copies.overlay_why}</span>}
+                </>
+              ),
+            ],
+            ['OS', osOf(r) || <span className="dim">not reported yet</span>],
+            ['CPUs', r.inventory?.cpus],
+            ['Labels', labelsOf(r)],
+            ['Enrolled', r.enrolled && new Date(r.enrolled).toLocaleString()],
+            ['Machine', r.machine && <code>{r.machine}</code>],
+            ['Id', r.id !== r.machine && <code>{r.id}</code>],
+          ]}
+        />
+      </InfoPart>
       {!connector && folders.length > 0 && (
-        <>
-          <div className="sub-h">How each folder is copied</div>
+        <InfoPart title="How each folder is copied">
           <table className="grid rn-folders" aria-label="Folders">
             <thead>
               <tr>
@@ -605,14 +566,7 @@ const RunnerDetail: React.FC<{
               ))}
             </tbody>
           </table>
-        </>
-      )}
-      {workspaces && (
-        <>
-          {workspaces.error && <Notice kind="error">{workspaces.error}</Notice>}
-          {commands && <CommandsTable commands={commands.list} taskOf={commands.taskOf} onStop={commands.stop} />}
-          <WorkspacesTable rows={workspaces.rows} taskOf={workspaces.taskOf} folders={workspaces.folders} close={workspaces.close} closing={workspaces.closing} stalled={workspaces.stalled} onClosing={workspaces.onClosing} outcome={workspaces.outcome} onClosed={workspaces.onClosed} />
-        </>
+        </InfoPart>
       )}
     </div>
     </InfoPanel>

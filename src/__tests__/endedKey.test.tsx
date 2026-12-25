@@ -276,14 +276,14 @@ describe('integrations and archiving', () => {
     const { container: c } = await render(<Cockpit />);
     await flushTurns();
     expect(c.querySelector('.pg-main')?.textContent).toContain(FORBID('listIntegrations'));
-    for (const part of ['keys', 'models']) {
-      await click(c.querySelector(`.pg-tabs a[href="/${part}"]`));
+    for (const part of ['agents', 'apps']) {
+      await click(c.querySelector(`.pg-list .colbody a[href="/${part}"]`));
       await flushTurns();
       expect(c.querySelector('.pg-main')?.textContent).not.toContain('may not listIntegrations');
     }
     expect(c.querySelector('form.connect')).toBeNull();
     s.on = () => refused(401, DENIED);
-    await click(c.querySelector('.pg-tabs a[href="/integrations"]'));
+    await click(c.querySelector('.pg-list .colbody a[href="/integrations"]'));
     await flushTurns();
     expect(c.querySelectorAll('form.connect')).toHaveLength(1);
     expect(c.querySelector('.connect-error')?.textContent).toBe(shown(KEY_REVOKED));

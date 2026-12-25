@@ -288,3 +288,7 @@ export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = (
     </div>
   );
 };
+
+// What a pane says of its row (InfoPanel.tsx Facts): each value by its name.
+export const factsOf = (pane: Element) =>
+  new Map([...pane.querySelectorAll('.kvs > span:nth-child(odd)')].map((n) => [n.textContent!, n.nextElementSibling!] as const));

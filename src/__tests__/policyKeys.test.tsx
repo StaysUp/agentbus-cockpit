@@ -222,7 +222,7 @@ describe('making a key', () => {
     expect(c.querySelector('.key-value')?.textContent).toBe(VALUE);
     expect(window.location.pathname).toBe('/keys');
     // Another page, by its link.
-    await click(c.querySelector('.pg-tabs a[href="/models"]'));
+    await click(c.querySelector('.pg-list .colbody a[href="/models"]'));
     expect(window.location.pathname).toBe('/keys');
     expect(c.querySelector('.key-value')?.textContent).toBe(VALUE);
     expect(unload()).toBe(true);

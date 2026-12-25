@@ -43,23 +43,25 @@ export function setterWords(by: SecretSetter | undefined): string {
 // useRead reads a list when its page opens and again when asked. Only the
 // newest read may land, and nothing after the page is left. A failed read
 // keeps the list on screen and says why.
-export function useRead<T>(read: () => Promise<T>): { value: T | undefined; error: string | null; reload: () => void } {
+export function useRead<T>(read: () => Promise<T>): { value: T | undefined; error: string | null; reload: () => Promise<void> } {
   const [value, setValue] = useState<T | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
   const reload = useCallback(() => {
     const mine = ++seq.current;
-    read().then(
+    return read().then(
       (v) => {
         if (mine !== seq.current) return;
         setValue(v);
         setError(null);
       },
-      (e: Error) => mine === seq.current && setError(e.message),
+      (e: Error) => {
+        if (mine === seq.current) setError(e.message);
+      },
     );
   }, [read]);
   useEffect(() => {
-    reload();
+    void reload();
     return () => {
       seq.current++;
     };
@@ -91,8 +93,7 @@ export const SecretField: React.FC<{
   // The write was refused as changed elsewhere (412): read the list again.
   onStale: () => void;
   onCancel?: () => void;
-  children?: React.ReactNode;
-}> = ({ name, label, placeholder, status, put, onSaved, onStale, onCancel, children }) => {
+}> = ({ name, label, placeholder, status, put, onSaved, onStale, onCancel }) => {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -147,7 +148,6 @@ export const SecretField: React.FC<{
           disabled={busy}
         />
         <SaveReset dirty={!!value.trim()} saving={busy} onSave={save} onReset={() => setValue('')} small saveClassName="key-save" resetClassName="key-reset" />
-        {children}
         {onCancel && (
           <Button kind="secondary" small className="key-cancel" onClick={onCancel} disabled={busy}>
             Cancel

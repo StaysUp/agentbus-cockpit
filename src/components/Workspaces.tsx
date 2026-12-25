@@ -265,7 +265,7 @@ export const WorkspacesTable: React.FC<{
   };
   return (
     <>
-      <div className="sub-h">Workspaces</div>
+      <h2 className="pg-ctl-h">Workspaces</h2>
       <table className="grid rn-workspaces" aria-label="Workspaces">
         <thead>
           <tr>

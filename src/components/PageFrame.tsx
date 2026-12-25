@@ -1,16 +1,30 @@
 import React from 'react';
 import { ColumnFoot, type FootProps } from './ColumnFoot';
-import { follow, PAGE_PATHS, panelOf, type Page } from '../page';
+import { follow, hrefOf, panelOf, type Page, type Place } from '../page';
+
+// One sub-panel of a panel: its name, its address, and how to open it.
+export interface SubPanel {
+  id: string;
+  name: string;
+  href: string;
+  on: boolean;
+  open: () => void;
+  // A mark after the name, such as "Unsaved".
+  mark?: React.ReactNode;
+}
 
 interface PageFrameProps extends FootProps {
+  // The open sub-panel, or the page where the panel has none.
   title: string;
   // current is the page this frame is, marked in the foot nav.
   current: Page;
-  // The left column holds only the list to pick from; the foot is the shared
-  // ColumnFoot, the same as the cockpit's. A page that is one list has
-  // none: its list is the middle column, under the page's title.
-  list?: React.ReactNode;
-  // Beside the page's title, such as "+ New". It acts on the open tab.
+  // The sub-panel on screen, when it is not the page itself.
+  at?: Place;
+  // The sub-panels, when the page keeps its own (Machines): main then brings its
+  // own header. Else they are the panel's (PANELS), and main is the open one's
+  // list, under its title.
+  list?: SubPanel[];
+  // Beside the title, such as "+ New".
   action?: React.ReactNode;
   // The middle column (what was picked) and the right one (its detail).
   // Without side, the middle column takes the width.
@@ -18,45 +32,54 @@ interface PageFrameProps extends FootProps {
   side?: React.ReactNode;
 }
 
+// SubPanels are a panel's parts, in the left column, the same on every panel.
+const SubPanels: React.FC<{ of: SubPanel[] }> = ({ of }) =>
+  of.map((s) => (
+    <a key={s.id} href={s.href} className={`prow pick${s.on ? ' on' : ''}`} data-part={s.id} aria-current={s.on} onClick={follow(s.open)}>
+      <span className="pr-n">
+        {s.name}
+        {s.mark}
+      </span>
+    </a>
+  ));
+
 // PageFrame is a page of its own beside the cockpit, in the mockup's three
-// columns: a list with the page's title, then what was picked, then its detail.
+// columns: the panel's name and its sub-panels, then the open one, then the
+// detail of what was picked in it. A panel of one kind has no sub-panels.
 // Each column scrolls on its own. The foot is ColumnFoot, identical to the
 // cockpit's; its Cockpit row is the way back.
 export const PageFrame: React.FC<PageFrameProps> = ({
   title,
   current,
+  at = current,
   list,
   action,
   main,
   side,
   ...foot
 }) => {
-  // Related kinds are tabs of one panel: its name is the title, and a tab of
-  // a kind the source does not have is not shown.
-  const panel = panelOf(current);
-  const tabs = panel && panel.tabs.length > 1 ? panel.tabs.filter(([p]) => p === current || foot.nav[p]) : [];
-  const head = (
-    <>
-      <header className="colhead">
-        <h1 className="colhead-title">{tabs.length ? panel!.label : title}</h1>
-        {action}
-      </header>
-      {tabs.length > 0 && (
-        <nav className="pg-tabs" aria-label={panel!.label}>
-          {tabs.map(([p, name]) => (
-            <a key={p} className={`tab${p === current ? ' on' : ''}`} href={PAGE_PATHS[p]} aria-current={p === current ? 'page' : undefined} onClick={follow(foot.nav[p] ?? (() => undefined))}>
-              {name}
-            </a>
-          ))}
-        </nav>
-      )}
-    </>
-  );
+  const panel = panelOf(current)!;
+  const subs =
+    list ??
+    (panel.subs.length > 1
+      ? panel.subs
+          .filter(([p]) => p === at || foot.nav[p])
+          .map(([p, name]) => ({ id: p, name, href: hrefOf(p), on: p === at, open: foot.nav[p] ?? (() => undefined) }))
+      : []);
+  // The page's one h1: the panel's name, or the page's own where there are no
+  // sub-panels.
+  const Title = subs.length ? 'h2' : 'h1';
   return (
   <div id="page" className="page" aria-label={title}>
     <aside className="pg-list">
-      {list && head}
-      <div className="colbody">{list}</div>
+      {subs.length > 0 && (
+        <header className="colhead">
+          <h1 className="colhead-title">{panel.label}</h1>
+        </header>
+      )}
+      <div className="colbody">
+        <SubPanels of={subs} />
+      </div>
       <ColumnFoot {...foot} current={current} />
     </aside>
     <main className={`pg-main${side ? '' : ' wide'}`}>
@@ -64,7 +87,10 @@ export const PageFrame: React.FC<PageFrameProps> = ({
         main
       ) : (
         <>
-          {head}
+          <header className="colhead">
+            <Title className="colhead-title">{title}</Title>
+            {action}
+          </header>
           <div className="colbody pg-body">{main}</div>
         </>
       )}

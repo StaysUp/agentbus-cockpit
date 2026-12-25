@@ -177,7 +177,7 @@ describe('the Agents column', () => {
   afterEach(() => vi.useRealTimers());
   it('shows the longest window on the bar, in its tooltip, and the shortest on the line', async () => {
     const r = await render(
-      <AgentsColumn foot={{ nav: {} }} agents={[claude, codex]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([{ ...fiveHour, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 2 * 3600000)) }, { ...weekly, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 3 * 86400000)) }])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude, codex]} subscriptions={subs([{ ...fiveHour, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 2 * 3600000)) }, { ...weekly, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 3 * 86400000)) }])} />
     );
     const row = rowOf(r.container, 'claude');
     const bar = barOf(row);
@@ -195,8 +195,6 @@ describe('the Agents column', () => {
     const r = await render(
       <AgentsColumn foot={{ nav: {} }}
         agents={[claude]}
-        selectedAgentId={null}
-        onSelectAgent={() => undefined}
         machines={[runner('r1')]}
         subscriptions={subs([on('r1', { window: 'gemini-weekly', used_percent: 75 }), on('r1', { window: '3p-weekly', used_percent: 0 }), on('old', { used_percent: 99 })])}
       />
@@ -209,7 +207,7 @@ describe('the Agents column', () => {
   });
   it('shows one window on the bar only, its words on hover', async () => {
     const r = await render(
-      <AgentsColumn foot={{ nav: {} }} agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([weekly])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([weekly])} />
     );
     const row = rowOf(r.container, 'claude');
     expect(barOf(row).getAttribute('aria-valuenow')).toBe('31');
@@ -219,14 +217,14 @@ describe('the Agents column', () => {
   it("puts 'as of' in the tooltip when the bar's reading is stale", async () => {
     const old = { ...weekly, read_at: new Date(Date.now() - 20 * 3600000).toISOString(), resets_at: new Date(Date.now() + 86400000).toISOString() };
     const r = await render(
-      <AgentsColumn foot={{ nav: {} }} agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([old])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([old])} />
     );
     expect(barOf(rowOf(r.container, 'claude')).getAttribute('title')).toMatch(/ · as of /);
   });
   it('shows a bar whose use is unknown as unknown: no fill, no value, never 100% left', async () => {
     const unknown = { ...weekly, used_percent: null, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 86400000)) } as unknown as PlanReading;
     const r = await render(
-      <AgentsColumn foot={{ nav: {} }} agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([unknown])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([unknown])} />
     );
     const bar = barOf(rowOf(r.container, 'claude'));
     expect(bar.classList.contains('unknown')).toBe(true);
@@ -239,7 +237,7 @@ describe('the Agents column', () => {
   it('shows a window that reset since its reading as unknown, not full', async () => {
     const reset = { ...weekly, used_percent: 90, read_at: iso(new Date(Date.now() - 8 * 86400000)), resets_at: iso(new Date(Date.now() - 3600000)) };
     const r = await render(
-      <AgentsColumn foot={{ nav: {} }} agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([reset])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([reset])} />
     );
     const bar = barOf(rowOf(r.container, 'claude'));
     expect(bar.classList.contains('unknown')).toBe(true);
@@ -250,7 +248,7 @@ describe('the Agents column', () => {
     const low = { ...fiveHour, used_percent: 85, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 3600000)) };
     const unknown = { ...weekly, used_percent: undefined, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 86400000)) } as unknown as PlanReading;
     const r = await render(
-      <AgentsColumn foot={{ nav: {} }} agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([low, unknown])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([low, unknown])} />
     );
     const row = rowOf(r.container, 'claude');
     // The weekly bar is unknown; the 5-hour line still says what it knows.
@@ -314,8 +312,6 @@ describe('the bar colour', () => {
       render(
         <AgentsColumn foot={{ nav: {} }}
           agents={[claude]}
-          selectedAgentId={null}
-          onSelectAgent={() => undefined}
           subscriptions={subs(used.map((u, i) => ({ ...(i === 0 ? fiveHour : weekly), used_percent: u })))}
         />
       ).then((r) => barOf(rowOf(r.container, 'claude')).className);
@@ -327,8 +323,6 @@ describe('the bar colour', () => {
     const r = await render(
       <AgentsColumn foot={{ nav: {} }}
         agents={[claude]}
-        selectedAgentId={null}
-        onSelectAgent={() => undefined}
         subscriptions={subs([
           { ...fiveHour, used_percent: 100, resets_at: iso(minutes(-240)), read_at: iso(minutes(-400)) },
           { ...weekly, used_percent: 26 },

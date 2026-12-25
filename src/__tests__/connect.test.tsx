@@ -272,7 +272,7 @@ describe('Connect checks that are overtaken', () => {
 describe('AgentsColumn', () => {
   it('shows name and access, no sessions, and no quota text', async () => {
     const agents = [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription', model: 'haiku' }];
-    const r = await render(<AgentsColumn foot={{ nav: {} }} agents={agents} selectedAgentId="claude" onSelectAgent={() => {}} />);
+    const r = await render(<AgentsColumn foot={{ nav: {} }} agents={agents} />);
     const row = r.container.querySelector('.agent')!;
     expect(row.textContent).toContain('Claude Code');
     expect(row.textContent).toContain('Subscription · haiku');
