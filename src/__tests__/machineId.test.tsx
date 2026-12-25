@@ -8,7 +8,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { PendingMachine, RunnerInfo } from '../types';
-import { click, flush, MachinesView, render, unmountAll } from './helpers';
+import { click, factsOf, flush, MachinesView, render, unmountAll } from './helpers';
 
 const BASE = 'http://cockpit.test';
 const now = () => new Date().toISOString();
@@ -58,7 +58,7 @@ describe('a waiting machine names its machine id', () => {
     expect(row.textContent).toContain('moves box');
     await click(row);
     const side = r.container.querySelector('.pg-side')!;
-    const machineRow = [...side.querySelectorAll('.pg-kv tr')].find((tr) => tr.firstElementChild?.textContent === 'Machine')!;
+    const machineRow = factsOf(side).get('Machine')!;
     expect(machineRow.querySelector('code')!.textContent).toBe(BOX.id);
     expect(machineRow.textContent).toContain('listed as box: approving moves it to this sign-in');
     // Approve still goes by the sign-in's own id.
@@ -87,7 +87,7 @@ describe('a waiting machine names its machine id', () => {
     const r = await render(<MachinesView runners={[]} pending={[waiting()]} error={null} actions={actions()} />);
     await click(r.container.querySelector('[data-pending]'));
     const side = r.container.querySelector('.pg-side')!;
-    expect([...side.querySelectorAll('.pg-kv td:first-child')].map((td) => td.textContent)).not.toContain('Machine');
+    expect(factsOf(side).has('Machine')).toBe(false);
   });
 });
 
@@ -95,7 +95,7 @@ describe('a runner is named by its machine id', () => {
   it('the detail shows the one id once, as Machine', async () => {
     const r = await render(<MachinesView runners={[MAC]} error={null} />);
     const side = r.container.querySelector('.pg-side')!;
-    const keys = [...side.querySelectorAll('.pg-kv td:first-child, .grid td:first-child')].map((td) => td.textContent);
+    const keys = [...factsOf(side).keys()];
     expect(keys).toContain('Machine');
     expect(keys).not.toContain('Id');
     expect(side.querySelectorAll('code').length).toBe([...side.querySelectorAll('code')].filter((c) => c.textContent === MAC.id).length);

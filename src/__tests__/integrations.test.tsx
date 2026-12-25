@@ -45,6 +45,9 @@ function service() {
     kept: false,
     secret: null as null | { version: string; value: string },
     agents: [] as Record<string, unknown>[],
+    // Whether the service keeps secrets, and whether the one set can be used.
+    keeps: true,
+    unusable: false,
     // Whether this caller may know which secrets are set.
     knows: true,
     // What the token's need carries besides its how.
@@ -76,7 +79,7 @@ function service() {
     added: '2026-12-25T07:00:00Z',
     ...state(),
   });
-  const secret = () => ({ name: 'integration/github', set: true, set_at: '2026-12-25T07:01:00Z', version: s.secret!.version });
+  const secret = () => ({ name: 'integration/github', set: true, set_at: '2026-12-25T07:01:00Z', version: s.secret!.version, ...(s.unusable ? { unusable: true } : {}) });
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const { pathname: path } = new URL(url);
     const method = init.method ?? 'GET';
@@ -101,6 +104,7 @@ function service() {
       case 'GET /api/v0/harnesses':
         return json(200, { harnesses: [] });
       case 'GET /api/v0/secrets':
+        if (!s.keeps) return json(404, { error: 'no such API path' });
         return json(200, { secrets: s.secret ? [secret()] : [] });
       case 'GET /api/v0/packages':
         return json(200, {
@@ -175,26 +179,31 @@ async function open(at: string) {
 }
 const writes = (s: ReturnType<typeof service>) => s.log.filter((r) => r.method !== 'GET').map((r) => [r.method, r.path, r.body]);
 const pkg = (c: HTMLElement, key: string) => c.querySelector(`[data-package="${key}"]`)!;
-const addOf = (c: HTMLElement, key: string) => pkg(c, key).querySelector('.act-add') as HTMLButtonElement;
+const addOf = (c: HTMLElement, key: string) => pkg(c, key).querySelector('.pkg-add') as HTMLButtonElement;
+const addedOf = (c: HTMLElement, key: string) => pkg(c, key).querySelector('.row-added')?.textContent;
+const INTEGRATIONS = '/packages#integrations';
+const sub = (c: HTMLElement, href: string) => c.querySelector(`.pg-list .colbody a[href="${href}"]`);
 const press = async (el: Element | null) => {
   await click(el);
   await settle();
 };
 const card = (c: HTMLElement) => c.querySelector('[data-integration="github"]');
+// Its token's row, in Keys, Tokens.
+const token = (c: HTMLElement) => c.querySelector('[data-token="integration/github"]');
 // The one status mark of a row: its reason, by the name a screen reader reads.
 const wrong = (el: Element | null) => el?.querySelector('[data-state]')?.getAttribute('aria-label');
 const nav = (c: HTMLElement, page: string) => c.querySelector(`.side-links a[href="/${page}"]`);
 const tools = (c: HTMLElement) => c.querySelector('.info-panel h2 ~ .kvs')?.textContent;
 async function setToken(c: HTMLElement, value: string) {
-  if (!card(c)!.querySelector('input')) await click(card(c)!.querySelector('.act-edit'));
-  const input = card(c)!.querySelector('input') as HTMLInputElement;
+  if (!token(c)!.querySelector('input')) await click(token(c)!.querySelector('.act-edit'));
+  const input = token(c)!.querySelector('input') as HTMLInputElement;
   expect(input.type).toBe('password');
   expect(input.closest('form')).toBeNull();
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await press(card(c)!.querySelector('.key-save'));
+  await press(token(c)!.querySelector('.key-save'));
 }
 
 beforeEach(() => {
@@ -209,12 +218,16 @@ afterEach(() => {
 });
 
 describe('Packages', () => {
-  it('is a page of its own and lists each agent and integration with what it is and what it still needs', async () => {
+  it('has a sub-panel for agents and integrations, and lists each package with what it is and what it still needs', async () => {
     service();
     const c = await open('/packages');
-    expect([...c.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Agents', 'Keys', 'Packages', 'Machines', 'Settings', 'Feedback']);
+    expect([...c.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Library', 'Keys', 'Packages', 'Machines', 'Settings', 'Feedback']);
     // A policy package makes nothing yet, so it is not here.
-    expect([...c.querySelectorAll('[data-package]')].map((x) => x.getAttribute('data-package'))).toEqual(['agent/builder', 'agent/browser', 'integration/github']);
+    expect([...c.querySelectorAll('[data-package]')].map((x) => x.getAttribute('data-package'))).toEqual(['agent/builder', 'agent/browser']);
+    expect([...c.querySelectorAll('.pg-list .colbody .prow')].map((x) => [x.textContent, x.getAttribute('href')])).toEqual([
+      ['Agents', '/packages'],
+      ['Integrations', INTEGRATIONS],
+    ]);
     expect(pkg(c, 'agent/builder').textContent).toContain('Builds one scoped piece of work.');
     // Its version, and its key's lines, each in its column.
     expect([...pkg(c, 'agent/builder').querySelectorAll('.row-d')].map((x) => x.textContent)).toEqual(['v3', 'all its maker may', 'delete, apply workspace']);
@@ -222,16 +235,24 @@ describe('Packages', () => {
     expect(wrong(pkg(c, 'agent/builder'))).toBeUndefined();
     expect(wrong(pkg(c, 'agent/browser'))).toBe('browseros needed');
     expect(pkg(c, 'agent/browser').textContent).not.toContain('codex');
+    await press(sub(c, INTEGRATIONS));
+    expect(window.location.pathname + window.location.hash).toBe(INTEGRATIONS);
+    expect(c.querySelector('.pg-main h2')?.textContent).toBe('Integrations');
+    expect([...c.querySelectorAll('[data-package]')].map((x) => x.getAttribute('data-package'))).toEqual(['integration/github']);
     expect(wrong(pkg(c, 'integration/github'))).toBe('Token needed');
     // The long how-to waits behind the info icon.
     expect(c.querySelector('.pg-main')?.textContent).not.toContain(HOW);
     // Read-only: nothing to fill in.
     expect(c.querySelectorAll('.pg-main input, .pg-main select, .pg-main textarea')).toHaveLength(0);
+    // And back to the first one.
+    await press(sub(c, '/packages'));
+    expect(window.location.hash).toBe('');
+    expect(pkg(c, 'agent/builder')).not.toBeNull();
   });
 
   it("a need's short line is an outside link that says where it goes, and its how opens in the side panel as text", async () => {
     service();
-    const c = await open('/packages');
+    const c = await open(INTEGRATIONS);
     const a = pkg(c, 'integration/github').querySelector('.need a') as HTMLAnchorElement;
     expect(a.textContent?.trim()).toBe('Create a fine-grained token');
     expect([a.href, a.target, a.rel]).toEqual([URL_, '_blank', 'noopener noreferrer']);
@@ -262,7 +283,7 @@ describe('Packages', () => {
     ['no short line, as on an older service', {}, 'Token needed'],
   ])('a need with %s is text, never a link', async (_what, need, text) => {
     service().need = need as Record<string, string>;
-    const c = await open('/packages');
+    const c = await open(INTEGRATIONS);
     const n = pkg(c, 'integration/github').querySelector('.need')!;
     expect(n.textContent).toBe(text);
     expect(n.querySelector('a')).toBeNull();
@@ -271,44 +292,51 @@ describe('Packages', () => {
 
   it('says neither met nor not met when the service does not', async () => {
     service().knows = false;
-    const c = await open('/packages');
+    const c = await open(INTEGRATIONS);
     expect(wrong(pkg(c, 'integration/github'))).toBeUndefined();
     expect(pkg(c, 'integration/github').querySelector('.need')?.textContent).not.toContain('needed');
   });
 
-  it('an unmet need does not disable Add; adding GitHub sends its name alone and opens Integrations, where its token is asked for', async () => {
+  it('an unmet need does not disable Add; adding GitHub sends its name alone and stays, and the row says it is added', async () => {
     const s = service();
-    const c = await open('/packages');
-    expect(addOf(c, 'integration/github').disabled).toBe(false);
-    expect(addOf(c, 'agent/browser').disabled).toBe(false);
-    await press(addOf(c, 'integration/github'));
+    const c = await open(INTEGRATIONS);
+    const b = addOf(c, 'integration/github');
+    // The shared button, with its word.
+    expect([b.className.includes('btn btn-secondary'), b.textContent, b.disabled]).toEqual([true, 'Add', false]);
+    await press(b);
     expect(writes(s)).toEqual([['POST', '/api/v0/integrations', { from: { package: 'github' } }]]);
-    expect(c.querySelector('[role="dialog"]')).toBeNull();
-    expect(window.location.pathname).toBe('/integrations');
+    expect(window.location.pathname + window.location.hash).toBe(INTEGRATIONS);
+    expect(addOf(c, 'integration/github')).toBeNull();
+    expect(addedOf(c, 'integration/github')).toMatch(/^Added ./);
+    // It is in Library, which says what it needs and has no field for it.
+    await press(nav(c, 'agents'));
+    await press(sub(c, '/integrations'));
     expect(wrong(card(c))).toBe('Token needed');
-    expect(card(c)?.querySelector('.need a')?.getAttribute('href')).toBe(URL_);
-    expect(card(c)?.querySelector('input[type="password"]')).not.toBeNull();
+    expect(c.querySelector('.pg-main input')).toBeNull();
     // Its tools were not read yet, so none is called not offered.
     await press(card(c));
     expect(tools(c)).not.toContain('Not offered');
-    // Back on Packages it is there once, with no second Add.
-    await press(nav(c, 'packages'));
-    expect(addOf(c, 'integration/github')).toBeNull();
   });
 
-  it('adding an agent sends the package alone and opens the Agents page, where it is', async () => {
+  it('adding an agent sends the package alone and stays; its package is added while an agent made from it exists', async () => {
     const s = service();
-    // Another one first: the cockpit starts on it.
+    // One made by hand, from no package: it marks none as added.
     s.agents.push({ id: 'a_old', name: 'Old', harness: 'claude', access: 'subscription', mode: 'copy' });
-    const c = await open('/packages');
+    let c = await open('/packages');
+    expect(addOf(c, 'agent/browser').disabled).toBe(false);
     await press(addOf(c, 'agent/builder'));
     expect(writes(s)).toEqual([['POST', '/api/v0/agents', { from: { package: 'builder' } }]]);
-    expect(window.location.pathname).toBe('/agents');
+    expect(window.location.pathname).toBe('/packages');
+    expect(addOf(c, 'agent/builder')).toBeNull();
+    expect(addedOf(c, 'agent/builder')).toBe('Added');
+    expect(addOf(c, 'agent/browser').disabled).toBe(false);
+    await press(nav(c, 'agents'));
     expect([...c.querySelectorAll('[data-agent]')].map((x) => x.getAttribute('data-agent'))).toEqual(['a_old', 'a_builder']);
-    const row = c.querySelector('[data-agent="a_builder"]')!;
-    expect(row.querySelector('.act-edit')).not.toBeNull();
-    // It can run, so nothing is said of it.
-    expect(wrong(row)).toBeUndefined();
+    // The agent gone, the package can be added again.
+    unmountAll();
+    s.agents.pop();
+    c = await open('/packages');
+    expect(addOf(c, 'agent/builder')).not.toBeNull();
   });
 
   it("a refused add shows the service's words on that package and stays", async () => {
@@ -326,14 +354,14 @@ describe('Packages', () => {
     const s = service();
     let go!: () => void;
     s.wait = new Promise((r) => (go = r));
-    const c = await open('/packages');
+    const c = await open(INTEGRATIONS);
     const b = addOf(c, 'integration/github');
     await act(async () => {
       b.click();
       b.click();
     });
     expect(b.disabled).toBe(true);
-    await press(nav(c, 'models'));
+    await press(nav(c, 'models') ?? nav(c, 'keys'));
     await act(async () => go());
     await settle();
     expect(writes(s)).toHaveLength(1);
@@ -353,13 +381,13 @@ describe('Packages', () => {
 });
 
 describe('Integrations', () => {
-  it('with none added: no token to set, and + New goes to Packages', async () => {
+  it('with none added: no token to set, and + New goes to the integrations in Packages', async () => {
     service();
     const c = await open('/integrations');
     expect(c.querySelector('.pg-main .empty')?.textContent).toBe('No integrations.');
     expect(c.querySelector('.pg-main input')).toBeNull();
     await press(c.querySelector('.new-integration'));
-    expect(window.location.pathname).toBe('/packages');
+    expect(window.location.pathname + window.location.hash).toBe(INTEGRATIONS);
   });
 
   it('with every one added: no + New, which would lead nowhere; with the packages not read, it stays', async () => {
@@ -375,15 +403,26 @@ describe('Integrations', () => {
     expect(c.querySelector('.new-integration')).not.toBeNull();
   });
 
-  it("the token is set on its own row: sent alone, it says where it goes, and what is wrong is the service's words", async () => {
+  it("Library links to Keys, where the token is set on its own row: sent alone, it says where it goes, and what is wrong is the service's words", async () => {
     const s = service();
     s.kept = true;
     const c = await open('/integrations');
     expect(wrong(card(c))).toBe('Token needed');
+    const link = card(c)!.querySelector('.need a')!;
+    expect([link.textContent?.trim(), link.getAttribute('href')]).toEqual(['Set it in Keys', '/tokens']);
+    await press(link);
+    expect(window.location.pathname).toBe('/tokens');
+    // The row names its integration, and says how to make a token.
+    expect(token(c)!.querySelector('.row-name')?.textContent).toBe('GitHub token');
+    expect(token(c)!.textContent).toContain('For the GitHub integration');
+    expect(token(c)!.querySelector('.need a')?.getAttribute('href')).toBe(URL_);
     await setToken(c, BAD);
-    expect(wrong(card(c))).toBe(REFUSED);
+    expect(wrong(token(c))).toBe(REFUSED);
     expect(c.querySelector('.int-went')?.textContent).toBe('The GitHub token goes to api.githubcopilot.com, github.com.');
     await setToken(c, GOOD);
+    expect(wrong(token(c))).toBeUndefined();
+    await press(nav(c, 'agents'));
+    await press(sub(c, '/integrations'));
     expect(wrong(card(c))).toBeUndefined();
     await press(card(c));
     expect(tools(c)).toContain('Readsget_commit');
@@ -399,23 +438,41 @@ describe('Integrations', () => {
     const s = service();
     s.kept = true;
     s.secret = { version: 'v1', value: GOOD };
-    const c = await open('/integrations');
-    await click(card(c)!.querySelector('.act-edit'));
-    await click(card(c)!.querySelector('.key-remove'));
-    expect(c.querySelector('.int-remove-ask')?.textContent).toContain('Agents cannot use its tools. To bring it back, set the token again.');
+    const c = await open('/tokens');
+    await click(token(c)!.querySelector('.act-remove'));
+    expect(c.querySelector('.key-remove-ask')?.textContent).toContain('Agents cannot use its tools. To bring it back, set the token again.');
     expect(writes(s)).toEqual([]);
-    await press(c.querySelector('.int-remove-ask .confirm-go'));
+    await press(c.querySelector('.key-remove-ask .confirm-go'));
     expect(writes(s).map((w) => w.slice(0, 2))).toEqual([['DELETE', '/api/v0/secrets/integration/github']]);
-    expect(wrong(card(c))).toBe('Token needed');
+    expect(wrong(token(c))).toBe('Token needed');
+    // Nothing left to remove; its field is open again.
+    expect(token(c)!.querySelector('.act-remove')).toBeNull();
+    expect(token(c)!.querySelector('input')).not.toBeNull();
+  });
+
+  it('a service that keeps no secrets says so, with no field; a token that cannot be used says so', async () => {
+    const s = service();
+    s.kept = true;
+    s.keeps = false;
+    let c = await open('/tokens');
+    expect(c.querySelector('.pg-main .empty')?.textContent).toBe('This service keeps no tokens.');
+    expect(token(c)).toBeNull();
+    expect(c.querySelector('.pg-main input')).toBeNull();
+    unmountAll();
+    s.keeps = true;
+    s.unusable = true;
+    s.secret = { version: 'v1', value: GOOD };
+    c = await open('/tokens');
+    expect(wrong(token(c))).toBe('It cannot be used. Set it again.');
   });
 
   it('one removed elsewhere meanwhile: the token is refused in the service\'s words, and asks nothing', async () => {
     const s = service();
     s.kept = true;
-    const c = await open('/integrations');
+    const c = await open('/tokens');
     s.fail['PUT /api/v0/secrets/integration/github'] = { status: 409, error: ADD_FIRST };
     await setToken(c, GOOD);
-    expect(card(c)!.querySelector('.cs-why')?.textContent).toBe(ADD_FIRST);
+    expect(token(c)!.querySelector('.cs-why')?.textContent).toBe(ADD_FIRST);
     expect(c.querySelector('[role="alertdialog"], [role="dialog"]')).toBeNull();
     expect(writes(s)).toHaveLength(1);
   });
@@ -427,7 +484,7 @@ describe('Integrations', () => {
     const c = await open('/integrations');
     await click(card(c)!.querySelector('.act-remove'));
     const ask = c.querySelector('.int-remove-ask')!;
-    expect(ask.textContent).toContain('Agents lose its tools and AgentBus forgets its token. To bring it back, add it from Packages and set the token again.');
+    expect(ask.textContent).toContain('Agents lose its tools and AgentBus forgets its token. To bring it back, add it from Packages and set the token again in Keys.');
     expect(writes(s)).toEqual([]);
     s.fail['DELETE /api/v0/integrations/github'] = { status: 500, error: 'the change could not be saved' };
     await press(ask.querySelector('.confirm-go'));
@@ -447,6 +504,8 @@ describe('Integrations', () => {
     const c = await open('/packages');
     expect(nav(c, 'packages')).toBeNull();
     expect(nav(c, 'integrations')).toBeNull();
+    await press(nav(c, 'models') ?? nav(c, 'keys'));
+    expect(sub(c, '/tokens')).toBeNull();
     expect(s.log.some((r) => /integrations|packages/.test(r.path))).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // One way to pick a row, on every kind: a click opens its detail in the right
 // pane; a second click, Esc or the close button closes it; a control in the
-// row does its own thing. And the panels whose kinds are tabs.
+// row does its own thing. And the panels whose kinds are sub-panels.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -16,7 +16,7 @@ import { RunnerInfo, SavedAgent, SecretStatus } from '../types';
 import { click, flush, render, unmountAll } from './helpers';
 
 const go = () => undefined;
-const NAV: Nav = { cockpit: go, agents: go, keys: go, models: go, integrations: go, packages: go, apps: go, machines: go, settings: go };
+const NAV: Nav = { cockpit: go, agents: go, keys: go, models: go, integrations: go, packages: go, apps: go, tokens: go, machines: go, settings: go };
 const AGENTS = [
   { id: 'a_1', name: 'Ann', harness: 'claude', access: 'subscription', mode: 'direct', model: 'opus', description: 'Plans the work.\nAsks the others.' },
   { id: 'a_2', name: 'Bob', harness: 'claude', access: 'api', mode: 'copy' },
@@ -34,7 +34,7 @@ const PAGES: [string, () => React.ReactElement, string, string][] = [
   ['an agent', () => <AgentsPage foot={{ nav: NAV }} agents={AGENTS} onEditAgent={go} />, '[data-agent="a_1"]', 'Asks the others.'],
   ['a model key', () => <ModelsPage nav={NAV} api={secretsApi} agents={AGENTS} />, '[data-secret="model/anthropic"]', 'Used byBob'],
   ['an app', () => <AppsPage nav={NAV} api={appsApi} />, '[data-app="list_turns"]', 'Lists turns.'],
-  ['a machine', () => <MachinesPage nav={NAV} machines={{ runners: RUNNERS, error: null, setTurnsAtOnce: async () => undefined }} />, '[data-runner="run_a"]', 'Turns at once'],
+  ['a machine', () => <MachinesPage nav={NAV} machines={{ runners: RUNNERS, error: null, setTurnsAtOnce: async () => undefined }} />, '[data-runner="run_a"]', 'Labelsgpu'],
 ];
 
 const pane = (c: HTMLElement) => c.querySelector('.pg-side .info-panel');
@@ -110,42 +110,52 @@ describe('picking a row', () => {
     expect(pane(c)).toBeNull();
   });
 
-  it('with no columns, a row keeps its data in the text block, on the one left edge', async () => {
+  it('an open machine keeps its turns at once in the list, and its pane has no second field', async () => {
+    const { container: c } = await render(PAGES[3][1]());
+    await click(c.querySelector('[data-runner="run_a"]'));
+    expect(pane(c)).not.toBeNull();
+    expect(c.querySelectorAll('input[aria-label="Turns at once on mac"]')).toHaveLength(1);
+    expect(c.querySelector('.pg-main input[aria-label="Turns at once on mac"]')).not.toBeNull();
+  });
+
+  it('with no columns, a row keeps its data under its icon and text, across the row', async () => {
     const { container: c } = await render(
       <Rows label="Things">
         <Row icon="i" name="One" line="two" data={['bar']} />
       </Rows>
     );
-    expect([...c.querySelector('.row-tx')!.children].map((x) => x.className)).toEqual(['row-n', 'row-line', 'row-d']);
+    expect([...c.querySelector('.row')!.children].map((x) => x.className)).toEqual(['row-main', 'row-d']);
+    expect([...c.querySelector('.row-tx')!.children].map((x) => x.className)).toEqual(['row-n', 'row-line']);
   });
 });
 
 describe('the panels', () => {
-  const tabs = (c: HTMLElement) => [...c.querySelectorAll('.pg-tabs .tab')].map((t) => [t.textContent, t.getAttribute('href'), t.getAttribute('aria-current')]);
+  const subs = (c: HTMLElement) => [...c.querySelectorAll('.pg-list .colbody .prow')].map((t) => [t.textContent, t.getAttribute('href'), t.getAttribute('aria-current')]);
 
-  it('related kinds are tabs of one panel, each at its own address, and the menu marks the panel', async () => {
+  it('related kinds are sub-panels in the left column, each at its own address, and the menu marks the panel', async () => {
     const models = vi.fn();
     const { container: c } = await render(<ModelsPage nav={{ ...NAV, keys: models }} api={secretsApi} />);
     await flush();
-    expect(tabs(c)).toEqual([
-      ['API keys', '/keys', null],
-      ['Models', '/models', 'page'],
-      ['Integrations', '/integrations', null],
+    expect(subs(c)).toEqual([
+      ['API keys', '/keys', 'false'],
+      ['Models', '/models', 'true'],
+      ['Tokens', '/tokens', 'false'],
     ]);
     expect(c.querySelector('h1')!.textContent).toBe('Keys');
+    expect(c.querySelector('.pg-main h2')!.textContent).toBe('Models');
     expect(c.querySelector('.side-links [aria-current="page"]')!.textContent).toBe('Keys');
-    // "+ New" is the open tab's.
-    expect(c.querySelector('.colhead .new-model')).not.toBeNull();
+    // "+ New" is beside the open one's title.
+    expect(c.querySelector('.pg-main .colhead .new-model')).not.toBeNull();
     await act(async () => {
-      c.querySelector('.pg-tabs a[href="/keys"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
+      c.querySelector('.pg-list .colbody a[href="/keys"]')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
     });
     expect(models).toHaveBeenCalledTimes(1);
   });
 
-  it('a kind the source does not have has no tab, and the menu opens the first one it has', async () => {
+  it('a kind the source does not have has no sub-panel, and the menu opens the first one it has', async () => {
     const { container: c } = await render(<AppsPage nav={{ cockpit: go, models: go }} api={appsApi} />);
     await flush();
-    expect(tabs(c)).toEqual([['Apps', '/apps', 'page']]);
+    expect(subs(c)).toEqual([['Programs', '/apps', 'true']]);
     expect([...c.querySelectorAll('.side-links a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([
       ['Cockpit', '/'],
       ['Keys', '/models'],

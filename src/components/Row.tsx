@@ -1,12 +1,12 @@
 import React, { createContext, useContext } from 'react';
-import { InfoIcon, PencilIcon, PlusIcon, TrashIcon } from './Icons';
+import { InfoIcon, PencilIcon, TrashIcon } from './Icons';
 
 // The one list and the one row, for every kind: what it is, its name, one
 // status mark after the name (Icons.tsx Status, only when there is something
 // to say), one short line, the data, and the actions at the right.
 //
 // With columns it is a table: each value under its heading. Without, as in a
-// narrow column, the values go under the name. In a narrow window a table of
+// narrow column, the values go under the row's lines, across its whole width. In a narrow window a table of
 // many columns stacks too, each value after its heading (app.css).
 
 const isEmpty = (d: React.ReactNode) => d === undefined || d === null || d === '';
@@ -107,10 +107,9 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
               {line}
             </div>
           )}
-          {!columns && values}
         </div>
       </div>
-      {columns && values}
+      {values}
       {(columns || actions) && (
         <div className="row-acts" role={cell}>
           {actions}
@@ -130,7 +129,6 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
 // detail opens with a click on the row.
 const ACTIONS = {
   info: { word: 'About', Icon: InfoIcon },
-  add: { word: 'Add', Icon: PlusIcon },
   edit: { word: 'Edit', Icon: PencilIcon },
   remove: { word: 'Remove', Icon: TrashIcon },
 } as const;

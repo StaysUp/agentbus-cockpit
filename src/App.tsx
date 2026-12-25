@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { noteAttention } from './utils/tabAttention';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
-import { AgentPane, AgentsColumn, AgentsPage } from './components/AgentsColumn';
+import { AgentsColumn, AgentsPage } from './components/AgentsColumn';
 import type { FootProps } from './components/ColumnFoot';
 import { agentNameOf, authorHarnesses, ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { ApprovalsPanel } from './components/ApprovalsPanel';
@@ -26,6 +26,7 @@ import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
 import { SecretsApi } from './components/SecretField';
 import { ApiKeysPage } from './components/ApiKeys';
 import { IntegrationsPage } from './components/IntegrationsPage';
+import { TokensPage } from './components/TokensPage';
 import { ModelsPage } from './components/ModelsPage';
 import { PackagesPage } from './components/PackagesPage';
 import { ApiKeysApi } from './data/apiKeys';
@@ -90,6 +91,7 @@ function ownPageShown(page: string, d: DataSource): boolean {
   if (page === 'models') return !!(d.listSecrets && d.putSecret && d.removeSecret);
   if (page === 'keys') return !!(d.takesKeyPolicy && d.listApiKeys && d.ownApiKey && d.createApiKey && d.updateApiKey && d.apiKeyMade && d.revokeApiKey);
   if (page === 'integrations' || page === 'packages') return !!d.integrations;
+  if (page === 'tokens') return !!(d.integrations && d.listSecrets && d.putSecret && d.removeSecret);
   if (page === 'settings') return !!(d.getSettings && d.getPolicy && d.patchPolicy && d.getInstructions && d.putInstructions);
   if (page === 'map') return true;
   return false;
@@ -386,10 +388,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // column lists all of them, whatever agent is selected: a session can use
   // many agents. null until the first list arrives.
   const [allSessions, setAllSessions] = useState<SessionSummary[] | null>(null);
-  // The saved agent picked in the Agents column: the right pane shows it, and
-  // "+ New" in Sessions starts on it. It does not filter the sessions. null
-  // means none is picked, as when the pane is closed or shows a turn.
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
   // The session on screen, its turns and the turns whose events are loaded.
@@ -416,8 +414,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const [level, setLevel] = useState<Level>('turn');
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   // The right panel starts closed, so the chat has the full width. Only a
-  // click on a turn or a call opens it (mockup v3, round 15). Picking an agent
-  // or a session leaves it as it is. Its × and Esc close it.
+  // click on a turn or a call opens it (mockup v3, round 15). Picking a
+  // session leaves it as it is. Its × and Esc close it.
   const [panelOpen, setPanelOpen] = useState(false);
   const panelOpenRef = useRef(false);
   panelOpenRef.current = panelOpen;
@@ -432,7 +430,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // One rule for every way a session gets picked (the list, a session the
   // cockpit started, or a pick made because the shown one left the list):
   // the pick selects the session level. Only the first pick on load keeps
-  // the default, turn 1. The selected agent stays as it is.
+  // the default, turn 1.
   const chooseSession = (sessionId: string | null) => {
     setSelectedSessionId(sessionId);
     selectSessionLevel();
@@ -454,7 +452,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // The one click in the chat that opens the panel: a turn.
   const clickTurn = (turn: Turn) => {
     selectTurnLevel(turn);
-    setSelectedAgentId(null);
     setApplyOpen(false);
     columns.forward('turn');
   };
@@ -463,10 +460,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const closePanel = () => columns.back('turn');
   const closePanelRef = useRef(closePanel);
   closePanelRef.current = closePanel;
-  // The right pane holds one thing: closing it lets the picked agent go.
-  useEffect(() => {
-    if (!panelOpen) setSelectedAgentId(null);
-  }, [panelOpen]);
   // The Agents column is a menu on a narrow screen: open or not.
   const [agentsMenu, setAgentsMenu] = useState(false);
   const agentsMenuRef = useRef(false);
@@ -1477,8 +1470,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     };
   }, [dataSource, keysApi]);
   // The foot nav: the pages this source has.
-  const has = (p: Page) => p === 'cockpit' || (ownPageShown(p, dataSource) && !(p === 'keys' && kinds.keys === false) && !((p === 'integrations' || p === 'packages') && kinds.integrations === false));
-  const go = (p: Page) => (has(p) ? () => goPage(p) : undefined);
+  const has = (p: Page) => p === 'cockpit' || (ownPageShown(p, dataSource) && !(p === 'keys' && kinds.keys === false) && !((p === 'integrations' || p === 'packages' || p === 'tokens') && kinds.integrations === false));
+  const go = (p: Page, hash = '') => (has(p) ? () => goPage(p, hash) : undefined);
   const nav: Nav = {
     cockpit: go('cockpit'),
     agents: go('agents'),
@@ -1487,7 +1480,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     keys: go('keys'),
     models: go('models'),
     integrations: go('integrations'),
+    tokens: go('tokens'),
     packages: go('packages'),
+    'packages#integrations': go('packages', '#integrations'),
     settings: go('settings'),
   };
   // An agent on a plan opens Machines, where each machine's login is; one on
@@ -1579,7 +1574,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   }, [dataSource]);
   const removeAgent = async (id: string) => {
     await dataSource.removeAgent!(id);
-    if (id === selectedAgentId) closePanel();
     setAgentsKey((k) => k + 1);
   };
   // A draft's first message: the session and its first turn. The one place
@@ -2063,7 +2057,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const previewTooBig = refusedTooBig(shownPreview?.error);
   const openApply = () => {
     setApplyOpen(true);
-    setSelectedAgentId(null);
     columns.forward('turn');
     // Opening the apply view takes a fresh preview: the folder may have
     // changed since the reused one was taken.
@@ -2243,24 +2236,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     machines: runners.runners,
     onOpenSignIn: openSignIn,
   };
-  const agentsColumn = () => (
-    <AgentsColumn
-      {...agentsProps}
-      selectedAgentId={selectedAgentId}
-      onSelectAgent={(id) => {
-        setAgentsMenu(false);
-        if (id === selectedAgentId) return closePanel();
-        setSelectedAgentId(id);
-        columns.forward('turn');
-      }}
-    />
-  );
-  const pickedAgent = savedAgents?.find((a) => a.id === selectedAgentId);
-  const agentPane = pickedAgent && (
-    <section id="right">
-      <AgentPane key={pickedAgent.id} {...agentsProps} agent={pickedAgent} onClose={closePanel} />
-    </section>
-  );
+  const agentsColumn = () => <AgentsColumn {...agentsProps} />;
   // The agent dialog, opened by the Agents column's New and Edit: drawn on
   // the cockpit, the map and the Agents page alike.
   const agentsDialogEl = agentsDialog && canKeepAgents && (
@@ -2300,7 +2276,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           // (or none).
           onClose={() => goPage('cockpit')}
         />
-        {agentPane}
         {agentsDialogEl}
       </div>
     );
@@ -2329,9 +2304,10 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     );
   }
   if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} agents={savedAgents} />;
-  if (pageShown && page === 'integrations') return <IntegrationsPage {...foot} source={dataSource} secrets={secretsApi} onNew={nav.packages} />;
+  if (pageShown && page === 'integrations') return <IntegrationsPage {...foot} source={dataSource} onNew={nav['packages#integrations']} onToken={nav.tokens} />;
+  if (pageShown && page === 'tokens') return <TokensPage {...foot} source={dataSource} api={secretsApi!} />;
   if (pageShown && page === 'packages') {
-    return <PackagesPage {...foot} source={dataSource} onAgent={() => goPage('agents')} onIntegration={() => goPage('integrations')} />;
+    return <PackagesPage {...foot} source={dataSource} />;
   }
   if (pageShown && page === 'machines') {
     return (
@@ -2408,7 +2384,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         // With no agent saved yet, New waits: the column and the chat say to add one first.
         onNewSession={
           canStart && (!canKeepAgents || (savedAgents?.length ?? 0) > 0)
-            ? () => setNewSession({ agent: pickedAgent?.id ?? usualAgentId })
+            ? () => setNewSession({ agent: usualAgentId })
             : undefined
         }
         onRename={renameSession}
@@ -2499,8 +2475,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           selectedTurn={selectedTurn}
           onSelectTurn={clickTurn}
           level={shownLevel}
-          // No turn looks picked while the pane shows an agent.
-          panelOpen={panelOpen && !pickedAgent}
+          panelOpen={panelOpen}
           agentName={nameOf(sessionView.agent)}
           agents={savedAgents}
           agentStatus={agentStatus}
@@ -2566,9 +2541,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           the chat, and a click on it closes the panel (styles/narrow.css). */}
       {panelOpen && <div className="panel-scrim" aria-hidden="true" onClick={closePanel} />}
       <div className="panel-slot" hidden={!panelOpen}>
-      {agentPane ? (
-        agentPane
-      ) : applyOpen && previewSession ? (
+      {applyOpen && previewSession ? (
         <ApplyPanel
           key={previewSession}
           preview={shownPreview?.p ?? null}

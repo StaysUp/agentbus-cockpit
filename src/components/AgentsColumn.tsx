@@ -14,10 +14,9 @@ import { agentMode, MODE_WORD } from '../data/agentMode';
 import { formatWhen } from '../utils/format';
 import { harnessName } from '../words';
 
-// The agents, in one list: the Agents column of the cockpit, where the one
-// picked is also the one "+ New" in Sessions starts on, and the Agents page
-// (/agents), with a column for each value. Both have the same rows, the same
-// detail in the right pane (AgentPane), "+ New", Edit and Remove.
+// The agents, in one list: the Agents column of the cockpit, and the Agents
+// page (/agents), with a column for each value. Both have the same rows, "+ New",
+// Edit and Remove. A click picks one on the page only, and shows its detail.
 
 interface AgentsListProps {
   agents: SavedAgent[];
@@ -76,7 +75,7 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
                 icon={<span className={`mark ${a.harness}`}>{agentMark(a)}</span>}
                 name={a.name}
                 status={<AgentStatus agent={a} signIn={signInOf(a, secrets, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />}
-                line={wide ? roleLine(a) : savedLine(a)}
+                line={wide ? roleLine(a) : <span title={roleLine(a) || undefined}>{savedLine(a)}</span>}
                 data={wide ? [modeWord(a), accessWord(a), a.model || undefined, plan] : plan ? [plan] : []}
                 on={selectedAgentId === a.id}
                 onSelect={onSelectAgent && (() => onSelectAgent(a.id))}
@@ -115,9 +114,8 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   );
 };
 
-// AgentPane is an agent's detail in the right pane, the same in the cockpit
-// and on the Agents page.
-export const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<AgentsListProps, 'subscriptions' | 'secrets' | 'machines' | 'onOpenSignIn'>> = ({
+// AgentPane is an agent's detail in the right pane of the Agents page.
+const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<AgentsListProps, 'subscriptions' | 'secrets' | 'machines' | 'onOpenSignIn'>> = ({
   agent: a,
   onClose,
   subscriptions,
@@ -162,7 +160,7 @@ export const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pi
   );
 };
 
-type AgentsProps = AgentsListProps & { foot: FootProps; onAddAgent?: () => void };
+type AgentsProps = Omit<AgentsListProps, 'selectedAgentId' | 'onSelectAgent'> & { foot: FootProps; onAddAgent?: () => void };
 
 // The Agents column of the cockpit and the map. The foot stays put while the
 // list above it scrolls: the one foot nav and the AgentBus card, the same here

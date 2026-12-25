@@ -11,7 +11,7 @@ import { ApiTurn } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { versionLabel } from '../utils/format';
 import { RunnerInfo, SavedAgent } from '../types';
-import { ev, flush, jsonl, MachinesView, render } from './helpers';
+import { ev, factsOf, flush, jsonl, MachinesView, render } from './helpers';
 
 // The rows below are timed from now, and read as "3 min ago": the date stands
 // still from here on, so they read the same however slow the run.
@@ -219,7 +219,7 @@ describe('the picked machine', () => {
     expect(side().querySelector('.rn-harnesses tr.off')!.textContent).toContain('Antigravity');
     expect(side().querySelector('.rn-harnesses tr.off')!.textContent).toContain('not installed');
     // The copy method, read only.
-    expect(side().querySelector('[data-key="copies.overlay"]')!.textContent).toBe('Overlay copiesno · no overlay support on this filesystem');
+    expect(factsOf(side()).get('Overlay copies')!.textContent).toBe('no · no overlay support on this filesystem');
     expect(t).toContain('darwin arm64');
     expect(t).toContain('gpu');
     // A connector has no CLIs; an offline machine says when it was last seen.
@@ -291,8 +291,8 @@ describe('the picked machine', () => {
 
   it('shows the machine a session names, with no boilerplate about what a runner is', async () => {
     const r = await render(<MachinesView runners={[{ ...full, machine: 'con_8a7b6c5d4e3f2a10' }]} error={null} />);
-    const machine = [...r.container.querySelectorAll('.pg-side .pg-kv tr')].find((x) => x.textContent!.startsWith('Machine'))!;
-    expect(machine.textContent).toBe('Machinecon_8a7b6c5d4e3f2a10');
+    const machine = factsOf(r.container.querySelector('.pg-side')!).get('Machine')!;
+    expect(machine.textContent).toBe('con_8a7b6c5d4e3f2a10');
     expect(r.container.textContent).not.toContain('One runner per machine.');
     expect(r.container.textContent).not.toContain("This machine's one program");
     expect(r.container.textContent).not.toContain('A connector owns');
@@ -374,7 +374,7 @@ describe('the AgentBus card', () => {
   });
 
   it('shows no version when the source has none', async () => {
-    const a = await render(<AgentsColumn foot={{ nav: {} }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
+    const a = await render(<AgentsColumn foot={{ nav: {} }} agents={[]} />);
     expect(a.container.querySelector('.bc-v')).toBeNull();
   });
 });
@@ -383,7 +383,7 @@ describe('the links at the foot of the Agents column', () => {
   it('shows Machines and Settings only when the source has them, and no Runners row', async () => {
     const onSettings = vi.fn();
     const onMachines = vi.fn();
-    const a = await render(<AgentsColumn foot={{ nav: { machines: onMachines, settings: onSettings } }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
+    const a = await render(<AgentsColumn foot={{ nav: { machines: onMachines, settings: onSettings } }} agents={[]} />);
     expect(link(a.container, 'Runners')).toBeUndefined();
     expect([...a.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Machines', 'Settings', 'Feedback']);
     const machinesLink = link(a.container, 'Machines')!;
@@ -395,7 +395,7 @@ describe('the links at the foot of the Agents column', () => {
     await click(settingsLink);
     expect(onSettings).toHaveBeenCalledTimes(1);
     a.unmount();
-    const b = await render(<AgentsColumn foot={{ nav: {} }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
+    const b = await render(<AgentsColumn foot={{ nav: {} }} agents={[]} />);
     expect(link(b.container, 'Settings')).toBeUndefined();
     // The current page's row stays, marked; Feedback is the one link every cockpit has.
     expect([...b.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Feedback']);
@@ -406,7 +406,7 @@ describe('the links at the foot of the Agents column', () => {
 
   it('leaves a click with a modifier key to the browser', async () => {
     const onSettings = vi.fn();
-    const a = await render(<AgentsColumn foot={{ nav: { settings: onSettings } }} agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
+    const a = await render(<AgentsColumn foot={{ nav: { settings: onSettings } }} agents={[]} />);
     const ev = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
     // The browser would open a new tab; jsdom cannot, so the test stops it here.
     const stop = (e: Event) => e.preventDefault();

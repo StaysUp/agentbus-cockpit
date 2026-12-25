@@ -13,7 +13,7 @@ import {
 import type { FootProps } from "./ColumnFoot";
 import { ColHead, PageFrame } from "./PageFrame";
 import { Button, SaveReset, Seg, Switch } from "./Controls";
-import { follow, setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
+import { setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
 import { ConfirmDialog } from "./Dialog";
 import { Loading, Notice } from "./Notice";
 
@@ -663,21 +663,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, changes, settin
     };
   }, [anyDirty]);
 
-  const list = parts.map(([k, name]) => (
-    <a
-      key={k}
-      href={`/settings#${k}`}
-      className={`prow pick${part === k ? " on" : ""}`}
-      data-part={k}
-      aria-current={part === k}
-      onClick={follow(() => setPart(k))}
-    >
-      <span className="pr-n">
-        {name}
-        {dirty[k] && <span className="pr-dirty">Unsaved</span>}
-      </span>
-    </a>
-  ));
+  const list = parts.map(([k, name]) => ({
+    id: k,
+    name,
+    href: `/settings#${k}`,
+    on: part === k,
+    open: () => setPart(k),
+    mark: dirty[k] && <span className="pr-dirty">Unsaved</span>,
+  }));
 
   // Save is open only while the part on screen holds a change it can save;
   // Reset shows only then.

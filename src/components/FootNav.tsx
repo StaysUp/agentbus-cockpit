@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { AgentsNavIcon, CockpitNavIcon, FeedbackNavIcon, KeysNavIcon, MachinesNavIcon, PackagesNavIcon, SettingsNavIcon } from './Icons';
-import { follow, PAGE_PATHS, PANELS, type Nav, type Page } from '../page';
+import { CockpitNavIcon, FeedbackNavIcon, KeysNavIcon, LibraryNavIcon, MachinesNavIcon, PackagesNavIcon, SettingsNavIcon } from './Icons';
+import { follow, hrefOf, PANELS, type Nav, type Page } from '../page';
 import { FeedbackDialog } from './FeedbackDialog';
 
 interface FootNavProps {
@@ -14,7 +14,7 @@ interface FootNavProps {
 // Each panel's icon, by its name (PANELS in page.ts).
 const ICONS: Record<string, typeof CockpitNavIcon> = {
   Cockpit: CockpitNavIcon,
-  Agents: AgentsNavIcon,
+  Library: LibraryNavIcon,
   Keys: KeysNavIcon,
   Packages: PackagesNavIcon,
   Machines: MachinesNavIcon,
@@ -30,11 +30,11 @@ const ICONS: Record<string, typeof CockpitNavIcon> = {
 export const FootNav: React.FC<FootNavProps> = ({ current, nav, version }) => {
   const [feedback, setFeedback] = useState(false);
   // One row: the panel on screen as plain marked text, any other as a link to
-  // its first tab the source has.
-  const row = ({ label, tabs }: (typeof PANELS)[number]) => {
+  // its first sub-panel the source has.
+  const row = ({ label, subs }: (typeof PANELS)[number]) => {
     const Icon = ICONS[label];
     const icon = <Icon className="sl-ic" size={16} strokeWidth={1.8} aria-hidden="true" />;
-    if (tabs.some(([page]) => page === current)) {
+    if (subs.some(([at]) => at === current)) {
       return (
         <span key={label} className="side-link pick on" aria-current="page">
           {icon}
@@ -42,10 +42,10 @@ export const FootNav: React.FC<FootNavProps> = ({ current, nav, version }) => {
         </span>
       );
     }
-    const to = tabs.find(([page]) => nav[page])?.[0];
+    const to = subs.find(([at]) => nav[at])?.[0];
     if (!to) return null;
     return (
-      <a key={label} className="side-link pick" title={label} href={PAGE_PATHS[to]} onClick={follow(nav[to]!)}>
+      <a key={label} className="side-link pick" title={label} href={hrefOf(to)} onClick={follow(nav[to]!)}>
         {icon}
         <span>{label}</span>
       </a>
