@@ -13,7 +13,7 @@ import {
 import type { FootProps } from "./ColumnFoot";
 import { ColHead, PageFrame } from "./PageFrame";
 import { Button, SaveReset, Seg, Switch } from "./Controls";
-import { setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
+import { pageOf, setLeaveGuard, SETTINGS_TABS, SettingsTab, tabOf } from "../page";
 import { ConfirmDialog } from "./Dialog";
 import { Loading, Notice } from "./Notice";
 
@@ -313,8 +313,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, changes, settin
   // address in place; a new hash (typed, or a link within the cockpit) opens
   // its tab.
   const [part, setPartState] = useState<Part>(() => tabOf(window.location.hash));
+  const addressOfSettings = () => window.location.pathname + window.location.search + window.location.hash;
+  const settingsAddress = useRef(addressOfSettings());
   useEffect(() => {
-    const onHash = () => setPartState(tabOf(window.location.hash));
+    const onHash = () => {
+      // Back can visit another page before the leave guard restores ours.
+      // Do not let that page's hash replace the tab or the saved address.
+      if (pageOf(window.location.pathname) !== "settings") return;
+      settingsAddress.current = addressOfSettings();
+      setPartState(tabOf(window.location.hash));
+    };
     window.addEventListener("hashchange", onHash);
     window.addEventListener("popstate", onHash);
     return () => {
@@ -325,6 +333,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, changes, settin
   const setPart = (k: Part) => {
     setPartState(k);
     if (window.location.hash !== `#${k}`) window.history.replaceState(null, "", `${window.location.pathname}#${k}`);
+    settingsAddress.current = addressOfSettings();
   };
 
   // readAll reads the whole snapshot. A failure shows the API's words once,
@@ -651,7 +660,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ api, changes, settin
   }, [anyDirty, asking]);
   useEffect(() => {
     if (!anyDirty) return;
-    setLeaveGuard((leave) => setAsking(() => leave));
+    setLeaveGuard((leave) => setAsking(() => leave), () => settingsAddress.current);
     const onUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = "";
