@@ -7,7 +7,7 @@ import { PanelHead } from './PanelHead';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { Session } from '../words';
 import { Button } from './Controls';
-import { earlierTurns } from '../data/turnRows';
+import { earlierTurns, endedBeforeStart } from '../data/turnRows';
 
 interface SessionPanelProps {
   session: SessionDetail;
@@ -22,6 +22,13 @@ interface SessionPanelProps {
   older?: boolean;
   onLoadOlder?: () => Promise<void>;
   onClose?: () => void;
+}
+
+// The name of the button that opens a turn. One with no number is named by its
+// message, so two of them do not read the same.
+function openName(t: Turn): string {
+  if (!endedBeforeStart(t)) return `Open turn ${t.turnNumber}`;
+  return `Open turn that did not start${t.prompt ? `: ${clip(t.prompt, 80)}` : ''}`;
 }
 
 // The session level: what the whole session cost and used, and its turns.
@@ -130,13 +137,13 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
                   <button
                     type="button"
                     className="row-open"
-                    aria-label={`Open turn ${t.turnNumber}`}
+                    aria-label={openName(t)}
                     onClick={(e) => {
                       e.stopPropagation();
                       onSelectTurn(t);
                     }}
                   >
-                    {t.turnNumber}
+                    {endedBeforeStart(t) ? <span className="dim">—</span> : t.turnNumber}
                   </button>
                 </td>
                 <td>{t.prompt.length > 80 ? `${clip(t.prompt, 80)}…` : t.prompt}</td>

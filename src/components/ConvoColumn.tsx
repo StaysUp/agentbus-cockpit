@@ -26,13 +26,13 @@ import { ArchiveRead } from '../data/lifecycle';
 import { ArchivedNote } from './ArchivedNote';
 import { ConfirmDialog } from './Dialog';
 import { Notice } from './Notice';
-import { PRODUCT, SESSION, STATE } from '../words';
+import { DID_NOT_START, PRODUCT, SESSION, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
 import { commandsAfter } from '../data/shell';
 import { BackButton } from './BackButton';
 import { TOO_BIG } from './Changes';
 import { endTop, followsEnd, replyStartTop } from '../utils/autoscroll';
-import { earlierTurns, turnTotal } from '../data/turnRows';
+import { earlierTurns, endedBeforeStart, turnTotal } from '../data/turnRows';
 import { ListFeed, useListRead } from '../data/listEvents';
 import { fromPerson, MessageState, notSteeredLine, senderName, steerNotes, steerOf } from '../data/steer';
 import { breadcrumb, CrumbSession, shownAskers } from '../data/breadcrumb';
@@ -419,6 +419,7 @@ export interface Pending {
   key: string;
   prompt: string;
   turnsAtSend: number;
+  afterTurnId?: string;
   // pending and delivered are steer's (data/steer.ts): offered to the running
   // turn as a note and not taken yet, or taken by deliveredTo. A message
   // the service had to run becomes submitted, then its turn.
@@ -699,7 +700,7 @@ const TurnBlock = React.memo(function TurnBlock({
         }}
       >
         <div className="tb-h">
-          <b>Turn {turn.turnNumber}</b>
+          <b>{endedBeforeStart(turn) ? DID_NOT_START : `Turn ${turn.turnNumber}`}</b>
           {facts.length > 0 && (
             <>
               {' '}
@@ -1430,6 +1431,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       key: same?.key ?? messageKey(),
       prompt,
       turnsAtSend: turnCount,
+      afterTurnId: lastTurn?.id,
       state: 'sending',
       agent: same ? same.agent : line !== null ? SHELL_HARNESS : firstMessageAgent,
     };
@@ -1666,10 +1668,14 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       )}
     </div>
   );
-  // A refused message stays where it was sent: after the turns there were
-  // then (n, the newest turn's number at the send), so it never sits below a
-  // later turn. Other messages are last.
-  const refusedAfter = (n: number) => shownPending.filter((p) => p.state === 'failed' && p.turnsAtSend === n && n < turnCount);
+  // A later row can arrive without advancing the count. Keep a refusal
+  // after the row that preceded it, even when two rows share a number.
+  const earlierRefusal = (p: Pending) =>
+    p.state === 'failed' && (p.turnsAtSend < turnCount || (!!lastTurn && p.afterTurnId !== lastTurn.id));
+  const refusedAfter = (turn?: Turn) => shownPending.filter((p) =>
+    earlierRefusal(p) &&
+    (p.afterTurnId ? p.afterTurnId === turn?.id : p.turnsAtSend === (turn?.turnNumber ?? 0))
+  );
 
   // Each "!" command goes after the turn that started before it.
   const placed = commandsAfter(session.turnsList, commands ?? []);
@@ -1826,7 +1832,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             <>
               {/* What came before the first turn, once the first turn is held. */}
               {placed.get(-1)?.map((r) => <ShellEntry key={r.id} run={r} />)}
-              {refusedAfter(0).map(pendingRow)}
+              {refusedAfter().map(pendingRow)}
             </>
           )}
           {session.turnsList.map((turn, ti) => {
@@ -1849,7 +1855,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   {(agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
                     <CommandLine key={c.id} c={c} onStop={onStopCommand} />
                   ))}
-                  {refusedAfter(turn.turnNumber).map(pendingRow)}
+                  {refusedAfter(turn).map(pendingRow)}
                 </React.Fragment>
               );
             }
@@ -1888,7 +1894,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   (agentCommands ?? []).filter((c) => c.turn === turn.id).map((c) => (
                     <CommandLine key={c.id} c={c} onStop={onStopCommand} />
                   ))}
-                {refusedAfter(turn.turnNumber).map(pendingRow)}
+                {refusedAfter(turn).map(pendingRow)}
               </React.Fragment>
             );
           })}
@@ -1900,7 +1906,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             .map((c) => (
               <CommandLine key={c.id} c={c} onStop={onStopCommand} />
             ))}
-          {shownPending.filter((p) => !(p.state === 'failed' && p.turnsAtSend < turnCount)).map(pendingRow)}
+          {shownPending.filter((p) => !earlierRefusal(p)).map(pendingRow)}
           {archived && archive && <ArchivedNote archive={archive} last={session.last} direct={direct} machineName={machineName} />}
         </div>
       </div>

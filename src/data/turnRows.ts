@@ -34,11 +34,18 @@ export function keepRows(prev: Turn[], next: Turn[]): Turn[] {
   return changed ? out : prev;
 }
 
+// A turn that ended before it started: canceled in the queue, or refused by its
+// machine. Its turnNumber is a placeholder. Unlike neverStarted (turns.ts),
+// this excludes a turn that started and was stopped before any call.
+export function endedBeforeStart(t: Pick<Turn, 'state' | 'startedAt' | 'startedSeq'>): boolean {
+  return (t.state === 'failed' || t.state === 'canceled') && !t.startedAt && !t.startedSeq;
+}
+
 // How many turns the session has: the newest turn's number. The list may hold
 // only the newest pages of a long session, so its length is not the count.
-export function turnTotal(turns: { turnNumber: number }[]): number {
-  let n = turns.length;
-  for (const t of turns) if (t.turnNumber > n) n = t.turnNumber;
+export function turnTotal(turns: Turn[]): number {
+  let n = 0;
+  for (const t of turns) if (!endedBeforeStart(t) && t.turnNumber > n) n = t.turnNumber;
   return n;
 }
 

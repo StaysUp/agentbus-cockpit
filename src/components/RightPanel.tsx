@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { endedBeforeStart } from '../data/turnRows';
 import { turnAtWork } from '../data/turnState';
 import { callFailed, callGroups, continuityLabel, turnNotes } from '../data/turns';
 import { CockpitEvent, EventSelection, Level, SessionDetail, Turn, TurnDetail } from '../types';
@@ -17,7 +18,7 @@ import {
 } from '../utils/format';
 import { Markdown } from './Markdown';
 import { Loading } from './Notice';
-import { Session, STATE } from '../words';
+import { DID_NOT_START, Session, STATE } from '../words';
 import { Cost } from './Cost';
 import { CallPanel, CallTab } from './CallPanel';
 import { LoadContext } from './ContextTab';
@@ -284,7 +285,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
     <>
       <PanelHead up={[{ level: 'session', label: Session }]} onLevel={onLevel} onClose={onClose}>
         <span className="ph-n">
-          Turn {turn.turnNumber} of {totalTurns}
+          {endedBeforeStart(turn) ? DID_NOT_START : `Turn ${turn.turnNumber} of ${totalTurns}`}
         </span>
         <span className="ch-sub ph-t">
           {turn.prompt.length > 50 || turn.promptTruncated ? `${clip(turn.prompt, 50)}…` : turn.prompt}
