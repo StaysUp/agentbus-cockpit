@@ -58,6 +58,10 @@ with no console errors. Open it in a browser and look before saying it works.
 
 ## Conventions
 
+`PRINCIPLES.md` says how a screen looks and reads. Read it before you change one. A reviewer who did
+not write the change checks screenshots of every changed page against it. No test or lint rule
+enforces it.
+
 - **Stack:** TypeScript, Vite and React. Keep dependencies few. A new one needs a reason in its
   commit message.
 - **The look:** dense and plain. Show data rather than sentences. Use colour only for status.
@@ -66,8 +70,6 @@ with no console errors. Open it in a browser and look before saying it works.
   as machines and the queue, is its own page.
 - **One description per thing.** The Settings list shows only each tab's name. A tab has no lead
   line. Each setting gets one plain line.
-- **A right panel on every Settings tab.** Every tab has the same "How it applies" column: what
-  the tab is about and how its settings apply. It does not repeat the rows' own lines.
 - **Real headings.** Where a tab holds two or more groups, each group's title uses the column
   title's type, so it reads louder than the rows under it. A tab with one group has no heading.
 - **Every Settings row has one shape.** Its name, its one line, the control, then its unit after
