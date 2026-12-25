@@ -1,42 +1,57 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CloseIcon } from './Icons';
 import { ColHead } from './PageFrame';
 
-// The one side panel behind every info icon: the long text a package, a need,
-// an app or a key has, on the same page. The text is the service's own, the
-// one agents read, and it is shown as text, never as HTML. Focus moves in
-// when it opens and goes back when it closes; Esc closes it.
+// The one right pane: the detail of the row picked, or the long how-to of a
+// need. The text is the service's own, the one agents read, and it is shown as
+// text, never as HTML. A second click on the row, Esc or the close button
+// closes it. Focus stays on the row, so the keyboard goes on from there; it
+// goes back there when the close button is what closed it.
 //
-// Give it a key when another row's text may take its place.
-export const InfoPanel: React.FC<{ title: string; text?: string; onClose: () => void; children?: React.ReactNode }> = ({
+// Give it a key when another row's detail may take its place.
+export const InfoPanel: React.FC<{ title: string; sub?: string; status?: React.ReactNode; text?: string; onClose: () => void; children?: React.ReactNode }> = ({
   title,
+  sub,
+  status,
   text,
   onClose,
   children,
 }) => {
-  const close = useRef<HTMLButtonElement>(null);
+  const pane = useRef<HTMLDivElement>(null);
   const [before] = useState(() => document.activeElement as HTMLElement | null);
-  useEffect(() => {
-    close.current?.focus();
+  useLayoutEffect(() => {
+    const el = pane.current;
     return () => {
-      if (before?.isConnected) before.focus();
+      if (el?.contains(document.activeElement) && before?.isConnected) before.focus();
     };
   }, [before]);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    // On document, before the cockpit's own handler on window. A dialog over
+    // the page has its own Esc, and a field only loses focus.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      e.preventDefault();
+      const at = e.target as HTMLElement | null;
+      if (at?.matches?.('input, textarea, select')) at.blur();
+      else closeRef.current();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
   return (
-    <div
-      className="info-panel"
-      role="complementary"
-      aria-label={title}
-      onKeyDown={(e) => {
-        if (e.key !== 'Escape') return;
-        e.stopPropagation();
-        onClose();
-      }}
-    >
+    <div ref={pane} className="info-panel" role="complementary" aria-label={title}>
       <ColHead
-        title={title}
+        title={
+          <>
+            {title}
+            {status}
+          </>
+        }
+        sub={sub}
         action={
-          <button ref={close} type="button" className="icon-btn info-close" title="Close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="icon-btn info-close" title="Close (Esc)" aria-label="Close" onClick={onClose}>
             <CloseIcon />
           </button>
         }
@@ -62,4 +77,19 @@ export const InfoPart: React.FC<{ title: string; children: React.ReactNode }> = 
     <h2 className="pg-ctl-h">{title}</h2>
     {children}
   </>
+);
+
+// Facts is what a pane says of its row, a name and a value each. One with no
+// value is left out.
+export const Facts: React.FC<{ of: [string, React.ReactNode][] }> = ({ of }) => (
+  <div className="kvs">
+    {of
+      .filter(([, v]) => (Array.isArray(v) ? v.length : v))
+      .map(([name, v]) => (
+        <React.Fragment key={name}>
+          <span>{name}</span>
+          <span>{v}</span>
+        </React.Fragment>
+      ))}
+  </div>
 );

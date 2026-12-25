@@ -41,12 +41,12 @@ function row(id: string, fields: Partial<SessionSummary> & { agent_id?: string }
 }
 const asked = (by: string) => ({ origin: { kind: 'asked' as const, session: by, turn: `${by}-T` } });
 
-describe('1. the Agents column: mode in words, role on hover', () => {
-  it('each row says its mode, access and model on one line, and its role on hover', async () => {
+describe('1. the Agents column: mode in words', () => {
+  it('each row says its mode, access and model on one line, whole on hover', async () => {
     const r = await render(<AgentsColumn foot={{ nav: {} }} agents={AGENTS} selectedAgentId={null} onSelectAgent={() => {}} />);
-    const line = (id: string) => r.container.querySelector(`[data-agent="${id}"] .row-line > span`)!;
+    const line = (id: string) => r.container.querySelector(`[data-agent="${id}"] .row-line`)!;
     expect(line('a_cto').textContent).toMatch(/^Direct · /);
-    expect(line('a_cto').getAttribute('title')).toBe('Plans the work and asks the others');
+    expect(line('a_b').getAttribute('title')).toBe(line('a_b').textContent);
     expect(line('a_b').textContent).toMatch(/^Copy · /);
     expect(line('a_r').textContent).toMatch(/^Sandbox · /);
     // A service that keeps no mode: none is said.

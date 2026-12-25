@@ -8,12 +8,12 @@ import type { WorkspaceOutcome } from '../data/outcome';
 import React, { useEffect, useState } from 'react';
 import { CloseState, PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
 import { formatAgo } from '../utils/format';
-import { ColHead } from './PageFrame';
+import { InfoPanel } from './InfoPanel';
 import { RunnersState } from './RunnersList';
 import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { MachineIcon, Status } from './Icons';
-import { Notice } from './Notice';
+import { Notice, WithCode } from './Notice';
 import { Row, RowAction, Rows } from './Row';
 import { cantCheck, ineligibleWords, loginOf } from './SignInDot';
 import { useWorkspaces, WorkspacesApi, WorkspacesTable } from './Workspaces';
@@ -80,13 +80,11 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
   if (!m) return { list: null, detail: null, queue: null };
   const { runners, error, pending, reload, actions, workspaces, folders, taskOf, commands, onStopCommand, queue, setTurnsAtOnce } = m;
   const waiting = pending ?? [];
-  // The picked one while it is listed; else the first runner, or with no
-  // runner the first machine waiting. A pick that left the list on a later
-  // read (approved, refused, expired, removed) falls back the same way.
-  const pickedPending = waiting.find((p) => p.id === picked);
-  const pickedRunner = pickedPending ? undefined : runners?.find((r) => r.id === picked);
-  const shownPending = pickedPending ?? (!pickedRunner && !runners?.length ? waiting[0] : undefined);
-  const shown = shownPending ? undefined : (pickedRunner ?? runners?.[0]);
+  // Nothing is shown until one is picked, and nothing once it left the list.
+  const shownPending = waiting.find((p) => p.id === picked);
+  const shown = runners?.find((r) => r.id === picked);
+  const pick = (id: string) => setPicked((x) => (x === id ? null : id));
+  const close = () => setPicked(null);
   // A workspace with no machine id is on the service's own machine. The API
   // does not say which runner that is, so the first runner listed takes them:
   // the only one, in agentbus up.
@@ -105,23 +103,24 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
   };
   const list = (
     <>
-      {waiting.length > 0 && <PendingList pending={waiting} runners={runners ?? []} selected={shownPending?.id} onSelect={setPicked} />}
+      {waiting.length > 0 && <PendingList pending={waiting} runners={runners ?? []} selected={shownPending?.id} onSelect={pick} />}
       {/* A heading only beside another group. */}
       {waiting.length > 0 && <div className="pg-ctl-h">Machines</div>}
       {runners === undefined && !error && <p className="empty runners-none">{LOADING}</p>}
       {runners === null && <p className="empty runners-none">This service keeps no machines.</p>}
       {error && <Notice kind="error">{error}</Notice>}
       {runners && (
-        <MachinesTable runners={runners} selected={shown?.id} onSelect={setPicked} setTurnsAtOnce={setTurnsAtOnce} onSet={reload} onRemove={actions?.remove} onRemoved={after} />
+        <MachinesTable runners={runners} selected={shown?.id} onSelect={pick} setTurnsAtOnce={setTurnsAtOnce} onSet={reload} onRemove={actions?.remove} onRemoved={after} />
       )}
     </>
   );
   const detail = shownPending ? (
-    <PendingDetail key={shownPending.id} p={shownPending} moves={movedBy(shownPending, runners ?? [])} actions={actions} onDone={after} />
+    <PendingDetail key={shownPending.id} p={shownPending} moves={movedBy(shownPending, runners ?? [])} actions={actions} onDone={after} onClose={close} />
   ) : shown ? (
     <RunnerDetail
       key={shown.id}
       r={shown}
+      onClose={close}
       folders={foldersOf(shown)}
       commands={commands && { list: cmdsOf(shown), taskOf, stop: onStopCommand }}
       workspaces={
@@ -166,9 +165,7 @@ const MachinesTable: React.FC<{
               data={[
                 inCLIs.join(', ') || undefined,
                 connector ? undefined : (
-                  <span onClick={(e) => e.stopPropagation()}>
-                    <TurnsAtOnce r={r} set={setTurnsAtOnce} onSet={onSet} />
-                  </span>
+                  <TurnsAtOnce r={r} set={setTurnsAtOnce} onSet={onSet} />
                 ),
                 r.delegated?.busy,
                 r.delegated?.waiting,
@@ -182,7 +179,7 @@ const MachinesTable: React.FC<{
         <ConfirmDialog
           className="rn-remove-ask"
           title={`Remove ${removing.name}?`}
-          line="It gets no more work, and its sessions take no more turns. Its record stays."
+          line={<WithCode text="It gets no work and its sessions stop. To bring it back, run `agentbus join` on it." />}
           action="Remove"
           busyAction="Removing…"
           onConfirm={async () => {
@@ -323,46 +320,29 @@ const PendingList: React.FC<{ pending: PendingMachine[]; runners: RunnerInfo[]; 
   selected,
   onSelect,
 }) => (
-  <div className="runners rn-pending" aria-label="Waiting for approval">
+  <div className="rn-pending">
     <div className="pg-ctl-h">Waiting for approval</div>
-    {pending.map((p) => {
-      const on = selected === p.id;
-      const moves = movedBy(p, runners);
-      return (
-        <button
-          type="button"
-          key={p.id}
-          className={`prow pick runner pending${on ? ' on' : ''}`}
-          data-pending={p.id}
-          aria-current={on}
-          title={p.machine ?? p.id}
-          onClick={() => onSelect(p.id)}
-        >
-          <span className="pr-n">
-            <span>
-              <i className="rn-dot pending" aria-label={STATE.waiting} />
-              {p.name}
-            </span>
-          </span>
-          <span className="pr-m2">
-            {STATE.waiting}
-            <Sep />
-            asked {formatAgo(p.asked) || 'now'}
-            {moves && (
-              <>
-                <Sep />
-                moves {moves.name}
-              </>
-            )}
-          </span>
-        </button>
-      );
-    })}
+    <Rows label="Waiting for approval">
+      {pending.map((p) => {
+        const moves = movedBy(p, runners);
+        return (
+          <Row
+            key={p.id}
+            data-pending={p.id}
+            icon={<MachineIcon />}
+            name={p.name}
+            line={`asked ${formatAgo(p.asked) || 'now'}${moves ? ` · moves ${moves.name}` : ''}`}
+            on={selected === p.id}
+            onSelect={() => onSelect(p.id)}
+          />
+        );
+      })}
+    </Rows>
   </div>
 );
 
 // One waiting machine: what it reported, and Approve with its code, or Refuse.
-const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?: RunnerActions; onDone: () => void }> = ({ p, moves, actions, onDone }) => {
+const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?: RunnerActions; onDone: () => void; onClose: () => void }> = ({ p, moves, actions, onDone, onClose }) => {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -378,17 +358,7 @@ const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?:
     );
   };
   return (
-    <>
-      <ColHead
-        title={
-          <>
-            <i className="rn-dot pending" />
-            {p.name}
-          </>
-        }
-        sub="waiting for approval"
-      />
-      <div className="colbody pg-body">
+    <InfoPanel title={p.name} sub="waiting for approval" onClose={onClose}>
         <p className="pg-note">
           This machine ran <code>agentbus join</code>. It takes no work until you approve it. Type the code it shows.
         </p>
@@ -453,8 +423,7 @@ const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?:
           </form>
         )}
         {err && <Notice kind="error">{err}</Notice>}
-      </div>
-    </>
+    </InfoPanel>
   );
 };
 
@@ -481,26 +450,18 @@ function overlayWords(o: boolean | string | undefined): string | undefined {
 
 const RunnerDetail: React.FC<{
   r: RunnerInfo;
+  onClose: () => void;
   folders: FolderInfo[];
   workspaces?: RunnerWorkspaces;
   commands?: { list: ApiCommand[]; taskOf?: (workspace: string) => string | undefined; stop?: (id: string) => Promise<'stopping' | 'not-running'> };
-}> = ({ r, folders, workspaces, commands }) => {
+}> = ({ r, onClose, folders, workspaces, commands }) => {
   const connector = r.role === 'connector';
   const chips = (xs: string[], none: string) =>
     xs.length ? xs.map((x) => <span key={x} className="rn-chip">{x}</span>) : <span className="dim">{none}</span>;
   const overlay = overlayWords(r.copies?.overlay);
   return (
-    <>
-    <ColHead
-      title={
-        <>
-          {r.name}
-          <MachineStatus r={r} />
-        </>
-      }
-      sub={connector ? 'connector' : 'machine'}
-    />
-    <div className="colbody pg-body rn-detail" data-runner={r.id}>
+    <InfoPanel title={r.name} status={<MachineStatus r={r} />} sub={connector ? 'connector' : 'machine'} onClose={onClose}>
+    <div className="rn-detail" data-runner={r.id}>
       <div className="tab-sum">
         {!r.online && (
           <>
@@ -636,7 +597,7 @@ const RunnerDetail: React.FC<{
         </>
       )}
     </div>
-    </>
+    </InfoPanel>
   );
 };
 

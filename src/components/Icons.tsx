@@ -58,8 +58,8 @@ export const MenuIcon: React.FC = () => <Menu size={14} strokeWidth={1.9} aria-h
 
 export const PencilIcon: React.FC = () => <Pencil size={12} strokeWidth={1.8} aria-hidden="true" />;
 
-// The three things a row's actions do besides the pencil: open the long text
-// in the side panel, add, and remove.
+// The three things a row can do besides the pencil: open a need's long how-to
+// in the right pane, add, and remove.
 export const InfoIcon: React.FC = () => <Info size={14} strokeWidth={1.8} aria-hidden="true" />;
 
 export const TrashIcon: React.FC = () => <Trash2 size={13} strokeWidth={1.8} aria-hidden="true" />;
@@ -112,12 +112,9 @@ export const MapIcon: React.FC = () => <Network size={14} strokeWidth={1.8} aria
 
 // Navigation icons for the left column's foot nav.
 export const CockpitNavIcon = Monitor;
-export const AppsNavIcon = LayoutGrid;
 export const MachinesNavIcon = Server;
 export const AgentsNavIcon = Bot;
 export const KeysNavIcon = KeyRound;
-export const ModelsNavIcon = Cpu;
-export const IntegrationsNavIcon = Plug;
 export const PackagesNavIcon = Package;
 export const SettingsNavIcon = Settings;
 export const FeedbackNavIcon = MessageSquare;

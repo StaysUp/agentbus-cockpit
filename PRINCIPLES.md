@@ -9,13 +9,17 @@ below); the new ones are in `ref/frontend/`.
 
 ## 1. Consistency first
 
-1. **One place per kind.** Agents, sessions, keys, models, integrations,
-   packages, apps and machines each have one panel, and all sit in one
-   navigation. No kind lives inside another kind's page.
+1. **One place per kind, few panels.** Each kind has one list. Related
+   kinds are tabs of one panel, above the list, and "+ New" acts on the
+   open tab. Each tab keeps its own address. The panels are Cockpit,
+   Agents, Keys (API keys, Models, Integrations), Packages (Packages,
+   Apps), Machines and Settings.
    *Follows headlamp: every kind has its own list in one sidebar
    (`ref/frontend/headlamp/frontend/src/components/Sidebar/useSidebarItems.tsx:264-278`).*
 2. **One list, one row.** Every kind uses the same list and the same
-   row: icon area, name, one short line, data, actions on the right.
+   row: icon, name, one short line, data, actions on the right. The icon
+   lines up with the name's line. All the text shares one left edge. The
+   short line stays on one line and is cut with an ellipsis.
    *Follows paperclip's one `EntityRow`: leading, title, subtitle, meta,
    trailing (`ref/paperclip/ui/src/components/EntityRow.tsx:5-22`), and
    headlamp's one `ResourceListView` for every kind
@@ -35,24 +39,32 @@ below); the new ones are in `ref/frontend/`.
    *Follows langfuse: a header, the create button beside it, one table
    (`ref/frontend/langfuse/web/src/features/public-api/components/ApiKeyList.tsx:58-80`).*
 
+5. **One way to select.** Hover highlights a row. A click selects it and
+   shows its detail in the right pane. A second click, Esc or the close
+   button closes it. Tab, then Enter or Space, does the same. A button, a
+   link or a field in a row does its own thing. One hover colour, one
+   selected colour, one corner radius and one padding, in every list and
+   in the menu. The session on screen stays selected: the cockpit always
+   shows one.
+
 ## 2. Short and on point
 
-5. **A label, or one short line.** This is an enterprise UI, not prose.
-   Details sit behind an info icon.
-6. **Text written for agents stays out of the page.** A package's
+6. **A label, or one short line.** This is an enterprise UI, not prose.
+   Details show with a click on the row.
+7. **Text written for agents stays out of the page.** A package's
    description, an API field's doc and a how-to are for agents. The
    cockpit opens them only when asked (section 4).
-7. **No paragraph explains a page.** If a page needs one, the page is
+8. **No paragraph explains a page.** If a page needs one, the page is
    not clear yet.
 
 ## 3. Show data, not sentences
 
-8. **A value in a column, not in a sentence.** "last used 2 h ago" is a
+9. **A value in a column, not in a sentence.** "last used 2 h ago" is a
    cell. So is a cost, a count and an id.
    *Follows supabase and langfuse: keys are a table of columns
    (`ref/frontend/supabase/apps/studio/components/interfaces/APIKeys/SecretAPIKeys.tsx:124-128`,
    `ref/frontend/langfuse/web/src/features/public-api/components/ApiKeySettingsTable/ApiKeySettingsTable.tsx:50-111`).*
-9. **Colour only for status.** As `AGENTS.md` already says.
+10. **Colour only for status.** As `AGENTS.md` already says.
 
 ## 4. Short text for a person, long text for an agent
 
@@ -61,20 +73,40 @@ no docs site, so nothing links to "Docs".
 
 - **The cockpit shows only the short line.** Never the long text on the
   page.
-- **Two kinds of links, and no others:**
-  1. **An info icon (ⓘ)** opens the package's or the API's own long text
-     in place, in a side panel on the same page. It is the same text
-     agents read through the API.
+- **A click on the row** opens the long text in the right pane, with the
+  rest of its detail. It is the same text agents read through the API.
+- **Beside a need, two kinds of links, and no others:**
+  1. **An info icon (ⓘ)** opens the need's long how-to in the same pane.
   2. **An outside link (↗)** when a step happens outside AgentBus. The
      package carries that address beside its short line.
 - **Example,** GitHub's token need:
   `⚠ Token needed: [Create a fine-grained token ↗] ⓘ`
   The link goes to `github.com/settings/personal-access-tokens/new`. The
   icon opens the long how-to.
-- **A package with no short line** shows its title and the info icon.
+- **A need with no short line** shows its title and the info icon.
   The reviewer asks the package's author for a short line. Nothing is
   refused.
 
 **What each package gives for it:** per need, a short line (`short`) and,
 when the step happens outside AgentBus, an `https` address (`url`),
 beside the long `how`. Both are optional.
+
+## 5. Removal
+
+The confirm says what goes and how to bring it back. A removal that
+cannot be undone is allowed when it is a real need, and the confirm says
+so plainly. An agent and an API key are the two. Where remove is not
+offered there is no button, not a grey one.
+
+| Kind | Remove | What goes | How it comes back |
+|---|---|---|---|
+| Model key | Yes | Agents that use it stop at their next model call | Set the key again |
+| Integration token | Yes | Agents cannot use its tools | Set the token again |
+| Integration | Yes | Its tools and its token | Add it from Packages, set the token again |
+| Machine | When offline | Its work and its sessions | Run `agentbus join` on it |
+| Session | Archive | Its row, and work in its copy not applied | Unarchive it: a fresh copy |
+| API key | Yes | The key and every key below it | It cannot: make a new key |
+| Agent | Yes | Its key, its own home if it has one, and new turns in its sessions | It cannot |
+| An agent's own key | No | | Remove the agent |
+| App | No, for now | | From 0.7.8 apps are packages, added and removed like the others |
+| Package | Nothing to remove | | It is a list of what can be added |

@@ -21,7 +21,7 @@ import { Cost } from './Cost';
 import { Button, FieldLabel, NewButton, SaveReset } from './Controls';
 import { ConfirmDialog, Dialog, DialogActions } from './Dialog';
 import { AgentIcon, CopyButton, KeyIcon, SignInIcon, Status } from './Icons';
-import { InfoPanel } from './InfoPanel';
+import { Facts, InfoPanel } from './InfoPanel';
 import { Loading, Notice, WithCode } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
@@ -29,9 +29,10 @@ import { ReadError } from './SecretField';
 
 // The API keys page (/keys): AgentBus's own keys, one row each, each under the
 // key that made it. The person's keys, the cockpit's sign-ins and each agent's
-// own key read apart by their icon. A key's lines change in place (PATCH, with
+// own key read apart by their icon. A click shows a key's detail. Its lines change in place (PATCH, with
 // the version read); "+ New" makes a key by name, its lines optional; Remove
-// first shows what a revoke would end. Shown only by a service whose keys hold
+// first shows what a revoke would end. An agent's own key has no Remove, since
+// that ends the agent: the agent is what is removed. Shown only by a service whose keys hold
 // lines.
 
 const WEEK_MS = 7 * 86_400_000;
@@ -57,7 +58,7 @@ const named = (id: string, all: ApiKey[]) => {
 const WHY: Record<string, string> = { no_price: 'no known price', no_usage: 'no usage in the reply', partial: 'priced in part' };
 
 // Which of the week's calls are not counted in full, by model and why, for the
-// cost's hover text and the side panel. An unknown cost is said, never $0.
+// cost's hover text and the right pane. An unknown cost is said, never $0.
 const missedWords = (r: CostRow) =>
   r.not_counted_calls > 0
     ? `${r.not_counted_calls} of ${r.calls} not counted in full: ${(r.not_counted ?? []).map((n) => `${n.calls} ${n.model ? `${n.model} ` : ''}(${WHY[n.why] ?? n.why})`).join(', ')}`
@@ -245,6 +246,8 @@ export const ApiKeysPage: React.FC<
                   </span>
                 }
                 name={name}
+                on={info === k.id}
+                onSelect={() => setInfo((x) => (x === k.id ? null : k.id))}
                 status={!k.policy && !k.signin && <Status state="refused" reason="Its lines cannot be read, so it allows nothing." />}
                 line={mine ? TAG : undefined}
                 data={[
@@ -256,9 +259,8 @@ export const ApiKeysPage: React.FC<
                 ]}
                 actions={
                   <>
-                    <RowAction act="info" name={name} open={info === k.id} onClick={() => setInfo((x) => (x === k.id ? null : k.id))} />
                     {!k.signin && <RowAction act="edit" name={name} open={editing === k.id} onClick={() => setEditing((x) => (x === k.id ? null : k.id))} />}
-                    <RowAction act="remove" name={name} onClick={() => setRevoking(k)} />
+                    {!k.agent && <RowAction act="remove" name={name} onClick={() => setRevoking(k)} />}
                   </>
                 }
               >
@@ -282,7 +284,7 @@ export const ApiKeysPage: React.FC<
         side={
           shown && (
             <InfoPanel key={shown.id} title={keyName(shown, agents)} onClose={() => setInfo(null)}>
-              <KeyFacts k={shown} all={list!} cost={costs.get(shown.id)} />
+              <KeyFacts k={shown} all={list!} cost={costs.get(shown.id)} agents={agents} />
             </InfoPanel>
           )
         }
@@ -295,34 +297,31 @@ export const ApiKeysPage: React.FC<
   );
 };
 
-// A key's facts that have no column: its id, when it was made, the keys above
-// it, and which calls its cost leaves out.
-const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow }> = ({ k, all, cost }) => {
+// A key's detail: its lines in words, what it made, its dates and its cost.
+const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow; agents?: AgentNames }> = ({ k, all, cost, agents }) => {
   const up = k.inherits ?? (k.made_by ? [k.made_by] : []);
-  const facts: [string, React.ReactNode][] = [
-    ['Is', k.agent ? `${kindOf(k)[1]}. It has no value to copy.` : k.signin ? `${kindOf(k)[1]}. It has no lines: change those of the key above it.` : kindOf(k)[1]],
-    [
-      'Id',
-      <>
-        <code>{k.id}</code> <CopyButton text={k.id} />
-      </>,
-    ],
-    ['Agent', k.agent],
-    ['Made', formatWhen(k.created)],
-    ['Under', up.map((id) => <div key={id}>{named(id, all)}</div>)],
-    ['Its calls', cost && cost.calls > 0 && missedWords(cost)],
-  ];
+  const made = all.filter((x) => x.made_by === k.id);
   return (
-    <div className="kvs">
-      {facts
-        .filter(([, v]) => (Array.isArray(v) ? v.length : v))
-        .map(([name, v]) => (
-          <React.Fragment key={name}>
-            <span>{name}</span>
-            <span>{v}</span>
-          </React.Fragment>
-        ))}
-    </div>
+    <Facts
+      of={[
+        ['Is', k.agent ? `${kindOf(k)[1]}. It has no value to copy.` : k.signin ? `${kindOf(k)[1]}. It has no lines: change those of the key above it.` : kindOf(k)[1]],
+        ['Its lines', !k.signin && policyWords(k.policy).map((w) => <div key={w}>{w}</div>)],
+        ['Under', up.map((id) => <div key={id}>{named(id, all)}</div>)],
+        ['It made', made.map((x) => <div key={x.id}>{x.agent ? keyName(x, agents) : `${x.name}, ${x.id}`}</div>)],
+        ['Made', formatWhen(k.created)],
+        ['Last used', formatWhen(k.last_used)],
+        ['Cost, 7 days', cost && <WeekCost row={cost} />],
+        ['Calls, 7 days', cost?.calls],
+        ['Its calls', cost && cost.calls > 0 && missedWords(cost)],
+        ['Agent', k.agent],
+        [
+          'Id',
+          <>
+            <code>{k.id}</code> <CopyButton text={k.id} />
+          </>,
+        ],
+      ]}
+    />
   );
 };
 
@@ -353,24 +352,22 @@ export const RevokeDialog: React.FC<{
   }, [api, k.id]);
   const keys = made?.ends.keys ?? [];
   const agents = made?.ends.agents ?? [];
-  const ownAgent = k.agent ? agents.find((a) => a.key_id === k.id)?.name ?? k.agent : null;
-  const otherAgents = agents.filter((a) => a.key_id !== k.id);
   const turns = made?.goes_on.turns ?? [];
   const line = (
     <>
       <p>
-        This revokes the key: from its next use it is refused{keys.length ? ', and so is every key below it' : ''}. Running turns finish. It cannot be undone.
-        {ownAgent && ` It is the key of agent ${ownAgent}: the agent's work ends, and it takes no new turn.`}
+        It stops working now, with every key below it.
       </p>
+      <p>This cannot be undone: make a new key instead.</p>
       {!made && !readError && <Loading />}
       {readError && <Notice kind="error">{readError}</Notice>}
       {made && (
         <div className="kvs key-ends">
           <span>Ends</span>
           <span>
-            {keys.length + otherAgents.length === 0
+            {keys.length + agents.length === 0
               ? 'Nothing below it.'
-              : [...keys.map((x) => `key ${x.name}, ${x.id}`), ...otherAgents.map((a) => `agent ${a.name}`)].join('; ')}
+              : [...keys.map((x) => `key ${x.name}, ${x.id}`), ...agents.map((a) => `agent ${a.name}`)].join('; ')}
             {made.ends.ons.length ? `; ${made.ends.ons.length} on${made.ends.ons.length === 1 ? '' : 's'}` : ''}
           </span>
           <span>Goes on</span>

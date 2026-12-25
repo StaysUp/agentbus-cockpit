@@ -2095,8 +2095,12 @@ describe('Agents', () => {
     await settle();
     await act(async () => release());
     await settle();
-    expect(r.container.querySelector('#agents .agent.on')?.getAttribute('data-agent')).toBe('claude');
+    // It is the one "+ New" starts on; no agent is picked, so none looks it.
+    expect(r.container.querySelector('#agents .agent.on')).toBeNull();
     expect(r.container.querySelector('#sessions [data-session="s1"]')).not.toBeNull();
+    await click(r.container.querySelector('.new-session'));
+    await settle();
+    expect(r.container.querySelector('.new-dialog .ctl-select .cs-v')?.textContent).toContain('Claude Code');
     r.unmount();
   });
 

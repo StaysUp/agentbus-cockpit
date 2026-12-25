@@ -1,6 +1,6 @@
 import React from 'react';
 import { ColumnFoot, type FootProps } from './ColumnFoot';
-import type { Page } from '../page';
+import { follow, PAGE_PATHS, panelOf, type Page } from '../page';
 
 interface PageFrameProps extends FootProps {
   title: string;
@@ -13,7 +13,7 @@ interface PageFrameProps extends FootProps {
   // ColumnFoot, the same as the cockpit's. A page that is one list has
   // none: its list is the middle column, under the page's title.
   list?: React.ReactNode;
-  // Beside the page's title, such as "+ New".
+  // Beside the page's title, such as "+ New". It acts on the open tab.
   action?: React.ReactNode;
   // The middle column (what was picked) and the right one (its detail).
   // Without side, the middle column takes the width.
@@ -35,11 +35,26 @@ export const PageFrame: React.FC<PageFrameProps> = ({
   side,
   ...foot
 }) => {
+  // Related kinds are tabs of one panel: its name is the title, and a tab of
+  // a kind the source does not have is not shown.
+  const panel = panelOf(current);
+  const tabs = panel && panel.tabs.length > 1 ? panel.tabs.filter(([p]) => p === current || foot.nav[p]) : [];
   const head = (
-    <header className="colhead">
-      <h1 className="colhead-title">{title}</h1>
-      {action}
-    </header>
+    <>
+      <header className="colhead">
+        <h1 className="colhead-title">{tabs.length ? panel!.label : title}</h1>
+        {action}
+      </header>
+      {tabs.length > 0 && (
+        <nav className="pg-tabs" aria-label={panel!.label}>
+          {tabs.map(([p, name]) => (
+            <a key={p} className={`tab${p === current ? ' on' : ''}`} href={PAGE_PATHS[p]} aria-current={p === current ? 'page' : undefined} onClick={follow(foot.nav[p] ?? (() => undefined))}>
+              {name}
+            </a>
+          ))}
+        </nav>
+      )}
+    </>
   );
   return (
   <div id="page" className="page" aria-label={title}>

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { AgentsNavIcon, AppsNavIcon, CockpitNavIcon, FeedbackNavIcon, IntegrationsNavIcon, KeysNavIcon, MachinesNavIcon, ModelsNavIcon, PackagesNavIcon, SettingsNavIcon } from './Icons';
-import { follow, PAGE_PATHS, type Nav, type Page } from '../page';
+import { AgentsNavIcon, CockpitNavIcon, FeedbackNavIcon, KeysNavIcon, MachinesNavIcon, PackagesNavIcon, SettingsNavIcon } from './Icons';
+import { follow, PAGE_PATHS, PANELS, type Nav, type Page } from '../page';
 import { FeedbackDialog } from './FeedbackDialog';
 
 interface FootNavProps {
@@ -11,42 +11,41 @@ interface FootNavProps {
   version?: string;
 }
 
-// The pages, in the nav's order, each with its icon and its name.
-const ROWS: [Page, typeof CockpitNavIcon, string][] = [
-  ['cockpit', CockpitNavIcon, 'Cockpit'],
-  ['agents', AgentsNavIcon, 'Agents'],
-  ['apps', AppsNavIcon, 'Apps'],
-  ['machines', MachinesNavIcon, 'Machines'],
-  ['keys', KeysNavIcon, 'API keys'],
-  ['models', ModelsNavIcon, 'Models'],
-  ['integrations', IntegrationsNavIcon, 'Integrations'],
-  ['packages', PackagesNavIcon, 'Packages'],
-  ['settings', SettingsNavIcon, 'Settings'],
-];
+// Each panel's icon, by its name (PANELS in page.ts).
+const ICONS: Record<string, typeof CockpitNavIcon> = {
+  Cockpit: CockpitNavIcon,
+  Agents: AgentsNavIcon,
+  Keys: KeysNavIcon,
+  Packages: PackagesNavIcon,
+  Machines: MachinesNavIcon,
+  Settings: SettingsNavIcon,
+};
 
 // FootNav is the one foot nav list, the same rows in the same order on the
-// cockpit and on every page. The page you are on stays in its place, marked as
-// current rather than left out, so nothing moves. A page the source does not
-// have is the only row not shown. Feedback opens a small box rather than a
+// cockpit and on every page. The panel you are on stays in its place, marked as
+// current rather than left out, so nothing moves. A panel the source has no
+// page of is the only row not shown. Feedback opens a small box rather than a
 // page; this owns that box, so the cockpit and the pages both open it the same
 // way.
 export const FootNav: React.FC<FootNavProps> = ({ current, nav, version }) => {
   const [feedback, setFeedback] = useState(false);
-  // One row: the current page as plain marked text, any other as a link.
-  const row = ([page, Icon, label]: (typeof ROWS)[number]) => {
-    const go = nav[page];
+  // One row: the panel on screen as plain marked text, any other as a link to
+  // its first tab the source has.
+  const row = ({ label, tabs }: (typeof PANELS)[number]) => {
+    const Icon = ICONS[label];
     const icon = <Icon className="sl-ic" size={16} strokeWidth={1.8} aria-hidden="true" />;
-    if (page === current) {
+    if (tabs.some(([page]) => page === current)) {
       return (
-        <span key={page} className="side-link pick on" aria-current="page">
+        <span key={label} className="side-link pick on" aria-current="page">
           {icon}
           <span>{label}</span>
         </span>
       );
     }
-    if (!go) return null;
+    const to = tabs.find(([page]) => nav[page])?.[0];
+    if (!to) return null;
     return (
-      <a key={page} className="side-link" title={label} href={PAGE_PATHS[page]} onClick={follow(go)}>
+      <a key={label} className="side-link pick" title={label} href={PAGE_PATHS[to]} onClick={follow(nav[to]!)}>
         {icon}
         <span>{label}</span>
       </a>
@@ -55,8 +54,8 @@ export const FootNav: React.FC<FootNavProps> = ({ current, nav, version }) => {
   return (
     <>
       <nav className="side-links" aria-label="Pages">
-        {ROWS.map(row)}
-        <button type="button" className="side-link feedback-link" onClick={() => setFeedback(true)}>
+        {PANELS.map(row)}
+        <button type="button" className="side-link pick feedback-link" onClick={() => setFeedback(true)}>
           <FeedbackNavIcon className="sl-ic" size={16} strokeWidth={1.8} aria-hidden="true" />
           <span>Feedback</span>
         </button>

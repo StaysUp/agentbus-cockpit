@@ -17,7 +17,7 @@ import { HIDDEN_POLL_MS } from '../data/useHiddenTurnWatch';
 import { STREAM_HIDDEN_MS } from '../data/useTabShown';
 import { CockpitEvent, PendingMachine, RunnerInfo } from '../types';
 import { resetAttention } from '../utils/tabAttention';
-import { flush, render, Rendered, unmountAll } from './helpers';
+import { click, flush, render, Rendered, unmountAll } from './helpers';
 
 const BASE = 'http://svc.test';
 const START = Date.parse('2026-12-23T10:00:00Z');
@@ -743,6 +743,7 @@ describe('the app opened on Machines', () => {
 
   it('a machine that asks for work but stopped reporting its CLIs shows so within a minute', async () => {
     const r = await openMachines();
+    await click(machineRow(r, 'con_a'));
     svc.s.runners = [machine('con_a', { harnesses: [{ name: 'claude', found: true, login: 'unknown', reason: 'stale' }] })];
     await pass(RUNNERS_SLOW_MS + 1000, 5000);
     expect(r.container.querySelector('.rn-harnesses [data-harness="claude"]')!.textContent).toContain('unknown · stale');

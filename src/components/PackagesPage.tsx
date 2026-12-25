@@ -45,7 +45,7 @@ export const PackagesPage: React.FC<
   // The add under way, and the last refusal, each by its package.
   const [adding, setAdding] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ key: string; why: string } | null>(null);
-  // What the side panel shows: a package, or the one need of it.
+  // What the right pane shows: a package, or the one need of it.
   const [info, setInfo] = useState<{ p: CatalogPackage; need?: Need } | null>(null);
   const toggle = (p: CatalogPackage, need?: Need) =>
     setInfo((x) => (x && keyOf(x.p) === keyOf(p) && x.need?.title === need?.title ? null : { p, need }));
@@ -104,6 +104,8 @@ export const PackagesPage: React.FC<
                         data-package={key}
                         icon={kind === 'agent' ? <AgentIcon /> : <IntegrationIcon />}
                         name={p.title}
+                        on={!!info && !info.need && keyOf(info.p) === key}
+                        onSelect={source.packageText && (() => toggle(p))}
                         status={
                           needsOf(p.needs).some((n) => n.met !== true) && (
                             <Needs of={needsOf(p.needs)} open={info && keyOf(info.p) === key ? info.need?.title : undefined} onInfo={(n) => toggle(p, n)} />
@@ -112,10 +114,8 @@ export const PackagesPage: React.FC<
                         line={p.summary}
                         data={[`v${p.version}`, ...(kind === 'agent' ? [lines.allow, lines.forbid] : [formatWhen(has?.added)])]}
                         actions={
-                          <>
-                            {source.packageText && <RowAction act="info" name={p.title} open={!!info && !info.need && keyOf(info.p) === key} onClick={() => toggle(p)} />}
-                            {!has && (kind === 'integration' || source.createAgent) && <RowAction act="add" name={p.title} disabled={adding !== null} onClick={() => void add(p)} />}
-                          </>
+                          !has &&
+                          (kind === 'integration' || source.createAgent) && <RowAction act="add" name={p.title} disabled={adding !== null} onClick={() => void add(p)} />
                         }
                       >
                         {refused?.key === key && (

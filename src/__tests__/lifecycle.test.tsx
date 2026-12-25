@@ -74,15 +74,13 @@ afterEach(() => {
 });
 
 describe('Archive, where it removes files', () => {
-  it('says what it does in one sentence, true when the copy is shared too, and asks once before it runs', async () => {
+  it('says what goes and how it comes back, and asks once before it runs', async () => {
     const s = await open();
     await click(s.btn());
     await flush();
     expect(s.archiveSession).not.toHaveBeenCalled();
     const line = s.ask()!.querySelector('.nd-note')!.textContent!;
-    expect(line).toBe("This removes the session's own home, and its copy unless another open session shares it, from every machine; its history stays.");
-    // Nothing about work that is not applied (the owner's ruling, 12-22).
-    expect(s.ask()!.textContent).not.toMatch(/appl/i);
+    expect(line).toBe('It leaves the list, and work in its copy that was not applied is lost. To bring it back, unarchive it: it goes on in a fresh copy.');
     await click(s.ask()!.querySelector('.confirm-go'));
     await flush();
     expect(s.archiveSession.mock.calls).toEqual([['c1', true]]);
@@ -111,12 +109,12 @@ describe('Archive, where it removes files', () => {
     s.r.unmount();
   });
 
-  it('a Direct session has no copy but may have a home, and the sentence says so', async () => {
+  it('a Direct session has no copy, so nothing is said of one', async () => {
     const s = await open({ row: { sandbox: false, mode: 'direct' } });
     await click(s.btn());
     await flush();
     expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(archiveLine(true));
-    expect(archiveLine(true)).toBe("This removes the session's own home, if it has one, from every machine; its history stays.");
+    expect(archiveLine(true)).toBe('It leaves the list. To bring it back, unarchive it.');
     s.r.unmount();
   });
 
@@ -296,20 +294,17 @@ describe('what the service says', () => {
 
 describe('Remove an agent', () => {
   const agent = (home?: string) => ({ id: 'a_1', name: 'Ann', harness: 'claude', access: 'subscription', home }) as unknown as SavedAgent;
-  async function line(home: string | undefined, removesHome: boolean) {
-    const r = await render(
-      <AgentsColumn foot={{ nav: {} }} agents={[agent(home)]} selectedAgentId="a_1" onSelectAgent={() => {}} onRemoveAgent={async () => {}} removesHome={removesHome} />
-    );
+  async function line(home?: string) {
+    const r = await render(<AgentsColumn foot={{ nav: {} }} agents={[agent(home)]} onRemoveAgent={async () => {}} />);
     await click(r.container.querySelector('.act-remove'));
-    const said = r.container.querySelector('.ag-remove-ask .nd-note')!.textContent;
+    const said = [...r.container.querySelectorAll('.ag-remove-ask .nd-note p')].map((p) => p.textContent);
     r.unmount();
     return said;
   }
 
-  it('says that its own home goes too, only when it has one and the service removes it', async () => {
-    const plain = 'Its sessions stay. You can add the agent again.';
-    expect(await line('agent', true)).toBe('Its sessions stay. Its own home is removed from every machine. You can add the agent again.');
-    expect(await line('person', true)).toBe(plain);
-    expect(await line('agent', false)).toBe(plain);
+  it('says what goes and that it cannot be undone, and speaks of a home only when it has its own', async () => {
+    const undone = 'This cannot be undone.';
+    expect(await line('agent')).toEqual(['This removes its key and its own home, and its sessions take no more turns; their history stays.', undone]);
+    expect(await line('person')).toEqual(['This removes its key, and its sessions take no more turns; their history stays.', undone]);
   });
 });

@@ -8,7 +8,7 @@ import type { FootProps } from './ColumnFoot';
 import { Button, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { CopyButton, IntegrationIcon, Status } from './Icons';
-import { InfoPanel, InfoPart } from './InfoPanel';
+import { Facts, InfoPanel, InfoPart } from './InfoPanel';
 import { Needs } from './Need';
 import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
@@ -58,7 +58,7 @@ export const IntegrationsPage: React.FC<
   // What the last save of a token said: where it goes, and the tools its
   // server sent with a credential in them.
   const [saved, setSaved] = useState<SavedFor | null>(null);
-  // What the side panel shows: an integration, or the one need of it.
+  // What the right pane shows: an integration, or the one need of it.
   const [info, setInfo] = useState<{ name: string; need?: string } | null>(null);
   const toggle = (name: string, need?: string) => setInfo((x) => (x?.name === name && x.need === need ? null : { name, need }));
 
@@ -106,6 +106,8 @@ export const IntegrationsPage: React.FC<
                 data-integration={i.name}
                 icon={<IntegrationIcon />}
                 name={title}
+                on={info?.name === i.name && !info.need}
+                onSelect={() => toggle(i.name)}
                 status={
                   unmet.length > 0 ? (
                     <Needs of={unmet} open={info?.name === i.name ? info.need : undefined} onInfo={(n) => toggle(i.name, n.title)} />
@@ -117,7 +119,6 @@ export const IntegrationsPage: React.FC<
                 data={[tools || undefined, formatWhen(token?.set_at), i.from && `${i.from.package} v${i.from.version}`, formatWhen(i.added)]}
                 actions={
                   <>
-                    <RowAction act="info" name={title} open={info?.name === i.name && !info.need} onClick={() => toggle(i.name)} />
                     {i.secret && secrets && (
                       <RowAction act="edit" name={title} open={editing} onClick={() => setOpen((o) => ({ ...o, [i.name]: !editing }))} />
                     )}
@@ -168,7 +169,7 @@ export const IntegrationsPage: React.FC<
       <InfoPanel key={`${shown.name}/${need.title}`} title={`${titleOf(shown)}: ${need.title}`} text={need.how} onClose={close} />
     ) : (
       <InfoPanel key={shown.name} title={titleOf(shown)} onClose={close}>
-        <Facts of={shown} why={needsOf(packageOf(shown)?.needs).some((n) => n.met === false) ? undefined : shown.why} />
+        <Offers of={shown} why={needsOf(packageOf(shown)?.needs).some((n) => n.met === false) ? undefined : shown.why} />
         {shown.from && source.packageText && (
           <PackageText kind="integration" name={shown.from.package} needs={needsOf(packageOf(shown)?.needs)} read={source.packageText.bind(source)} />
         )}
@@ -191,14 +192,9 @@ export const IntegrationsPage: React.FC<
           className="int-remove-ask"
           title={`Remove ${removing.token ? `the ${titleOf(removing.of)} token` : titleOf(removing.of)}?`}
           line={
-            removing.token ? (
-              'Agents cannot use its tools until it is set again.'
-            ) : (
-              <>
-                Agents lose its tools{removing.of.remote && ' and its git address'}, and {PRODUCT} removes its token. Everything at {titleOf(removing.of)} stays, the token too: revoke it
-                there if you no longer need it.
-              </>
-            )
+            removing.token
+              ? 'Agents cannot use its tools. To bring it back, set the token again.'
+              : `Agents lose its tools and ${PRODUCT} forgets its token. To bring it back, add it from Packages and set the token again.`
           }
           action="Remove"
           busyAction="Removing…"
@@ -234,7 +230,7 @@ const KIND_WORDS: [string, string][] = [
 
 // What an integration offers, by name, and its git address to copy. why is what
 // is wrong with it, when that is not a need shown below.
-const Facts: React.FC<{ of: Integration; why?: string }> = ({ of: i, why }) => {
+const Offers: React.FC<{ of: Integration; why?: string }> = ({ of: i, why }) => {
   const { served, missing } = toolsOf(i);
   const address = i.remote && `$AGENTBUS_URL${i.remote}<owner>/<repo>.git`;
   const facts: [string, React.ReactNode][] = [
@@ -253,16 +249,7 @@ const Facts: React.FC<{ of: Integration; why?: string }> = ({ of: i, why }) => {
   return (
     <InfoPart title="Offers">
       {!i.ready && why && <Notice kind="warn">{why}</Notice>}
-      <div className="kvs">
-        {facts
-          .filter(([, v]) => v)
-          .map(([k, v]) => (
-            <React.Fragment key={k}>
-              <span>{k}</span>
-              <span>{v}</span>
-            </React.Fragment>
-          ))}
-      </div>
+      <Facts of={facts} />
     </InfoPart>
   );
 };

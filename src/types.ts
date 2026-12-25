@@ -1147,13 +1147,11 @@ export interface DataSource {
   putCompaction?(c: Compaction, etag: string): Promise<Versioned<Compaction>>;
   // The apps (tools) control serves, for the Apps page. The list carries facts
   // only; getApp reads one app's full definition (GET /api/v0/tools/{name}).
-  // addApp adds a custom app and removeApp drops one (a built-in re-added as
-  // custom, or any custom one). Each rejects with the API's own words; a source
+  // addApp adds a custom app. Each rejects with the API's own words; a source
   // without these has no Apps page.
   listApps?(): Promise<AppSummary[]>;
   getApp?(name: string): Promise<AppDef>;
   addApp?(def: AppDef): Promise<AppDef>;
-  removeApp?(name: string): Promise<void>;
   // A source that can start and continue sessions has these. Each rejects with
   // an Error whose message is the API's own words. Starting resolves with the
   // session id and, from the live API, the new turn's id.

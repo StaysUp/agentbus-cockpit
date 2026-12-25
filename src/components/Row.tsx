@@ -51,7 +51,9 @@ export interface RowProps {
   actions?: React.ReactNode;
   // How deep it is under another row, for a tree.
   depth?: number;
-  // Given, the whole row picks it, and its name is the button that does.
+  // Given, a click anywhere on the row picks it, and its name is the button
+  // that does the same from the keyboard. A button, a link or a field in the
+  // row does its own thing.
   onSelect?: () => void;
   on?: boolean;
   className?: string;
@@ -61,18 +63,32 @@ export interface RowProps {
   [data: `data-${string}`]: string | undefined;
 }
 
+// Whether a click is the row's own: not on a control in it, not in what opened
+// under it, and not one that reached it from a dialog.
+function onRow(e: React.MouseEvent): boolean {
+  const at = e.target as Element;
+  const hit = at.closest('button, a, input, select, textarea, label, [role="button"], .row-more');
+  return e.currentTarget.contains(at) && (!hit || hit.classList.contains('row-name') || !e.currentTarget.contains(hit));
+}
+
 export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], actions, depth = 0, onSelect, on, className, children, ...ids }) => {
   const columns = useContext(Columns);
   const cell = columns ? 'cell' : undefined;
+  const values = data.map((d, i) => (
+    <div key={i} className={`row-d${isEmpty(d) ? ' none' : ''}`} role={cell} data-col={columns?.[i]}>
+      {isEmpty(d) ? columns && <span className="dim">—</span> : d}
+    </div>
+  ));
   return (
     <div
       {...ids}
       className={`row${onSelect || on ? ' pick' : ''}${on ? ' on' : ''}${className ? ` ${className}` : ''}`}
       role={columns ? 'row' : 'listitem'}
       aria-current={on || undefined}
-      onClick={onSelect}
+      style={depth ? ({ '--in': `${depth * 1.25}rem` } as React.CSSProperties) : undefined}
+      onClick={onSelect && ((e) => onRow(e) && onSelect())}
     >
-      <div className="row-main" role={cell} style={depth ? { paddingLeft: `${depth * 1.25}rem` } : undefined}>
+      <div className="row-main" role={cell}>
         {icon && <span className="row-ic">{icon}</span>}
         <div className="row-tx">
           <div className="row-n">
@@ -86,21 +102,22 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
             )}
             {status && <span className="s-icons">{status}</span>}
           </div>
-          {line && <div className="row-line">{line}</div>}
+          {line && (
+            <div className="row-line" title={typeof line === 'string' ? line : undefined}>
+              {line}
+            </div>
+          )}
+          {!columns && values}
         </div>
       </div>
-      {data.map((d, i) => (
-        <div key={i} className={`row-d${isEmpty(d) ? ' none' : ''}`} role={cell} data-col={columns?.[i]}>
-          {isEmpty(d) ? columns && <span className="dim">—</span> : d}
-        </div>
-      ))}
+      {columns && values}
       {(columns || actions) && (
-        <div className="row-acts" role={cell} onClick={(e) => e.stopPropagation()}>
+        <div className="row-acts" role={cell}>
           {actions}
         </div>
       )}
       {children && (
-        <div className="row-more" role={cell} onClick={(e) => e.stopPropagation()}>
+        <div className="row-more" role={cell}>
           {children}
         </div>
       )}
@@ -109,7 +126,8 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
 };
 
 // What a row can do, on every kind: the same words, the same icon, in this
-// order. info opens the long text in the side panel.
+// order. info is only for a need, and opens its long how-to; a row's own
+// detail opens with a click on the row.
 const ACTIONS = {
   info: { word: 'About', Icon: InfoIcon },
   add: { word: 'Add', Icon: PlusIcon },

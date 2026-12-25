@@ -37,9 +37,13 @@ describe('one look', () => {
       .filter((sel) => !own.test(sel));
     expect(painted).toEqual([
       '.pick.on, .pick.sel, .pick.on:hover, .pick.sel:hover',
-      '.grid tr.sel td, .grid tr.sel:hover td',
     ]);
-    expect(css).not.toMatch(/--sel-row|--sel-bar/);
+    expect(css).not.toMatch(/--sel-row|--sel-bar|--grid-hover|--grid-sel/);
+    // Nor does a row have a hover, a corner or a padding of its own.
+    const rowOwn = all
+      .filter(([sel, body]) => /(^|[\s,.])(row|prow|side-link|ctx-row|tb|tr)(?![\w-])[^,\s]*(:hover)?$/m.test(sel) && !/\.pick/.test(sel) && /\b(border-radius\s*:|background\s*:)/.test(body))
+      .map(([sel]) => sel);
+    expect(rowOwn).toEqual([]);
   });
 
   it('every list row takes the shared class', () => {

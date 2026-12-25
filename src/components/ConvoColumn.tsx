@@ -206,15 +206,12 @@ interface ConvoColumnProps {
 // Why an archive could not be done: the session has no record yet.
 export const ARCHIVE_RUNNING = 'This session has not finished a turn yet, so it cannot be archived. Try once a turn has ended.';
 
-// What an archive does, in the one sentence its confirm says. Only the service
-// knows, when it archives, whether another open session shares the copy, so the
-// sentence is true either way. A Direct
-// session runs in the person's folder, so it has no copy; it has a home of its
-// own only in some cases (on a key, on a machine that is not Personal).
+// What an archive does and how it comes back, in the line its confirm says. A
+// Direct session runs in the person's folder, so nothing is said of a copy.
 export const archiveLine = (direct: boolean) =>
   direct
-    ? `This removes the ${SESSION}'s own home, if it has one, from every machine; its history stays.`
-    : `This removes the ${SESSION}'s own home, and its copy unless another open ${SESSION} shares it, from every machine; its history stays.`;
+    ? 'It leaves the list. To bring it back, unarchive it.'
+    : 'It leaves the list, and work in its copy that was not applied is lost. To bring it back, unarchive it: it goes on in a fresh copy.';
 
 // What Archive or Unarchive does, on hover. An archive from before 0.7.2
 // (facts null) removed nothing, so its session comes back as it was; so does
