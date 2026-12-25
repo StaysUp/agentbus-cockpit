@@ -9,6 +9,7 @@
 // slot into the places marked below; until then a model call reads "Waiting on
 // the model" and a codex script is shown as code.
 import { CockpitEvent, ToolCallPair, TurnDetail } from '../types';
+import { isAgentBusCopy } from './folders';
 import { callFailed, pairModelCalls, pairToolCalls, turnCost } from './turns';
 import { formatCost, formatDuration } from '../utils/format';
 import { harnessName, STATE, TOOL_STATE } from '../words';
@@ -122,11 +123,15 @@ export function shortPath(path: string, folder?: string): string {
   return path;
 }
 
-// A command, without a leading "cd <the turn's folder> &&".
+// A command, without a leading "cd <the turn's folder> &&", and without a
+// leading cd into an AgentBus copy. In Copy or Sandbox the agent cds into the
+// workspace copy, which is not the folder the person named on the turn.
 function shortCommand(cmd: string, folder?: string): string {
   const one = cmd.trim();
   const m = one.match(/^cd\s+("?)([^"\s&;]+)\1\s*&&\s*([\s\S]+)$/);
-  if (m && folder && shortPath(m[2] + '/x', folder) === 'x') return m[3];
+  if (!m) return one;
+  if (folder && shortPath(m[2] + '/x', folder) === 'x') return m[3];
+  if (isAgentBusCopy(m[2])) return m[3];
   return one;
 }
 
