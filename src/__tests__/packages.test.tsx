@@ -11,7 +11,7 @@ import { MadeFrom } from '../components/PackagePicker';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { AgentCreate, AgentPackage, PackageSummary } from '../data/packages';
 import { Harness, SavedAgent } from '../types';
-import { choose, flush, optionsOf, render, selectIn, unmountAll } from './helpers';
+import { choose, click, flush, optionsOf, render, selectIn, unmountAll } from './helpers';
 
 // GET /api/v0/packages?kind=agent, as the framework sends it (api/packages.go
 // PackageList / PackageFacts), for its test registry's agents/test_lead.yaml.
@@ -200,6 +200,20 @@ describe('New agent from a package', () => {
     await submit();
     expect(posts(calls)).toHaveLength(1);
     expect(posts(calls)[0].body).toEqual({ from: { package: 'test_lead' }, with: { harness: 'claude' }, home: 'person' });
+  });
+
+  it('overrides a package input default when a harness switch clears the model', async () => {
+    const { src, calls } = live('ok');
+    const pkg = await src.getAgentPackage('test_lead');
+    pkg.inputs!.properties!.model.default = 'sonnet';
+    vi.spyOn(src, 'getAgentPackage').mockResolvedValue(pkg);
+    await dialog(src);
+    await choose(document, 'package', 'test_lead');
+    expect(inputValue('model')).toBe('sonnet');
+    await click(document.querySelector('.agent-form [data-harness="codex"]'));
+    expect(inputValue('model')).toBe('');
+    await submit();
+    expect(posts(calls)[0].body).toEqual({ from: { package: 'test_lead' }, with: { harness: 'codex' }, model: '', home: 'person' });
   });
 
   it('a field the person changes is sent over the package’s; an input goes in with', async () => {
