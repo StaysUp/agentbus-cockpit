@@ -331,13 +331,13 @@ const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow; agents?: Ag
 // the agent is removed on the Agents page alone. A tool's own key, such as
 // claude's, is for turns that name the tool and no saved agent.
 const EndsWith: React.FC<{ agent: string; name?: string; onOpen?: (id: string) => void }> = ({ agent, name, onOpen }) =>
-  !agent.startsWith('a_') ? (
-    <>Not here: turns that name {agent} and no saved agent use it.</>
-  ) : name && onOpen ? (
+  !name && !agent.startsWith('a_') ? (
+    <>With the key above it. Turns that name {agent} and no saved agent use it.</>
+  ) : onOpen ? (
     <>
       With its agent:{' '}
       <Button kind="link" className="key-open-agent" onClick={() => onOpen(agent)}>
-        {name}
+        {name ?? agent}
       </Button>
     </>
   ) : (

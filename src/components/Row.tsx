@@ -6,8 +6,8 @@ import { InfoIcon, PencilIcon, PlusIcon, TrashIcon } from './Icons';
 // to say), one short line, the data, and the actions at the right.
 //
 // With columns it is a table: each value under its heading. Without, as in a
-// narrow column, the values go under the name. A table of many columns with
-// little room for it stacks too, each value after its heading (app.css).
+// narrow column, the values go under the name. In a narrow window a table of
+// many columns stacks too, each value after its heading (app.css).
 
 const isEmpty = (d: React.ReactNode) => d === undefined || d === null || d === '';
 
@@ -24,7 +24,7 @@ export const Rows: React.FC<{ label: string; columns?: string[]; className?: str
       className={`rows${columns ? ' cols' : ''}${columns && columns.length > 2 ? ' many' : ''}${className ? ` ${className}` : ''}`}
       role={columns ? 'table' : 'list'}
       aria-label={label}
-      style={columns && { gridTemplateColumns: `minmax(12rem, 1fr) repeat(${columns.length}, auto) auto` }}
+      style={columns && ({ '--cols': `repeat(${columns.length}, auto)` } as React.CSSProperties)}
     >
       {columns && (
         <div className="row-h" role="row">
@@ -75,7 +75,7 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
   const columns = useContext(Columns);
   const cell = columns ? 'cell' : undefined;
   const values = data.map((d, i) => (
-    <div key={i} className={`row-d${isEmpty(d) ? ' none' : ''}`} role={cell} data-col={columns?.[i]}>
+    <div key={i} className={`row-d${isEmpty(d) ? ' none' : ''}`} role={cell} data-col={columns?.[i]} title={columns && typeof d === 'string' ? d : undefined}>
       {isEmpty(d) ? columns && <span className="dim">—</span> : d}
     </div>
   ));
@@ -94,7 +94,7 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
           <div className="row-n">
             {onSelect ? (
               // Its click reaches the row's.
-              <button type="button" className="row-name">
+              <button type="button" className="row-name" title={typeof name === 'string' ? name : undefined}>
                 {name}
               </button>
             ) : (

@@ -494,7 +494,7 @@ describe('revoking a key', () => {
     const c = await open();
     // A tool's own key has no agent on the Agents page to point to.
     await click(row(c, TOOL.id));
-    expect(c.querySelector('.info-panel')!.textContent).toContain('turns that name claude and no saved agent use it');
+    expect(c.querySelector('.info-panel')!.textContent).toContain('With the key above it. Turns that name claude and no saved agent use it.');
     expect(row(c, TOOL.id).querySelector('.act-remove')).toBeNull();
     await click(row(c, AGENT.id));
     expect(c.querySelector('.info-panel')!.textContent).toContain('With its agent: Writer');
@@ -504,6 +504,12 @@ describe('revoking a key', () => {
     expect(c.querySelector(`[data-agent="${AGENT.agent}"]`)!.classList.contains('on')).toBe(true);
     expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('Writer');
     expect(c.querySelector(`[data-agent="${AGENT.agent}"] .act-remove`)).not.toBeNull();
+    // Closing the detail clears it from the address; the address opens it again.
+    await click(c.querySelector('.info-close'));
+    expect(window.location.hash).toBe('');
+    window.history.replaceState(null, '', `/agents#${AGENT.agent}`);
+    await act(async () => void window.dispatchEvent(new HashChangeEvent('hashchange')));
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('Writer');
   });
 });
 

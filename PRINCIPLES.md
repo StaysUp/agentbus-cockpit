@@ -109,7 +109,7 @@ keeps its remove, since a leaked key must be stoppable.
 | Integration token | Yes | Agents cannot use its tools | Set the token again |
 | Integration | Yes | Its tools and its token | Add it from Packages, set the token again |
 | Machine | When offline | Its work and its sessions | Run `agentbus join` on it |
-| Session | Archive | Its row, and work in its copy not applied | Unarchive it: a fresh copy |
+| Session | Archive | Its row, and work in its copy not applied, unless another open session shares the copy | Unarchive it |
 | API key | Yes | The key and every key below it | It cannot: make a new key |
 | Agent | Yes | Its key, its own home if it has one, and new turns in its sessions | It cannot |
 | An agent's own key | No | | It ends with its agent, on Agents |

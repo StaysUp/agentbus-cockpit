@@ -169,6 +169,13 @@ export const IntegrationsPage: React.FC<
       <InfoPanel key={`${shown.name}/${need.title}`} title={`${titleOf(shown)}: ${need.title}`} text={need.how} onClose={close} />
     ) : (
       <InfoPanel key={shown.name} title={titleOf(shown)} onClose={close}>
+        <Facts
+          of={[
+            ['Token set', formatWhen(value?.secrets.find((s) => s.name === shown.secret && s.set)?.set_at)],
+            ['Package', shown.from && `${shown.from.package} v${shown.from.version}`],
+            ['Added', formatWhen(shown.added)],
+          ]}
+        />
         <Offers of={shown} why={needsOf(packageOf(shown)?.needs).some((n) => n.met === false) ? undefined : shown.why} />
         {shown.from && source.packageText && (
           <PackageText kind="integration" name={shown.from.package} needs={needsOf(packageOf(shown)?.needs)} read={source.packageText.bind(source)} />

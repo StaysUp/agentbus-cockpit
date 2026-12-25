@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { RunnerInfo, SavedAgent, SecretStatus, SubscriptionList } from '../types';
 import { ColumnFoot, type FootProps } from './ColumnFoot';
 import { PlanUsage, planLine, usageOf } from './PlanUsage';
@@ -185,9 +185,25 @@ export const AgentsColumn: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list 
 };
 
 // The Agents page (/agents).
+const atHash = () => window.location.hash.slice(1) || null;
+
 export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list }) => {
   // An agent may be opened by its address, /agents#<id>, as an agent's key does.
-  const [picked, setPicked] = useState<string | null>(() => window.location.hash.slice(1) || null);
+  // The address follows what is picked, and the page follows the address.
+  const [picked, setPicked] = useState<string | null>(atHash);
+  useEffect(() => {
+    const onHash = () => setPicked(atHash());
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+    };
+  }, []);
+  const pick = (id: string | null) => {
+    setPicked(id);
+    window.history.replaceState(null, '', `${window.location.pathname}${id ? `#${id}` : ''}`);
+  };
   const shown = list.agents.find((a) => a.id === picked);
   return (
     <PageFrame
@@ -195,8 +211,8 @@ export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list })
       title="Agents"
       current="agents"
       action={onAddAgent && <NewButton className="add-agent" label="New agent" onClick={onAddAgent} />}
-      main={<AgentsList {...list} wide selectedAgentId={picked} onSelectAgent={(id) => setPicked((x) => (x === id ? null : id))} />}
-      side={shown && <AgentPane key={shown.id} {...list} agent={shown} onClose={() => setPicked(null)} />}
+      main={<AgentsList {...list} wide selectedAgentId={picked} onSelectAgent={(id) => pick(picked === id ? null : id)} />}
+      side={shown && <AgentPane key={shown.id} {...list} agent={shown} onClose={() => pick(null)} />}
     />
   );
 };

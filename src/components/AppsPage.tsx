@@ -4,7 +4,7 @@ import type { FootProps } from './ColumnFoot';
 import { Button, NewButton } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
 import { AppIcon } from './Icons';
-import { InfoPanel, LongText } from './InfoPanel';
+import { Facts, InfoPanel, LongText } from './InfoPanel';
 import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, Rows } from './Row';
@@ -82,6 +82,7 @@ export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot 
         side={
           shown && (
             <InfoPanel key={shown.name} title={shown.name} onClose={() => setInfo(null)}>
+              <Facts of={[['Runs on', whereLabel(shown.where)]]} />
               <LongText text={shown.description} />
               <Definition name={shown.name} read={api.getApp} />
             </InfoPanel>

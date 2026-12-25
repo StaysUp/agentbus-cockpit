@@ -80,7 +80,7 @@ describe('Archive, where it removes files', () => {
     await flush();
     expect(s.archiveSession).not.toHaveBeenCalled();
     const line = s.ask()!.querySelector('.nd-note')!.textContent!;
-    expect(line).toBe('It leaves the list, and work in its copy that was not applied is lost. To bring it back, unarchive it: it goes on in a fresh copy.');
+    expect(line).toBe('It leaves the list, and work in its copy that was not applied is lost, unless another open session shares the copy. To bring it back, unarchive it.');
     await click(s.ask()!.querySelector('.confirm-go'));
     await flush();
     expect(s.archiveSession.mock.calls).toEqual([['c1', true]]);

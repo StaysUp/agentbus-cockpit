@@ -184,7 +184,7 @@ const card = (c: HTMLElement) => c.querySelector('[data-integration="github"]');
 // The one status mark of a row: its reason, by the name a screen reader reads.
 const wrong = (el: Element | null) => el?.querySelector('[data-state]')?.getAttribute('aria-label');
 const nav = (c: HTMLElement, page: string) => c.querySelector(`.side-links a[href="/${page}"]`);
-const tools = (c: HTMLElement) => c.querySelector('.info-panel .kvs')?.textContent;
+const tools = (c: HTMLElement) => c.querySelector('.info-panel h2 ~ .kvs')?.textContent;
 async function setToken(c: HTMLElement, value: string) {
   if (!card(c)!.querySelector('input')) await click(card(c)!.querySelector('.act-edit'));
   const input = card(c)!.querySelector('input') as HTMLInputElement;
@@ -388,7 +388,7 @@ describe('Integrations', () => {
     await press(card(c));
     expect(tools(c)).toContain('Readsget_commit');
     expect(tools(c)).toContain('Not offeredget_job_logs');
-    expect(c.querySelector('.info-panel .kvs code')?.textContent).toBe('$AGENTBUS_URL/api/v0/integrations/github/git/<owner>/<repo>.git');
+    expect(c.querySelector('.info-panel h2 ~ .kvs code')?.textContent).toBe('$AGENTBUS_URL/api/v0/integrations/github/git/<owner>/<repo>.git');
     const puts = s.log.filter((r) => r.method === 'PUT');
     expect(puts.map((r) => r.body)).toEqual([{ value: BAD }, { value: GOOD }]);
     expect([puts[0].headers['If-None-Match'], puts[1].headers['If-Match']]).toEqual(['*', '"v1"']);

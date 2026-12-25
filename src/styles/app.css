@@ -1395,7 +1395,7 @@ button.row-name:focus-visible { outline: none; }
 #sessions .row.on .row-n { padding-right: 1.5rem; }
 @media (hover: none) { #agents .row-acts, #sessions .row-acts { opacity: 1; } }
 
-.rows.cols { display: grid; gap: 2px 0; margin-bottom: 1rem; }
+.rows.cols { display: grid; grid-template-columns: minmax(12rem, 1fr) var(--cols) auto; gap: 2px 0; margin-bottom: 1rem; }
 .rows.cols > .row, .rows.cols > .row-h { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 1rem; align-items: start; }
 .row-h { padding: 0.3125rem var(--row-x); font-size: var(--fs-s); font-weight: 550; color: var(--ink3); white-space: nowrap; }
 .row-h-acts { font-size: 0; }
@@ -1405,23 +1405,33 @@ button.row-name:focus-visible { outline: none; }
 /* Beside the right pane a list keeps its rows' places and heights and shows no
    values: the pane has them. So a second click in the same spot is on the same
    row, and closes it. */
-.pg-main:not(.wide) .rows.cols .row-d, .pg-main:not(.wide) .rows.cols > .row-h > :not(:first-child) { display: none; }
-.pg-main:not(.wide) .rows.cols .row-acts { grid-column: -2 / -1; }
-/* A table of many columns in a narrow page: each row stacks, and a value
-   follows its heading. A value it does not have is left out. */
-.pg-main > .pg-body { container-type: inline-size; }
-@container (max-width: 44rem) {
-  .wide .rows.cols.many { display: flex; }
-  .wide .rows.cols.many > .row-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .wide .rows.cols.many > .row { display: flex; }
-  .wide .rows.cols.many .row-acts { order: 1; }
-  .wide .rows.cols.many .row-d { order: 2; flex: 1 0 100%; max-width: none; display: flex; gap: 0.75rem; padding-left: calc(1.875rem + var(--in, 0rem)); }
-  .wide .rows.cols.many .row-d.none { display: none; }
-  .wide .rows.cols.many .row-d::before { content: attr(data-col); flex: 0 0 6.5rem; color: var(--ink3); }
-  .wide .rows.cols.many .row-more { order: 3; }
+@media (min-width: 901px) {
+  /* A name and a value are one line each, so a row is as tall with its values
+     as beside the pane; hover and the pane say all of it. */
+  .rows.cols .row-name { white-space: nowrap; }
+  .rows.cols .row-plan { display: flex; align-items: center; gap: 0.5rem; min-height: 1.25rem; }
+  .rows.cols .row-plan .quota { flex: 0 0 4rem; margin: 0; }
+  .rows.cols .row-d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rows.cols .row-d:has(input) { overflow: visible; }
+  .rows.cols.rn-machines > .row { min-height: 2.75rem; }
+  .pg-main:not(.wide) .rows.cols { grid-template-columns: minmax(0, 1fr) auto; }
+  .pg-main:not(.wide) .rows.cols .row-d, .pg-main:not(.wide) .rows.cols > .row-h > :not(:first-child) { display: none; }
+}
+/* In a narrow window the pane is under the list, so the list never changes as
+   it opens. A table of many columns stacks there: each value follows its
+   heading, and one it does not have is left out. */
+@media (max-width: 900px) {
+  .rows.cols .row-name { white-space: normal; overflow-wrap: anywhere; }
+  .rows.cols.many { display: flex; }
+  .rows.cols.many > .row-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .rows.cols.many > .row { display: flex; }
+  .rows.cols.many .row-acts { order: 1; }
+  .rows.cols.many .row-d { order: 2; flex: 1 0 100%; max-width: none; display: flex; gap: 0.75rem; padding-left: calc(1.875rem + var(--in, 0rem)); }
+  .rows.cols.many .row-d.none { display: none; }
+  .rows.cols.many .row-d::before { content: attr(data-col); flex: 0 0 6.5rem; color: var(--ink3); }
+  .rows.cols.many .row-more { order: 3; }
 }
 .rows.cols .row-n { flex-wrap: wrap; }
-.rows.cols .row-name { white-space: normal; overflow-wrap: anywhere; }
 .rows.cols .row-n > .s-icons { flex: 0 1 auto; flex-wrap: wrap; }
 /* A need is words, so its mark, words, link and info icon wrap as one text. */
 .rows.cols .row-n > .s-icons:has(.need) { display: block; min-width: 0; line-height: 1.25rem; }

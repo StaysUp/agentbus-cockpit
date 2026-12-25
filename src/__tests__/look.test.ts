@@ -46,13 +46,15 @@ describe('one look', () => {
     expect(rowOwn).toEqual([]);
   });
 
-  it('a list keeps its rows in place beside the pane: no value stacks there', () => {
-    // Else the rows under the pointer move as the pane opens, and a second
-    // click in the same spot picks another row.
-    const beside = all.filter(([sel]) => sel.includes('.pg-main:not(.wide) .rows.cols .row-d'));
-    expect(beside.map(([, body]) => body.trim())).toEqual(['display: none;']);
-    const stacks = css.slice(css.indexOf('@container (max-width: 44rem)')).split('\n}\n')[0].split('\n').slice(1);
-    expect(stacks.filter((l) => !l.trim().startsWith('.wide '))).toEqual([]);
+  it('a list keeps its rows in place as the pane opens: values hide only beside it, and stack only above it', () => {
+    // Else the rows under the pointer move, and a second click in the same
+    // spot picks another row. The pane is beside the list from 901px up.
+    const blocks = [...css.matchAll(/@media ([^{\n]*)\{\n([\s\S]*?)\n\}/g)].map((m) => [m[1].trim(), m[2]]);
+    const where = (s: string) => blocks.filter(([, b]) => b.includes(s)).map(([q]) => q);
+    expect(where('.pg-main:not(.wide) .rows.cols .row-d')).toEqual(['(min-width: 901px)']);
+    expect(where('.rows.cols.many > .row {')).toEqual(['(max-width: 900px)']);
+    const outside = css.replace(/@media [^{\n]*\{\n[\s\S]*?\n\}/g, '');
+    expect(outside).not.toMatch(/:not\(\.wide\) \.rows|\.rows\.cols\.many|@container/);
   });
 
   it('every list row takes the shared class', () => {

@@ -211,7 +211,7 @@ export const ARCHIVE_RUNNING = 'This session has not finished a turn yet, so it 
 export const archiveLine = (direct: boolean) =>
   direct
     ? 'It leaves the list. To bring it back, unarchive it.'
-    : 'It leaves the list, and work in its copy that was not applied is lost. To bring it back, unarchive it: it goes on in a fresh copy.';
+    : 'It leaves the list, and work in its copy that was not applied is lost, unless another open session shares the copy. To bring it back, unarchive it.';
 
 // What Archive or Unarchive does, on hover. An archive from before 0.7.2
 // (facts null) removed nothing, so its session comes back as it was; so does
