@@ -7,7 +7,7 @@ import { ARCHIVE_IDLE_LINE, BUDGET_LINE, PUT_AWAY_LINE, SETTINGS_CONTROLS, Setti
 import { pageOf, SETTINGS_TABS } from '../page';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { changeOf, flatPolicy, homeFilesOf, isEmpty, lines, nestPolicy, Policy, SettingsApi, SettingsInfo } from '../data/settings';
-import { click, ev, flush, jsonl, panelOpen, render, unmountAll, until } from './helpers';
+import { click, ev, flush, jsonl, panelOpen, render, unmountAll, until, untilPopstate } from './helpers';
 
 // The policy as GET /api/v0/settings/permissions sends it on 0.6's
 // defaults, every value filled, with forbid set.
@@ -622,7 +622,8 @@ describe('the Settings page', () => {
   it('asks before leaving with unsaved changes, and stays or leaves on the answer', async () => {
     const { api } = fakeApi();
     const { usePage } = await import('../page');
-    window.history.replaceState(null, '', '/settings');
+    window.history.replaceState(null, '', '/');
+    window.history.pushState(null, '', '/settings');
     const Pages: React.FC = () => {
       const [page, go] = usePage();
       return page === 'settings' ? <SettingsPage api={api} nav={{ cockpit: () => go('cockpit') }} /> : <div id="cockpit-shown" />;
@@ -637,6 +638,9 @@ describe('the Settings page', () => {
         cockpitLink(container)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
       });
     await setValue(container.querySelector('textarea[name="forbid"]'), 'git push\nrm');
+    // A tab change while the page is dirty must update the address to restore.
+    await pick(container, '[data-part="limits"]');
+    await pick(container, '[data-part="sandbox"]');
     // A reload or a closed tab asks through the browser.
     const unload = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(unload);
@@ -654,11 +658,16 @@ describe('the Settings page', () => {
     expect(window.location.pathname).toBe('/settings');
     expect(container.querySelector('#cockpit-shown')).toBeNull();
     // The browser's Back asks too, and the address stays on the page meanwhile.
-    window.history.pushState(null, '', '/');
-    await act(async () => {
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    });
+    await untilPopstate(() => act(async () => window.history.back()), 'Back from Settings');
     expect(window.location.pathname).toBe('/settings');
+    expect(ask()).not.toBeNull();
+    await click([...ask()!.querySelectorAll('button')].find((x) => x.textContent === 'Cancel')!);
+    expect(ask()).toBeNull();
+    expect(window.location.hash).toBe('#sandbox');
+    expect(container.querySelector('textarea[name="forbid"]')).not.toBeNull();
+    expect((container.querySelector('textarea[name="forbid"]') as HTMLTextAreaElement).value).toBe('git push\nrm');
+    // Back can be tried again after Cancel.
+    await untilPopstate(() => act(async () => window.history.back()), 'Back after Cancel');
     expect(ask()).not.toBeNull();
     const entries = window.history.length;
     await click([...ask()!.querySelectorAll('button')].find((x) => x.textContent === 'Leave without saving')!);

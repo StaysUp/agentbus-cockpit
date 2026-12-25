@@ -86,10 +86,12 @@ export function pageOf(path: string): Page {
 // guard, the guard gets each move and makes it, or not, once the person has
 // answered. One guard at a time.
 type LeaveGuard = (leave: () => void) => void;
-let guard: LeaveGuard | null = null;
+let guard: { leave: LeaveGuard; address?: () => string } | null = null;
 
-export function setLeaveGuard(g: LeaveGuard | null): void {
-  guard = g;
+// A page with sub-panels supplies its current address, including the hash,
+// so undoing Back restores the whole place, not just the page's path.
+export function setLeaveGuard(g: LeaveGuard | null, address?: () => string): void {
+  guard = g && { leave: g, address };
 }
 
 // usePage is the page on screen and a way to go to another, which adds an
@@ -113,8 +115,8 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
       if (to !== shown.current && guard) {
         // The page stays: its address goes back on, as one entry after the
         // one Back went to. Leaving goes back over it, adding none.
-        window.history.pushState(null, '', PAGE_PATHS[shown.current]);
-        guard(() => {
+        window.history.pushState(null, '', guard.address?.() ?? PAGE_PATHS[shown.current]);
+        guard.leave(() => {
           leaving = true;
           window.history.back();
         });
@@ -137,7 +139,7 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
       }
       setPage(to);
     };
-    if (to !== shown.current && guard) guard(move);
+    if (to !== shown.current && guard) guard.leave(move);
     else move();
   }, []);
   return [page, go];
