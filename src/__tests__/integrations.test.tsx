@@ -361,6 +361,19 @@ describe('Integrations', () => {
     expect(window.location.pathname).toBe('/packages');
   });
 
+  it('with every one added: no + New, which would lead nowhere; with the packages not read, it stays', async () => {
+    const s = service();
+    s.kept = true;
+    let c = await open('/integrations');
+    expect(card(c)).not.toBeNull();
+    expect(c.querySelector('.new-integration')).toBeNull();
+    unmountAll();
+    s.fail['GET /api/v0/packages'] = { status: 500, error: 'not read' };
+    c = await open('/integrations');
+    expect(card(c)).not.toBeNull();
+    expect(c.querySelector('.new-integration')).not.toBeNull();
+  });
+
   it("the token is set on its own row: sent alone, it says where it goes, and what is wrong is the service's words", async () => {
     const s = service();
     s.kept = true;

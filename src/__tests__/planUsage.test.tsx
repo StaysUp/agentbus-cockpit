@@ -293,6 +293,17 @@ describe("reading usage at a turn's end", () => {
     await act(async () => live.push(done('s1', 'T1')));
     await until(() => listSubscriptions.mock.calls.length === before + 1, 'a read at the turn end');
   });
+
+  it('shows the plan on the Agents page opened by its address', async () => {
+    window.history.replaceState(null, '', '/agents');
+    try {
+      const listSubscriptions = vi.fn(async () => subs([fiveHour]));
+      const r = await render(<App dataSource={{ ...liveReplay([]).source, listAgents: async () => [claude], listSubscriptions }} />);
+      await until(() => r.container.querySelector('.rows.cols .agent .quota') !== null, 'the bar');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
 });
 
 describe('the bar colour', () => {
