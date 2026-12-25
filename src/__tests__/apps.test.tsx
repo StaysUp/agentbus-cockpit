@@ -37,9 +37,6 @@ function fakeApi(initial: AppDef[]) {
       store.set(d.name, d);
       return d;
     },
-    removeApp: async (name) => {
-      store.delete(name);
-    },
   };
   return { api, calls, store };
 }
@@ -54,7 +51,7 @@ async function setTextarea(el: Element | null, value: string) {
 
 const rows = (c: HTMLElement) => [...c.querySelectorAll('[data-app]')] as HTMLElement[];
 const names = (c: HTMLElement) => rows(c).map((x) => x.getAttribute('data-app'));
-const about = (c: HTMLElement, i: number) => click(rows(c)[i].querySelector('.act-info'));
+const about = (c: HTMLElement, i: number) => click(rows(c)[i]);
 const button = (c: HTMLElement, text: string) =>
   [...c.querySelectorAll('button')].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
 
@@ -70,12 +67,12 @@ describe('the Apps page', () => {
     const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
     expect(names(r.container)).toEqual(['list_turns', 'apply_turn']);
-    // The description is written for agents: it waits behind the info icon.
+    // The description is written for agents: a click shows it.
     expect(r.container.textContent).not.toContain('list_turns description');
     expect(calls.list).toBe(1);
   });
 
-  it('loads the full definition from the single app from its info icon', async () => {
+  it('loads the full definition from the single app on a click', async () => {
     const withInputs = def('apply_turn', {
       run: { kind: 'api', method: 'POST', path: '/api/v0/turns/{id}/apply' },
       inputs: { type: 'object', properties: { turn: { type: 'string', description: 'the turn' } }, required: ['turn'] },
@@ -189,7 +186,6 @@ describe('the Apps page', () => {
         store.set(d.name, d);
         return d;
       },
-      removeApp: async () => {},
     };
     const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
@@ -222,7 +218,6 @@ describe('the Apps page', () => {
             res(d);
           };
         }),
-      removeApp: async () => {},
     };
     const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
@@ -272,25 +267,19 @@ describe('the Apps page', () => {
     expect(store.size).toBe(0);
   });
 
-  it('removes an app after a confirm', async () => {
-    const { api, store } = fakeApi([def('list_turns'), def('apply_turn')]);
+  it('offers no Remove', async () => {
+    const { api } = fakeApi([def('list_turns')]);
     const r = await render(<AppsPage api={api} nav={{}} />);
     await flush();
-    await click(rows(r.container)[1].querySelector('.act-remove'));
-    // The confirm dialog opens; its Remove button does the delete.
-    const confirm = [...document.querySelectorAll('.confirm button')].find((b) => b.textContent?.trim() === 'Remove');
-    await click(confirm);
-    await flush();
-    expect(store.has('apply_turn')).toBe(false);
-    expect(names(r.container)).toEqual(['list_turns']);
+    expect(rows(r.container)[0].querySelector('.act-remove')).toBeNull();
   });
 
-  it('shows the Apps row as current, with the sibling pages as links', async () => {
+  it('marks Packages in the menu, with the other panels as links', async () => {
     const { api } = fakeApi([def('list_turns')]);
     const r = await render(<AppsPage api={api} nav={{ cockpit: () => {}, settings: () => {} }} />);
     await flush();
     const current = r.container.querySelector('.side-link.pick.on');
-    expect(current!.textContent).toContain('Apps');
+    expect(current!.textContent).toBe('Packages');
     const links = [...r.container.querySelectorAll('a.side-link')].map((a) => a.textContent?.trim());
     expect(links).toEqual(['Cockpit', 'Settings']);
   });

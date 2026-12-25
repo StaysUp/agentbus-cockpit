@@ -2,18 +2,19 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppDef, AppSummary, AppWorkflow } from '../types';
 import type { FootProps } from './ColumnFoot';
 import { Button, NewButton } from './Controls';
-import { ConfirmDialog, Dialog, DialogActions } from './Dialog';
+import { Dialog, DialogActions } from './Dialog';
 import { AppIcon } from './Icons';
-import { InfoPanel, LongText } from './InfoPanel';
+import { Facts, InfoPanel, LongText } from './InfoPanel';
 import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
-import { Row, RowAction, Rows } from './Row';
+import { Row, Rows } from './Row';
 import { ReadError, useRead } from './SecretField';
 
 // The Apps page (/apps): the apps AgentBus serves to agents, our reusable
 // capabilities and the person's own, one row each. The list carries facts
 // only: an app's description and its definition, written for agents, open in
-// the side panel. "+ New" adds a custom app; an app can be removed.
+// the right pane. "+ New" adds a custom app. There is no Remove until apps
+// are packages, added and removed like the others.
 
 export interface AppsApi {
   // The apps as facts only (GET /api/v0/tools).
@@ -22,8 +23,6 @@ export interface AppsApi {
   getApp(name: string): Promise<AppDef>;
   // Add a custom app (POST /api/v0/tools); rejects with the API's own words.
   addApp(def: AppDef): Promise<AppDef>;
-  // Remove an app by name (DELETE /api/v0/tools/{name}).
-  removeApp(name: string): Promise<void>;
 }
 
 // whereLabel is where an app's call runs, in the cockpit's own words. A call
@@ -47,7 +46,6 @@ export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot 
   const { value: apps, error, reload } = useRead(read);
   const [info, setInfo] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<AppSummary | null>(null);
   const shown = apps?.find((a) => a.name === info);
 
   const main = (
@@ -64,12 +62,8 @@ export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot 
               icon={<AppIcon />}
               name={a.name}
               data={[whereLabel(a.where)]}
-              actions={
-                <>
-                  <RowAction act="info" name={a.name} open={info === a.name} onClick={() => setInfo((x) => (x === a.name ? null : a.name))} />
-                  <RowAction act="remove" name={a.name} onClick={() => setRemoving(a)} />
-                </>
-              }
+              on={info === a.name}
+              onSelect={() => setInfo((x) => (x === a.name ? null : a.name))}
             />
           ))}
         </Rows>
@@ -88,6 +82,7 @@ export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot 
         side={
           shown && (
             <InfoPanel key={shown.name} title={shown.name} onClose={() => setInfo(null)}>
+              <Facts of={[['Runs on', whereLabel(shown.where)]]} />
               <LongText text={shown.description} />
               <Definition name={shown.name} read={api.getApp} />
             </InfoPanel>
@@ -103,19 +98,6 @@ export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot 
             reload();
           }}
           onClose={() => setAdding(false)}
-        />
-      )}
-      {removing && (
-        <ConfirmDialog
-          title={`Remove ${removing.name}?`}
-          line="Agents stop seeing it. A built-in can be added again later."
-          action="Remove"
-          busyAction="Removing…"
-          onConfirm={async () => {
-            await api.removeApp(removing.name);
-            reload();
-          }}
-          onClose={() => setRemoving(null)}
         />
       )}
     </>

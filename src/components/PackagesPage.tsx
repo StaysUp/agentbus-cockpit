@@ -5,7 +5,7 @@ import { DataSource, SavedAgent } from '../types';
 import { formatWhen } from '../utils/format';
 import type { FootProps } from './ColumnFoot';
 import { AgentIcon, IntegrationIcon } from './Icons';
-import { InfoPanel, InfoPart, LongText } from './InfoPanel';
+import { Facts, InfoPanel, InfoPart, LongText } from './InfoPanel';
 import { Needs } from './Need';
 import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
@@ -46,7 +46,7 @@ export const PackagesPage: React.FC<
   // The add under way, and the last refusal, each by its package.
   const [adding, setAdding] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ key: string; why: string } | null>(null);
-  // What the side panel shows: a package, or the one need of it.
+  // What the right pane shows: a package, or the one need of it.
   const [info, setInfo] = useState<{ p: CatalogPackage; need?: Need } | null>(null);
   const toggle = (p: CatalogPackage, need?: Need) =>
     setInfo((x) => (x && keyOf(x.p) === keyOf(p) && x.need?.title === need?.title ? null : { p, need }));
@@ -106,6 +106,8 @@ export const PackagesPage: React.FC<
                         data-package={key}
                         icon={kind === 'agent' ? <AgentIcon /> : <IntegrationIcon />}
                         name={p.title}
+                        on={!!info && !info.need && keyOf(info.p) === key}
+                        onSelect={source.packageText && (() => toggle(p))}
                         status={
                           needsOf(p.needs).some((n) => n.met !== true) && (
                             <Needs of={needsOf(p.needs)} open={info && keyOf(info.p) === key ? info.need?.title : undefined} onInfo={(n) => toggle(p, n)} />
@@ -114,10 +116,8 @@ export const PackagesPage: React.FC<
                         line={p.summary}
                         data={[`v${p.version}`, ...(kind === 'agent' ? [lines.allow, lines.forbid] : [formatWhen(has?.added)])]}
                         actions={
-                          <>
-                            {source.packageText && <RowAction act="info" name={p.title} open={!!info && !info.need && keyOf(info.p) === key} onClick={() => toggle(p)} />}
-                            {!has && (kind === 'integration' || source.createAgent) && <RowAction act="add" name={p.title} disabled={adding !== null} onClick={() => void add(p)} />}
-                          </>
+                          !has &&
+                          (kind === 'integration' || source.createAgent) && <RowAction act="add" name={p.title} disabled={adding !== null} onClick={() => void add(p)} />
                         }
                       >
                         {refused?.key === key && (
@@ -142,6 +142,14 @@ export const PackagesPage: React.FC<
       <InfoPanel key={`${keyOf(info.p)}/${info.need.title}`} title={`${info.p.title}: ${info.need.title}`} text={info.need.how} onClose={close} />
     ) : (
       <InfoPanel key={keyOf(info.p)} title={info.p.title} onClose={close}>
+        <Facts
+          of={[
+            ['Version', `v${info.p.version}`],
+            ['Its key may', info.p.kind === 'agent' && policyParts(info.p.needs.policy).allow],
+            ['Its key may not', info.p.kind === 'agent' && policyParts(info.p.needs.policy).forbid],
+            ['Added', info.p.kind === 'integration' && formatWhen(value?.added.find((i) => i.name === info.p.package)?.added)],
+          ]}
+        />
         <PackageText kind={info.p.kind} name={info.p.package} needs={needsOf(info.p.needs)} read={source.packageText!.bind(source)} />
       </InfoPanel>
     )

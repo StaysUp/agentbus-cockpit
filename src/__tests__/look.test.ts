@@ -37,9 +37,24 @@ describe('one look', () => {
       .filter((sel) => !own.test(sel));
     expect(painted).toEqual([
       '.pick.on, .pick.sel, .pick.on:hover, .pick.sel:hover',
-      '.grid tr.sel td, .grid tr.sel:hover td',
     ]);
-    expect(css).not.toMatch(/--sel-row|--sel-bar/);
+    expect(css).not.toMatch(/--sel-row|--sel-bar|--grid-hover|--grid-sel/);
+    // Nor does a row have a hover, a corner or a padding of its own.
+    const rowOwn = all
+      .filter(([sel, body]) => /(^|[\s,.])(row|prow|side-link|ctx-row|tb|tr)(?![\w-])[^,\s]*(:hover)?$/m.test(sel) && !/\.pick/.test(sel) && /\b(border-radius\s*:|background\s*:)/.test(body))
+      .map(([sel]) => sel);
+    expect(rowOwn).toEqual([]);
+  });
+
+  it('a list keeps its rows in place as the pane opens: values hide only beside it, and stack only above it', () => {
+    // Else the rows under the pointer move, and a second click in the same
+    // spot picks another row. The pane is beside the list from 901px up.
+    const blocks = [...css.matchAll(/@media ([^{\n]*)\{\n([\s\S]*?)\n\}/g)].map((m) => [m[1].trim(), m[2]]);
+    const where = (s: string) => blocks.filter(([, b]) => b.includes(s)).map(([q]) => q);
+    expect(where('.pg-main:not(.wide) .rows.cols .row-d')).toEqual(['(min-width: 901px)']);
+    expect(where('.rows.cols.many > .row {')).toEqual(['(max-width: 900px)']);
+    const outside = css.replace(/@media [^{\n]*\{\n[\s\S]*?\n\}/g, '');
+    expect(outside).not.toMatch(/:not\(\.wide\) \.rows|\.rows\.cols\.many|@container/);
   });
 
   it('every list row takes the shared class', () => {

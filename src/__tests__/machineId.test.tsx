@@ -55,7 +55,6 @@ describe('a waiting machine names its machine id', () => {
     const a = actions();
     const r = await render(<MachinesView runners={[MAC, BOX]} pending={[waiting(BOX.id)]} error={null} actions={a} />);
     const row = r.container.querySelector('[data-pending="lgn_00112233aabbccdd"]')!;
-    expect(row.getAttribute('title')).toBe(BOX.id);
     expect(row.textContent).toContain('moves box');
     await click(row);
     const side = r.container.querySelector('.pg-side')!;
@@ -86,6 +85,7 @@ describe('a waiting machine names its machine id', () => {
 
   it('a request that named no machine shows no Machine row', async () => {
     const r = await render(<MachinesView runners={[]} pending={[waiting()]} error={null} actions={actions()} />);
+    await click(r.container.querySelector('[data-pending]'));
     const side = r.container.querySelector('.pg-side')!;
     expect([...side.querySelectorAll('.pg-kv td:first-child')].map((td) => td.textContent)).not.toContain('Machine');
   });

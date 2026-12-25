@@ -125,7 +125,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
               </tr>
             )}
             {turns.map((t) => (
-              <tr key={t.id} className="ev" onClick={() => onSelectTurn(t)}>
+              <tr key={t.id} className="ev pick" onClick={() => onSelectTurn(t)}>
                 <td>
                   <button
                     type="button"

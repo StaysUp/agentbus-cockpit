@@ -31,7 +31,7 @@ export const Needs: React.FC<{ of: Need[]; open?: string; onInfo: (n: Need) => v
           <span key={n.title} className="need">
             {what}{n.short || goes ? ': ' : ''}
             {goes ? (
-              <a href={to.href} target="_blank" rel="noopener noreferrer" title={goes} aria-label={goes} onClick={(e) => e.stopPropagation()}>
+              <a href={to.href} target="_blank" rel="noopener noreferrer" title={goes} aria-label={goes}>
                 {n.short || to.host} <OutsideIcon />
               </a>
             ) : (

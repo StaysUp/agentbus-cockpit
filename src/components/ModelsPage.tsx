@@ -1,19 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MODEL_KEYS, modelSecret } from '../data/modelKeys';
-import { SecretStatus } from '../types';
+import { SavedAgent, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
 import { harnessName } from '../words';
 import type { FootProps } from './ColumnFoot';
 import { Button, FieldLabel, NewButton, Select } from './Controls';
 import { ConfirmDialog, Dialog, DialogActions } from './Dialog';
 import { ModelIcon, Status } from './Icons';
+import { Facts, InfoPanel } from './InfoPanel';
 import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
+import { keyVendorOf } from './SignInDot';
 import { CHANGED_ELSEWHERE, ReadError, SecretField, SecretsApi, setterWords, statusOf, useRead } from './SecretField';
 
 // The Models page (/models): the vendors' model keys AgentBus keeps, one row
-// each. "+ New" sets one for a vendor that has none; Edit replaces it.
+// each. A click shows who uses one. "+ New" sets one for a vendor that has
+// none; Edit replaces it.
 
 const PREFIX = modelSecret('');
 const vendorOf = (s: SecretStatus) => s.name.slice(PREFIX.length);
@@ -24,8 +27,9 @@ const usedBy = (vendor: string) => {
   return k.harness ? `For ${harnessName(k.harness)} agents on an API key` : 'For agents on OpenRouter';
 };
 
-export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...foot }) => {
+export const ModelsPage: React.FC<FootProps & { api: SecretsApi; agents?: SavedAgent[] }> = ({ api, agents, ...foot }) => {
   const { value: list, error, reload } = useRead(api.list);
+  const [info, setInfo] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   // The key being removed, by name: its version is the one last read.
   const [removingName, setRemoving] = useState<string | null>(null);
@@ -69,6 +73,8 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...
                 data-secret={s.name}
                 icon={<ModelIcon />}
                 name={label}
+                on={info === s.name}
+                onSelect={() => setInfo((x) => (x === s.name ? null : s.name))}
                 status={s.unusable && <Status state="refused" reason="It cannot be used. Set it again." />}
                 line={usedBy(vendor)}
                 data={[formatWhen(s.set_at), setterWords(s.set_by) || undefined]}
@@ -99,6 +105,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...
     </>
   );
 
+  const shown = keys.find((s) => s.name === info);
   return (
     <>
       <PageFrame
@@ -107,13 +114,28 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi }> = ({ api, ...
         current="models"
         action={list && free.length > 0 && <NewButton label="New model key" className="new-model" onClick={() => setMaking(true)} />}
         main={main}
+        side={
+          shown && (
+            <InfoPanel key={shown.name} title={labelOf(vendorOf(shown))} onClose={() => setInfo(null)}>
+              <Facts
+                of={[
+                  ['Is', usedBy(vendorOf(shown))],
+                  ['Used by', agents && (agents.filter((a) => keyVendorOf(a) === vendorOf(shown)).map((a) => a.name).join(', ') || 'No agent')],
+                  ['Set', formatWhen(shown.set_at)],
+                  ['Set by', setterWords(shown.set_by)],
+                  ['Kept as', <code>{shown.name}</code>],
+                ]}
+              />
+            </InfoPanel>
+          )
+        }
       />
       {making && <NewModelKey vendors={free} put={api.put} onSaved={() => saved()} onStale={onStale} onClose={() => setMaking(false)} />}
       {removing && (
         <ConfirmDialog
           className="key-remove-ask"
           title={`Remove the ${labelOf(vendorOf(removing))}?`}
-          line="Agents that use it cannot run until it is set again."
+          line="Agents that use it stop at their next model call. To bring it back, set the key again."
           action="Remove"
           busyAction="Removing…"
           onConfirm={async () => {

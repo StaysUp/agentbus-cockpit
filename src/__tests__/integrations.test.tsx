@@ -184,7 +184,7 @@ const card = (c: HTMLElement) => c.querySelector('[data-integration="github"]');
 // The one status mark of a row: its reason, by the name a screen reader reads.
 const wrong = (el: Element | null) => el?.querySelector('[data-state]')?.getAttribute('aria-label');
 const nav = (c: HTMLElement, page: string) => c.querySelector(`.side-links a[href="/${page}"]`);
-const tools = (c: HTMLElement) => c.querySelector('.info-panel .kvs')?.textContent;
+const tools = (c: HTMLElement) => c.querySelector('.info-panel h2 ~ .kvs')?.textContent;
 async function setToken(c: HTMLElement, value: string) {
   if (!card(c)!.querySelector('input')) await click(card(c)!.querySelector('.act-edit'));
   const input = card(c)!.querySelector('input') as HTMLInputElement;
@@ -212,7 +212,7 @@ describe('Packages', () => {
   it('is a page of its own and lists each agent and integration with what it is and what it still needs', async () => {
     service();
     const c = await open('/packages');
-    expect([...c.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Agents', 'Apps', 'Machines', 'Models', 'Integrations', 'Packages', 'Settings', 'Feedback']);
+    expect([...c.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Agents', 'Keys', 'Packages', 'Machines', 'Settings', 'Feedback']);
     // A policy package makes nothing yet, so it is not here.
     expect([...c.querySelectorAll('[data-package]')].map((x) => x.getAttribute('data-package'))).toEqual(['agent/builder', 'agent/browser', 'integration/github']);
     expect(pkg(c, 'agent/builder').textContent).toContain('Builds one scoped piece of work.');
@@ -243,14 +243,15 @@ describe('Packages', () => {
     const panel = c.querySelector('.info-panel')!;
     expect(panel.querySelector('.info-text')?.textContent).toBe(HOW);
     expect(panel.querySelector('b')).toBeNull();
-    expect(panel.contains(document.activeElement)).toBe(true);
+    // Focus stays where the person is; Esc closes the pane from there.
+    expect(document.activeElement).toBe(info);
     await act(async () => {
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(c.querySelector('.info-panel')).toBeNull();
     expect(document.activeElement).toBe(info);
-    // The package's own icon opens its whole description, read then.
-    await press(pkg(c, 'integration/github').querySelector('.row-acts .act-info'));
+    // A click on the package opens its whole description, read then.
+    await press(pkg(c, 'integration/github'));
     expect(c.querySelector('.info-panel .info-text')?.textContent).toBe('The whole <i>text</i> for agents.');
   });
 
@@ -288,7 +289,7 @@ describe('Packages', () => {
     expect(card(c)?.querySelector('.need a')?.getAttribute('href')).toBe(URL_);
     expect(card(c)?.querySelector('input[type="password"]')).not.toBeNull();
     // Its tools were not read yet, so none is called not offered.
-    await press(card(c)!.querySelector('.row-acts .act-info'));
+    await press(card(c));
     expect(tools(c)).not.toContain('Not offered');
     // Back on Packages it is there once, with no second Add.
     await press(nav(c, 'packages'));
@@ -384,11 +385,11 @@ describe('Integrations', () => {
     expect(c.querySelector('.int-went')?.textContent).toBe('The GitHub token goes to api.githubcopilot.com, github.com.');
     await setToken(c, GOOD);
     expect(wrong(card(c))).toBeUndefined();
-    await press(card(c)!.querySelector('.act-info'));
+    await press(card(c));
     expect(tools(c)).toContain('Readsget_commit');
     expect(tools(c)).toContain('Writescreate_pull_request');
     expect(tools(c)).toContain('Not offeredget_job_logs');
-    expect(c.querySelector('.info-panel .kvs code')?.textContent).toBe('$AGENTBUS_URL/api/v0/integrations/github/git/<owner>/<repo>.git');
+    expect(c.querySelector('.info-panel h2 ~ .kvs code')?.textContent).toBe('$AGENTBUS_URL/api/v0/integrations/github/git/<owner>/<repo>.git');
     const puts = s.log.filter((r) => r.method === 'PUT');
     expect(puts.map((r) => r.body)).toEqual([{ value: BAD }, { value: GOOD }]);
     expect([puts[0].headers['If-None-Match'], puts[1].headers['If-Match']]).toEqual(['*', '"v1"']);
@@ -402,7 +403,7 @@ describe('Integrations', () => {
     const c = await open('/integrations');
     await click(card(c)!.querySelector('.act-edit'));
     await click(card(c)!.querySelector('.key-remove'));
-    expect(c.querySelector('.int-remove-ask')?.textContent).toContain('until it is set again');
+    expect(c.querySelector('.int-remove-ask')?.textContent).toContain('Agents cannot use its tools. To bring it back, set the token again.');
     expect(writes(s)).toEqual([]);
     await press(c.querySelector('.int-remove-ask .confirm-go'));
     expect(writes(s).map((w) => w.slice(0, 2))).toEqual([['DELETE', '/api/v0/secrets/integration/github']]);
@@ -443,7 +444,7 @@ describe('Integrations', () => {
     const c = await open('/integrations');
     await click(card(c)!.querySelector('.act-remove'));
     const ask = c.querySelector('.int-remove-ask')!;
-    expect(ask.textContent).toContain('AgentBus removes its token. Everything at GitHub stays');
+    expect(ask.textContent).toContain('Agents lose its tools and AgentBus forgets its token. To bring it back, add it from Packages and set the token again.');
     expect(writes(s)).toEqual([]);
     s.fail['DELETE /api/v0/integrations/github'] = { status: 500, error: 'the change could not be saved' };
     await press(ask.querySelector('.confirm-go'));

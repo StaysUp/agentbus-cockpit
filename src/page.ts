@@ -24,6 +24,18 @@ export type Page = keyof typeof PAGE_PATHS;
 // Where the foot nav goes: a page the source does not have is left out.
 export type Nav = Partial<Record<Page, () => void>>;
 
+// The menu's panels, in order. One that holds related kinds has a tab for each,
+// and each tab keeps its own address.
+export const PANELS: { label: string; tabs: [Page, string][] }[] = [
+  { label: 'Cockpit', tabs: [['cockpit', 'Cockpit']] },
+  { label: 'Agents', tabs: [['agents', 'Agents']] },
+  { label: 'Keys', tabs: [['keys', 'API keys'], ['models', 'Models'], ['integrations', 'Integrations']] },
+  { label: 'Packages', tabs: [['packages', 'Packages'], ['apps', 'Apps']] },
+  { label: 'Machines', tabs: [['machines', 'Machines']] },
+  { label: 'Settings', tabs: [['settings', 'Settings']] },
+];
+export const panelOf = (page: Page) => PANELS.find((p) => p.tabs.some(([t]) => t === page));
+
 // pageOf is the page at path; any other path is the cockpit.
 export function pageOf(path: string): Page {
   const p = path.replace(/\/+$/, '');

@@ -1,4 +1,4 @@
-import React, { act, useState } from 'react';
+import React, { act, useEffect, useRef, useState } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { CockpitEvent, DataSource, EventSelection, SessionDetail } from '../types';
@@ -219,7 +219,7 @@ export async function openCall(container: HTMLElement, turn = 0, call = 0): Prom
   await click(tab);
   const row = container.querySelectorAll('#d-body tr.ev')[call];
   if (!row) throw new Error(`no call row ${call}`);
-  if (!row.classList.contains('sel')) await click(row);
+  if (!row.classList.contains('on')) await click(row);
   await click(container.querySelector('#d-body .open-call'));
 }
 
@@ -272,11 +272,14 @@ export async function choose(scope: ParentNode, name: string, value: string): Pr
 }
 
 // The Machines tab of Settings alone, for a test: its list (the machines and
-// the queue) and the picked machine, as the page lays them out.
+// the queue) and the picked machine, as the page lays them out. The first
+// machine is picked, as a click on its row does.
 export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = ({ onBack: _onBack, ...p }) => {
   const mv = useMachines(p);
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => page.current?.querySelector<HTMLElement>('.rn-machines .row-name')?.click(), []);
   return (
-    <div id="page">
+    <div id="page" ref={page}>
       <div className="pg-main">
         {mv.list}
         {mv.queue}

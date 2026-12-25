@@ -618,7 +618,7 @@ export class LiveDataSource implements DataSource {
     return this.send('PUT', `/api/v0/agents/${encodeURIComponent(id)}`, f);
   }
 
-  // DELETE /api/v0/agents/<id>: 204. Its sessions stay.
+  // DELETE /api/v0/agents/<id>: 204. Its sessions take no more turns.
   async removeAgent(id: string): Promise<void> {
     const res = await this.request(`${this.baseUrl}/api/v0/agents/${encodeURIComponent(id)}`, {
       method: 'DELETE',
@@ -650,14 +650,6 @@ export class LiveDataSource implements DataSource {
     });
     if (!res.ok) throw new Error(await apiError(res));
     return (await res.json()) as AppDef;
-  }
-
-  async removeApp(name: string): Promise<void> {
-    const res = await this.request(`${this.baseUrl}/api/v0/tools/${encodeURIComponent(name)}`, {
-      method: 'DELETE',
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
   }
 
   // GET /api/v0/subscriptions: null when the service connects none (404).
