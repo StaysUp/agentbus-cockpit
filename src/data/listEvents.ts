@@ -14,13 +14,13 @@ import { CockpitEvent, DataSource } from '../types';
 import { isUnauthorized } from './connection';
 import { steerNotes } from './steer';
 
-// turns: GET /turns. ons: GET /ons. approvals: GET /approvals. sent: where
+// turns: GET /turns. ons: GET /ons. sent: where
 // this browser's queued messages and offered notes stand, each read by id.
 // runners: GET /runners. busy: the turns each machine there runs and has
 // waiting, which only the Machines page shows. sessions: GET /sessions, read
 // by a timer alone, while the stream that keeps it current is down.
-export type ListName = 'turns' | 'ons' | 'approvals' | 'sent' | 'runners' | 'busy' | 'sessions';
-const ALL: readonly ListName[] = ['turns', 'ons', 'approvals', 'sent', 'runners', 'busy'];
+export type ListName = 'turns' | 'ons' | 'sent' | 'runners' | 'busy' | 'sessions';
+const ALL: readonly ListName[] = ['turns', 'ons', 'sent', 'runners', 'busy'];
 
 // What the Machines page needs besides (tellsMachines). Each is only a reason
 // to read the machines again: join.name on the first two is the asker's own
@@ -42,11 +42,7 @@ const LISTS: Readonly<Record<string, readonly ListName[]>> = {
   // is followed all the same (it is not in NEEDED).
   'turn.taken': ['turns', 'sent', 'busy'],
   'turn.started': ['turns', 'sent', 'busy'],
-  // A turn that ends takes the approvals it held with it.
-  'turn.ended': ['turns', 'approvals', 'sent', 'busy'],
-  // A held call is its turn's state too.
-  'approval.requested': ['approvals', 'turns'],
-  'approval.decided': ['approvals', 'turns'],
+  'turn.ended': ['turns', 'sent', 'busy'],
   'on.registered': ['ons'],
   'on.removed': ['ons'],
   'runner.enrolled': ['runners'],

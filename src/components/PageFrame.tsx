@@ -6,9 +6,6 @@ interface PageFrameProps extends FootProps {
   title: string;
   // current is the page this frame is, marked in the foot nav.
   current: Page;
-  // subtitle is a small, muted note just above the column foot, such as when the settings
-  // last changed.
-  subtitle?: React.ReactNode;
   // The left column holds only the list to pick from; the foot is the shared
   // ColumnFoot, the same as the cockpit's. A page that is one list has
   // none: its list is the middle column, under the page's title.
@@ -28,7 +25,6 @@ interface PageFrameProps extends FootProps {
 export const PageFrame: React.FC<PageFrameProps> = ({
   title,
   current,
-  subtitle,
   list,
   action,
   main,
@@ -46,7 +42,6 @@ export const PageFrame: React.FC<PageFrameProps> = ({
     <aside className="pg-list">
       {list && head}
       <div className="colbody">{list}</div>
-      {subtitle && <p className="pg-foot-note">{subtitle}</p>}
       <ColumnFoot {...foot} current={current} />
     </aside>
     <main className={`pg-main${side ? '' : ' wide'}`}>

@@ -53,7 +53,7 @@ export const IntegrationsPage: React.FC<
   // The rows whose token field the person opened or closed. One not touched
   // is open while its token is not set.
   const [open, setOpen] = useState<Record<string, boolean>>({});
-  const [removing, setRemoving] = useState<{ of: Integration; token?: SecretStatus } | null>(null);
+  const [removing, setRemoving] = useState<{ of: Integration; token?: boolean } | null>(null);
   const [stale, setStale] = useState(false);
   // What the last save of a token said: where it goes, and the tools its
   // server sent with a credential in them.
@@ -148,7 +148,7 @@ export const IntegrationsPage: React.FC<
                     onCancel={token && (() => setOpen((o) => ({ ...o, [i.name]: false })))}
                   >
                     {token && (
-                      <Button kind="secondary" small className="key-remove" onClick={() => setRemoving({ of: i, token })}>
+                      <Button kind="secondary" small className="key-remove" onClick={() => setRemoving({ of: i, token: true })}>
                         Remove token
                       </Button>
                     )}
@@ -205,7 +205,8 @@ export const IntegrationsPage: React.FC<
           onConfirm={async () => {
             const { of, token } = removing;
             try {
-              if (token) await secrets!.remove(token.name, token.version ?? '');
+              // At the version last read: after "changed elsewhere", the new one.
+              if (token) await secrets!.remove(of.secret!, value?.secrets.find((s) => s.name === of.secret)?.version ?? '');
               else await api.remove(of.name);
             } catch (e) {
               // Already removed is what was asked for. Any other refusal may
@@ -228,6 +229,7 @@ export const IntegrationsPage: React.FC<
 
 const KIND_WORDS: [string, string][] = [
   ['tool:read', 'Reads'],
+  ['tool:write', 'Writes'],
   ['tool:send', 'Sends'],
   ['tool:delete', 'Deletes'],
 ];

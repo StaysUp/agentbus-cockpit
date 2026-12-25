@@ -8,7 +8,7 @@ import { STATE } from '../words';
 import { Usage } from '../types';
 import { AuthSession, createAuthSession, stopIfEnded } from './connection';
 import type { ApiOrigin } from './turns';
-import { statusError } from './turnNotReady';
+import { apiError, statusError } from './turnNotReady';
 import { turnOver, TurnState, withTurnState } from './turnState';
 
 // A turn's state, with A2A's names (turnState.ts maps an older service's).
@@ -235,19 +235,6 @@ export class TurnsClient implements QueueSource {
   }
 }
 
-// The API's own words for a refusal: the body's error field, else its text,
-// else the status.
-async function apiError(res: Response): Promise<string> {
-  const text = await res.text().catch(() => '');
-  try {
-    const msg = JSON.parse(text)?.error;
-    if (typeof msg === 'string' && msg) return msg;
-  } catch {
-    // Not JSON.
-  }
-  return text.trim() || `agentbus answered ${res.status}`;
-}
-
 export const CHECK_TIMEOUT_MS = 10_000;
 
 // Whether the service keeps a turn queue, read from GET /api/v0/turns. Only
@@ -277,8 +264,6 @@ export function outcome(t: ApiTurn): { label: string; cls: string } {
       return { label: STATE.submitted, cls: 'dim' };
     case 'working':
       return { label: STATE.working, cls: 'run' };
-    case 'waiting-for-approval':
-      return { label: STATE['waiting-for-approval'], cls: 'warn' };
     case 'canceled':
       return { label: STATE.canceled, cls: 'dim' };
     case 'failed':

@@ -1,6 +1,5 @@
 import type { Told } from './data/listEvents';
 import type { WorkspaceOutcome } from './data/outcome';
-import type { Compaction, Policy, SettingsInfo, Versioned } from './data/settings';
 import type { FolderInfo } from './data/folders';
 import type { FolderListing } from './data/folderBrowse';
 import type { TurnState } from './data/turnState';
@@ -226,16 +225,16 @@ export interface TurnList {
   older?: boolean;
 }
 
-// How a session's turns run, its workspace's mode. direct: in the person's
-// folder as it is, no wall and no permission rules. copy: in a copy of the
-// folder behind the Copy wall, no permission rules; changes are applied on
-// request. sandbox: as copy, in the Sandbox wall, under the permission rules.
-export type WorkspaceMode = 'direct' | 'copy' | 'sandbox';
+// Where a session's edits land, its workspace's mode, and nothing else. direct:
+// in the person's folder. copy: in a copy of it; changes are applied on request.
+export type WorkspaceMode = 'direct' | 'copy';
 
-// A session's mode: its own field, else from sandbox (a service from before
-// modes: true is a copy, false is direct).
-export function modeOf(s: { mode?: WorkspaceMode; sandbox?: boolean }): WorkspaceMode {
-  return s.mode ?? (s.sandbox === false ? 'direct' : s.sandbox ? 'copy' : 'direct');
+// A session's mode: its own field, else from sandbox (the recorded files: true
+// is a copy). A mode with another name is a copy, as control reads sandbox, a
+// mode before 0.7.4.
+export function modeOf(s: { mode?: string; sandbox?: boolean }): WorkspaceMode {
+  if (s.mode) return s.mode === 'direct' ? 'direct' : 'copy';
+  return s.sandbox ? 'copy' : 'direct';
 }
 
 export interface SessionSummary {
@@ -256,11 +255,11 @@ export interface SessionSummary {
   // none, the cockpit offers neither (there is no backward-compatible path).
   workspace?: string;
   // The session's mode, its workspace's: true when it runs in a copy behind a
-  // wall (a sandbox) whose changes are applied on request, false when it runs
+  // wall whose changes are applied on request, false when it runs
   // in the folder as it is.
   sandbox?: boolean;
-  // The workspace's mode (see WorkspaceMode). Absent on a service from before
-  // modes: sandbox true is then a copy.
+  // The workspace's mode (see WorkspaceMode). Absent in the recorded
+  // files: sandbox true is then a copy.
   mode?: WorkspaceMode;
   title: string;
   started: string;
@@ -456,9 +455,13 @@ export interface AgentFields {
   // What the agent is for, at most 500 bytes (0.6.14). Absent when none was
   // given. On PUT, absent keeps the stored one and "" clears it.
   description?: string;
-  // Where its sessions run: direct, copy or sandbox (0.6.15, data/agentMode.ts).
+  // Where its edits land: direct or copy (0.6.15, data/agentMode.ts).
   // Always sent: POST /api/v0/agents requires it.
   mode: WorkspaceMode;
+  // none: it asks to run with no box where its edits land in the folder. Its
+  // key decides, as each turn starts. '' on PUT takes the ask back; absent on
+  // POST, its turns run in the box.
+  box?: 'none' | '';
   // Whose setup its turns use (0.7.1, data/agentHome.ts): person, the
   // person's own (the default), or agent, a home of its own. Sent on POST
   // only: a PUT that changes it gets 400.
@@ -480,6 +483,11 @@ export interface SavedAgent extends Omit<AgentFields, 'mode'> {
   from?: MadeFrom;
   // Its own key, made with it (0.7.3): GET /api/v0/keys lists it.
   key_id?: string;
+  // On the reply to a create: the lines its key holds.
+  policy?: KeyPolicy;
+  // On the reply to a create or an edit: what that did, or did not do, to its
+  // key's lines, in the service's words.
+  warnings?: string[];
   // Whether what its package needs is met, and why not, in the service's
   // words (0.7.3).
   ready?: boolean;
@@ -509,7 +517,7 @@ export interface RunRequest {
   folders?: WorkspaceFolderReq[];
   machine?: string;
   // The workspace's one mode, set when it is created (POST /api/v0/workspaces
-  // takes it as mode): direct, copy (the default) or sandbox.
+  // takes it as mode): direct or copy (the default).
   mode?: WorkspaceMode;
   // The session's name, set on POST /api/v0/sessions. Absent leaves the first
   // message as its title.
@@ -556,7 +564,6 @@ export interface LastAction {
 export interface WorkspaceRow {
   workspace: string;
   sandbox: boolean;
-  // Absent on a service from before modes: sandbox true is then a copy.
   mode?: WorkspaceMode;
   created: string;
   machine?: string;
@@ -621,7 +628,7 @@ export interface DiscardState {
 }
 
 // POST /api/v0/workspaces/<id>/update: merging the person's folder as it is
-// now into the sandbox copy, so the session's unapplied work sits on top of the
+// now into the copy, so the session's unapplied work sits on top of the
 // folder and the next apply writes only that work. updated is true on a clean
 // merge; on a conflict, conflicts names the files that changed on both sides and
 // nothing changed.
@@ -934,30 +941,6 @@ export interface SecretStatus {
   integration?: SavedFor;
 }
 
-// One command (or several, from one reply) a person must allow or refuse, as
-// GET /api/v0/approvals lists it.
-export interface HeldApproval {
-  id: string;
-  session: string;
-  turn?: string;
-  agent?: string;
-  tool_id?: string;
-  tool_name?: string;
-  commands: string[];
-  rule: string;
-  requested: string;
-}
-
-// ApprovalGone is thrown by decideApproval when the command was already
-// answered or is being answered (HTTP 409 or 404): the card should step aside.
-export const ApprovalGone = 'approval-gone';
-
-// ApprovalDecision is how a person answers a card: once lets the commands run
-// this continuation turn only and writes nothing to the settings; always moves
-// the matched command to the allow list, from now on; refuse records the
-// decision only.
-export type ApprovalDecision = 'once' | 'always' | 'refuse';
-
 // AppSummary is an app as the list carries it (GET /api/v0/tools): facts only.
 // The full definition is read from GET /api/v0/tools/{name}. An app carries no
 // effect: nothing about it is trusted, and a call is decided by its name
@@ -1063,15 +1046,6 @@ export interface DataSource {
   // PUT /api/v0/runners/{id}/turns-at-once: a machine's turns at once, 1 to
   // 64, or null for its own default. Answers the runner as it is now.
   setTurnsAtOnce?(id: string, n: number | null): Promise<RunnerInfo>;
-  // The commands waiting for a person (GET /api/v0/approvals): the gateway held
-  // a command on the ask list, or one on none of the lists under the ask
-  // default, and recorded it. null when the service has no such route.
-  listApprovals?(): Promise<HeldApproval[] | null>;
-  // Answer one (POST /api/v0/approvals/<id>): once runs the commands this
-  // continuation turn only (settings unchanged); always moves the matched
-  // command to the allow list and continues; refuse records the decision.
-  // Rejects with ApprovalGone when another answer already took it (409).
-  decideApproval?(id: string, decision: ApprovalDecision): Promise<void>;
   // GET /api/v0/version: which build the service is. Read once.
   getVersion?(): Promise<VersionInfo>;
   // GET /api/v0/openapi.json: whether the service steers a message to a
@@ -1136,15 +1110,8 @@ export interface DataSource {
   apiKeyMade?(id: string): Promise<KeyMade>;
   revokeApiKey?(id: string): Promise<void>;
   listCosts?(by: 'acting_key' | 'starting_key' | 'agent', from: string): Promise<CostRow[]>;
-  // The settings routes (/api/v0/settings), for the Settings page.
-  getSettings?(): Promise<Versioned<SettingsInfo>>;
-  getPolicy?(): Promise<Versioned<Policy>>;
-  putPolicy?(p: Policy, etag: string): Promise<Versioned<Policy>>;
-  patchPolicy?(change: Policy, etag: string): Promise<Versioned<Policy>>;
-  getInstructions?(): Promise<Versioned<string>>;
-  putInstructions?(text: string, etag: string): Promise<Versioned<string>>;
-  getCompaction?(): Promise<Versioned<Compaction>>;
-  putCompaction?(c: Compaction, etag: string): Promise<Versioned<Compaction>>;
+  // GET /api/v0/settings: when control's settings database was made.
+  getSettings?(): Promise<{ created?: string }>;
   // The apps (tools) control serves, for the Apps page. The list carries facts
   // only; getApp reads one app's full definition (GET /api/v0/tools/{name}).
   // addApp adds a custom app and removeApp drops one (a built-in re-added as
@@ -1210,7 +1177,7 @@ export interface DataSource {
   // failure rejects with the API's words.
   getTurnDiff?(sessionId: string, turnId: string): Promise<TurnDiff>;
   getTurnChanges?(sessionId: string, turnId: string, before?: number): Promise<TurnChangesPage>;
-  // A source that keeps sandbox workspaces has these, each on the workspace the
+  // A source that keeps copies has these, each on the workspace the
   // session's turns run in (its `workspace` field). applyWorkspace writes the
   // workspace's unapplied changes to the person's folder, up to `turn` when
   // given (POST /api/v0/workspaces/{id}/apply); it resolves on 200, 202 and 409
@@ -1236,7 +1203,7 @@ export interface DataSource {
   // grouping a review by folder. Rejects with the API's words.
   getWorkspace?(workspace: string): Promise<WorkspaceInfo>;
   // Every workspace (GET /api/v0/workspaces), for the Runners page; null on a
-  // service without the route. closeWorkspace removes a sandbox workspace's
+  // service without the route. closeWorkspace removes a workspace's
   // copy (POST /api/v0/workspaces/{id}/close); sessions and the record stay.
   // It resolves on 200 and 202; any other answer rejects with the API's words.
   listWorkspaces?(): Promise<WorkspaceRow[] | null>;

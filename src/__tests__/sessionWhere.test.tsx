@@ -17,16 +17,16 @@ const header = async (mode: WorkspaceMode | undefined, folder?: string) => {
 };
 
 describe('the session header’s where label', () => {
-  it('reads Copy, Sandbox, or a Direct session’s folder', async () => {
+  it('reads Copy, or a Direct session’s folder', async () => {
     expect((await header('copy', '/Users/ana/app')).querySelector('.c-where')!.textContent).toBe('Copy');
-    expect((await header('sandbox', '/Users/ana/app')).querySelector('.c-where')!.textContent).toBe('Sandbox');
+    expect((await header('sandbox' as never, '/Users/ana/app')).querySelector('.c-where')!.textContent).toBe('Copy');
     const direct = (await header('direct', '/Users/ana/app/')).querySelector('.c-where')!;
     expect(direct.textContent).toBe('app');
     expect(direct.getAttribute('title')).toContain('/Users/ana/app');
   });
 
   it('is a label: nothing in it can be clicked or picked, and the mode shows once', async () => {
-    const head = await header('sandbox', '/Users/ana/app');
+    const head = await header('copy', '/Users/ana/app');
     const where = head.querySelector('.c-where')!;
     expect(where.tagName).toBe('SPAN');
     expect(where.querySelector('button, a, input, [role="radio"]')).toBeNull();

@@ -69,11 +69,6 @@ function source(secrets: SecretStatus[] = NONE, agents: () => SavedAgent[] = () 
     putSecret: vi.fn(),
     removeSecret: vi.fn(),
     listRunners: async () => MACHINES,
-    getSettings: async () => ({ value: { version: 1 } as never, etag: '"1"' }),
-    getPolicy: async () => ({ value: {}, etag: '"1"' }),
-    patchPolicy: async (p) => ({ value: p, etag: '"1"' }),
-    getInstructions: async () => ({ value: '', etag: '"1"' }),
-    putInstructions: async (t) => ({ value: t, etag: '"1"' }),
   };
   return { src, listSubscriptions, listSecrets };
 }
@@ -227,18 +222,6 @@ describe('the sign-in dot in the cockpit', () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
     await until(() => rowDot(r.container, 'or') !== null, 'the status coming back');
-  });
-
-  it('opens Settings on its first part from the Settings link', async () => {
-    const { src } = source();
-    const r = await render(<App dataSource={src} />);
-    await until(() => rowDot(r.container, 'codex') !== null, 'the dots');
-    const link = [...r.container.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Settings')!;
-    await act(async () => {
-      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
-    });
-    await flush();
-    expect(r.container.querySelector('[data-part="apply"]')!.getAttribute('aria-current')).toBe('true');
   });
 
   it('shows the session’s agent’s dot beside its name in the header', async () => {

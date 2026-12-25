@@ -123,7 +123,7 @@ describe('a key that stops working in an open tab', () => {
   const cases: [string, Answer, string][] = [
     ['a 401 on every request', (_p, _m, t) => (t === OLD ? refused(401, DENIED) : undefined), KEY_REVOKED],
     ['a key made before 0.7.3', (p, _m, t) => (t === OLD ? refused(403, NO_POLICY(p.split('/').pop()!)) : undefined), ''],
-    ['a policy that refuses only the stream', (p, _m, t) => (t === OLD && p === '/api/v0/events' ? refused(403, FORBID('streamEvents')) : undefined), keyRefused(FORBID('streamEvents'))],
+    ['a policy that refuses only the stream', (p, _m, t) => (t === OLD && p === '/api/v0/events' ? refused(403, FORBID('streamEvents')) : undefined), keyRefused(`${FORBID('streamEvents')} The line: ${ruleFor(FORBID('streamEvents'))}.`)],
   ];
   it.each(cases)('%s stops every read and the stream, once, says why, and signing in again starts them', async (_name, on, words) => {
     vi.useFakeTimers();

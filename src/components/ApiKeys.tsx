@@ -13,6 +13,7 @@ import {
   policyText,
   policyWords,
   writtenPolicy,
+  KEY_ID,
 } from '../data/apiKeys';
 import { setLeaveGuard } from '../page';
 import { formatWhen } from '../utils/format';
@@ -74,10 +75,12 @@ const WeekCost: React.FC<{ row?: CostRow }> = ({ row }) =>
 
 // Change a key's lines: the editor holds the key's own lines as JSON. Save
 // sends them with the version read. A 409 keeps what was typed and shows the
-// service's words and the lines now in force.
-export const LinesEditor: React.FC<{ k: ApiKey; api: Pick<ApiKeysApi, 'update' | 'list'>; onSaved: (k: ApiKey) => void }> = ({ k, api, onSaved }) => {
-  const [base, setBase] = useState(k);
-  const [text, setText] = useState(() => policyText(k.policy));
+// service's words and the lines now in force. What was typed and not saved is
+// held in drafts, so an editor that closes loses nothing.
+export type LineDrafts = Map<string, { base: ApiKey; text: string }>;
+export const LinesEditor: React.FC<{ k: ApiKey; api: Pick<ApiKeysApi, 'update' | 'list'>; onSaved: (k: ApiKey) => void; drafts?: LineDrafts }> = ({ k, api, onSaved, drafts }) => {
+  const [base, setBase] = useState(() => drafts?.get(k.id)?.base ?? k);
+  const [text, setText] = useState(() => drafts?.get(k.id)?.text ?? policyText(k.policy));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -91,6 +94,10 @@ export const LinesEditor: React.FC<{ k: ApiKey; api: Pick<ApiKeysApi, 'update' |
       setText(policyText(k.policy));
     }
   }, [k, dirty, base.version]);
+  useEffect(() => {
+    if (dirty) drafts?.set(k.id, { base, text });
+    else drafts?.delete(k.id);
+  }, [drafts, k.id, dirty, base, text]);
   const read = writtenPolicy(text);
   const save = async () => {
     if (!('policy' in read) || saving) return;
@@ -99,6 +106,7 @@ export const LinesEditor: React.FC<{ k: ApiKey; api: Pick<ApiKeysApi, 'update' |
     setWarnings([]);
     try {
       const now = await api.update(base.id, stale?.version ?? base.version ?? 1, read.policy);
+      drafts?.delete(base.id);
       setStale(null);
       setBase(now);
       setText(policyText(now.policy));
@@ -162,6 +170,9 @@ const flat = (nodes: KeyNode[], depth = 0): { k: ApiKey; depth: number }[] => no
 
 const TAG = 'This cockpit';
 
+const keyInHash = () => KEY_ID.exec(window.location.hash)?.[0] ?? null;
+const notListed = (id: string) => `The key ${id} is not in the list: it was revoked, or your key may not read it.`;
+
 export const ApiKeysPage: React.FC<
   FootProps & {
     api: ApiKeysApi;
@@ -171,15 +182,29 @@ export const ApiKeysPage: React.FC<
     // Opens a session in the cockpit, where a turn's Stop is.
     onOpenTurn?: (session: string) => void;
     agents?: AgentNames;
+    drafts?: LineDrafts;
   }
-> = ({ api, offered, onOpenTurn, agents, ...foot }) => {
+> = ({ api, offered, onOpenTurn, agents, drafts: held, ...foot }) => {
+  const [own] = useState<LineDrafts>(() => new Map());
+  const drafts = held ?? own;
   const [list, setList] = useState<ApiKey[] | null>(null);
   const [me, setMe] = useState<ApiKey | null>(null);
   const [costs, setCosts] = useState<Map<string, CostRow>>(() => new Map());
   const [error, setError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
+  // The keys whose lines are open: one with lines not saved opens with them.
+  const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set(drafts.keys()));
+  // The key the address names (/keys#key_…) is shown when the page opens on it.
+  const [asked, setAsked] = useState(keyInHash);
+  const [info, setInfo] = useState(asked);
+  useEffect(() => {
+    const onHash = () => {
+      setAsked(keyInHash());
+      setInfo(keyInHash());
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
   const [making, setMaking] = useState(false);
   // Only the newest read is kept.
   const seq = useRef(0);
@@ -218,6 +243,11 @@ export const ApiKeysPage: React.FC<
     };
   }, [reload, offered]);
 
+  const read = !!list;
+  useEffect(() => {
+    if (asked && read) document.querySelector(`[data-key="${asked}"]`)?.scrollIntoView?.({ block: 'center' });
+  }, [asked, read]);
+
   const main = offered === false ? (
     <p className="empty">This service's keys cannot be changed here.</p>
   ) : (
@@ -225,6 +255,7 @@ export const ApiKeysPage: React.FC<
       <ReadError error={error} onAgain={reload} />
       {!list && !error && <Loading />}
       {list?.length === 0 && <p className="empty">No API keys.</p>}
+      {asked && list && !list.some((k) => k.id === asked) && <Notice kind="warn">{notListed(asked)}</Notice>}
       {!!list?.length && (
         <Rows label="API keys" columns={['May', 'May not', 'Cost, 7 days', 'Calls, 7 days', 'Last used']}>
           {flat(keyTree(list)).map(({ k, depth }) => {
@@ -257,12 +288,12 @@ export const ApiKeysPage: React.FC<
                 actions={
                   <>
                     <RowAction act="info" name={name} open={info === k.id} onClick={() => setInfo((x) => (x === k.id ? null : k.id))} />
-                    {!k.signin && <RowAction act="edit" name={name} open={editing === k.id} onClick={() => setEditing((x) => (x === k.id ? null : k.id))} />}
+                    {!k.signin && <RowAction act="edit" name={name} open={editing.has(k.id)} onClick={() => setEditing((x) => (x.has(k.id) ? new Set([...x].filter((id) => id !== k.id)) : new Set([...x, k.id])))} />}
                     <RowAction act="remove" name={name} onClick={() => setRevoking(k)} />
                   </>
                 }
               >
-                {editing === k.id && <LinesEditor k={k} api={api} onSaved={reload} />}
+                {editing.has(k.id) && <LinesEditor k={k} api={api} onSaved={reload} drafts={drafts} />}
               </Row>
             );
           })}
@@ -598,11 +629,11 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
 // An agent's key in its form: its own lines, which change here too. What it
 // costs is on the API keys page.
 // For a new agent, what its key will inherit: the key this cockpit acts with.
-export const AgentKey: React.FC<{ api: ApiKeysApi; keyId?: string }> = ({ api, keyId }) => {
+export const AgentKey: React.FC<{ api: ApiKeysApi; keyId?: string; drafts?: LineDrafts }> = ({ api, keyId, drafts }) => {
   const [all, setAll] = useState<ApiKey[] | null>(null);
   const [me, setMe] = useState<ApiKey | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => !!keyId && !!drafts?.has(keyId));
   const [offered, setOffered] = useState<boolean | null>(null);
   const read = useCallback(() => {
     api.offered().then(
@@ -633,13 +664,13 @@ export const AgentKey: React.FC<{ api: ApiKeysApi; keyId?: string }> = ({ api, k
         </Notice>
       )}
       {!all && !error && <Loading />}
-      {all && keyId && !k && <span className="nd-note">Its key, {keyId}, is not in the list: it was revoked, or your key may not read it.</span>}
+      {all && keyId && !k && <span className="nd-note">{notListed(keyId)}</span>}
       {all && k && (
         <>
           <span className="nd-note key-policy">
             {policyWords(k.policy).join(' ')} <RowAction act="edit" name="its key" open={open} onClick={() => setOpen((v) => !v)} />
           </span>
-          {open && <LinesEditor k={k} api={api} onSaved={read} />}
+          {open && <LinesEditor k={k} api={api} onSaved={read} drafts={drafts} />}
         </>
       )}
       {all && !keyId && above && (

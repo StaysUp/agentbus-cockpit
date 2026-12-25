@@ -9,12 +9,11 @@ import type { WorkspaceMode } from './types';
 // screen: that is the framework's word for its own part.
 export const PRODUCT = 'AgentBus';
 
-// What each mode does, one line under the choice: in the New session dialog
-// and in the agent dialog.
+// Where an agent's edits land, which is all its mode says: one line under the
+// choice in the agent dialog.
 export const MODE_NOTE: Record<WorkspaceMode, string> = {
-  direct: 'Works in your folder, like your terminal.',
-  copy: 'Works in a copy. Your folder changes only when you apply.',
-  sandbox: 'Works in a copy, under your Sandbox rules.',
+  direct: 'Its edits land in your folder.',
+  copy: 'Its edits land in a copy of your folder.',
 };
 
 // One name for a list of turns: the API's "session". Never "conversation" or
@@ -70,7 +69,6 @@ export const STATE = {
   // A turn's states, with A2A's names (data/turnState.ts).
   submitted: 'submitted',
   working: 'working',
-  'waiting-for-approval': 'waiting for approval',
   completed: 'completed',
   failed: 'failed',
   canceled: 'canceled',

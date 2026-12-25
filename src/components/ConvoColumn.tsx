@@ -11,10 +11,10 @@ import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
 import { doingLook, kindOf, nodeTitle, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
 import { sessionAgent } from '../data/sessionAgent';
-import { modeRefused } from '../data/agentMode';
+import { MODE_WORD, modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
 import { TitleEdit } from './TitleEdit';
-import { ArrowDownIcon, CopyButton, MODE_TIP, PencilIcon, SessionStatus } from './Icons';
+import { ArrowDownIcon, COPY_TIP, CopyButton, PencilIcon, SessionStatus } from './Icons';
 import { CommandLine } from './CommandLine';
 import { ApiCommand } from '../data/jobs';
 import { ShellEntry } from './ShellEntry';
@@ -25,7 +25,7 @@ import { deliveredResult, isReplyCard } from '../data/replies';
 import { ArchiveRead } from '../data/lifecycle';
 import { ArchivedNote } from './ArchivedNote';
 import { ConfirmDialog } from './Dialog';
-import { Notice } from './Notice';
+import { KeyLinks, Notice } from './Notice';
 import { PRODUCT, SESSION, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
 import { commandsAfter } from '../data/shell';
@@ -169,9 +169,6 @@ interface ConvoColumnProps {
   // files, and Review, which opens the apply preview in the right panel.
   // tooBig: the copy has too many files to track, so no count and no Review.
   applyBar?: { count: number; onReview: () => void; tooBig?: boolean } | null;
-  // approvals, when set, is the commands of this session waiting for a person,
-  // shown at the top of the conversation (the ask approvals card).
-  approvals?: React.ReactNode;
   // The session's "!" commands from before AgentBus 0.5, oldest first, shown
   // read-only between its turns. A "!" message now runs its line as a turn
   // of the shell agent in this session, shown as a command.
@@ -254,10 +251,10 @@ export function refusalText(msg: string, agentId?: string, agentName?: string): 
 }
 
 // Where a session runs, for the label in its header: a Direct session's
-// folder (its last part, the whole on hover), or Copy or Sandbox. None when
+// folder (its last part, the whole on hover), or Copy. None when
 // a Direct session names no folder.
 export function sessionWhere(mode: WorkspaceMode, folder: string | undefined): { text: string; tip: string } | null {
-  if (mode !== 'direct') return { text: mode === 'sandbox' ? 'Sandbox' : 'Copy', tip: MODE_TIP[mode] };
+  if (mode !== 'direct') return { text: MODE_WORD[mode], tip: COPY_TIP };
   if (!folder) return null;
   return { text: folder.replace(/\/+$/, '').split('/').pop() || folder, tip: `Works in ${folder} as it is` };
 }
@@ -814,7 +811,7 @@ const TurnBlock = React.memo(function TurnBlock({
               title={turn.state === 'failed' && turn.error ? turn.error : undefined}
             >
               {turnAtWork(turn.state) && stopping ? STATE.stopping : replyIn ? STATE.finishing : stateLabel(turn)}
-              {turn.state === 'failed' && !turn.stopped && turn.error ? ` · ${turn.error}` : ''}
+              {turn.state === 'failed' && !turn.stopped && turn.error && <> · <KeyLinks text={turn.error} /></>}
             </span>
           )}
           {/* No live line yet (its events have not come): Stop sits by the
@@ -900,7 +897,6 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   queuedTurns,
   onRename,
   applyBar,
-  approvals,
   commands,
   onBack,
   archived,
@@ -1347,7 +1343,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const canSend = !!onSend && why === null;
   // Stop shows on the running turn whenever it can be stopped, whatever its
   // status line says (starting, working, waiting on a background command or
-  // on its asks, holding for approval, no live events yet). One condition:
+  // on its asks, no live events yet). One condition:
   // the turn is at work and a run started it (it names its agent: the
   // service refuses any other). It is the running turn, not the last one: a
   // queued message's turn can sit after it, and has its own Cancel.
@@ -1976,7 +1972,6 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             })}
           </div>
         )}
-        {approvals}
         {applyBar?.tooBig ? (
           <div className="apply-bar too-big">
             <span className="ab-dot" aria-hidden="true">
@@ -2031,7 +2026,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         </form>
         {onSend && (why || noSteer) && (
           <div className="reply-foot">
-            <span className="reply-why">{why ?? noSteer}</span>
+            <span className="reply-why"><KeyLinks text={(why ?? noSteer)!} /></span>
           </div>
         )}
         {sendError && <Notice kind="error">{sendError}</Notice>}
