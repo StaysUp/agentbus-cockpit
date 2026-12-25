@@ -20,7 +20,7 @@ describe('turn header line', () => {
     for (const f of ['RightPanel', 'CallPanel']) {
       const src = readFileSync(new URL(`../components/${f}.tsx`, import.meta.url), 'utf8');
       expect(src, f).toMatch(/<span className="ph-n">/);
-      expect(src, f).toMatch(/<span className="ch-sub ph-t">/);
+      expect(src, f).toMatch(/<span className="ch-sub ph-t"[^>]*>/);
     }
   });
 });

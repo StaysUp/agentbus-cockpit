@@ -470,4 +470,14 @@ describe('Markdown in the chat and raw in the turn panel', () => {
     expect(result.textContent).not.toContain('```');
     r.unmount();
   });
+
+  it('the turn panel\'s Prompt tab formats RTL text correctly when mixed with English text', async () => {
+    const s = await session();
+    const r = await render(<RightPanel turn={s.turnsList[0]} totalTurns={1} selection={null} onSelectEvent={() => {}} />);
+    expect(r.container.querySelector('.ph-t')!.getAttribute('dir')).toBe('auto');
+    await click(Array.from(r.container.querySelectorAll('.tab')).find((t) => t.textContent === 'Prompt'));
+    expect(r.container.querySelector('textarea.prompt-box')!.getAttribute('dir')).toBe('auto');
+    r.unmount();
+  });
+
 });

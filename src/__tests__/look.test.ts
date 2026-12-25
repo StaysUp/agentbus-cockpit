@@ -118,7 +118,7 @@ describe('the turn header', () => {
     expect(body('#p-head .colhead-title > *')).toMatch(/flex:\s*none/);
     expect(body('#p-head .colhead-title > .ph-t')).toMatch(/min-width:\s*0.*text-overflow:\s*ellipsis/);
     // "Turn 1 of 2" first, then the prompt, which is the part that is cut.
-    expect(tsx['../components/RightPanel.tsx']).toMatch(/<span className="ph-n">[\s\S]*?<\/span>\s*<span className="ch-sub ph-t">/);
+    expect(tsx['../components/RightPanel.tsx']).toMatch(/<span className="ph-n">[\s\S]*?<\/span>\s*<span className="ch-sub ph-t"[^>]*>/);
   });
 });
 
