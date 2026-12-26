@@ -104,6 +104,12 @@ async function open() {
   return r.container;
 }
 
+const follow = async (el: Element | null | undefined) => {
+  if (!el) throw new Error('nothing to follow');
+  await act(async () => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })));
+  await flushTurns();
+};
+
 async function type(el: Element | null, value: string) {
   const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
   await act(async () => {
@@ -536,6 +542,88 @@ describe('a refusal', () => {
     await expect(new LiveDataSource({ baseUrl: BASE, token: 't' }).getSessions()).rejects.toThrow(words);
     service(OLDER, [], (_m, p) => (p === '/api/v0/sessions' ? json({ error: 'forbidden origin' }, 403) : undefined));
     expect(await checkConnection(c, BASE)).toBe(`AgentBus at ${BASE} answered 403.`);
+  });
+});
+
+describe('a key in the address', () => {
+  it('keeps /keys#<id> in step with the detail, refusal links, Back/Forward and revoke', async () => {
+    const RULE = `${CHILD.id} forbid permissions`;
+    service(NEW, ALL, (m, p) =>
+      m === 'PATCH' && p === `/api/v0/keys/${CHILD.id}`
+        ? json({ error: `The key ci may not updateKey: ${CHILD.id} forbids it.`, action: 'updateKey', rule: RULE, side: 'asker', chain: [CHILD.id, ROOT.id] }, 403)
+        : undefined,
+    );
+    const c = await open();
+    // Picking a row puts its id in the address; closing clears it.
+    await click(row(c, CHILD.id));
+    expect(window.location.pathname + window.location.hash).toBe(`/keys#${CHILD.id}`);
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('ci');
+    await click(c.querySelector('.info-close'));
+    expect(window.location.hash).toBe('');
+    expect(c.querySelector('.info-panel')).toBeNull();
+
+    // A refusal link on the page opens the key, closes cleanly, and opens it again.
+    await click(row(c, CHILD.id).querySelector('.act-edit'));
+    await type(row(c, CHILD.id).querySelector('[name="lines"]'), '{"forbid": []}');
+    await click(row(c, CHILD.id).querySelector('.key-save'));
+    await flushTurns();
+    const link = () => row(c, CHILD.id).querySelector('.key-refused a.key-link');
+    await follow(link());
+    expect(window.location.pathname + window.location.hash).toBe(`/keys#${CHILD.id}`);
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('ci');
+    await click(c.querySelector('.info-close'));
+    expect(window.location.hash).toBe('');
+    expect(c.querySelector('.info-panel')).toBeNull();
+    await follow(link());
+    expect(window.location.pathname + window.location.hash).toBe(`/keys#${CHILD.id}`);
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('ci');
+
+    // Back and Forward move between the list and pushed /keys#<id> entries,
+    // including a popstate-only history move.
+    await untilPopstate(() => window.history.back(), 'Back from /keys#<id> to /keys');
+    expect(window.location.hash).toBe('');
+    expect(c.querySelector('.info-panel')).toBeNull();
+    await untilPopstate(() => window.history.forward(), 'Forward to /keys#<id>');
+    expect(window.location.hash).toBe(`#${CHILD.id}`);
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('ci');
+    await act(async () => {
+      window.history.replaceState(null, '', `/keys#${ROOT.id}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('first key');
+
+    // Revoking the shown key closes its detail and clears its id from the address.
+    await click(row(c, NONE.id));
+    expect(window.location.hash).toBe(`#${NONE.id}`);
+    await click(row(c, NONE.id).querySelector('.act-remove'));
+    await flushTurns();
+    await click([...c.querySelectorAll('.key-revoke-ask button')].find((b) => b.textContent === 'Remove')!);
+    await flushTurns();
+    expect(c.querySelector('.info-panel')).toBeNull();
+    expect(window.location.hash).toBe('');
+    expect(c.querySelector('.pg-main > .form-warn')).toBeNull();
+  });
+
+  it('clears a missing-key warning when another key is picked or Back leaves that address', async () => {
+    const MISSING = 'key_00000000000000ff';
+    service(NEW);
+    window.history.replaceState(null, '', '/keys');
+    window.history.pushState(null, '', `/keys#${MISSING}`);
+    const r = await render(<App dataSource={new LiveDataSource({ baseUrl: BASE, token: 't' })} />);
+    await flushTurns();
+    const c = r.container;
+    expect(c.querySelector('.form-warn')?.textContent).toContain(`${MISSING} is not in the list`);
+    // Back to /keys drops the warning.
+    await untilPopstate(() => window.history.back(), 'Back from missing key hash');
+    expect(window.location.hash).toBe('');
+    expect(c.querySelector('.form-warn')).toBeNull();
+    // Forward brings the warning back; clicking a listed row replaces it with that key.
+    await untilPopstate(() => window.history.forward(), 'Forward to missing key hash');
+    expect(c.querySelector('.form-warn')?.textContent).toContain(`${MISSING} is not in the list`);
+    await click(row(c, ROOT.id));
+    expect(window.location.hash).toBe(`#${ROOT.id}`);
+    expect(c.querySelector('.form-warn')).toBeNull();
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('first key');
   });
 });
 

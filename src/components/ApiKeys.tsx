@@ -198,15 +198,27 @@ export const ApiKeysPage: React.FC<
   // The keys whose lines are open: one with lines not saved opens with them.
   const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set(drafts.keys()));
   // The key the address names (/keys#key_…) is shown when the page opens on it.
+  // The address follows what is picked, and the page follows the address.
   const [asked, setAsked] = useState(keyInHash);
   const [info, setInfo] = useState(asked);
+  const pick = useCallback((id: string | null) => {
+    setAsked(null);
+    setInfo(id);
+    const hash = id ? `#${id}` : '';
+    if (window.location.hash !== hash) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+  }, []);
   useEffect(() => {
     const onHash = () => {
-      setAsked(keyInHash());
-      setInfo(keyInHash());
+      const id = keyInHash();
+      setAsked(id);
+      setInfo(id);
     };
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+    };
   }, []);
   const [making, setMaking] = useState(false);
   // Only the newest read is kept.
@@ -246,10 +258,19 @@ export const ApiKeysPage: React.FC<
     };
   }, [reload, offered]);
 
-  const read = !!list;
+  const shown = list?.find((k) => k.id === info);
   useEffect(() => {
-    if (asked && read) document.querySelector(`[data-key="${asked}"]`)?.scrollIntoView?.({ block: 'center' });
-  }, [asked, read]);
+    if (!asked || !list) return;
+    if (list.some((k) => k.id === asked)) {
+      document.querySelector(`[data-key="${asked}"]`)?.scrollIntoView?.({ block: 'center' });
+      setAsked(null);
+    }
+  }, [asked, list]);
+  // A picked key that has since left the list is closed and cleared from the
+  // address; one asked for in the address stays there for notListed.
+  useEffect(() => {
+    if (!asked && info && list && !shown) pick(null);
+  }, [asked, info, list, shown, pick]);
 
   const main = offered === false ? (
     <p className="empty">This service's keys cannot be changed here.</p>
@@ -280,7 +301,7 @@ export const ApiKeysPage: React.FC<
                 }
                 name={name}
                 on={info === k.id}
-                onSelect={() => setInfo((x) => (x === k.id ? null : k.id))}
+                onSelect={() => pick(info === k.id ? null : k.id)}
                 status={!k.policy && !k.signin && <Status state="refused" reason="Its lines cannot be read, so it allows nothing." />}
                 line={mine ? TAG : undefined}
                 data={[
@@ -305,7 +326,6 @@ export const ApiKeysPage: React.FC<
       )}
     </>
   );
-  const shown = list?.find((k) => k.id === info);
   return (
     <>
       <PageFrame
@@ -316,7 +336,7 @@ export const ApiKeysPage: React.FC<
         main={main}
         side={
           shown && (
-            <InfoPanel key={shown.id} title={keyName(shown, agents)} onClose={() => setInfo(null)}>
+            <InfoPanel key={shown.id} title={keyName(shown, agents)} onClose={() => pick(null)}>
               <KeyFacts k={shown} all={list!} cost={costs.get(shown.id)} agents={agents} onOpenAgent={onOpenAgent} />
             </InfoPanel>
           )
