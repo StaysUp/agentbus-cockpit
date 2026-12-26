@@ -70,6 +70,19 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it.each([
+    ['## Results | details', 'h2', 'Results | details'],
+    ['> Results | details', 'blockquote', 'Results | details'],
+    ['- Results | details', 'ul', 'Results | details'],
+    ['3. Results | details', 'ol', 'Results | details'],
+    ['```text | details\nhello\n```', 'pre > code', 'hello'],
+  ])('a table ends before a block containing a pipe: %s', async (line, selector, expected) => {
+    const r = await md(`| Name | Value |\n| --- | --- |\n| alpha | beta |\n${line}`);
+    expect(Array.from(r.container.querySelectorAll('tbody td')).map((td) => td.textContent)).toEqual(['alpha', 'beta']);
+    expect(r.container.querySelector(selector)?.textContent).toBe(expected);
+    r.unmount();
+  });
+
   it('a line with a pipe and no delimiter row is a paragraph', async () => {
     const r = await md('a | b\nc | d');
     expect(r.container.querySelector('table')).toBeNull();
