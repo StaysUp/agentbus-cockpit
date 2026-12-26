@@ -949,6 +949,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     // end that may have been in the gap. A scoped gap leaves other sessions.
     const readMissed = (event?: CockpitEvent) => {
       setAgentsChanges((n) => n + 1);
+      setAgentsDialog((d) => (d?.edit && !d.stale ? { ...d, stale: true } : d));
       const s = shownRef.current;
       if (!s || (event && !changesTurns(event, s.session.id))) return;
       readPreviewRef.current(s.session.id);

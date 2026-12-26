@@ -3,11 +3,13 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ApplyPanel, TURN_FINISHING } from '../components/Changes';
+import { ConvoColumn } from '../components/ConvoColumn';
+import { OpenKey } from '../components/Notice';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { STREAM_HIDDEN_MS } from '../data/useTabShown';
 import { ApplyPreview, CockpitEvent, DataSource, SavedAgent } from '../types';
-import { click, ev, flushTurns, jsonl, render, unmountAll } from './helpers';
+import { click, ev, flushTurns, jsonl, openSession, render, unmountAll } from './helpers';
 
 const notReady = () => Object.assign(new Error('the turn is not ready; ask again once it ends (turn.ended)'), { status: 409 });
 const timeout = "the folder's machine did not answer in time, so no preview was made; nothing was written: ask again";
@@ -154,6 +156,45 @@ describe('Changes after a stream gap (#127)', () => {
     expect(button(r.container, 'Apply')?.disabled).toBe(false);
   });
 
+  for (const gap of ['hidden tab', 'new snapshot', 'dropped events']) {
+    for (const editing of [true, false]) {
+      it(`preserves the ${editing ? 'edited' : 'new'} agent form after ${gap}, warning only for edits`, async () => {
+        window.history.replaceState(null, '', '/agents');
+        let agent: SavedAgent = { id: 'a1', name: 'Before', harness: 'claude', access: 'subscription' };
+        const listAgents = vi.fn(async () => [agent]);
+        const updateAgent = vi.fn();
+        const live = service({
+          listAgents, updateAgent, createAgent: vi.fn(),
+          getHarnesses: async () => [{ name: 'claude', label: 'Claude Code', found: true, access: [{ kind: 'subscription', label: 'Plan', models: [] }] }],
+        });
+        const r = await render(<App dataSource={live.source} />);
+        await flushTurns();
+        await click(r.container.querySelector(editing ? '[data-agent="a1"] .act-edit' : '.add-agent'));
+        await flushTurns();
+        const name = () => r.container.querySelector<HTMLInputElement>('.agent-form input[name="name"]')!;
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name(), 'Unsaved name');
+          name().dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        expect(r.container.querySelector('.ad-stale')).toBeNull();
+        const reads = listAgents.mock.calls.length;
+        agent = { ...agent, name: 'Changed elsewhere' };
+        if (gap === 'hidden tab') {
+          await visibility('hidden');
+          await act(async () => { await vi.advanceTimersByTimeAsync(STREAM_HIDDEN_MS + 1); });
+          await visibility('visible');
+        } else if (gap === 'new snapshot') await act(() => live.snapshot());
+        else await act(async () => live.push(ev({ session: '', kind: 'events.dropped', sessions: ['elsewhere'] })));
+        await flushTurns();
+        expect(name().value).toBe('Unsaved name');
+        expect(listAgents).toHaveBeenCalledTimes(reads);
+        expect(updateAgent).not.toHaveBeenCalled();
+        if (editing) expect(r.container.querySelector('.ad-stale')?.textContent).toContain('Changed elsewhere since you opened it.');
+        else expect(r.container.querySelector('.ad-stale')).toBeNull();
+      });
+    }
+  }
+
   it('reads renamed agents again after a hidden tab returns', async () => {
     let agents: SavedAgent[] = [{ id: 'a1', name: 'Before', harness: 'claude', access: 'subscription' }];
     const listAgents = vi.fn(async () => agents);
@@ -172,6 +213,32 @@ describe('Changes after a stream gap (#127)', () => {
 });
 
 describe('A failed Changes read (#127)', () => {
+  for (const canOpenKey of [true, false]) {
+    it(`preserves Changes error text and retry${canOpenKey ? ', linking its key' : ' without a key page'}`, async () => {
+      const key = 'key_00000000000000aa';
+      const message = `The key ${key} forbids reading changes.`;
+      const openKey = vi.fn();
+      const retry = vi.fn();
+      const session = (await openSession(new ReplayDataSource(jsonl(working)), 'c1'))!;
+      const r = await render(
+        <OpenKey.Provider value={canOpenKey ? openKey : undefined}>
+          <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}}
+            changesError={{ message, reading: false, retry }} />
+        </OpenKey.Provider>
+      );
+      const notice = r.container.querySelector('.changes-error')!;
+      expect(notice.textContent).toBe(`Changes: ${message} Try again`);
+      const link = notice.querySelector('a');
+      if (canOpenKey) {
+        expect(link?.getAttribute('href')).toBe(`/keys#${key}`);
+        await act(async () => { link!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })); });
+        expect(openKey).toHaveBeenCalledWith(key);
+      } else expect(link).toBeNull();
+      await click(button(notice, 'Try again'));
+      expect(retry).toHaveBeenCalledTimes(1);
+    });
+  }
+
   for (const status of [503, 504]) {
     it(`preserves the API's words and status on a ${status} read`, async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: timeout }), { status })));

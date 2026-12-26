@@ -1974,7 +1974,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         )}
         {changesError && (
           <Notice kind="error" className="changes-error" role="alert">
-            <span>Changes: {changesError.message}</span>{' '}
+            <span>Changes: <KeyLinks text={changesError.message} /></span>{' '}
             <Button kind="link" small onClick={changesError.retry} disabled={changesError.reading}>
               {changesError.reading ? 'Reading…' : 'Try again'}
             </Button>
