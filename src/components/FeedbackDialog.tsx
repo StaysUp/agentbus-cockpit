@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Button, Switch } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
 import { Notice } from './Notice';
+import { clip } from '../utils/format';
 import { FEEDBACK_TEAM } from '../words';
 
 // Where the Feedback box sends: the Lorebug site's one endpoint
@@ -132,7 +133,7 @@ export const FeedbackDialog: React.FC<FeedbackDialogProps> = ({ version, onClose
 async function refusalText(res: Response): Promise<string> {
   try {
     const body = (await res.json()) as { error?: unknown };
-    if (typeof body.error === 'string' && body.error.trim()) return body.error.trim().slice(0, 200);
+    if (typeof body.error === 'string' && body.error.trim()) return clip(body.error.trim(), 200);
   } catch {
     // Not JSON: the status says what happened.
   }

@@ -167,18 +167,25 @@ export function versionLabel(v: VersionInfo): string {
   return v.commit ? `${v.commit.slice(0, 7)}${v.modified ? '+' : ''}` : '';
 }
 
-// The first n UTF-16 units of s, one shorter when the cut would split a
-// character in two (an emoji is two units): half of one shows as "�".
+// One character as the reader sees it: a flag (two letters), a hand with its
+// skin tone, or a family joined by zero-width joiners counts as one.
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+// The first n UTF-16 units of s, shorter when the cut would land inside a
+// character: half an emoji shows as "�", half a flag as a letter in a box.
+// Whether a character ends at n depends only on the text before n and the
+// character at n, so the first n + 2 units decide the cut, however long s is.
 export function clip(s: string, n: number): string {
-  const code = s.charCodeAt(n - 1);
-  return n > 0 && n < s.length && code >= 0xd800 && code <= 0xdbff ? s.slice(0, n - 1) : s.slice(0, n);
+  if (n <= 0 || n >= s.length) return s.slice(0, n);
+  return s.slice(0, graphemes.segment(s.slice(0, n + 2)).containing(n)!.index);
 }
 
-// The last n UTF-16 units of s, one shorter when the cut would split a
-// character in two, as clip does from the start.
+// The last n UTF-16 units of s, shorter when the cut would land inside a
+// character, as clip does from the start.
 export function clipEnd(s: string, n: number): string {
   if (n <= 0) return '';
   if (n >= s.length) return s;
-  const code = s.charCodeAt(s.length - n);
-  return code >= 0xdc00 && code <= 0xdfff ? s.slice(s.length - n + 1) : s.slice(s.length - n);
+  const start = s.length - n;
+  const { index, segment } = graphemes.segment(s).containing(start)!;
+  return s.slice(index === start ? start : index + segment.length);
 }
