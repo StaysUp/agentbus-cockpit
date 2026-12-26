@@ -37,7 +37,6 @@ function service(extra: Partial<DataSource> = {}) {
     listApps: async () => [],
     getApp: vi.fn(),
     addApp: vi.fn(),
-    removeApp: vi.fn(),
     subscribe: vi.fn((cb, snap) => {
       listener = cb;
       snapshot = snap;
@@ -170,8 +169,6 @@ describe('Changes after a stream gap (#127)', () => {
     expect(r.container.querySelector('#agents')?.textContent).toContain('After');
     expect(listAgents).toHaveBeenCalledTimes(2);
   });
-
-
 });
 
 describe('A failed Changes read (#127)', () => {
