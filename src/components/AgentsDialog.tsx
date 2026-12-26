@@ -231,9 +231,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const [error, setError] = useState<string | null>(null);
   // Its key's lines have a Save of their own. Lines typed here and not saved go
   // when the form is cancelled; those another page holds stay.
-  const [heldLines] = useState(() => !!edit?.key_id && !!drafts?.has(edit.key_id));
   const cancel = () => {
-    if (edit?.key_id && !heldLines) drafts?.delete(edit.key_id);
+    if (edit?.key_id && !drafts?.get(edit.key_id)?.held) drafts?.delete(edit.key_id);
     onClose();
   };
   // The package the form was filled from; null starts blank, as before.

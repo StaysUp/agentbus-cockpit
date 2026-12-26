@@ -78,8 +78,14 @@ const WeekCost: React.FC<{ row?: CostRow }> = ({ row }) =>
 // sends them with the version read. A 409 keeps what was typed and shows the
 // service's words and the lines now in force. What was typed and not saved is
 // held in drafts, so an editor that closes loses nothing.
-export type LineDrafts = Map<string, { base: ApiKey; text: string }>;
-export const LinesEditor: React.FC<{ k: ApiKey; api: Pick<ApiKeysApi, 'update' | 'list'>; onSaved: (k: ApiKey) => void; drafts?: LineDrafts }> = ({ k, api, onSaved, drafts }) => {
+export type LineDrafts = Map<string, { base: ApiKey; text: string; held?: boolean }>;
+export const LinesEditor: React.FC<{ k: ApiKey; api: Pick<ApiKeysApi, 'update' | 'list'>; onSaved: (k: ApiKey) => void; drafts?: LineDrafts; inForm?: boolean }> = ({
+  k,
+  api,
+  onSaved,
+  drafts,
+  inForm,
+}) => {
   const [base, setBase] = useState(() => drafts?.get(k.id)?.base ?? k);
   const [text, setText] = useState(() => drafts?.get(k.id)?.text ?? policyText(k.policy));
   const [saving, setSaving] = useState(false);
@@ -96,9 +102,16 @@ export const LinesEditor: React.FC<{ k: ApiKey; api: Pick<ApiKeysApi, 'update' |
     }
   }, [k, dirty, base.version]);
   useEffect(() => {
-    if (dirty) drafts?.set(k.id, { base, text });
-    else drafts?.delete(k.id);
-  }, [drafts, k.id, dirty, base, text]);
+    if (!dirty) {
+      drafts?.delete(k.id);
+      return;
+    }
+    const prev = drafts?.get(k.id);
+    // Lines typed on the API keys page stay when an agent form is cancelled;
+    // editing a form's draft on that page claims it too.
+    const held = prev ? prev.held || (!inForm && prev.text !== text) : !inForm;
+    drafts?.set(k.id, { base, text, held });
+  }, [drafts, k.id, dirty, base, text, inForm]);
   const read = writtenPolicy(text);
   const save = async () => {
     if (!('policy' in read) || saving) return;
@@ -686,7 +699,7 @@ export const AgentKey: React.FC<{ api: ApiKeysApi; keyId?: string; drafts?: Line
           <span className="nd-note key-policy">
             {policyWords(k.policy).join(' ')} <RowAction act="edit" name="its key" open={open} onClick={() => setOpen((v) => !v)} />
           </span>
-          {open && <LinesEditor k={k} api={api} onSaved={read} drafts={drafts} />}
+          {open && <LinesEditor k={k} api={api} onSaved={read} drafts={drafts} inForm />}
         </>
       )}
       {all && !keyId && above && (
