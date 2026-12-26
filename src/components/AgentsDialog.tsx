@@ -68,7 +68,6 @@ interface AgentsDialogProps {
 export interface AgentDraft {
   form: FormState;
   pkg: AgentPackage | null;
-  heldLines: boolean;
 }
 
 // What a harness, an access and a model are called on screen.
@@ -232,9 +231,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const [error, setError] = useState<string | null>(null);
   // Its key's lines have a Save of their own. Lines typed here and not saved go
   // when the form is cancelled; those another page holds stay.
-  const [heldLines] = useState(() => kept?.current?.heldLines ?? (!!edit?.key_id && !!drafts?.has(edit.key_id)));
   const cancel = () => {
-    if (edit?.key_id && !heldLines) drafts?.delete(edit.key_id);
+    if (edit?.key_id && !drafts?.get(edit.key_id)?.held) drafts?.delete(edit.key_id);
     onClose();
   };
   // The package the form was filled from; null starts blank, as before.
@@ -264,8 +262,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   }, [loadHarnesses]);
 
   useEffect(() => {
-    if (kept && form) kept.current = { form, pkg, heldLines };
-  }, [kept, form, pkg, heldLines]);
+    if (kept && form) kept.current = { form, pkg };
+  }, [kept, form, pkg]);
 
   // The list of models for the form's harness and access, read when either
   // changes; a typed name is still taken, and none is the tool's default.

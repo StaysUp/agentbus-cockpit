@@ -356,6 +356,36 @@ describe('nothing typed is lost', () => {
     expect(lines(c, OWN.id)!.value).toBe(TYPED);
   });
 
+  it("cancelling an agent's form follows who owns the key draft after API keys changes it mid-navigation", async () => {
+    service();
+    const c = await open('/agents');
+    // Form opened with no draft; lines typed on API keys while suspended stay on Cancel.
+    await openForm(c);
+    await click(c.querySelector('[data-access="api"]'));
+    await follow(c.querySelector('.key-open'));
+    await back('/keys');
+    await click(edit(c, OWN.id));
+    await type(lines(c, OWN.id), TYPED);
+    await back('/agents');
+    expect(keyLines(c)!.value).toBe(TYPED);
+    await click(c.querySelector('.dlg-cancel'));
+    await back('/keys');
+    expect(lines(c, OWN.id)!.value).toBe(TYPED);
+    // API keys draft reset while suspended; new lines typed in the form go on Cancel.
+    await back('/agents');
+    await openForm(c);
+    await click(c.querySelector('[data-access="api"]'));
+    await follow(c.querySelector('.key-open'));
+    await back('/keys');
+    await click(c.querySelector(`[data-key="${OWN.id}"] .pg-reset`));
+    await back('/agents');
+    await editKey(c);
+    await type(keyLines(c), TYPED);
+    await click(c.querySelector('.dlg-cancel'));
+    await back('/keys');
+    expect(lines(c, OWN.id)).toBeNull();
+  });
+
   it('a key set in Models shows as set when the form is back', async () => {
     const s = service();
     const c = await open('/agents');
