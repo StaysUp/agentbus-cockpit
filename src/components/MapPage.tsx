@@ -3,7 +3,7 @@ import { CloseIcon } from './Icons';
 import { ColHead } from './PageFrame';
 import { Button, KindPill } from './Controls';
 import { Cost } from './Cost';
-import { belowWord, doingLook, endedState, kindOf, nodeTitle, TreeNode, treeCost, WorkTree } from '../data/tree';
+import { belowWord, compareSiblingNodes, doingLook, endedState, kindOf, nodeTitle, TreeNode, treeCost, WorkTree } from '../data/tree';
 import { formatElapsed } from '../data/liveStatus';
 import { formatAgo, formatCost } from '../utils/format';
 import { useNow } from '../utils/useNow';
@@ -73,7 +73,7 @@ export const MapPage: React.FC<MapPageProps> = ({
     archived ? nodes : nodes.flatMap((n) => n.row.archived ? visibleNodes(n.children) : [n]);
   const roots = visibleNodes(tree.roots);
   const now = useNow(roots.some((r) => r.live));
-  const total = treeCost(roots);
+  const total = treeCost(tree.roots, archived ? undefined : (node) => !node.row.archived);
 
   // A node's line: its state as colour (the word on hover), its agent's name
   // and what it was asked, which open it, how long its work has run (or when
@@ -111,16 +111,17 @@ export const MapPage: React.FC<MapPageProps> = ({
   // to one count.
   const branch = (nodes: TreeNode[], key: string, depth: number): React.ReactNode => {
     const whole = depth <= OPEN_DEPTH;
-    const live = nodes.filter((n) => n.live);
-    const done = whole ? [] : nodes.filter((n) => !n.live);
-    const shown = whole ? nodes : open.has(key) ? [...live, ...done] : live;
+    const visible = whole || archived ? nodes : visibleNodes(nodes).sort(compareSiblingNodes);
+    const live = visible.filter((n) => n.live);
+    const done = whole ? [] : visible.filter((n) => !n.live);
+    const shown = whole ? visible : open.has(key) ? [...live, ...done] : live;
     if (shown.length === 0 && done.length === 0) return null;
     return (
       <ul className="map-level">
         {shown.map((n) => (
           <li key={n.id} className="map-node" data-session={n.id} data-doing={n.doing}>
             {line(n, depth === 0)}
-            {n.children.length > 0 && branch(visibleNodes(n.children), n.id, depth + 1)}
+            {n.children.length > 0 && branch(n.children, n.id, depth + 1)}
           </li>
         ))}
         {done.length > 0 && (

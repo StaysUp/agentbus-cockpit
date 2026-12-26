@@ -320,6 +320,43 @@ describe('the state dot', () => {
 
 describe('the map', () => {
 
+  it('orders promoted sessions by start time with their visible siblings', async () => {
+    const tree = workTree([
+      row('p'),
+      row('b1', { ...asked('p'), state: 'completed' }),
+      row('b2', { ...asked('p'), state: 'completed', archived: true }),
+      row('c', { ...asked('p'), state: 'completed' }),
+      row('g', { ...asked('b2'), state: 'completed' }),
+    ]);
+    const r = await render(<MapPage tree={tree} onOpen={() => {}} onClose={() => {}} />);
+    const children = '.map-node[data-session="p"] > .map-level';
+    await click(r.container.querySelector(`${children} > .map-fold .map-more`));
+    const shown = [...r.container.querySelectorAll(`${children} > .map-node`)];
+    expect(shown.map((n) => n.getAttribute('data-session'))).toEqual(['b1', 'c', 'g']);
+  });
+
+  it('totals only unarchived session costs in the header while the whole branch keeps its cost', async () => {
+    const tree = workTree([
+      row('p', { cost_usd: 1 }),
+      row('b1', { ...asked('p'), archived: true, state: 'completed', cost_usd: 2, cost_complete: false }),
+      row('g', { ...asked('b1'), state: 'completed', cost_usd: 4 }),
+    ]);
+    const map = (archived: boolean) => <MapPage tree={tree} archived={archived} onOpen={() => {}} onClose={() => {}} />;
+    const r = await render(map(false));
+    const total = () => r.container.querySelector('.colhead .map-total');
+    const branchCost = () => r.container.querySelector('.map-tree-cost');
+
+    expect(total()?.textContent).toBe('$5.00');
+    expect(total()?.hasAttribute('title')).toBe(false);
+    expect(branchCost()?.textContent).toContain('$7.00');
+    const all = branchCost()?.textContent;
+
+    await act(async () => r.root.render(map(true)));
+    expect(total()?.textContent).toContain('$7.00');
+    expect(total()?.hasAttribute('title')).toBe(true);
+    expect(branchCost()?.textContent).toBe(all);
+  });
+
   it('keeps unarchived descendants reachable through archived parents', async () => {
     const tree = workTree([
       row('p'),
