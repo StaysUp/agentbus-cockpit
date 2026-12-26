@@ -4,7 +4,7 @@ import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '
 import { harnessName, neverStarted, turnNotes } from '../data/turns';
 import { CockpitEvent, Level, modeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, ShellRun, Started, Turn, TurnOrigin, WorkspaceMode } from '../types';
 import { useNow } from '../utils/useNow';
-import { Markdown } from './Markdown';
+import { FileBase, FileClick, Markdown } from './Markdown';
 import { clip, formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
@@ -41,6 +41,9 @@ interface ConvoColumnProps {
   session: SessionDetail;
   selectedTurn: Turn | null;
   onSelectTurn: (turn: Turn) => void;
+  // A click on a local file in a turn's reply. `base` is the session folder
+  // the reply's paths were shown relative to. Absent: the click copies the path.
+  onOpenFile?: (turn: Turn, base: FileBase, file: FileClick) => void;
   // The selected level. While the panel is open on a turn or one of its
   // calls, that turn carries the mark; at the session level, and while the
   // panel is closed, nothing here does.
@@ -586,6 +589,8 @@ interface TurnBlockProps {
   onStopTurn?: () => Promise<void>;
   // For a delivered answer: the ask it answers, when the cockpit has it.
   replyAsk?: string;
+  // A click on a local file in this turn's reply. Absent: the click copies the path.
+  onOpenFile?: (turn: Turn, base: FileBase, file: FileClick) => void;
   // Tells the column which element shows the turn, for the scroll.
   register: (turn: string, el: HTMLDivElement | null) => void;
 }
@@ -609,6 +614,7 @@ const TurnBlock = React.memo(function TurnBlock({
   onStopAsked,
   onStopTurn,
   replyAsk,
+  onOpenFile,
   register,
 }: TurnBlockProps) {
   const detail = turn.detail;
@@ -636,6 +642,7 @@ const TurnBlock = React.memo(function TurnBlock({
   const replyRecorded = lastAnswer === answer || (answers === detail?.answers && lastAnswer === detail.agentResponse);
   const showingLastAnswer = !showLive && answer && (!turnAtWork(turn.state) || replyRecorded);
   const earlierAnswers = showingLastAnswer ? answers.slice(0, -1) : answers;
+  const onFile = onOpenFile ? (file: FileClick) => onOpenFile(turn, files, file) : undefined;
   // The turn header's facts: the agent that ran the turn, the model
   // that made it (once, see turnHeadFacts), then its calls. A line
   // breaks between facts and between the parts of the agent's name,
@@ -742,7 +749,7 @@ const TurnBlock = React.memo(function TurnBlock({
         {earlierAnswers.map((a, i) => (
           <React.Fragment key={i}>
             <div className="m-agent md-reply earlier">
-              <Markdown text={a.text} files={files} />
+              <Markdown text={a.text} files={files} onFile={onFile} />
               {/* An earlier reply is markdown too; copy its own source. */}
               {!turn.replyTruncated && (
                 <div className="m-copy-row">
@@ -778,7 +785,12 @@ const TurnBlock = React.memo(function TurnBlock({
         {answer && !showLive && (
           <div className={`m-agent md-reply${detail ? '' : ' preview'}`}>
             {/* The agent's reply is markdown, shown formatted. The turn panel keeps it raw. */}
-            <Markdown text={answer} cut={answerCut} files={files} />
+            <Markdown
+              text={answer}
+              cut={answerCut}
+              files={files}
+              onFile={onFile}
+            />
             {/* Copy the reply's markdown source, not the rendered HTML. Below
                 the reply, so it never covers a fenced block's copy button;
                 hidden while the reply is only the recorded preview. */}
@@ -851,6 +863,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   session,
   selectedTurn,
   onSelectTurn,
+  onOpenFile,
   level = 'turn',
   panelOpen = true,
   agentName,
@@ -1005,8 +1018,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // caller may pass new ones on each of its renders; these call the latest,
   // so a caller's render that leaves the turns as they were renders none of
   // them again. One the caller does not give stays absent.
-  const latest = useRef({ onSelectTurn, onOpenSession, onStopAsked });
-  latest.current = { onSelectTurn, onOpenSession, onStopAsked };
+  const latest = useRef({ onSelectTurn, onOpenSession, onStopAsked, onOpenFile });
+  latest.current = { onSelectTurn, onOpenSession, onStopAsked, onOpenFile };
   const selectTurn = useCallback((t: Turn) => latest.current.onSelectTurn(t), []);
   const openSessionOf = useCallback((id: string) => latest.current.onOpenSession?.(id), []);
   const stopAsked = useCallback(
@@ -1017,6 +1030,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // latest stop (set below, once it is defined).
   const stopRef = useRef<() => Promise<void>>(async () => {});
   const stopLast = useCallback(() => stopRef.current(), []);
+  const openFileOf = useCallback(
+    (turn: Turn, base: FileBase, file: FileClick) => latest.current.onOpenFile?.(turn, base, file),
+    []
+  );
   const scrollToEnd = () => {
     const el = msgsRef.current;
     if (!el) return;
@@ -1877,6 +1894,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   onStopAsked={onStopAsked ? stopAsked : undefined}
                   onStopTurn={canStop && turn.id === stopTarget?.id ? stopLast : undefined}
                   replyAsk={facts?.ask}
+                  onOpenFile={onOpenFile ? openFileOf : undefined}
                   register={registerTurn}
                 />
                 {placed.get(ti)?.map((r) => <ShellEntry key={r.id} run={r} />)}

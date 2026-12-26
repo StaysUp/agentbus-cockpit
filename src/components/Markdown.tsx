@@ -1,5 +1,5 @@
-import React, { createContext, useContext } from 'react';
-import { CopyButton, TickIcon } from './Icons';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { COPIED_MS, CopyButton, TickIcon } from './Icons';
 
 // A small markdown renderer for an agent's reply in the chat. It reads the
 // common subset agents write: fenced code, inline code, GitHub tables, lists,
@@ -428,7 +428,10 @@ export function localPath(url: string): string | undefined {
   } catch {
     // Not percent-encoded as it should be: keep it as written.
   }
-  return p || undefined;
+  // A click can copy this. A line break in it ("x%0A") would run a command
+  // when pasted in a terminal, and a format character (U+202E, U+200B) makes
+  // the path shown differ from the one pasted, so both are dropped.
+  return p.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '') || undefined;
 }
 
 // A local path as the chat shows it: relative to the session's copy or the
@@ -446,22 +449,87 @@ export function fileRef(path: string, base: FileBase): { rel: string; full: stri
   return { rel, full };
 }
 
-// A link to a local file: its words, then its path, quietly. It is not a
-// browser link; the full path shows on hover.
+// The path a turn's Changes list is matched on. The line stays on the text
+// the chat shows; it is not part of which file it is. A leading "./" is the
+// same file without it. The whole path is compared, so "src/a.ts" is not "a.ts".
+export function fileKey(path: string, base: FileBase): string {
+  const { rel } = fileRef(path, base);
+  return rel.replace(/:\d+$/, '').replace(/\\/g, '/').replace(/^(?:\.\/)+/, '');
+}
+
+// What a click on a local file reports. `path` is the destination after a
+// file: URL and percent-decoding. `full` is the tooltip, line included.
+// `onCopy` is told how a copy went, when the click ended in one.
+export interface FileClick {
+  path: string;
+  full: string;
+  onCopy?: (ok: boolean) => void;
+}
+
+// Writes text to the clipboard. Returns whether the write succeeded (or a
+// promise of that when writeText is async). A refusal leaves the text
+// uncopied; the click still does not navigate. Matches CopyButton's call.
+export function copyText(text: string): boolean | Promise<boolean> {
+  const clip = navigator.clipboard;
+  if (!clip || typeof clip.writeText !== 'function') return false;
+  try {
+    const wrote = clip.writeText(text) as unknown;
+    if (wrote && typeof (wrote as Promise<void>).then === 'function') {
+      return (wrote as Promise<void>).then(
+        () => true,
+        () => false,
+      );
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Set by a screen that knows which turn the reply belongs to. Absent: a
+// click copies the full path.
+const FileOpenContext = createContext<((file: FileClick) => void) | undefined>(undefined);
+
+// A link to a local file: its words, then its path. It is not a
+// browser link; the full path shows on hover. A click tells the turn, or
+// copies the path when no turn is listening, and does not also select the
+// turn under it.
 function FileLink({ path, label, children }: { path: string; label: string; children: React.ReactNode }) {
   const { rel, full } = fileRef(path, useContext(FileBaseContext));
+  const open = useContext(FileOpenContext);
+  const [copy, setCopy] = useState<{ ok: boolean } | null>(null);
+  useEffect(() => {
+    if (!copy) return;
+    const t = setTimeout(() => setCopy(null), COPIED_MS);
+    return () => clearTimeout(t);
+  }, [copy]);
+  const clicks = useRef(0);
   const said = unescapeParens(label.trim());
   const noPath = said === rel || said === full || said === '';
+  const onClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    // Only the last click's copy is said: an older answer may land after it.
+    const mine = ++clicks.current;
+    const onCopy = (ok: boolean) => {
+      if (mine === clicks.current) setCopy({ ok });
+    };
+    if (open) open({ path, full, onCopy });
+    else void Promise.resolve(copyText(full)).then(onCopy);
+  };
   return (
-    <span className="md-file" title={full}>
-      {noPath ? <code dir="ltr">{rel}</code> : children}
-      {!noPath && (
-        <>
-          {' '}
-          <code dir="ltr" className="md-file-path">{rel}</code>
-        </>
-      )}
-    </span>
+    <>
+      <button type="button" className="md-file lnk" title={full} onClick={onClick}>
+        {noPath ? <code dir="ltr">{rel}</code> : children}
+        {!noPath && (
+          <>
+            {' '}
+            <code dir="ltr" className="md-file-path">{rel}</code>
+          </>
+        )}
+      </button>
+      {copy && <span role="status" className={copy.ok ? 'dim' : 'bad'}> {copy.ok ? 'Copied' : 'Copy failed'}</span>}
+    </>
   );
 }
 
@@ -733,10 +801,13 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
 }
 
 // `cut` says the text is a preview cut short: a "…" follows its last block.
-// `files` is where local paths in links are shown relative to.
-export function Markdown({ text, cut = false, files }: { text: string; cut?: boolean; files?: FileBase }) {
+// `files` is where local paths in links are shown relative to. `onFile` is a
+// click on one of those paths; left out, the click copies the full path.
+export function Markdown({ text, cut = false, files, onFile }: { text: string; cut?: boolean; files?: FileBase; onFile?: (file: FileClick) => void }) {
   const blocks = parseBlocks(text);
   if (cut && blocks.length === 0) return <p className="md-cut">…</p>;
-  const out = <>{renderBlocks(blocks, TOP, false, cut ? '…' : undefined)}</>;
-  return files ? <FileBaseContext.Provider value={files}>{out}</FileBaseContext.Provider> : out;
+  let out: React.ReactNode = <>{renderBlocks(blocks, TOP, false, cut ? '…' : undefined)}</>;
+  if (onFile) out = <FileOpenContext.Provider value={onFile}>{out}</FileOpenContext.Provider>;
+  if (files) out = <FileBaseContext.Provider value={files}>{out}</FileBaseContext.Provider>;
+  return out;
 }

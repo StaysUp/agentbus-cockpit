@@ -5,9 +5,10 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ConvoColumn } from '../components/ConvoColumn';
+import { RightPanel } from '../components/RightPanel';
 import { buildTurns, createEmptyUsage, summarizeSession, turnDetail } from '../data/turns';
 import { CockpitEvent, SessionDetail } from '../types';
-import { render, unmountAll } from './helpers';
+import { click, render, unmountAll } from './helpers';
 
 afterEach(() => unmountAll());
 
@@ -37,6 +38,29 @@ describe('a turn that answered twice', () => {
 
   it('a turn that answered once has one answer', () => {
     expect(turnDetail(events().slice(0, 4)).answers).toHaveLength(1);
+  });
+
+  it('a file link in every answer reports the click for its turn, in the chat and the Result tab', async () => {
+    const seen = events().map((e) =>
+      e.kind === 'model.responded' ? { ...e, text: `See [file](/w/${e.exchange}.ts:4)` } : e
+    );
+    const turnsList = buildTurns('s', seen);
+    const session = { ...summarizeSession('s', seen, turnsList), turnsList };
+    const got: string[] = [];
+    const onOpenFile = (turn: { id: string }, _base: unknown, file: { full: string }) => {
+      got.push(`${turn.id} ${file.full}`);
+    };
+    const want = [`${turnsList[0].id} /w/x1.ts:4`, `${turnsList[0].id} /w/x2.ts:4`];
+    for (const screen of [
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onOpenFile={onOpenFile} />,
+      <RightPanel turn={turnsList[0]} totalTurns={1} selection={null} onSelectEvent={() => {}} onOpenFile={onOpenFile} />,
+    ]) {
+      got.length = 0;
+      const r = await render(screen);
+      for (const link of r.container.querySelectorAll('.md-file')) await click(link);
+      expect(got).toEqual(want);
+      r.unmount();
+    }
   });
 
   it('keeps the first answer above the next live call, then shows both answers once', async () => {

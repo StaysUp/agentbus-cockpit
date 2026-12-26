@@ -33,6 +33,7 @@ import { Again, UnsentText } from './data/unsent';
 import { AgentStatus, signInOf } from './components/SignInDot';
 import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
 import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './components/Changes';
+import { copyText, fileKey, type FileBase, type FileClick } from './components/Markdown';
 import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
@@ -410,11 +411,18 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const [panelOpen, setPanelOpen] = useState(false);
   const panelOpenRef = useRef(false);
   panelOpenRef.current = panelOpen;
+  // Advances when the person changes tab, level, or closes the panel, so a
+  // file lookup that began earlier cannot reopen Changes over that choice.
+  const fileNav = useRef(0);
+  const bumpFileNav = () => {
+    fileNav.current++;
+  };
   // Set by the turn panel: collapses its open row, if any, and says so.
   const panelEscRef = useRef<(() => boolean) | null>(null);
   // Leaving the turn level drops the event selection, so coming back opens
   // the turn as it was rather than jumping to an old event.
   const selectSessionLevel = () => {
+    bumpFileNav();
     setLevel('session');
     setSelection(null);
   };
@@ -427,10 +435,12 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     selectSessionLevel();
   };
   const selectTurnLevel = (turn: Turn) => {
+    bumpFileNav();
     setSelectedTurnId(turn.id);
     setLevel('turn');
   };
   const selectCall = (turn: Turn, callId: string) => {
+    bumpFileNav();
     setSelectedTurnId(turn.id);
     setSelectedCallId(callId);
     setLevel('call');
@@ -448,7 +458,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   };
   // Which column a narrow screen shows, and its moves (src/columns.ts).
   const columns = useColumns(panelOpen, setPanelOpen);
-  const closePanel = () => columns.back('turn');
+  const closePanel = () => {
+    bumpFileNav();
+    columns.back('turn');
+  };
   const closePanelRef = useRef(closePanel);
   closePanelRef.current = closePanel;
   // The Agents column is a menu on a narrow screen: open or not.
@@ -1276,18 +1289,178 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   readPreviewRef.current = readPreview;
   // The right panel shows the apply preview instead of a turn.
   const [applyOpen, setApplyOpen] = useState(false);
+  // The file a local-file click asked to open in that turn's Changes tab.
+  const [fileReveal, setFileReveal] = useState<{ turnId: string; path: string; n: number } | null>(null);
+  const clearFileReveal = useCallback(() => setFileReveal(null), []);
   // The turn panel's chosen tabs, kept here so they outlive the panel while
   // the apply preview takes its place.
-  const panelTabs = usePanelTabs();
+  const panelTabsState = usePanelTabs();
+  // Tab changes bump the file-lookup navigation token so a pending lookup
+  // cannot replace a tab the person chose while it was reading. The lookup's
+  // own show() also goes through this after stillHere has already passed.
+  // Leaving Changes also drops a completed reveal request so remounting the
+  // tab does not replay it.
+  const panelTabs = {
+    ...panelTabsState,
+    setTurnTab: (tab: Parameters<typeof panelTabsState.setTurnTab>[0]) => {
+      bumpFileNav();
+      if (tab !== 'changes') setFileReveal(null);
+      panelTabsState.setTurnTab(tab);
+    },
+  };
+  // A Changes read that failed for the turn it was about. The tab shows this
+  // text. It is dropped when that turn is no longer the one on screen, when
+  // that turn's revision advances (a later turn.changed / reload may succeed),
+  // and when a later read for it succeeds. `rev` is the panel revision that
+  // failed, so the same revision still suppresses a duplicate request.
+  const [fileError, setFileError] = useState<{ sessionId: string; turnId: string; message: string; rev: number } | null>(null);
+  // One lookup at a time per target, so a double click on the same file does
+  // not open and copy both. A click on a different file, or after the person
+  // has moved, starts its own read and takes the token so the older result
+  // cannot land afterward. fileSeq is that read's token. fileAt also keeps
+  // the full link text and the navigation token so a repeat is only
+  // suppressed for the same link in the same navigation.
+  const fileBusy = useRef(false);
+  const fileSeq = useRef(0);
+  const fileAt = useRef<{
+    session: string | null;
+    turn: string | null;
+    clickTurn: string;
+    file: string;
+    link: string;
+    nav: number;
+  } | null>(null);
+  // Copies a file's path; the link clicked says how it went.
+  const copyPath = (file: FileClick) => void Promise.resolve(copyText(file.full)).then(file.onCopy);
+  const turnPanelRev = (turnId: string | null | undefined) => (turnId ? (turnRev[turnId] ?? 0) + reloadKey : 0);
   useEffect(() => {
-    if (!panelOpen) setApplyOpen(false);
+    setFileError((cur) => {
+      if (!cur) return null;
+      if (cur.sessionId !== selectedSessionId || cur.turnId !== selectedTurnId) return null;
+      if (cur.rev !== turnPanelRev(selectedTurnId)) return null;
+      return cur;
+    });
+  }, [selectedSessionId, selectedTurnId, turnRev, reloadKey]);
+  useEffect(() => {
+    if (!panelOpen) {
+      setApplyOpen(false);
+      setFileReveal(null);
+    }
   }, [panelOpen]);
+  // Apply, Discard, Update or Merge starts: a file lookup still reading is
+  // dropped, since its result would replace the panel that shows the outcome.
+  const workspaceAction = <T,>(run: () => Promise<T>): Promise<T> => {
+    bumpFileNav();
+    return run();
+  };
   // One turn's own diff, for the turn panel's Changes tab.
   const loadTurnDiff = useCallback((sessionId: string, turnId: string) => dataSource.getTurnDiff!(sessionId, turnId), [dataSource]);
   const loadTurnChanges = useCallback(
     (sessionId: string, turnId: string, before?: number) => dataSource.getTurnChanges!(sessionId, turnId, before),
     [dataSource]
   );
+  // A local file in a reply. When that path is one of the turn's changes,
+  // open the turn's Changes tab on it. Otherwise copy the full path. The
+  // Changes tab is absent without the diff route, so that case copies too.
+  // A Direct session keeps no record of its changes, so the tab cannot show
+  // the file: the click copies the path and does not open the panel.
+  const openTurnFile = (turn: Turn, base: FileBase, file: FileClick) => {
+    const here = { session: selectedSessionRef.current, turn: selectedTurnRef.current };
+    const load = dataSource.getTurnChanges?.bind(dataSource);
+    const want = fileKey(file.path, base);
+    const sameTarget =
+      fileAt.current != null &&
+      fileAt.current.session === here.session &&
+      fileAt.current.turn === here.turn &&
+      fileAt.current.clickTurn === turn.id &&
+      fileAt.current.link === file.full &&
+      fileAt.current.nav === fileNav.current;
+    if (fileBusy.current && sameTarget) return;
+    // Every accepted click supersedes any in-flight lookup, including a
+    // copy-only click that never starts a new read.
+    const mine = ++fileSeq.current;
+    const direct = allSessionsRef.current?.find((s) => s.id === turn.sessionId)?.sandbox === false;
+    if (direct || !load || !dataSource.getTurnDiff || !want) {
+      fileBusy.current = false;
+      fileAt.current = null;
+      copyPath(file);
+      return;
+    }
+    const nav = fileNav.current;
+    fileBusy.current = true;
+    fileAt.current = { ...here, clickTurn: turn.id, file: want, link: file.full, nav };
+    // The session and turn on screen when this read started, this read's own
+    // token, and the navigation token. A newer click takes the read token. A
+    // later tab, level, or panel-close advances navigation. A slow read then
+    // cannot put an old turn back on screen or change a tab the person has
+    // since chosen.
+    const stillHere = () =>
+      mine === fileSeq.current &&
+      nav === fileNav.current &&
+      selectedSessionRef.current === here.session &&
+      selectedTurnRef.current === here.turn;
+    const show = () => {
+      selectTurnLevel(turn);
+      // The turn panel may mount again here (Apply was in its place), and an
+      // event picked earlier would move it from Changes to Events.
+      setSelection(null);
+      setApplyOpen(false);
+      columns.forward('turn');
+      panelTabs.setTurnTab('changes');
+    };
+    const lookup = async (): Promise<string | undefined> => {
+      let before: number | undefined;
+      const seen = new Set<number>();
+      for (;;) {
+        const page = await load(turn.sessionId, turn.id, before);
+        // Let this page finish, then stop if a newer click or navigation has
+        // superseded the lookup before another page is requested.
+        if (!stillHere()) return undefined;
+        const hit = page.changes.find((f) => fileKey(f.path, base) === want);
+        if (hit) return hit.path;
+        const next = page.next_before;
+        if (next == null || seen.has(next)) return undefined;
+        seen.add(next);
+        before = next;
+      }
+    };
+    lookup().then(
+      (found) => {
+        if (mine === fileSeq.current) fileBusy.current = false;
+        // stillHere includes the navigation token: a lookup started before
+        // Apply opened (openApply bumps fileNav) is dropped here. A fresh
+        // click after Apply is open keeps the current token and completes.
+        if (!stillHere()) return;
+        // A successful search (match or no-match) clears a stale error.
+        setFileError(null);
+        if (!found) {
+          copyPath(file);
+          return;
+        }
+        show();
+        setFileReveal((cur) => ({ turnId: turn.id, path: found, n: (cur?.n ?? 0) + 1 }));
+      },
+      (err: unknown) => {
+        if (mine === fileSeq.current) fileBusy.current = false;
+        if (!stillHere()) return;
+        // Keep the API's own words. The tab shows them and does not read
+        // again for this revision. Copying would say the file was absent when
+        // it was not checked. A later revision (turn.changed, reload) clears
+        // this and the tab may read again.
+        const message = err instanceof Error ? err.message : String(err);
+        setFileReveal(null);
+        setFileError({ sessionId: turn.sessionId, turnId: turn.id, message, rev: turnPanelRev(turn.id) });
+        show();
+      }
+    );
+  };
+  // Stable identity: a new function each App render would defeat TurnBlock's
+  // memo and re-render every reply on each stream event of the running turn.
+  const openTurnFileRef = useRef(openTurnFile);
+  openTurnFileRef.current = openTurnFile;
+  const onOpenFile = useCallback((turn: Turn, base: FileBase, file: FileClick) => {
+    openTurnFileRef.current(turn, base, file);
+  }, []);
   // The turn panel's Context tab: a turn's context size and parts, and the
   // session's growth.
   const loadTurnContext = useCallback((sessionId: string, turnId: string) => dataSource.getTurnContext!(sessionId, turnId), [dataSource]);
@@ -2036,6 +2209,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // The copy has more files than a checkpoint holds: its changes cannot be tracked.
   const previewTooBig = refusedTooBig(shownPreview?.error);
   const openApply = () => {
+    // Same invalidation as closing the panel: a pending file lookup must not
+    // land afterward and close the Apply preview via show().
+    bumpFileNav();
+    setFileReveal(null);
     setApplyOpen(true);
     columns.forward('turn');
     // Opening the apply view takes a fresh preview: the folder may have
@@ -2459,6 +2636,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           live={dataSource.subscribe ? liveTurns[sessionView.id] : undefined}
           selectedTurn={selectedTurn}
           onSelectTurn={clickTurn}
+          onOpenFile={onOpenFile}
           level={shownLevel}
           panelOpen={panelOpen}
           agentName={nameOf(sessionView.agent)}
@@ -2532,7 +2710,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           error={shownPreview?.error}
           apply={
             dataSource.applyWorkspace && sessionView?.workspace
-              ? (turn: string) => dataSource.applyWorkspace!(sessionView.workspace!, turn)
+              ? (turn: string) => workspaceAction(() => dataSource.applyWorkspace!(sessionView.workspace!, turn))
               : undefined
           }
           readOutcome={
@@ -2564,7 +2742,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           discard={
             // Discard drops a copy's changes; a direct session has none.
             sessionView?.sandbox && sessionView?.workspace && dataSource.discardWorkspace
-              ? () => dataSource.discardWorkspace!(sessionView.workspace!)
+              ? () => workspaceAction(() => dataSource.discardWorkspace!(sessionView.workspace!))
               : undefined
           }
           onDiscarded={(dropped) => {
@@ -2575,7 +2753,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
             // Update merges the person's folder into the copy; a direct
             // session has no copy to update.
             sessionView?.sandbox && sessionView?.workspace && dataSource.updateWorkspace
-              ? (mode?: 'merge') => dataSource.updateWorkspace!(sessionView.workspace!, mode)
+              ? (mode?: 'merge') => workspaceAction(() => dataSource.updateWorkspace!(sessionView.workspace!, mode))
               : undefined
           }
           lastUpdate={sessionView?.workspace ? lastUpdates[sessionView.workspace] ?? null : null}
@@ -2599,6 +2777,18 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         onSelectTurn={selectTurnLevel}
         onSelectCall={selectCall}
         onOpenEvent={openEvent}
+        onOpenFile={onOpenFile}
+        revealFile={fileReveal}
+        onRevealFile={clearFileReveal}
+        changesError={
+          fileError &&
+          selectedTurn &&
+          fileError.sessionId === selectedTurn.sessionId &&
+          fileError.turnId === selectedTurn.id &&
+          fileError.rev === turnPanelRev(selectedTurn.id)
+            ? fileError.message
+            : undefined
+        }
         loadContext={loadContext}
         loadTurn={loadTurn}
         live={!!dataSource.subscribe}

@@ -4,7 +4,7 @@ import { turnAtWork } from '../data/turnState';
 import { addedContext, CallGroup, callFailed, turnNotes } from '../data/turns';
 import { Level, ToolCallPair, Turn, TurnDetail } from '../types';
 import { clip, formatDuration, formatTime, toolInputSummary, toolStateClass, toolStateLabel } from '../utils/format';
-import { Markdown } from './Markdown';
+import { FileBase, FileClick, Markdown } from './Markdown';
 import { Session, STATE } from '../words';
 import { ContextTab, LoadContext } from './ContextTab';
 import { Cost } from './Cost';
@@ -20,14 +20,16 @@ interface CallPanelProps {
   onLevel?: (level: Level) => void;
   // Opens one of the tool calls in its turn's Events tab.
   onOpenEvent?: (turn: Turn, eventId: string) => void;
+  // A click on a local file in this call's reply.
+  onOpenFile?: (turn: Turn, base: FileBase, file: FileClick) => void;
+  // Where the reply's file links point.
+  files: FileBase;
   // Reads a call's stored request; left out when the source keeps none.
   loadContext?: LoadContext;
   // The session's turns, to name the turn a replayed history came from.
   turns?: { id: string; turnNumber: number; detail?: TurnDetail }[];
   // Reads one turn's events (of this turn's session), for the Context tab.
   loadTurn?: (sessionId: string, turnId: string) => Promise<TurnDetail | null>;
-  // The session's workspace, which names its copy in a reply's file links.
-  workspace?: string;
   onClose?: () => void;
 }
 
@@ -40,7 +42,7 @@ function toolOutcome({ requested, completed }: ToolCallPair, running: boolean) {
 
 // The model call level: one request and its reply, from the call's
 // model.requested and model.responded pair.
-export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, onLevel, onOpenEvent, loadContext, turns, loadTurn, workspace, onClose }) => {
+export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, onLevel, onOpenEvent, onOpenFile, files, loadContext, turns, loadTurn, onClose }) => {
   const req = call.pair.requested;
   const res = call.pair.responded;
   const usage = res?.usage;
@@ -126,7 +128,11 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                 <div className="sub-h first">Text</div>
                 {typeof res.text === 'string' && res.text !== '' ? (
                   <div className="m-agent md-reply result-md">
-                    <Markdown text={res.text} files={{ session: turn.sessionId, workspace, folder: turn.folder }} />
+                    <Markdown
+                      text={res.text}
+                      files={files}
+                      onFile={onOpenFile ? (file) => onOpenFile(turn, files, file) : undefined}
+                    />
                   </div>
                 ) : (
                   <p className="dim">No text yet.</p>

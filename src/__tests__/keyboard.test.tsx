@@ -113,7 +113,7 @@ describe('keyboard', () => {
     const turn = (await session()).turnsList[0];
     const call = callGroups(turn.detail!).groups[0];
     const onOpenEvent = vi.fn();
-    const r = await render(<CallPanel turn={turn} call={call} tab="reply" onTab={() => undefined} onOpenEvent={onOpenEvent} />);
+    const r = await render(<CallPanel turn={turn} call={call} files={{ session: turn.sessionId }} tab="reply" onTab={() => undefined} onOpenEvent={onOpenEvent} />);
     const b = expectKeyboardButton(r.container.querySelectorAll('#d-body table.asked tr.ev')[1]?.querySelector('button'));
     await click(b);
     expect(onOpenEvent).toHaveBeenCalledTimes(1);
