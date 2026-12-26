@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import type { FootProps } from './ColumnFoot';
 import { ColHead, PageFrame } from './PageFrame';
-import { follow } from '../page';
+import { useHash } from '../page';
 import { MachinesProps, useMachines } from './MachinesTab';
 
 // The Machines page (/machines): what runs turns, and what is waiting to run.
@@ -23,35 +23,14 @@ interface MachinesPageProps extends FootProps {
 }
 
 export const MachinesPage: React.FC<MachinesPageProps> = ({ machines, ...foot }) => {
-  const [view, setViewState] = useState<View>(() => viewOf(window.location.hash));
-  useEffect(() => {
-    const onHash = () => setViewState(viewOf(window.location.hash));
-    window.addEventListener('hashchange', onHash);
-    window.addEventListener('popstate', onHash);
-    return () => {
-      window.removeEventListener('hashchange', onHash);
-      window.removeEventListener('popstate', onHash);
-    };
-  }, []);
-  const setView = (v: View) => {
-    setViewState(v);
-    const hash = v === 'queue' ? '#queue' : '';
-    if (window.location.hash !== hash) window.history.replaceState(null, '', `${window.location.pathname}${hash}`);
-  };
+  const [hash, setHash] = useHash();
+  const view = viewOf(hash);
   const mv = useMachines(machines);
 
-  const list = VIEWS.map(([v, name]) => (
-    <a
-      key={v}
-      href={v === 'queue' ? '/machines#queue' : '/machines'}
-      className={`prow pick${view === v ? ' on' : ''}`}
-      data-part={v}
-      aria-current={view === v}
-      onClick={follow(() => setView(v))}
-    >
-      <span className="pr-n">{name}</span>
-    </a>
-  ));
+  const list = VIEWS.map(([v, name]) => {
+    const to = v === 'queue' ? '#queue' : '';
+    return { id: v, name, href: `/machines${to}`, on: view === v, open: () => setHash(to) };
+  });
 
   let main: React.ReactNode;
   let side: React.ReactNode;

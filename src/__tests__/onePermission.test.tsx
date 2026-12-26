@@ -354,6 +354,21 @@ describe('an agent added from a package', () => {
   };
   const PACKED = { kind: 'agent', package: 'builder', title: 'Builder', summary: 'Builds.', version: 1, source: 'builtin', needs: {} };
 
+  it('shows the lines its key got on the Packages page, where the add leaves you', async () => {
+    service((call) => {
+      if (call === 'GET /openapi.json') return json(PACKS);
+      if (call === 'GET /packages') return json({ packages: [PACKED] });
+      if (call === 'GET /integrations') return json({ integrations: [] });
+      if (call === 'POST /agents') return json({ ...BUILDER, id: 'a_new', mode: 'copy', policy: COPY_LINES }, 201);
+      return undefined;
+    });
+    const c = await open('/packages');
+    await click(c.querySelector('[data-package="agent/builder"] .pkg-add'));
+    await flushTurns();
+    expect(window.location.pathname).toBe('/packages');
+    expect(c.querySelector('.agent-saved')!.textContent).toContain('May not change permissions');
+  });
+
   it('shows the lines its key got though its page was left before the answer, and moves nobody', async () => {
     let answer: (r: Response) => void = () => undefined;
     service((call) => {
@@ -364,7 +379,7 @@ describe('an agent added from a package', () => {
       return undefined;
     });
     const c = await open('/packages');
-    await click(c.querySelector('[data-package="agent/builder"] .act-add'));
+    await click(c.querySelector('[data-package="agent/builder"] .pkg-add'));
     await back('/settings');
     await act(async () => answer(json({ ...BUILDER, id: 'a_new', mode: 'copy', policy: COPY_LINES }, 201)));
     await flushTurns();

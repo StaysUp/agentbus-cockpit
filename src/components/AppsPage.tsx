@@ -10,7 +10,8 @@ import { PageFrame } from './PageFrame';
 import { Row, Rows } from './Row';
 import { ReadError, useRead } from './SecretField';
 
-// The Apps page (/apps): the apps AgentBus serves to agents, our reusable
+// The Programs sub-panel of Packages (/apps; the API calls one a tool, the
+// code an app): the ones AgentBus serves to agents, our reusable
 // capabilities and the person's own, one row each. The list carries facts
 // only: an app's description and its definition, written for agents, open in
 // the right pane. "+ New" adds a custom app. There is no Remove until apps
@@ -52,9 +53,9 @@ export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot 
     <>
       <ReadError error={error} onAgain={reload} />
       {!apps && !error && <Loading />}
-      {apps?.length === 0 && <p className="empty">No apps.</p>}
+      {apps?.length === 0 && <p className="empty">No programs.</p>}
       {!!apps?.length && (
-        <Rows label="Apps" columns={['Runs on']}>
+        <Rows label="Programs" columns={['Runs on']}>
           {apps.map((a) => (
             <Row
               key={a.name}
@@ -75,9 +76,9 @@ export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot 
     <>
       <PageFrame
         {...foot}
-        title="Apps"
+        title="Programs"
         current="apps"
-        action={<NewButton className="apps-add" label="New app" onClick={() => setAdding(true)} />}
+        action={<NewButton className="apps-add" label="New program" onClick={() => setAdding(true)} />}
         main={main}
         side={
           shown && (
@@ -139,8 +140,8 @@ const NewApp: React.FC<{ add: AppsApi['addApp']; onAdded: (a: AppDef) => void; o
     );
   };
   return (
-    <Dialog title="New app" onClose={onClose} busy={busy} onSubmit={submit} className="agents-dialog agent-form app-new">
-      <textarea className="pg-text apps-text" aria-label="App definition" rows={14} spellCheck={false} disabled={busy} value={text} onChange={(e) => setText(e.target.value)} />
+    <Dialog title="New program" onClose={onClose} busy={busy} onSubmit={submit} className="agents-dialog agent-form app-new">
+      <textarea className="pg-text apps-text" aria-label="Program definition" rows={14} spellCheck={false} disabled={busy} value={text} onChange={(e) => setText(e.target.value)} />
       {error && (
         <Notice kind="error" className="apps-add-err">
           {error}

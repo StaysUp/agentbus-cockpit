@@ -51,10 +51,24 @@ describe('one look', () => {
     // spot picks another row. The pane is beside the list from 901px up.
     const blocks = [...css.matchAll(/@media ([^{\n]*)\{\n([\s\S]*?)\n\}/g)].map((m) => [m[1].trim(), m[2]]);
     const where = (s: string) => blocks.filter(([, b]) => b.includes(s)).map(([q]) => q);
-    expect(where('.pg-main:not(.wide) .rows.cols .row-d')).toEqual(['(min-width: 901px)']);
+    expect(where('.pg-main:not(.wide) .rows.cols:not(.rn-machines) :is(.row-d')).toEqual(['(min-width: 901px)']);
     expect(where('.rows.cols.many > .row {')).toEqual(['(max-width: 900px)']);
     const outside = css.replace(/@media [^{\n]*\{\n[\s\S]*?\n\}/g, '');
     expect(outside).not.toMatch(/:not\(\.wide\) \.rows|\.rows\.cols\.many|@container/);
+  });
+
+  it('an open machine hides none of the list, so turns at once stays where it is set', () => {
+    // Every rule that hides values beside the pane leaves the machines out.
+    const hides = css.split('\n').filter((l) => l.includes('.pg-main:not(.wide) .rows.cols'));
+    expect(hides.length).toBeGreaterThan(0);
+    for (const l of hides) expect(l).toContain('.rows.cols:not(.rn-machines)');
+  });
+
+  it("an agent's icon is as tall as its name and the line under it, and a number box has one width", () => {
+    expect(css).toMatch(/\.row\.agent \{ --ic: calc\(1\.25rem \+ 2px \+ 1\.3 \* var\(--fs-s\)\); \}/);
+    expect(css).toMatch(/\.row-ic \{[^}]*width: var\(--ic\); height: var\(--ic\);/);
+    const widths = [...css.matchAll(/^[^{\n]*(?:\.pg-num|\.rn-approve input)[^{\n]*\{[^}]*?\bwidth: ([^;]+);/gm)].map((m) => m[1]);
+    expect(widths).toEqual(['8rem', '8rem']);
   });
 
   it('every list row takes the shared class', () => {

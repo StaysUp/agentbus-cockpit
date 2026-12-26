@@ -147,7 +147,7 @@ export const CommandsTable: React.FC<{
   const cols = onStop ? 4 : 3;
   return (
     <>
-      <div className="sub-h">Commands</div>
+      <h2 className="pg-ctl-h">Commands</h2>
       <table className="grid rn-commands" aria-label="Commands">
         <thead>
           <tr>

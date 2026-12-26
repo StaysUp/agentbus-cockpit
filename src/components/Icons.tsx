@@ -22,6 +22,7 @@ import {
   Folder,
   Info,
   LayoutGrid,
+  Library,
   KeyRound,
   Lock,
   LogIn,
@@ -112,7 +113,7 @@ export const MapIcon: React.FC = () => <Network size={14} strokeWidth={1.8} aria
 // Navigation icons for the left column's foot nav.
 export const CockpitNavIcon = Monitor;
 export const MachinesNavIcon = Server;
-export const AgentsNavIcon = Bot;
+export const LibraryNavIcon = Library;
 export const KeysNavIcon = KeyRound;
 export const PackagesNavIcon = Package;
 export const SettingsNavIcon = Settings;
