@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   actsAs,
+  alsoMayNot,
   ApiKey,
   ApiKeysApi,
   CostRow,
@@ -16,6 +17,7 @@ import {
   mayDo,
   Narrow,
   NARROWS,
+  offExcept,
   policyParts,
   policyText,
   policyWords,
@@ -179,7 +181,7 @@ const flat = (nodes: KeyNode[], depth = 0): { k: ApiKey; depth: number }[] => no
 const TAG = 'This cockpit';
 
 const keyInHash = () => KEY_ID.exec(window.location.hash)?.[0] ?? null;
-const notListed = (id: string) => `The key ${id} is not in the list: it was revoked, or your key may not read it.`;
+export const notListed = (id: string) => `The key ${id} is not in the list: it was revoked, or your key may not read it.`;
 
 export const ApiKeysPage: React.FC<
   FootProps & {
@@ -658,8 +660,9 @@ export interface AgentKeyRead {
   // The name of the key above it.
   above?: string;
   error: string | null;
-  // Reads again. Rejects when it cannot.
-  again: () => Promise<void>;
+  // Reads again: the key, undefined when it is not listed. Rejects when it
+  // cannot, and then holds no key: what was read before may be old.
+  again: () => Promise<ApiKey | undefined>;
   setKey: (k: ApiKey) => void;
 }
 
@@ -669,19 +672,26 @@ export function useAgentKey(api: ApiKeysApi | undefined, keyId: string | undefin
   const [error, setError] = useState<string | null>(null);
   const [offered, setOffered] = useState<boolean | null>(null);
   const again = useCallback(async () => {
-    if (!api) return;
-    const [l, m] = await Promise.all([api.list(), api.me()]);
-    setAll(l);
-    setMe(m);
-    setError(null);
-  }, [api]);
+    if (!api) return undefined;
+    try {
+      const [l, m] = await Promise.all([api.list(), api.me()]);
+      setAll(l);
+      setMe(m);
+      setError(null);
+      return l.find((x) => x.id === keyId);
+    } catch (e) {
+      setAll(null);
+      setError((e as Error).message);
+      throw e;
+    }
+  }, [api, keyId]);
   useEffect(() => {
     let live = true;
     api?.offered().then(
       (yes) => {
         if (!live) return;
         setOffered(yes);
-        if (yes) again().catch((e: Error) => live && setError(e.message));
+        if (yes) again().catch(() => undefined);
       },
       () => live && setOffered(false),
     );
@@ -703,15 +713,18 @@ export function useAgentKey(api: ApiKeysApi | undefined, keyId: string | undefin
 }
 
 // An agent's key in its form: one row that says what it holds. Its pencil opens
-// four switches and the lines themselves, two views of one value the form works
-// out and saves. What it costs is on the API keys page.
+// four switches with, in words, each line they do not stand for, and the lines
+// themselves: two views of one value the form works out and saves. A key with an
+// allow list has its lines alone. What it costs is on the API keys page.
 export const AgentKey: React.FC<{
   at: AgentKeyRead;
   keyId?: string;
   lines: FormLines;
   onMay: (action: Narrow, may: boolean) => void;
   onText: (text: string) => void;
-}> = ({ at, keyId, lines, onMay, onText }) => {
+  // The error the form shows already.
+  said?: string | null;
+}> = ({ at, keyId, lines, onMay, onText, said }) => {
   const [open, setOpen] = useState(false);
   const [asText, setAsText] = useState(false);
   const labelId = useId();
@@ -722,40 +735,56 @@ export const AgentKey: React.FC<{
   const policy = 'policy' in lines ? lines.policy : null;
   // Why the text is no lines yet: under the text while that shows, else here.
   const why = 'why' in lines ? lines.why : undefined;
-  const line = missing ? (at.read ? notListed(keyId) : at.error ? undefined : 'Loading…') : fixed ? policyWords(undefined).join(' ') : policy ? keyLine(policy, at.above) : open && asText ? undefined : why;
+  const switches = hasSwitches(policy ?? lines.under);
+  const textShown = asText || !switches;
+  const also = policy ? alsoMayNot(policy) : '';
+  const line = missing ? (at.read ? notListed(keyId) : at.error ? 'Its lines could not be read.' : 'Loading…') : fixed ? policyWords(undefined).join(' ') : policy ? keyLine(policy, at.above) : open && textShown ? undefined : why;
   return (
     <>
       <Rows label="Its key" className="sign-in-row agent-key">
         <Row name="Its key" line={line} actions={!fixed && <RowAction act="edit" name="its key" open={open} onClick={() => setOpen((v) => !v)} />}>
           {open && !fixed && (
             <>
-              <fieldset className="ad-set" aria-labelledby={labelId}>
-                <div className="nd-field">
-                  <FieldLabel name="May" id={labelId} />
-                  <span className="nd-note">Never more than {at.above ?? 'the key above it'} may.</span>
-                </div>
-                {NARROWS.map((n) => (
-                  <div className="nd-field" key={n.action}>
-                    <Switch
-                      name={`may-${n.action}`}
-                      label={n.label}
-                      on={!!policy && mayDo(policy, n.action)}
-                      disabled={!policy || !hasSwitches(policy)}
-                      onChange={(may) => onMay(n.action, may)}
-                    />
-                    <span className="nd-note">{n.what}</span>
+              {switches && (
+                <>
+                  <fieldset className="ad-set" aria-labelledby={labelId}>
+                    <div className="nd-field">
+                      <FieldLabel name="May" id={labelId} />
+                      <span className="nd-note">Never more than {at.above ?? 'the key above it'} may.</span>
+                    </div>
+                    {NARROWS.map((n) => {
+                      const except = policy && offExcept(policy, n.action);
+                      return (
+                        <div className="nd-field" key={n.action}>
+                          <Switch name={`may-${n.action}`} label={n.label} on={!!policy && mayDo(policy, n.action)} disabled={!policy} onChange={(may) => onMay(n.action, may)} />
+                          <span className="nd-note">{n.what}</span>
+                          {except && <span className="nd-note key-except">Off, except {except}.</span>}
+                        </div>
+                      );
+                    })}
+                    {also && <span className="nd-note key-also">Also may not: {also}.</span>}
+                  </fieldset>
+                  <div>
+                    <Button kind="link" className="key-lines" aria-expanded={asText} onClick={() => setAsText((v) => !v)}>
+                      {asText ? 'Hide lines' : 'Edit lines'}
+                    </Button>
                   </div>
-                ))}
-              </fieldset>
-              <div>
-                <Button kind="link" className="key-lines" aria-expanded={asText} onClick={() => setAsText((v) => !v)}>
-                  {asText ? 'Hide lines' : 'Edit lines'}
-                </Button>
-              </div>
-              {asText && (
+                </>
+              )}
+              {textShown && (
                 <label>
                   <FieldLabel name="Its own lines" />
-                  <textarea name="lines" rows={7} value={lines.text} onChange={(e) => onText(e.target.value)} spellCheck={false} />
+                  <textarea
+                    name="lines"
+                    rows={7}
+                    value={lines.text}
+                    onChange={(e) => {
+                      // It stays while typed in, whatever the text comes to.
+                      setAsText(true);
+                      onText(e.target.value);
+                    }}
+                    spellCheck={false}
+                  />
                   {why && <span className="nd-note">{why}</span>}
                 </label>
               )}
@@ -763,7 +792,7 @@ export const AgentKey: React.FC<{
           )}
         </Row>
       </Rows>
-      {at.error && (
+      {at.error && at.error !== said && (
         <Notice kind="error">
           <WithCode text={at.error} />
         </Notice>

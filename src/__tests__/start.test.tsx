@@ -2750,7 +2750,8 @@ describe('New session: the machine, then a folder on it', () => {
       return real.call(this);
     });
     const { r, dialog } = await openDialog(svc);
-    expect(dialog.querySelector('.nd-machines')?.textContent).toBe('The machines could not be read, so no folder is listed. the store is busy Try again');
+    expect(dialog.querySelector('.nd-machines')?.textContent).toBe('The machines could not be read, so no folder is listed. the store is busy. Try again');
+    expect((dialog.querySelector('.nd-browse') as HTMLButtonElement).disabled).toBe(true);
     expect(picks(dialog)).toEqual([]);
     expect(dialog.querySelector('.nd-folders .loading')).toBeNull();
     expect(dialog.textContent).not.toContain('A folder on');
@@ -2760,6 +2761,7 @@ describe('New session: the machine, then a folder on it', () => {
     await click(dialog.querySelector('.nd-retry'));
     await settle();
     expect(dialog.querySelector('.nd-machines')).toBeNull();
+    expect((dialog.querySelector('.nd-browse') as HTMLButtonElement).disabled).toBe(false);
     expect(picks(dialog)).toEqual(['app']);
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('/work/new');
     r.unmount();

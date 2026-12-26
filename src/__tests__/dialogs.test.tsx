@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
-import { ConfirmDialog } from '../components/Dialog';
+import { ConfirmDialog, DialogBody } from '../components/Dialog';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { FolderInfo, foldersToOffer } from '../data/folders';
 import { Harness, SavedAgent } from '../types';
@@ -67,6 +67,24 @@ const sessionDialog = () =>
   render(<NewSessionDialog loadAgents={async () => AGENTS} loadHarnesses={async () => HARNESSES} onStart={async () => {}} onClose={() => {}} folders={[{ ref: 'fld_1', name: 'app' }]} />);
 
 const textFields = () => [...document.querySelectorAll<HTMLInputElement>('.new-dialog input[type="text"]')];
+
+it('draws the line above the buttons only while there is more of the fields below', async () => {
+  let tell: (seen: { isIntersecting: boolean }[]) => void = () => undefined;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(f: typeof tell) { tell = f; }
+    observe() {}
+    disconnect() {}
+  });
+  const r = await render(<DialogBody>fields</DialogBody>);
+  const box = r.container.querySelector('.nd-scroll')!;
+  expect(box.className).toBe('nd-scroll');
+  await act(async () => tell([{ isIntersecting: false }]));
+  expect(box.className).toBe('nd-scroll more');
+  await act(async () => tell([{ isIntersecting: false }, { isIntersecting: true }]));
+  expect(box.className).toBe('nd-scroll');
+  r.unmount();
+  vi.unstubAllGlobals();
+});
 
 describe('both dialogs', () => {
   it('every text field has a placeholder', async () => {

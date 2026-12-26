@@ -6,7 +6,7 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
-import { ApiKey, ApiKeysApi, COPY_LINES, KeyPolicy, linesNow, mayDo, samePolicy, withCopyLines, withMay, withNoBox } from '../data/apiKeys';
+import { alsoMayNot, ApiKey, ApiKeysApi, COPY_LINES, hasSwitches, offExcept, KeyPolicy, linesNow, mayDo, samePolicy, withCopyLines, withMay, withNoBox } from '../data/apiKeys';
 import { AgentPackage } from '../data/packages';
 import { Harness, SavedAgent } from '../types';
 import { choose, click, flushTurns, openMore, render, unmountAll } from './helpers';
@@ -17,7 +17,8 @@ const SIGNIN: ApiKey = { id: 'key_00000000000000ee', name: 'cockpit, Chrome, Dec
 const OWN: ApiKey = { id: 'key_00000000000000dd', name: 'Writer', policy: { forbid: [{ action: 'send' }] }, version: 2, made_by: ROOT.id, inherits: [ROOT.id], agent: 'a_0123456789abcdef' };
 const WRITER = { id: 'a_0123456789abcdef', name: 'Writer', harness: 'claude', access: 'subscription', key_id: OWN.id } as SavedAgent;
 
-const PKG_LINES: KeyPolicy = { allow: [{ action: 'read' }, { action: 'write' }], forbid: [{ action: 'permissions', except: ['createAgent'] }] };
+const PKG_LINES: KeyPolicy = { forbid: [{ action: 'permissions', except: ['createAgent'] }, { action: 'write', on: 'Integration::*' }] };
+const ALLOWS: KeyPolicy = { allow: [{ action: 'read' }, { action: 'createAgent' }], forbid: [{ action: 'permissions', except: ['createAgent'] }] };
 const PKG: AgentPackage = { kind: 'agent', package: 'lead', version: 1, spec: { name: 'Lead', harness: 'claude', access: 'subscription', mode: 'copy', description: 'Leads.' }, needs: { policy: PKG_LINES } };
 
 function keys(own: Partial<ApiKey> = {}, offered = true) {
@@ -51,6 +52,8 @@ async function form(api: ApiKeysApi, edit?: SavedAgent, pkg = PKG) {
     flip: (level: string) => click(q(`[name="may-${level}"]`)),
     off: () => [...c.querySelectorAll('[name^="may-"][aria-checked="false"]')].map((x) => x.getAttribute('name')!.slice(4)),
     foot: (sel: string) => q(`.nd-foot ${sel}`)?.textContent,
+    // Shows the lines: a key with an allow list shows them at once.
+    lines: async () => q('.key-lines') && click(q('.key-lines')),
     text: () => q('.agent-key [name="lines"]') as HTMLTextAreaElement,
     type: (value: string) =>
       act(async () => {
@@ -84,7 +87,7 @@ describe("a new agent's key", () => {
     await copy.save();
     const pack = await form(keys());
     await choose(pack.c, 'from', 'package:lead');
-    expect(pack.line()).toBe('Allows only: read and write. May not change permissions (except create agent).');
+    expect(pack.line()).toBe('May not change permissions (except create agent) or write on every integration.');
     await pack.save();
     const box = await form(keys());
     await box.press('[name="box"]');
@@ -130,7 +133,7 @@ describe("a new agent's key", () => {
       await f.flip('write');
       if (first === 'switch') await choose(f.c, 'from', 'package:lead');
       await f.save();
-      expect(sentPolicy(f)).toEqual({ allow: PKG_LINES.allow, forbid: [...PKG_LINES.forbid!, { action: 'write' }] });
+      expect(sentPolicy(f)).toEqual({ forbid: [...PKG_LINES.forbid!, { action: 'write' }] });
       unmountAll();
     }
   });
@@ -165,14 +168,14 @@ describe("a new agent's key", () => {
     await choose(f.c, 'from', 'package:lead');
     await f.press('[name="box"]');
     await f.save();
-    expect(sentPolicy(f)).toEqual({ allow: PKG_LINES.allow, forbid: [{ action: 'permissions', except: ['createAgent', 'box'] }] });
+    expect(sentPolicy(f)).toEqual({ forbid: [{ action: 'permissions', except: ['createAgent', 'box'] }, PKG_LINES.forbid![1]] });
   });
 
   it('starts Edit lines from the lines it would get, so taking one out is a choice', async () => {
     const f = await form(keys());
     await f.press('[data-mode="copy"]');
     await f.open();
-    await click(f.c.querySelector('.key-lines'));
+    await f.lines();
     expect(JSON.parse(f.text().value)).toEqual({ forbid: COPY_LINES });
     await f.type('{"forbid": [{"action": "permissions"}]}');
     await f.save();
@@ -182,7 +185,7 @@ describe("a new agent's key", () => {
   it('sends nothing while the lines are not JSON, and says why with the row closed', async () => {
     const f = await form(keys());
     await f.open();
-    await click(f.c.querySelector('.key-lines'));
+    await f.lines();
     await f.type('{"forbid": [');
     expect((f.c.querySelector('[name="may-send"]') as HTMLButtonElement).disabled).toBe(true);
     await f.open();
@@ -200,15 +203,14 @@ describe("a new agent's key", () => {
 
 describe("the key of an agent on edit", () => {
   const HELD: KeyPolicy = {
-    allow: [{ action: 'read' }, { action: 'write' }, { action: 'send', on: 'Integration::slack' }],
     forbid: [{ action: 'startTurn', on: 'Agent::Boss' }, { action: 'send' }, { action: 'delete', on: 'Session::s1' }, { action: 'permissions', except: ['createAgent'] }],
   };
 
-  it('shows its own lines, with a switch off for each level a line takes, or its allow list leaves out', async () => {
+  it('shows its own lines, with a switch off for each level a line takes', async () => {
     const f = await form(keys({ policy: HELD }), WRITER);
     expect(f.line()).toContain('May not start turn on agent Boss, send, delete on session s1');
     await f.open();
-    expect(f.off()).toEqual(['permissions', 'send', 'delete']);
+    expect(f.off()).toEqual(['permissions', 'send']);
   });
 
   it('sends back every line it did not change, with the version it read, before the agent', async () => {
@@ -218,7 +220,7 @@ describe("the key of an agent on edit", () => {
     await f.flip('send');
     await f.flip('write');
     await f.save();
-    expect(api.update).toHaveBeenCalledWith(OWN.id, 7, { allow: HELD.allow, forbid: [HELD.forbid![0], HELD.forbid![2], HELD.forbid![3], { action: 'write' }] });
+    expect(api.update).toHaveBeenCalledWith(OWN.id, 7, { forbid: [HELD.forbid![0], HELD.forbid![2], HELD.forbid![3], { action: 'write' }] });
     expect(f.put).toHaveBeenCalledTimes(1);
     expect(f.put.mock.calls[0][1]).not.toHaveProperty('policy');
     expect(api.update.mock.invocationCallOrder[0]).toBeLessThan(f.put.mock.invocationCallOrder[0]);
@@ -348,25 +350,33 @@ describe('More', () => {
 });
 
 describe('the lines, by themselves', () => {
-  it('a switch adds and removes the lines of its level on anything, and no other', () => {
-    const p: KeyPolicy = { forbid: [{ action: 'send', on: 'Integration::slack' }, { action: 'permissions', except: ['createAgent'] }] };
+  it('a switch takes out the lines of its level on anything, or leaves one, and touches no other', () => {
+    const p: KeyPolicy = { forbid: [{ action: 'permissions', except: ['createAgent'] }, { action: 'send', on: 'Integration::slack' }] };
     expect(mayDo(p, 'send')).toBe(true);
     expect(mayDo(p, 'permissions')).toBe(false);
-    const less = withMay(p, 'send', false, false);
-    expect(less).toEqual({ forbid: [...p.forbid!, { action: 'send' }] });
-    expect(withMay(less, 'send', true, false)).toEqual(p);
-    expect(withMay(p, 'permissions', true, false)).toEqual({ forbid: [p.forbid![0]] });
-    // Off is all of it, also over a line that skips some.
-    expect(withMay(p, 'permissions', false, false)).toEqual({ forbid: [...p.forbid!, { action: 'permissions' }] });
-    expect(withMay({ forbid: [{ action: 'send' }] }, 'send', true, false)).toEqual({});
+    expect(withMay(p, 'send', false, false)).toEqual({ forbid: [...p.forbid!, { action: 'send' }] });
+    expect(withMay(withMay(p, 'send', false, false), 'send', true, false)).toEqual(p);
+    expect(withMay(p, 'permissions', true, false)).toEqual({ forbid: [p.forbid![1]] });
+    expect(withMay(p, 'permissions', false, false)).toEqual({ forbid: [{ action: 'permissions' }, p.forbid![1]] });
+    expect(withMay({ forbid: [...p.forbid!, { action: 'permissions' }] }, 'permissions', false, true)).toEqual({ forbid: [{ action: 'permissions', except: ['box'] }, p.forbid![1]] });
   });
 
-  it('an allow list that leaves a level out has its switch off, and on adds it', () => {
-    const p: KeyPolicy = { allow: [{ action: 'read' }, { action: 'use', on: 'Integration::github' }] };
-    expect(['permissions', 'send', 'delete', 'write'].map((a) => mayDo(p, a as never))).toEqual([false, true, true, true]);
-    expect(withMay(p, 'permissions', false, false)).toEqual(p);
-    expect(withMay(p, 'permissions', true, false)).toEqual({ allow: [...p.allow!, { action: 'permissions' }] });
-    expect(mayDo({ allow: [] }, 'write')).toBe(false);
+  it('an allow list has no switches: one set before still takes away, and never adds', () => {
+    expect(hasSwitches(ALLOWS)).toBe(false);
+    expect(withMay(ALLOWS, 'permissions', true, false)).toEqual(ALLOWS);
+    expect(withMay(ALLOWS, 'send', false, false)).toEqual({ allow: ALLOWS.allow, forbid: [...ALLOWS.forbid!, { action: 'send' }] });
+  });
+
+  it('says what each line does that is not a whole level', () => {
+    const p: KeyPolicy = { forbid: [{ action: 'permissions', except: ['createAgent', 'box'] }, { action: 'applyWorkspace' }, { action: 'write', on: 'Integration::*' }, { action: 'read' }] };
+    expect(offExcept(p, 'permissions')).toBe('create agent');
+    expect(alsoMayNot(p)).toBe('apply workspace, write on every integration, read');
+    // What one line skips and another does not is not allowed.
+    expect(offExcept({ forbid: [...p.forbid!, { action: 'permissions' }] }, 'permissions')).toBe('');
+    // An except that cannot be read is no switch's line, and is still said.
+    const odd = { forbid: [{ action: 'send', except: 'x' }] } as unknown as KeyPolicy;
+    expect(mayDo(odd, 'send')).toBe(true);
+    expect(alsoMayNot(odd)).toBe('{"action":"send","except":"x"}');
   });
 
   it("adds Copy's lines as the service does: only those not held yet", () => {
@@ -391,6 +401,7 @@ describe('the lines, by themselves', () => {
   it('box off takes box out of every permissions line on anything, whatever else it skips', () => {
     const p: KeyPolicy = { forbid: [{ action: 'permissions', except: ['createAgent', 'box'] }, { action: 'permissions', except: ['Box::none'] }, { action: 'permissions', on: 'Key::x', except: ['box'] }] };
     expect(withNoBox(p, false)).toEqual({ forbid: [{ action: 'permissions', except: ['createAgent'] }, { action: 'permissions' }, p.forbid![2]] });
+    expect(withNoBox({ forbid: [{ action: 'permissions', except: ['box'] }, { action: 'permissions' }] }, false)).toEqual({ forbid: [{ action: 'permissions' }] });
   });
 
   it('a typed text is the whole of the lines, and nothing is merged into it', () => {
@@ -442,7 +453,7 @@ describe('the findings of the first review', () => {
     await g.flip('write');
     await g.press('[name="box"]');
     await g.save();
-    expect(sentPolicy(g)).toEqual({ allow: PKG_LINES.allow, forbid: [...PKG_LINES.forbid!, { action: 'write' }] });
+    expect(sentPolicy(g)).toEqual({ forbid: [...PKG_LINES.forbid!, { action: 'write' }] });
   });
 
   it('a line that skips box stays when the box was not touched, also when Mode ends it', async () => {
@@ -460,7 +471,7 @@ describe('the findings of the first review', () => {
     api.update.mockRejectedValueOnce(stale(3));
     const f = await form(api, WRITER);
     await f.open();
-    await click(f.c.querySelector('.key-lines'));
+    await f.lines();
     await f.type(JSON.stringify({ allow: READS.slice(0, 2) }));
     expect(f.c.querySelector('.key-stale')).toBeNull();
     api.list.mockResolvedValue([ROOT, SIGNIN, { ...OWN, version: 3, policy: { allow: [{ action: 'read' }] } }]);
@@ -474,10 +485,52 @@ describe('the findings of the first review', () => {
     expect(f.put).toHaveBeenCalledTimes(1);
   });
 
+  it('Use these ends the notice of a 409, and it speaks of the box only when that was changed', async () => {
+    const api = keys({ policy: {} });
+    api.update.mockRejectedValueOnce(stale(3));
+    const f = await form(api, { ...WRITER, mode: 'direct' });
+    await f.open();
+    await f.lines();
+    await f.type('{"forbid": [{"action": "write"}]}');
+    api.list.mockResolvedValue([ROOT, SIGNIN, { ...OWN, version: 3, policy: { forbid: [{ action: 'permissions' }] } }]);
+    await f.save();
+    await click(f.c.querySelector('.key-under'));
+    expect(f.c.querySelector('.key-stale')).toBeNull();
+    await f.press('[name="box"]');
+    api.update.mockRejectedValueOnce(stale(4));
+    await f.save();
+    expect(f.foot('.key-stale')).toContain('Your change of the box goes on top.');
+  });
+
+  it('a key with an allow list opens its lines, with no switches', async () => {
+    const f = await form(keys({ policy: ALLOWS }), WRITER);
+    await f.open();
+    expect(f.line()).toBe('Allows only: read and create agent. May not change permissions (except create agent).');
+    expect(f.c.querySelector('[role="switch"][name^="may-"], .key-lines, .key-also')).toBeNull();
+    expect(JSON.parse(f.text().value)).toEqual(ALLOWS);
+    // The text stays in place while what is typed is no lines yet.
+    const box = f.text();
+    await f.type('{');
+    expect(f.text()).toBe(box);
+    await f.type('{}');
+    expect(f.text()).toBe(box);
+    expect(f.off()).toEqual([]);
+  });
+
+  it('says under the switches what they do not stand for', async () => {
+    const f = await form(keys({ policy: { forbid: [...PKG_LINES.forbid!, { action: 'applyWorkspace' }] } }), WRITER);
+    await f.open();
+    expect(f.c.querySelector('.key-except')!.textContent).toBe('Off, except create agent.');
+    expect(f.c.querySelector('.key-also')!.textContent).toBe('Also may not: write on every integration, apply workspace.');
+    await f.flip('permissions');
+    expect(f.c.querySelector('.key-except')).toBeNull();
+    expect(f.line()).toBe('May not write on every integration or apply workspace.');
+  });
+
   it('typed lines stay whole when From or Mode changes, and the form says in place of what', async () => {
     const f = await form(keys());
     await f.open();
-    await click(f.c.querySelector('.key-lines'));
+    await f.lines();
     await f.type('{"forbid": [{"action": "send"}]}');
     await f.press('[data-mode="copy"]');
     expect(f.c.querySelector('.key-stale')!.textContent).toBe('The lines you typed are sent in place of these: Keeps everything the keys above it allow. May not change permissions or apply workspace. Use these');
@@ -509,24 +562,47 @@ describe('the findings of the first review', () => {
     const f = await form(api, { ...WRITER, mode: 'direct' });
     await f.press('[data-mode="copy"]');
     expect(f.line()).toBe('May not send, change permissions or apply workspace.');
+    api.list.mockResolvedValue([ROOT, SIGNIN, { ...OWN, version: 3, policy: { forbid: [{ action: 'send' }, ...COPY_LINES] } }]);
     await f.save();
     expect(api.update).not.toHaveBeenCalled();
+    expect(f.onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('a Copy line taken out on that edit is taken out again after the service adds it; when that fails, it says so', async () => {
+  it.each(['read', 'missing', 'write'])('an edit to Copy with a Copy line taken out saves the agent, then the key; when the %s fails it stays open and the next save puts it right', async (what) => {
     const api = keys({ policy: {} });
     const f = await form(api, { ...WRITER, mode: 'direct' });
     await f.press('[data-mode="copy"]');
     await f.open();
     await f.flip('permissions');
     expect(f.line()).toBe('May not apply workspace.');
-    api.list.mockResolvedValue([ROOT, SIGNIN, { ...OWN, version: 4, policy: { forbid: [{ action: 'applyWorkspace' }, { action: 'permissions' }] } }]);
-    api.update.mockImplementationOnce(async (_i, version, policy) => ({ ...OWN, version: version + 1, policy })).mockRejectedValueOnce(new Error('no answer'));
+    const held = { ...OWN, version: 4, policy: { forbid: [{ action: 'permissions' }, { action: 'applyWorkspace' }] } };
+    api.list.mockResolvedValue([ROOT, SIGNIN, held]);
+    if (what === 'read') api.list.mockRejectedValueOnce(new Error('no answer'));
+    else if (what === 'missing') api.list.mockResolvedValueOnce([ROOT, SIGNIN]);
+    else api.update.mockRejectedValueOnce(new Error('no answer'));
     await f.save();
     expect(f.onClose).not.toHaveBeenCalled();
-    expect(f.foot('.agent-half')).toContain('The agent is saved. Its key is not: Keeps everything the keys above it allow. May not apply workspace or change permissions.');
+    expect(f.put).toHaveBeenCalledTimes(1);
+    expect(f.foot('.form-error')).toBe(what === 'missing' ? `The key ${OWN.id} is not in the list: it was revoked, or your key may not read it.` : 'no answer');
+    expect(f.foot('.agent-half')).toBe(what === 'write' ? 'The agent is saved. Its key is not: Keeps everything the keys above it allow. May not change permissions or apply workspace.' : 'The agent is saved. Its key is not.');
+    // It shows no lines it did not read.
+    if (what !== 'write') expect(f.text()).toBeNull();
+    if (what === 'read') expect(f.line()).toBe('Its lines could not be read.');
     await f.save();
     expect(api.update).toHaveBeenLastCalledWith(OWN.id, 4, { forbid: [{ action: 'applyWorkspace' }] });
+    expect(f.onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('an edit to Copy whose key changed elsewhere meanwhile shows it, and does not write over it', async () => {
+    const api = keys({ policy: {} });
+    const f = await form(api, { ...WRITER, mode: 'direct' });
+    await f.press('[data-mode="copy"]');
+    api.list.mockResolvedValue([ROOT, SIGNIN, { ...OWN, version: 5, policy: { forbid: [{ action: 'write' }, { action: 'permissions' }] } }]);
+    await f.save();
+    expect(f.onClose).not.toHaveBeenCalled();
+    expect(f.foot('.key-stale')).toBe('Its lines now, version 5: Keeps everything the keys above it allow. May not write or change permissions. ');
+    await f.save();
+    expect(api.update).not.toHaveBeenCalled();
     expect(f.onClose).toHaveBeenCalledTimes(1);
   });
 

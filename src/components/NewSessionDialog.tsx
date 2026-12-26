@@ -4,7 +4,7 @@ import { agentMode } from '../data/agentMode';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
 import { agentLine } from './AgentsDialog';
 import { Button, FieldLabel, Select } from './Controls';
-import { Dialog, DialogActions } from './Dialog';
+import { Dialog, DialogActions, DialogBody } from './Dialog';
 import { FolderListing } from '../data/folderBrowse';
 import { FolderBrowser } from './FolderBrowser';
 import { CloseIcon, PlusIcon } from './Icons';
@@ -320,7 +320,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   return (
     <>
     <Dialog title={`New ${SESSION}`} onClose={onClose} busy={starting} onSubmit={submit} className="session-dialog">
-      <div className="nd-scroll">
+      <DialogBody>
         <div className="nd-field">
           <FieldLabel name="Agent" />
           <Select
@@ -407,7 +407,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                       small
                       className="nd-browse"
                       aria-label={several ? `Browse for folder ${i + 1}` : 'Browse'}
-                      disabled={starting || !machineOk}
+                      disabled={starting || !machineOk || noMachines}
                       onClick={() => {
                         setActive(i);
                         setBrowsing(i);
@@ -440,7 +440,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           })}
           {noMachines && (
             <Notice kind="error" className="nd-machines">
-              The machines could not be read, so no folder is listed. {machinesError}{' '}
+              The machines could not be read, so no folder is listed. {/[.!?…]$/.test(machinesError!) ? machinesError : `${machinesError}.`}{' '}
               {onRetryMachines && (
                 <Button kind="link" className="nd-retry" onClick={onRetryMachines}>
                   Try again
@@ -489,7 +489,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             autoComplete="off"
           />
         </label>
-      </div>
+      </DialogBody>
       <div className="nd-foot">
         {checking && !error && <div className="nd-note nd-checking">The machine is checking the folder…</div>}
         {error && (

@@ -135,7 +135,14 @@ describe("what a save did to an agent's key", () => {
 
   it("an edit of the mode shows the service's warnings", async () => {
     const words = 'mode: the agent works in a copy now, so its key forbids permissions and applyWorkspace from its next turn';
-    service((call, body) => (call === 'PUT /agents/a_b' ? json({ ...BUILDER, ...body, warnings: [words] }) : undefined));
+    let key = OWN;
+    service((call, body) => {
+      if (call === 'GET /keys') return json({ keys: [ROOT, CI, key] });
+      if (call !== 'PUT /agents/a_b') return undefined;
+      // The service adds Copy's lines as it saves the mode.
+      key = { ...OWN, version: 2, policy: COPY_LINES };
+      return json({ ...BUILDER, ...body, warnings: [words] });
+    });
     const c = await open('/agents');
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
     await openMore(c);

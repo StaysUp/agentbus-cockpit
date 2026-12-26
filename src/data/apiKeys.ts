@@ -198,6 +198,8 @@ function objectWords(on: string): string {
   return /\*/.test(name) ? `every ${type} matching ${name}` : `${type} ${name}`;
 }
 
+const skipWords = (x: string) => (x.includes('::') ? objectWords(x) : actionWords(x));
+
 function ruleWords(r: PolicyRule): string {
   // A line of a shape the cockpit does not know is shown as it is, never left
   // out: a line not shown reads as a line not there.
@@ -209,7 +211,7 @@ function ruleWords(r: PolicyRule): string {
     Object.keys(r).every((k) => k === 'action' || k === 'on' || k === 'except');
   if (!known) return JSON.stringify(r);
   const on = r.on ? ` on ${objectWords(r.on)}` : '';
-  const except = r.except?.length ? ` (except ${r.except.map((x) => (x.includes('::') ? objectWords(x) : actionWords(x))).join(', ')})` : '';
+  const except = r.except?.length ? ` (except ${r.except.map(skipWords).join(', ')})` : '';
   return `${actionWords(r.action)}${on}${except}`;
 }
 
@@ -270,64 +272,65 @@ export const NARROWS = [
 
 export type Narrow = (typeof NARROWS)[number]['action'];
 
-const skips = (r: PolicyRule): string[] => (Array.isArray(r.except) ? r.except : []);
+const skips = (r: PolicyRule): string[] => r.except ?? [];
+// Whether r forbids a whole level: on anything, but for what it skips.
 const onAnything = (r: unknown, action: string): r is PolicyRule =>
-  isObject(r) && r.action === action && Object.keys(r).every((k) => k === 'action' || k === 'except');
+  isObject(r) &&
+  r.action === action &&
+  Object.keys(r).every((k) => k === 'action' || k === 'except') &&
+  (r.except === undefined || (Array.isArray(r.except) && r.except.every((x) => typeof x === 'string')));
 const isBox = (x: string) => x === 'box' || x === 'Box::none';
 
-const readable = (lines: unknown) => lines === undefined || Array.isArray(lines);
-// Lines of a shape the cockpit cannot read have no switches.
-export const hasSwitches = (p: KeyPolicy) => readable(p.allow) && readable(p.forbid);
+// Whether switches can stand for p. An allow list, and a forbid of a shape the
+// cockpit cannot read, are read and changed as lines alone.
+export const hasSwitches = (p: KeyPolicy) => p.allow === undefined && (p.forbid === undefined || Array.isArray(p.forbid));
 
-// Whether an allow list names a level: by its word, or by use, whose calls are
-// filed under every level but permissions.
-const allowNames = (p: KeyPolicy, action: Narrow) =>
-  !Array.isArray(p.allow) || p.allow.some((r) => isObject(r) && (r.action === action || (r.action === 'use' && action !== 'permissions')));
+const levelLines = (p: KeyPolicy, action: Narrow) => (p.forbid ?? []).filter((r) => onAnything(r, action));
 
-// Whether a switch is on: no line forbids its level on anything, whatever that
-// line skips, and an allow list, if there is one, names it.
-export const mayDo = (p: KeyPolicy, action: Narrow): boolean =>
-  allowNames(p, action) && !(Array.isArray(p.forbid) && p.forbid.some((r) => onAnything(r, action)));
+// Whether a switch is on: no line forbids its whole level.
+export const mayDo = (p: KeyPolicy, action: Narrow): boolean => levelLines(p, action).length === 0;
 
-// Whether nothing of a level is left: its bare line is there (the one on
-// permissions may skip box), or an allow list of other levels alone.
-const takenWhole = (p: KeyPolicy, action: Narrow) =>
-  (p.forbid ?? []).some((r) => onAnything(r, action) && skips(r).every((x) => action === 'permissions' && isBox(x))) ||
-  (Array.isArray(p.allow) && p.allow.every((r) => isObject(r) && r.action !== action && (Object.prototype.hasOwnProperty.call(LEVELS, r.action) || (r.action === 'use' && action === 'permissions'))));
+// What a level that is off still allows, in words: what each of its lines
+// skips. The box has its own switch.
+export const offExcept = (p: KeyPolicy, action: Narrow): string => {
+  const [first, ...more] = levelLines(p, action).map(skips);
+  return (first ?? []).filter((x) => !isBox(x) && more.every((m) => m.includes(x))).map(skipWords).join(', ');
+};
+
+// The forbid lines no switch stands for, in words.
+export const alsoMayNot = (p: KeyPolicy): string =>
+  (p.forbid ?? []).filter((r) => !NARROWS.some((n) => onAnything(r, n.action))).map(ruleWords).join(', ');
 
 const withForbid = (p: KeyPolicy, forbid: PolicyRule[]): KeyPolicy => {
   const { forbid: _was, ...rest } = p;
   return forbid.length ? { ...rest, forbid } : rest;
 };
 
-// p with one switch set, and no line of another level touched. Off adds the
-// level's bare line. On takes out the lines that forbid it on anything, and adds
-// it to an allow list that leaves it out. noBox: the agent runs with no box,
-// which is an action of permissions, so that line skips it.
+// p with one switch set, and no other line touched. On takes the level's lines
+// out. Off leaves one, for all of the level; noBox: the agent runs with no box,
+// which is an action of permissions, so that line skips it. Where p has no
+// switches, one set before still takes away and never adds.
 export function withMay(p: KeyPolicy, action: Narrow, may: boolean, noBox: boolean): KeyPolicy {
-  if (!hasSwitches(p) || (may && mayDo(p, action))) return p;
-  if (may) {
-    const out = withForbid(p, (p.forbid ?? []).filter((r) => !onAnything(r, action)));
-    return allowNames(p, action) ? out : { ...out, allow: [...(p.allow ?? []), { action }] };
-  }
-  const out = takenWhole(p, action) ? p : withForbid(p, [...(p.forbid ?? []), { action }]);
-  return action === 'permissions' && noBox ? withNoBox(out, true) : out;
+  if (may ? !hasSwitches(p) : p.forbid !== undefined && !Array.isArray(p.forbid)) return p;
+  const others: PolicyRule[] = (p.forbid ?? []).filter((r) => !onAnything(r, action));
+  if (may) return withForbid(p, others);
+  const at = (p.forbid ?? []).findIndex((r) => onAnything(r, action));
+  const off: PolicyRule = action === 'permissions' && noBox ? { action, except: ['box'] } : { action };
+  others.splice(at < 0 ? others.length : at, 0, off);
+  return withForbid(p, others);
 }
 
 // p for an agent that starts, or stops, running with no box. A forbid on
-// permissions that does not skip box refuses each such turn.
+// permissions that does not skip box refuses each such turn. Lines that come out
+// the same are one.
 export function withNoBox(p: KeyPolicy, noBox: boolean): KeyPolicy {
   if (!Array.isArray(p.forbid)) return p;
-  return {
-    ...p,
-    forbid: p.forbid.map((r) => {
-      if (!onAnything(r, 'permissions') || skips(r).some(isBox) === noBox) return r;
-      if (noBox) return { ...r, except: [...skips(r), 'box'] };
-      const { except: _except, ...bare } = r;
-      const rest = skips(r).filter((x) => !isBox(x));
-      return rest.length ? { ...bare, except: rest } : bare;
-    }),
-  };
+  const forbid = p.forbid.map((r) => {
+    if (!onAnything(r, 'permissions') || skips(r).some(isBox) === noBox) return r;
+    const rest = noBox ? [...skips(r), 'box'] : skips(r).filter((x) => !isBox(x));
+    return rest.length ? { action: r.action, except: rest } : { action: r.action };
+  });
+  return { ...p, forbid: forbid.filter((r, i) => forbid.findIndex((x) => lineText(x) === lineText(r)) === i) };
 }
 
 // The lines the service gives a new agent's key when none are sent: its

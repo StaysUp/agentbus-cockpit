@@ -1,8 +1,8 @@
 import { anySet, ApiKey, ApiKeysApi, BoxSet, isStale, KeyPolicy, linesByDefault, linesNow, NOTHING_SET, policyWords, pressBox, pressMay, samePolicy, SetLines, withCopyLines } from '../data/apiKeys';
-import { AgentKey, useAgentKey } from './ApiKeys';
+import { AgentKey, notListed, useAgentKey } from './ApiKeys';
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Button, buttonClass, Combo, ComboChoice, FieldLabel, Option, Seg, Select, Switch } from "./Controls";
-import { Dialog, DialogActions } from "./Dialog";
+import { Dialog, DialogActions, DialogBody } from "./Dialog";
 import { KeyLinks, Loading, Notice, WithCode } from "./Notice";
 import { accessLabel, harnessName, LOADING, MODE_NOTE, PRODUCT } from "../words";
 import { agentMode, DEFAULT_AGENT_MODE, MODE_WORD } from "../data/agentMode";
@@ -111,6 +111,9 @@ interface FormState {
   half?: "key" | "agent";
   // The agent as a save left it whose key then failed.
   agentSaved?: SavedAgent;
+  // The key could not be read after it changed. was: what it is to hold, when
+  // the form knows. The next save starts by reading it.
+  unread?: { was?: KeyPolicy };
 }
 
 // Whether its turns run with no box: a copy keeps the box.
@@ -511,50 +514,68 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       setError(lines.why);
       return;
     }
-    if (edit?.key_id && anySet(form.lines) && !key.k?.policy && key.offered) {
-      setError(key.k ? policyWords(undefined).join(" ") : (key.error ?? `The key ${edit.key_id} is not in the list.`));
+    if (edit?.key_id && anySet(form.lines) && !key.k?.policy && key.offered && !form.unread) {
+      setError(key.k ? policyWords(undefined).join(" ") : (key.error ?? notListed(edit.key_id)));
       return;
     }
     setBusy(true);
     setError(null);
     setKeyMoved(false);
     let saved: SavedAgent | null = null;
-    const putKey = async (k: ApiKey, policy: KeyPolicy) => {
-      const now = await keys!.update(k.id, k.version ?? 1, policy);
+    // The key as it is now, when that is what it was to be; else null, and the
+    // form shows it, or that it could not be read, for the person to save again.
+    const readKey = async (was?: KeyPolicy): Promise<ApiKey | null> => {
+      let why: string | undefined;
+      const k = await key.again().catch((e: Error) => {
+        why = e.message;
+        return undefined;
+      });
+      setForm((cur) => cur && { ...cur, unread: k?.policy ? undefined : { was } });
+      if (k?.policy && was && samePolicy(k.policy, was)) return k;
+      if (k?.policy) setKeyMoved(true);
+      else setError((cur) => cur ?? why ?? (k ? policyWords(undefined).join(" ") : notListed(edit!.key_id!)));
+      return null;
+    };
+    // Writes k as the form has its lines, if it does not hold them.
+    const writeKey = async (k: ApiKey) => {
+      const next = linesNow(set, k.policy!, box);
+      if (!("policy" in next) || samePolicy(next.policy, k.policy!)) return null;
+      const now = await keys!.update(k.id, k.version ?? 1, next.policy);
       keyWarnings.current = now.warnings ?? [];
       key.setKey(now);
-      return now.policy ?? policy;
+      return now.policy ?? next.policy;
     };
     try {
-      // The key first: a change it refuses leaves the agent as it was.
-      if (key.k?.policy && wanted && !samePolicy(wanted, key.k.policy)) {
-        const over = heldLines(await putKey(key.k, wanted));
-        // It holds them now: a save of the agent that fails sends them once.
-        setForm((cur) => cur && { ...cur, half: "key", boxWas: { noBox: cur.noBox, mode: cur.mode }, lines: "text" in cur.lines ? { ...cur.lines, over } : cur.lines });
+      let k = key.k;
+      if (form.unread || form.half === "agent") {
+        k = (await readKey(k?.policy ?? form.unread?.was)) ?? undefined;
+        if (!k) return;
       }
-      if (editing) {
-        const put = await updateAgent(editing, fields(form));
-        // A Copy line the person took out is back on the key now.
-        if (toCopy && key.k?.policy && wanted && !samePolicy(withCopyLines(wanted), wanted)) {
-          setForm((cur) => cur && { ...cur, half: "agent", agentSaved: put, boxWas: { noBox: cur.noBox, mode: cur.mode } });
-          const k = (await keys!.list()).find((x) => x.id === edit!.key_id);
-          if (k) key.setKey(k);
-          if (!k?.policy || !samePolicy(k.policy, withCopyLines(wanted))) throw new Error("Its key changed elsewhere meanwhile.");
-          await putKey(k, wanted);
-          // What the service said of the mode was of the lines just taken out.
-          saved = { ...put, warnings: put.warnings?.filter((w) => !w.startsWith("mode: ")) };
-        } else saved = put;
-      } else {
+      if (!editing) {
         const body = pkg ? fromPackageBody(pkg, fields(form)) : fields(form);
         // A sent policy takes the place of the default lines, whole.
         saved = await createAgent(wanted ? { ...body, policy: wanted } : body);
+      } else if (toCopy && k?.policy) {
+        // The agent first: the service adds Copy's lines to its key as it saves
+        // it, and one of them may be a line the person took out.
+        const put = await updateAgent(editing, fields(form));
+        setForm((cur) => cur && { ...cur, half: "agent", agentSaved: put, boxWas: { ...cur.boxWas, mode: cur.mode } });
+        k = (await readKey(withCopyLines(k.policy))) ?? undefined;
+        if (!k) return;
+        const held = (await writeKey(k)) ?? k.policy!;
+        // What the service says of the mode is of both its lines.
+        saved = samePolicy(withCopyLines(held), held) ? put : { ...put, warnings: put.warnings?.filter((w) => !w.startsWith("mode: ")) };
+      } else {
+        // The key first: a change it refuses leaves the agent as it was.
+        const held = k?.policy && ((await writeKey(k)) ?? (form.half === "agent" && k.policy));
+        if (held) setForm((cur) => cur && { ...cur, half: "key", boxWas: { noBox: cur.noBox, mode: cur.mode }, lines: "text" in cur.lines ? { ...cur.lines, over: held } : cur.lines });
+        saved = await updateAgent(editing, fields(form));
       }
     } catch (err) {
       if (isStale(err)) {
         setError(err.stale.words);
         setForm((cur) => cur && { ...cur, half: cur.half === "key" ? undefined : cur.half });
-        // The lines in force now; without them the next save is refused too.
-        await key.again().then(() => setKeyMoved(true), () => undefined);
+        await readKey();
       } else setError((err as Error).message);
     } finally {
       setBusy(false);
@@ -656,7 +677,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const typedOver = lines.moved && (
     <Notice kind="warn" className="key-stale">
       The lines you typed are sent in place of these{keyMoved && key.k ? `, version ${key.k.version}` : ""}: {policyWords(lines.under).join(" ")}{" "}
-      <Button kind="link" className="key-under" onClick={() => setForm((cur) => cur && { ...cur, lines: NOTHING_SET })}>
+      <Button kind="link" className="key-under" onClick={() => {
+        setKeyMoved(false);
+        setForm((cur) => cur && { ...cur, lines: NOTHING_SET });
+      }}>
         Use these
       </Button>
     </Notice>
@@ -680,7 +704,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
           <>
             {/* While a save is in flight nothing in the form changes: the
                 answer closes the form with what was sent. */}
-            <div className="nd-scroll">
+            <DialogBody>
               <fieldset className="ad-set" disabled={busy || roleBusy}>
                 <label>
                   <FieldLabel name="Name" />
@@ -775,6 +799,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     keyId={edit?.key_id}
                     lines={lines}
                     onMay={(action, may) => setForm((cur) => cur && { ...cur, lines: pressMay(cur.lines, action, may, boxless(cur)) })}
+                    said={error}
                     onText={(text) => setForm((cur) => cur && { ...cur, lines: { text, over: "text" in cur.lines ? cur.lines.over : byDefault } })}
                   />
                 )}
@@ -888,9 +913,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   </>
                 )}
               </fieldset>
-            </div>
+            </DialogBody>
             <div className="nd-foot">
-              {stale && !busy && (
+              {/* Not when what changed is this form's own save. */}
+              {stale && !busy && !form.agentSaved && (
                 <Notice kind="warn" className="ad-stale" role="status">
                   Changed elsewhere since you opened it. Saving writes what this form holds.
                 </Notice>
@@ -907,13 +933,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
               )}
               {!busy && form.half === "agent" && (
                 <Notice kind="warn" className="agent-half">
-                  The agent is saved. Its key is not: {key.k ? policyWords(key.k.policy).join(" ") : "not read."}
+                  The agent is saved. Its key is not{key.k?.policy && !keyMoved ? `: ${policyWords(key.k.policy).join(" ")}` : "."}
                 </Notice>
               )}
               {keyMoved && key.k && (typedOver || (
                 <Notice kind="warn" className="key-stale">
                   Its lines now, version {key.k.version}: {policyWords(key.k.policy).join(" ")}{" "}
-                  {"text" in form.lines ? "The lines you typed take their place." : anySet(form.lines) ? "The switches you set go on top." : "Your change of the box goes on top."}
+                  {"text" in form.lines ? "The lines you typed take their place." : anySet(form.lines) ? "The switches you set go on top." : box.set !== undefined && "Your change of the box goes on top."}
                 </Notice>
               ))}
               <DialogActions>
