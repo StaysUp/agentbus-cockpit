@@ -16,7 +16,7 @@ import { RunnerInfo, SavedAgent, SecretStatus } from '../types';
 import { click, flush, render, unmountAll } from './helpers';
 
 const go = () => undefined;
-const NAV: Nav = { cockpit: go, agents: go, keys: go, models: go, integrations: go, packages: go, apps: go, tokens: go, machines: go, settings: go };
+const NAV: Nav = { cockpit: go, agents: go, keys: go, models: go, integrations: go, packages: go, apps: go, tokens: go, machines: go };
 const AGENTS = [
   { id: 'a_1', name: 'Ann', harness: 'claude', access: 'subscription', mode: 'direct', model: 'opus', description: 'Plans the work.\nAsks the others.' },
   { id: 'a_2', name: 'Bob', harness: 'claude', access: 'api', mode: 'copy' },

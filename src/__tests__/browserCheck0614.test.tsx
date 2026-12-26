@@ -18,7 +18,7 @@ import { runningAsks, workTree } from '../data/tree';
 import { ApiTurn } from '../data/jobs';
 import { createEmptyUsage } from '../data/turns';
 import { Harness, SavedAgent, SessionDetail, SessionSummary, Turn } from '../types';
-import { choose, click, ev, flush, liveReplay, render, rowSession, shownSession, unmountAll, until } from './helpers';
+import { choose, ev, flush, liveReplay, openMore, render, rowSession, shownSession, unmountAll, until } from './helpers';
 
 afterEach(() => {
   unmountAll();
@@ -186,12 +186,11 @@ async function save(c: HTMLElement) {
 }
 
 describe('3. an agent has a Description', () => {
-  it('a new agent: the field sits under Name and is sent', async () => {
+  it('a new agent: the field is sent', async () => {
     const createAgent = vi.fn(async (f) => ({ id: 'ag_new', ...f }) as SavedAgent);
     const r = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => {}} />);
     await flush();
-    const fields = [...r.container.querySelectorAll('form.agent-form label > span:first-child')].map((x) => x.textContent);
-    expect(fields.indexOf('Description (optional)')).toBe(fields.indexOf('Name') + 1);
+    await openMore();
     await setValue(r.container.querySelector<HTMLTextAreaElement>('textarea[name="description"]')!, '  Reviews backend changes  ');
     await save(r.container);
     expect(createAgent).toHaveBeenCalledTimes(1);
@@ -202,6 +201,7 @@ describe('3. an agent has a Description', () => {
     const createAgent = vi.fn(async (f) => ({ id: 'ag_new', ...f }) as SavedAgent);
     const r = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => {}} />);
     await flush();
+    await openMore();
     await save(r.container);
     expect(createAgent.mock.calls[0][0]).not.toHaveProperty('description');
   });
@@ -211,6 +211,7 @@ describe('3. an agent has a Description', () => {
     const updateAgent = vi.fn(async (_id: string, f) => ({ id: 'ag_builder', ...f }) as SavedAgent);
     const r = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={vi.fn()} updateAgent={updateAgent} onClose={() => {}} edit={edit} />);
     await flush();
+    await openMore();
     const input = r.container.querySelector<HTMLTextAreaElement>('textarea[name="description"]')!;
     expect(input.value).toBe('Builds the cockpit');
     await setValue(input, 'Builds and tests the cockpit');
@@ -219,6 +220,7 @@ describe('3. an agent has a Description', () => {
 
     const again = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={vi.fn()} updateAgent={updateAgent} onClose={() => {}} edit={edit} />);
     await flush();
+    await openMore();
     await setValue(again.container.querySelector<HTMLTextAreaElement>('textarea[name="description"]')!, '');
     await save(again.container);
     expect(updateAgent.mock.calls[1][1]).toMatchObject({ description: '' });
@@ -231,9 +233,10 @@ describe('4. access labels are the same for every harness', () => {
   it('Claude and Codex both read Subscription, OpenRouter key, API key', async () => {
     const r = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => {}} />);
     await flush();
+    await openMore();
     expect(labels(r.container)).toEqual(['Subscription', 'OpenRouter key', 'API key']);
     expect(r.container.textContent).not.toContain('own login');
-    await click(r.container.querySelector('[data-harness="codex"]'));
+    await choose(r.container, 'from', 'harness:codex');
     expect(labels(r.container)).toEqual(['Subscription', 'OpenRouter key']);
     expect(r.container.textContent).not.toContain('ChatGPT sign-in');
   });

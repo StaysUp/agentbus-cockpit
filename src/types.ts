@@ -329,7 +329,7 @@ export interface Harness {
   access?: AccessOption[];
   // What AgentBus always turns off in this harness, in every mode, as the
   // registry entry says it: each a short line, such as "its own subagents",
-  // with whether it can. Read for the Agents tab of Settings; the cockpit names
+  // with whether it can. The cockpit names
   // no vendor of its own. Absent from a service that does not say.
   always_off?: AlwaysOff[];
 }

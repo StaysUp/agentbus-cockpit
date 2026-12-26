@@ -6,7 +6,7 @@ import { AgentsDialog } from '../components/AgentsDialog';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { OPENROUTER_EMPTY, OPENROUTER_LOAD_ERROR } from '../data/openRouterModels';
 import { Harness, ModelList, ModelOption, SavedAgent } from '../types';
-import { click, flush, render } from './helpers';
+import { choose, click, flush, openMore, render, selectIn } from './helpers';
 
 const menu = () => document.querySelector('[role="listbox"]');
 
@@ -92,14 +92,15 @@ describe('The agent form and the list of models', () => {
       <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
     );
     await flush();
+    await openMore();
     expect(loadModels).toHaveBeenCalledWith('claude', 'subscription', false);
     // The default is said once, in the placeholder; the line under the list says no count.
-    expect(container.querySelector('.ad-models')?.textContent).not.toMatch(/models|default/);
+    expect(container.querySelector('.ad-models')?.textContent ?? '').not.toMatch(/models|default/);
     expect(container.querySelector('.ad-models-refresh')).toBeNull();
-    await click(container.querySelector('[data-harness="codex"]'));
+    await choose(container, 'from', 'harness:codex');
     await flush();
     expect(loadModels).toHaveBeenLastCalledWith('codex', 'subscription', false);
-    expect(container.querySelector('.ad-models')?.textContent).not.toMatch(/models|default/);
+    expect(container.querySelector('.ad-models')?.textContent ?? '').not.toMatch(/models|default/);
     const input = container.querySelector('input[name="model"]') as HTMLInputElement;
     expect(input.value).toBe('');
     await focus(input);
@@ -130,22 +131,20 @@ describe('The agent form and the list of models', () => {
       <AgentsDialog loadHarnesses={async () => both} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} />,
     );
     await flush();
+    await openMore();
     const model = () => container.querySelector('input[name="model"]') as HTMLInputElement;
     const pick = (attr: string) => click(container.querySelector(`[${attr}]`));
 
     await typeIn(model(), 'opus');
-    // The harness already picked, pressed again, changes nothing.
-    await pick('data-harness="claude"');
-    expect(model().value).toBe('opus');
-    await pick('data-harness="codex"');
+    await choose(container, 'from', 'harness:codex');
     expect(model().value).toBe('');
     await pick('data-access="api"');
     await typeIn(model(), 'gpt-typed');
-    await pick('data-harness="claude"');
+    await choose(container, 'from', 'harness:claude');
     expect(model().value).toBe('');
     await pick('data-access="openrouter"');
     await typeIn(model(), 'qwen/typed');
-    await pick('data-harness="codex"');
+    await choose(container, 'from', 'harness:codex');
     expect(model().value).toBe('qwen/typed');
 
     await pick('data-access="subscription"');
@@ -164,9 +163,10 @@ describe('The agent form and the list of models', () => {
       <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={updateAgent} onClose={() => undefined} edit={edit} />,
     );
     await flush();
+    await openMore();
     const model = () => container.querySelector('input[name="model"]') as HTMLInputElement;
     expect(model().value).toBe('opus');
-    await click(container.querySelector('[data-harness="codex"]'));
+    await choose(container, 'from', 'harness:codex');
     expect(model().value).toBe('');
     await act(async () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();
@@ -183,6 +183,7 @@ describe('The agent form and the list of models', () => {
       <AgentsDialog loadHarnesses={async () => [harnesses[1]]} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
     );
     await flush();
+    await openMore();
     expect(container.querySelector('.ad-models')?.textContent).toContain("No list of Codex's models yet.");
     expect((container.querySelector('input[name="model"]') as HTMLInputElement).placeholder).toBe("Codex's default");
     expect(container.textContent).not.toMatch(/default/i);
@@ -229,15 +230,16 @@ describe('The agent form choices', () => {
     { name: 'codex', label: 'Codex', found: true, runners: [], access: [{ kind: 'subscription', label: 'ChatGPT sign-in', models: [], any_model: true }] } as Harness,
   ];
 
-  it('names each harness and access option by itself, and the heading and note click nothing', async () => {
+  it('names each access option by itself, and the heading and note click nothing', async () => {
     const { container } = await render(
       <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} loadModels={async () => ({ harness: 'claude', access: 'subscription', models: [], source: 'fixed' }) as ModelList} />,
     );
     await flush();
+    await openMore();
     const on = (key: string) => [...container.querySelectorAll(`[data-${key}]`)].filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.getAttribute(`data-${key}`));
-    await click(container.querySelector('[data-harness="codex"]'));
+    await choose(container, 'from', 'harness:codex');
     await flush();
-    expect(on('harness')).toEqual(['codex']);
+    expect(selectIn(container, 'from')!.value).toBe('harness:codex');
     const fields = [...container.querySelectorAll('.ad-set :is(label, .nd-field)')].filter((f) => f.querySelector('.nd-seg'));
     expect(fields.length).toBeGreaterThan(1);
     for (const f of fields) {
@@ -245,9 +247,9 @@ describe('The agent form choices', () => {
       const note = f.querySelector('.nd-note');
       if (note) await click(note);
     }
-    expect(on('harness')).toEqual(['codex']);
+    expect(selectIn(container, 'from')!.value).toBe('harness:codex');
     // Access: with the second option chosen, its heading and note keep it.
-    await click(container.querySelector('[data-harness="claude"]'));
+    await choose(container, 'from', 'harness:claude');
     await flush();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
@@ -258,7 +260,7 @@ describe('The agent form choices', () => {
     }
     expect(on('access')).toEqual(['openrouter']);
     // A <label> around the options would name the first one by its whole text.
-    for (const b of container.querySelectorAll('[data-harness], [data-access]')) expect((b as HTMLButtonElement).labels?.length ?? 0).toBe(0);
+    for (const b of container.querySelectorAll('[data-access]')) expect((b as HTMLButtonElement).labels?.length ?? 0).toBe(0);
   });
 });
 
@@ -303,6 +305,7 @@ describe('OpenRouter model picker', () => {
       <AgentsDialog loadHarnesses={async () => [OR_HARNESS]} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
     );
     await flush();
+    await openMore();
     expect(loadModels).toHaveBeenCalledWith('claude', 'subscription', false);
     const sub = container.querySelector('input[name="model"]') as HTMLInputElement;
     await focus(sub);
@@ -312,7 +315,8 @@ describe('OpenRouter model picker', () => {
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(loadModels).toHaveBeenCalledWith('claude', 'openrouter', false);
-    expect(container.querySelector('.ad-models')?.textContent).toContain('3 models');
+    expect(container.querySelector('.ad-models')?.getAttribute('title')).toContain('3 models');
+    expect(container.querySelector('.ad-models')?.textContent?.trim()).toBe('Refresh');
     await click(container.querySelector('.ad-models-refresh'));
     await flush();
     expect(loadModels).toHaveBeenLastCalledWith('claude', 'openrouter', true);
@@ -361,6 +365,7 @@ describe('OpenRouter model picker', () => {
       <AgentsDialog loadHarnesses={async () => [OR_HARNESS]} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
     );
     await flush();
+    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(container.querySelector('.ad-models')?.textContent).toContain(OPENROUTER_LOAD_ERROR);
@@ -390,6 +395,7 @@ describe('OpenRouter model picker', () => {
       <AgentsDialog loadHarnesses={async () => [OR_HARNESS]} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
     );
     await flush();
+    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(container.querySelector('.ad-models')?.textContent).toContain(OPENROUTER_EMPTY);
@@ -415,9 +421,11 @@ describe('OpenRouter model picker', () => {
       <AgentsDialog loadHarnesses={async () => [OR_HARNESS]} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
     );
     await flush();
+    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
-    expect(container.querySelector('.ad-models')?.textContent).toContain('3 models');
+    expect(container.querySelector('.ad-models')?.getAttribute('title')).toContain('3 models');
+    expect(container.querySelector('.ad-models')?.textContent?.trim()).toBe('Refresh');
     failRefresh = true;
     await click(container.querySelector('.ad-models-refresh'));
     await flush();
@@ -436,7 +444,8 @@ describe('OpenRouter model picker', () => {
     failRefresh = false;
     await click(container.querySelector('.ad-models-refresh'));
     await flush();
-    expect(container.querySelector('.ad-models')?.textContent).toContain('3 models');
+    expect(container.querySelector('.ad-models')?.getAttribute('title')).toContain('3 models');
+    expect(container.querySelector('.ad-models')?.textContent?.trim()).toBe('Refresh');
     expect(container.querySelector('.ad-models')?.textContent).not.toContain('could not be reached');
   });
 
@@ -450,6 +459,7 @@ describe('OpenRouter model picker', () => {
       <AgentsDialog loadHarnesses={async () => [OR_HARNESS]} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
     );
     await flush();
+    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     const model = container.querySelector('input[name="model"]') as HTMLInputElement;

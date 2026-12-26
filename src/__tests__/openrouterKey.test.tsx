@@ -3,7 +3,7 @@ import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { Harness } from '../types';
-import { click, flush, render } from './helpers';
+import { click, flush, openMore, render } from './helpers';
 
 // The OpenRouter key of an agent on OpenRouter: set in Models, shown in the
 // agent form as set or not.
@@ -46,6 +46,7 @@ describe('The OpenRouter agent form', () => {
     );
     let container = r.container;
     await flush();
+    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(row(container)).not.toBeNull();
@@ -65,9 +66,10 @@ describe('The OpenRouter agent form', () => {
     );
     container = r.container;
     await flush();
+    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
-    expect(row(container)?.querySelector('[data-state]')?.getAttribute('aria-label')).toBeUndefined();
+    expect(row(container)).toBeNull();
     r = await render(
       <AgentsDialog
         loadHarnesses={async () => harnesses}
@@ -79,6 +81,7 @@ describe('The OpenRouter agent form', () => {
     );
     container = r.container;
     await flush();
+    await openMore();
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(row(container)?.querySelector('[data-state]')?.getAttribute('aria-label')).toContain('Set it again');
@@ -97,6 +100,7 @@ describe('The OpenRouter agent form', () => {
       />,
     );
     await flush();
+    await openMore();
     expect(container.querySelector('input[name="key_env"]')).toBeNull();
     await act(async () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();

@@ -129,13 +129,13 @@ describe('Served by agentbus', () => {
 
   it('a used or expired code shows the connect screen on this address, with how to get a new link', async () => {
     served(true);
-    window.history.replaceState(null, '', `/settings?t=${CODE}`);
+    window.history.replaceState(null, '', `/machines?t=${CODE}`);
     const svc = fakeAgentbus(false);
     vi.stubGlobal('fetch', svc.fn);
     const r = await render(<Cockpit />);
     await settle();
 
-    expect(window.location.pathname).toBe('/settings');
+    expect(window.location.pathname).toBe('/machines');
     expect(window.location.search).toBe('');
     expect(r.container.querySelector('form.connect')).not.toBeNull();
     // Its command shows as code, never with backticks.

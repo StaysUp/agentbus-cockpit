@@ -76,7 +76,7 @@ button for it, so people using the cockpit never land there.
   beside **Agents** to make one. A subscription agent starts with no model, so the tool picks its
   own. To pin one, type a name in **Model**
   or use the arrow keys to browse suggestions and press Enter to choose one.
-- **+ Session** picks a machine, then a folder on it, and the first message. The session works on
+- **+ Session** picks a machine, then a folder on it, the ones used last first. The session works on
   its own copy of the folder. Your folder does not change until a turn is applied.
 - **Sessions lists every conversation, newest first.** A conversation is a list of turns, and each
   turn names its agent, so a row shows the agent of its first turn, and the agent of its latest turn
@@ -87,7 +87,7 @@ button for it, so people using the cockpit never land there.
   test". The answer comes back as the next turn.
 - **Click a turn** to see its result, prompt, events, every model call with its cost, and its tools.
 
-## Machines, keys and Settings
+## Machines and keys
 
 **Machines** (at the foot of the Agents column) lists each machine and whether it is online. A
 machine that ran `agentbus login` waits there: type the code it
@@ -107,10 +107,13 @@ machine that runs it, which **Machines** shows.
 An agent's **Mode** says where its edits land: in your folder, or in a copy. **Runs with no box**
 takes the wall off a Direct agent, if its key allows it.
 
-**Settings** holds the cockpit's own preferences, kept in your browser. It sets nothing in AgentBus.
+The agent form shows a name, where the agent comes from (a harness or a package), its model and its
+key. The rest is behind **More**. The pencil on **Its key** narrows what the agent may do: four
+switches, and **Edit lines** for the lines themselves. Untouched, the agent may do what the key above
+it may.
 
 The agent form's **Model** offers the models the agent's access can use now, with their names where
-the source gives one. It says where the list came from and when, and **Refresh** reads it again. You
+the source gives one. Its hover text says where the list came from and when, and **Refresh** reads it again. You
 can still type any name, and an empty one uses the tool's own default.
 
 ## Build

@@ -66,12 +66,11 @@ enforces it.
   commit message.
 - **The look:** dense and plain. Show data rather than sentences. Use colour only for status.
 - **Error text comes from the API.** When a request fails, show the API's own words.
-- **Settings holds the cockpit's own preferences, and only those.** They stay in the browser. No
-  value of AgentBus is set there: what an agent may do is its key's lines. What you watch, such as
+- **There is no Settings page.** What an agent may do is its key's lines. What you watch, such as
   machines and the queue, is its own page.
-- **Every Settings row has one shape.** Its name, its one line, the control, then its unit after
-  the box (never in the name). No default marker anywhere: an empty number box may show the
-  default as its placeholder, without the word.
+- **Forms have one shape.** New agent and New session share the dialog, the field labels, the notes
+  under a field and the spacing (`Dialog`, `FieldLabel`, `.nd-field` and `.nd-note`). What few
+  people set is behind one More link. No rule is for one form alone.
 - **A refusal links to its key.** `Notice` and `KeyLinks` turn a key's id in the service's words
   into a link to that key on the API keys page.
 - **One Save and Reset.** Every page that edits something uses the shared `SaveReset` from

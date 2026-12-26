@@ -18,7 +18,7 @@ below); the new ones are in `ref/frontend/`.
    list. "+ New" is beside the open sub-panel's title. Each keeps its own
    address. The panels are Cockpit, Library (Agents, Programs,
    Integrations), Keys (API keys, Models, Tokens), Packages (Agents,
-   Integrations), Machines (Machines, Queue) and Settings.
+   Integrations), and Machines (Machines, Queue).
    **Installed and installable never mix.** Library holds what is
    installed. Packages is the catalog of what can be.
    **A key is in Keys.** An integration's token too: its row names the
@@ -60,8 +60,8 @@ below); the new ones are in `ref/frontend/`.
    link or a field in a row does its own thing. One hover colour, one
    selected colour, one corner radius and one padding, in every list and
    in the menu.
-   This is for the list panels: Library, Keys, Packages, Machines and
-   Settings. In the cockpit's own columns a click does what the column is
+   This is for the list panels: Library, Keys, Packages and
+   Machines. In the cockpit's own columns a click does what the column is
    for. A session's row opens the session, never a detail of it. An agent's
    row does nothing: no detail, no selected style. Library, Agents has its
    detail.

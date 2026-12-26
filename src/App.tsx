@@ -5,7 +5,6 @@ import { AgentsColumn, AgentsPage } from './components/AgentsColumn';
 import type { FootProps } from './components/ColumnFoot';
 import { agentNameOf, authorHarnesses, ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
 import { AgentDraft, AgentSaved, AgentsDialog, saysMore } from './components/AgentsDialog';
-import { SettingsPage } from './components/SettingsPage';
 import { AppsPage, AppsApi } from './components/AppsPage';
 import { MachinesPage } from './components/MachinesPage';
 import { MapPage } from './components/MapPage';
@@ -31,13 +30,13 @@ import { ApiKeysApi } from './data/apiKeys';
 import { isUnauthorized } from './data/connection';
 import { Again, UnsentText } from './data/unsent';
 import { AgentStatus, signInOf } from './components/SignInDot';
-import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
+import { NewSessionDialog } from './components/NewSessionDialog';
 import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './components/Changes';
 import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
 import { ARCHIVE_KINDS, ARCHIVED, useArchive } from './data/lifecycle';
-import { FolderInfo, FoldersContext, recentFromSessions, rememberFolder, rememberMachine } from './data/folders';
+import { FolderInfo, FoldersContext, rememberMachine } from './data/folders';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
@@ -81,7 +80,7 @@ import {
 
 // Whether page is a page of its own that the source has the routes for:
 // Machines needs the runners route. A source without them shows the cockpit at
-// that address instead. Settings is the cockpit's own, so it needs none.
+// that address instead.
 function ownPageShown(page: string, d: DataSource): boolean {
   if (page === 'apps') return !!(d.listApps && d.getApp && d.addApp);
   if (page === 'machines') return !!(d.readRunners || d.listRunners);
@@ -90,9 +89,11 @@ function ownPageShown(page: string, d: DataSource): boolean {
   if (page === 'keys') return !!(d.takesKeyPolicy && d.listApiKeys && d.ownApiKey && d.createApiKey && d.updateApiKey && d.apiKeyMade && d.revokeApiKey);
   if (page === 'integrations' || page === 'packages') return !!d.integrations;
   if (page === 'tokens') return !!(d.integrations && d.listSecrets && d.putSecret && d.removeSecret);
-  return page === 'settings' || page === 'map';
+  return page === 'map';
 }
 
+// No folders, the same array each time.
+const NO_FOLDERS: FolderInfo[] = [];
 // No pending messages, the same array each time.
 const NO_PENDING: Pending[] = [];
 // The texts read when a session's turns are read: its newest turns, which the
@@ -361,7 +362,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   );
   // Says when the turns, the ons and the sent messages changed,
   // from the one stream (subscribe, below).
-  // Off the cockpit (Apps, Models, Settings), and in a hidden tab, the app holds
+  // Off the cockpit (Apps, Models), and in a hidden tab, the app holds
   // no stream (useTabShown says why). The map keeps it: its nodes come and go with the
   // sessions. Agents keeps it for each agent's status and plan. Machines wants it for its machines and its queue.
   const pageShown = ownPageShown(page, dataSource);
@@ -460,8 +461,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // The agents form: closed (null), or open for a new agent or on one to
   // edit. stale: the agent on edit was changed elsewhere since it opened.
   const [agentsDialog, setAgentsDialog] = useState<{ edit?: SavedAgent; stale?: boolean } | null>(null);
-  // What was typed in the agents form, and in a key's lines, not saved yet: kept
-  // while another page is open.
+  // What was typed in the agents form, and in a key's lines on the API keys
+  // page, not saved yet: kept while another page is open.
   const agentDraft = useRef<AgentDraft | null>(null);
   const lineDrafts = useRef<LineDrafts>(new Map());
   // The agent just saved, while there is something to say about its key.
@@ -927,7 +928,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   for (const s of sessions) knownSessionsRef.current.add(s.id);
 
   // Follow new events while the cockpit itself is on screen in a tab that is
-  // shown. Settings needs no stream, and a tab left hidden gives
+  // shown. Most other pages need no stream, and a tab left hidden gives
   // its stream back (useTabShown): each stream holds one of the browser's
   // few connections to control. Back on the cockpit, the stream starts again
   // from a new snapshot, which reads the list and the shown session again.
@@ -1330,7 +1331,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // on another machine names its folder by reference, and this gives its
   // name. Read again when the list of sessions grows (a new folder), and
   // when New session opens, which offers them.
-  const [folders, setFolders] = useState<FolderInfo[]>([]);
+  // null until the first read ends.
+  const [foldersRead, setFolders] = useState<FolderInfo[] | null>(dataSource.listFolders ? null : []);
+  const folders = foldersRead ?? NO_FOLDERS;
   const sessionCount = sessions.length;
   const picking = newSession !== null;
   useEffect(() => {
@@ -1338,7 +1341,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     let active = true;
     dataSource.listFolders().then(
       (list) => active && setFolders(list),
-      () => undefined
+      () => active && setFolders((cur) => cur ?? [])
     );
     return () => {
       active = false;
@@ -1463,7 +1466,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     tokens: go('tokens'),
     packages: go('packages'),
     'packages#integrations': go('packages', '#integrations'),
-    settings: go('settings'),
   };
   // An agent on a plan opens Machines, where each machine's login is; one on
   // a key opens Models.
@@ -1491,46 +1493,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       outcome: d.getWorkspaceOutcome ? (id: string, event: string) => d.getWorkspaceOutcome!(id, event) : undefined,
     };
   }, [dataSource]);
-  // The New session dialog's recent folders, from the record: the sessions'
-  // folders, each session's machine from its workspace. Read when the dialog
-  // opens; a workspace with no machine is on the service's own machine.
-  const [wsMachines, setWsMachines] = useState<Map<string, string | undefined> | null>(null);
-  // Whether that read has ended, with an answer or without: until then no
-  // folder list is right, so the dialog shows none.
-  const [wsRead, setWsRead] = useState(false);
-  const [folderPaths, setFolderPaths] = useState<ReadonlyMap<string, string> | undefined>(undefined);
-  useEffect(() => {
-    if (!newSession || !workspacesApi) return;
-    let live = true;
-    workspacesApi.list().then(
-      (rows) => {
-        if (!live) return;
-        setWsRead(true);
-        if (!rows) return;
-        setWsMachines(new Map(rows.map((w) => [w.workspace, w.machine])));
-        // A listed folder carries only the last part of its path: the whole
-        // is on the workspaces that run in it.
-        setFolderPaths(new Map(rows.flatMap((w) => (w.folder_ref && w.folder ? [[w.folder_ref, w.folder] as [string, string]] : []))));
-      },
-      () => live && setWsRead(true)
-    );
-    return () => {
-      live = false;
-    };
-  }, [newSession, workspacesApi]);
-  const homeMachine = runners.runners?.find((r) => r.role !== 'connector' && r.machine)?.machine;
-  const recentFoldersOf = useCallback(
-    (machine?: string): string[] | null | undefined => {
-      if (workspacesApi && !wsRead) return undefined;
-      const list = allSessions ?? [];
-      if (machine === undefined) return recentFromSessions(list, cleanPath);
-      // Machines are listed, but which session ran where is not known: the
-      // record cannot split them, so the dialog uses this browser's list.
-      if (!wsMachines) return null;
-      return recentFromSessions(list, cleanPath, machine, (w) => (wsMachines.has(w) ? (wsMachines.get(w) ?? homeMachine) : undefined));
-    },
-    [allSessions, workspacesApi, wsRead, wsMachines, homeMachine]
-  );
   // Which build the service is, read once: it is fixed for the life of the
   // process. A source without the route, or a read that fails, shows none.
   // Whether it steers a message to a running turn (data/steer.ts) is read
@@ -1604,7 +1566,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     // used. A listed folder goes by its reference; a typed path goes with the
     // machine picked, whose runner checks it.
     const workspace = startsWithoutWorkspace(ownWorkspace, req) ? undefined : await dataSource.createWorkspace!(req);
-    if (req.folder) rememberFolder(req.folder, req.machine);
     if (req.machine) rememberMachine(req.machine);
     // Only now that the workspace exists do we make this the newest send and
     // open the draft. Bumping after the refusal above would have stranded any
@@ -2200,7 +2161,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       />
     );
   }
-  if (pageShown && page === 'settings') return <SettingsPage {...foot} />;
   // The agents, in the column of the cockpit and the map, and on their page.
   const agentsProps = {
     foot,
@@ -2231,7 +2191,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       edit={agentsDialog.edit}
       kept={agentDraft}
       keys={keysApi}
-      drafts={lineDrafts.current}
       onChanged={noteSaved}
       stale={agentsDialog.stale}
       machines={runners.runners ?? undefined}
@@ -2628,13 +2587,11 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
 
       {newSession && canStart && (
         <NewSessionDialog
-          recentFolders={recentFoldersOf}
-          folderPaths={folderPaths}
           loadAgents={loadSaved}
           loadHarnesses={dataSource.getHarnesses ? loadHarnesses : undefined}
           onStart={startRun}
-          folders={folders}
-          machines={runners.runners ?? []}
+          folders={foldersRead}
+          machines={runners.runners === undefined && !runners.error ? null : (runners.runners ?? [])}
           browseFolder={dataSource.browseFolder ? (machine, path) => dataSource.browseFolder!({ machine, path }) : undefined}
           makeFolder={dataSource.makeFolder ? (machine, path, name) => dataSource.makeFolder!({ machine, path, name }) : undefined}
           onClose={() => setNewSession(null)}

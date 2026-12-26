@@ -5,7 +5,7 @@ import { useHash } from '../page';
 import { MachinesProps, useMachines } from './MachinesTab';
 
 // The Machines page (/machines): what runs turns, and what is waiting to run.
-// Not a setting, so not in Settings. Two views, each at its own address:
+// Two views, each at its own address:
 // Machines (/machines), the machines with each one's turns at once on its row
 // and the picked machine beside them; Queue (/machines#queue), the turns
 // waiting and running.

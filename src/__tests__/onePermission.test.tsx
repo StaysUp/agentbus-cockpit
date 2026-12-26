@@ -10,7 +10,7 @@ import { KeyLinks, Notice, OpenKey } from '../components/Notice';
 import { ApiKey } from '../data/apiKeys';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { modeOf, SavedAgent, SecretStatus } from '../types';
-import { click as press, flushTurns, render, unmountAll } from './helpers';
+import { click as press, flushTurns, openMore, render, unmountAll } from './helpers';
 
 const BASE = 'http://cockpit.test';
 const ROOT: ApiKey = { id: 'key_00000000000000aa', name: 'first key', policy: {}, version: 1, inherits: [] };
@@ -111,6 +111,7 @@ describe("what a save did to an agent's key", () => {
     const s = service();
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
+    await openMore(c);
     await click(c.querySelector('[data-mode="copy"]'));
     await submit(c);
     const body = sent(s, 'POST /agents')[0].body!;
@@ -127,6 +128,7 @@ describe("what a save did to an agent's key", () => {
     service();
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
+    await openMore(c);
     await submit(c);
     expect(c.querySelector('[role="dialog"]')).toBeNull();
   });
@@ -136,6 +138,7 @@ describe("what a save did to an agent's key", () => {
     service((call, body) => (call === 'PUT /agents/a_b' ? json({ ...BUILDER, ...body, warnings: [words] }) : undefined));
     const c = await open('/agents');
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
+    await openMore(c);
     await click(c.querySelector('[data-mode="copy"]'));
     await submit(c);
     expect(c.querySelector('.agent-saved .form-warn')!.textContent).toBe(words);
@@ -151,9 +154,11 @@ describe('running with no box', () => {
     const s = service();
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
+    await openMore(c);
     expect(box(c).getAttribute('aria-checked')).toBe('false');
     await submit(c);
     await click(c.querySelector('.add-agent'));
+    await openMore(c);
     await click(box(c));
     await submit(c);
     expect(sent(s, 'POST /agents').map((x) => x.body!.box)).toEqual([undefined, 'none']);
@@ -166,6 +171,7 @@ describe('running with no box', () => {
     let c = await open('/agents');
     expect(c.querySelector('[data-agent="a_b"]')!.textContent).toContain('Direct, no box');
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
+    await openMore(c);
     expect(box(c).getAttribute('aria-checked')).toBe('true');
     await click(box(c));
     await submit(c);
@@ -173,6 +179,7 @@ describe('running with no box', () => {
     s.agents = [BUILDER];
     c = await open('/agents');
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
+    await openMore(c);
     await submit(c);
     expect(sent(s, 'PUT /agents/a_b').map((x) => x.body!.box)).toEqual(['', undefined]);
   });
@@ -181,6 +188,7 @@ describe('running with no box', () => {
     service();
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
+    await openMore(c);
     await click(c.querySelector('[data-mode="copy"]'));
     expect(box(c)).toBeNull();
   });
@@ -193,6 +201,7 @@ describe('a refusal', () => {
     service((call) => (call === 'POST /agents' ? json({ error: `The key ci may not createAgent: ${CI.id} forbids it.`, action: 'createAgent', rule: RULE, side: 'asker', chain: [CI.id, ROOT.id] }, 403) : undefined));
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
+    await openMore(c);
     await submit(c);
     const said = c.querySelector('.agent-form .form-error')!;
     expect(said.textContent).toBe(`The key ci may not createAgent: ${CI.id} forbids it. The line: ${RULE}.`);
@@ -276,6 +285,7 @@ describe('nothing typed is lost', () => {
     const c = await open('/agents');
     const name = () => c.querySelector('.agent-form [name="name"]') as HTMLInputElement;
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
+    await openMore(c);
     await type(name(), 'Builder two');
     await click(c.querySelector('[data-access="api"]'));
     await follow(c.querySelector('.key-open'));
@@ -285,35 +295,30 @@ describe('nothing typed is lost', () => {
     expect(c.querySelector('[data-access="api"]')!.getAttribute('aria-checked')).toBe('true');
     await click(c.querySelector('.dlg-cancel'));
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
+    await openMore(c);
     expect(name().value).toBe('Builder');
   });
 
-  const openForm = (c: HTMLElement) => click(c.querySelector('[data-agent="a_b"] .act-edit'));
+  const openForm = async (c: HTMLElement) => {
+    await click(c.querySelector('[data-agent="a_b"] .act-edit'));
+    await openMore(c);
+  };
   const keyLines = (c: HTMLElement) => c.querySelector('.agent-form [name="lines"]') as HTMLTextAreaElement | null;
-  const editKey = (c: HTMLElement) => click(c.querySelector('.agent-form .key-policy .act-edit'));
+  const editKey = async (c: HTMLElement) => {
+    await click(c.querySelector('.agent-key .act-edit'));
+    await click(c.querySelector('.key-lines'));
+  };
 
-  it("an agent's form does not save over its key's typed lines, and says so", async () => {
+  it("cancelling an agent's form drops the lines typed in it; those typed on the API keys page are that page's own", async () => {
     const s = service();
     const c = await open('/agents');
     await openForm(c);
     await editKey(c);
     await type(keyLines(c), TYPED);
-    await submit(c);
-    expect(sent(s, 'PUT /agents/a_b')).toHaveLength(0);
-    expect(c.querySelector('.agent-form')!.textContent).toContain('The lines of its key are not saved. Save or reset them first.');
-    expect(keyLines(c)!.value).toBe(TYPED);
-    await click(c.querySelector('.agent-form .key-edit .pg-reset'));
-    await submit(c);
-    expect(sent(s, 'PUT /agents/a_b')).toHaveLength(1);
-    expect(c.querySelector('.agent-form')).toBeNull();
-  });
-
-  it("cancelling an agent's form drops the lines typed in it, and keeps those typed on the API keys page", async () => {
-    service();
-    const c = await open('/agents');
+    await click(c.querySelector('.dlg-cancel'));
     await openForm(c);
     await editKey(c);
-    await type(keyLines(c), TYPED);
+    expect(keyLines(c)!.value).toBe('{}');
     await click(c.querySelector('.dlg-cancel'));
     await back('/keys');
     expect(lines(c, OWN.id)).toBeNull();
@@ -321,10 +326,25 @@ describe('nothing typed is lost', () => {
     await type(lines(c, OWN.id), TYPED);
     await back('/agents');
     await openForm(c);
-    expect(keyLines(c)!.value).toBe(TYPED);
-    await click(c.querySelector('.dlg-cancel'));
+    await editKey(c);
+    expect(keyLines(c)!.value).toBe('{}');
+    await submit(c);
+    expect(sent(s, `PATCH /keys/${OWN.id}`)).toEqual([]);
     await back('/keys');
     expect(lines(c, OWN.id)!.value).toBe(TYPED);
+  });
+
+  it("an agent's typed lines stay when Models is opened from its form", async () => {
+    service();
+    const c = await open('/agents');
+    await openForm(c);
+    await click(c.querySelector('[data-access="api"]'));
+    await editKey(c);
+    await type(keyLines(c), TYPED);
+    await follow(c.querySelector('.key-open'));
+    await back('/agents');
+    await editKey(c);
+    expect(JSON.parse(keyLines(c)!.value)).toEqual(JSON.parse(TYPED));
   });
 
   it('a key set in Models shows as set when the form is back', async () => {
@@ -336,7 +356,8 @@ describe('nothing typed is lost', () => {
     await follow(c.querySelector('.key-open'));
     s.secrets = [{ name: 'model/anthropic', set: true, version: '1' } as SecretStatus];
     await back('/agents');
-    expect(c.querySelector('.key-open')).not.toBeNull();
+    expect(c.querySelector('[data-access="api"]')!.getAttribute('aria-checked')).toBe('true');
+    expect(c.querySelector('.key-open')).toBeNull();
     expect(c.querySelector('.agent-form')!.textContent).not.toContain('Not set');
   });
 });
@@ -380,10 +401,10 @@ describe('an agent added from a package', () => {
     });
     const c = await open('/packages');
     await click(c.querySelector('[data-package="agent/builder"] .pkg-add'));
-    await back('/settings');
+    await back('/map');
     await act(async () => answer(json({ ...BUILDER, id: 'a_new', mode: 'copy', policy: COPY_LINES }, 201)));
     await flushTurns();
-    expect(window.location.pathname).toBe('/settings');
+    expect(window.location.pathname).toBe('/map');
     await back('/agents');
     expect(c.querySelector('.agent-saved')!.textContent).toContain('May not change permissions');
   });

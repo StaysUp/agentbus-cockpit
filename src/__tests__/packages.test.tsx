@@ -11,7 +11,7 @@ import { MadeFrom } from '../components/PackagePicker';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { AgentCreate, AgentPackage, PackageSummary } from '../data/packages';
 import { Harness, SavedAgent } from '../types';
-import { choose, click, flush, optionsOf, render, selectIn, unmountAll } from './helpers';
+import { choose, click, flush, openMore, optionsOf, render, selectIn, unmountAll } from './helpers';
 
 // GET /api/v0/packages?kind=agent, as the framework sends it (api/packages.go
 // PackageList / PackageFacts), for its test registry's agents/test_lead.yaml.
@@ -103,6 +103,7 @@ async function dialog(src: LiveDataSource, p: { edit?: SavedAgent; createAgent?:
   );
   await flush();
   await flush();
+  await openMore();
   return r;
 }
 
@@ -140,39 +141,41 @@ describe('the live source reads packages', () => {
   });
 });
 
-describe('New agent: the Package field', () => {
-  it('lists Blank first, then each package by name, version and summary; Blank is picked', async () => {
+describe('New agent: From', () => {
+  it('lists the harnesses, then each package by name, version and summary; the first harness is picked', async () => {
     const { src } = live('ok');
     await dialog(src);
-    expect(selectIn(document, 'package')?.textContent).toContain('Blank');
-    expect(await optionsOf(document, 'package')).toEqual([
-      ['', 'Blank', false],
-      ['test_lead', 'test_leadLeads a test team.', false],
+    expect(selectIn(document, 'from')?.textContent).toBe('Claude Code');
+    expect(await optionsOf(document, 'from')).toEqual([
+      ['harness:claude', 'Claude Code', false],
+      ['harness:codex', 'Codex', false],
+      ['package:test_lead', 'test_leadLeads a test team.', false],
     ]);
-    await act(async () => selectIn(document, 'package')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    expect(document.querySelector('[role="option"][data-value="test_lead"] .tag')?.textContent).toBe('v3');
+    await act(async () => selectIn(document, 'from')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    expect(document.querySelector('[role="option"][data-value="package:test_lead"] .tag')?.textContent).toBe('v3');
+    expect([...document.querySelectorAll('.menu-g')].map((g) => g.textContent)).toEqual(['Harnesses', 'Packages']);
   });
 
-  it('is hidden when the packages route answers 404', async () => {
+  it('offers the harnesses alone when the packages route answers 404', async () => {
     const { src, calls } = live('none');
     await dialog(src);
     expect(calls.some((c) => c.url === '/api/v0/packages?kind=agent')).toBe(true);
-    expect(selectIn(document, 'package')).toBeNull();
+    expect((await optionsOf(document, 'from')).map((o) => o[0])).toEqual(['harness:claude', 'harness:codex']);
     expect(document.querySelector('.agent-form .form-error, .agent-form .notice')).toBeNull();
     expect(document.querySelector('.agent-form input[name="name"]')).not.toBeNull();
   });
 
-  it('is hidden when the list is empty', async () => {
+  it('offers the harnesses alone when the list is empty', async () => {
     const { src, calls } = live('empty');
     await dialog(src);
     expect(calls.some((c) => c.url === '/api/v0/packages?kind=agent')).toBe(true);
-    expect(selectIn(document, 'package')).toBeNull();
+    expect((await optionsOf(document, 'from')).map((o) => o[0])).toEqual(['harness:claude', 'harness:codex']);
   });
 
-  it('starting blank sends today’s body, with no from', async () => {
+  it('starting on a harness sends its own body, with no from', async () => {
     const { src, calls } = live('ok');
     await dialog(src);
-    expect(selectIn(document, 'package')?.textContent).toContain('Blank');
+    expect(selectIn(document, 'from')?.textContent).toBe('Claude Code');
     await submit();
     expect(posts(calls)).toHaveLength(1);
     expect(posts(calls)[0].body).toEqual({ name: 'Claude Code', harness: 'claude', access: 'subscription', mode: 'direct', home: 'person' });
@@ -183,7 +186,7 @@ describe('New agent from a package', () => {
   it('picking one fills the form from the package', async () => {
     const { src } = live('ok');
     await dialog(src);
-    await choose(document, 'package', 'test_lead');
+    await choose(document, 'from', 'package:test_lead');
     await flush();
     expect(inputValue('name')).toBe('Test lead');
     expect(inputValue('description')).toContain('Leads a test team.');
@@ -195,7 +198,7 @@ describe('New agent from a package', () => {
   it('Create sends from and the inputs only, when nothing was changed', async () => {
     const { src, calls } = live('ok');
     await dialog(src);
-    await choose(document, 'package', 'test_lead');
+    await choose(document, 'from', 'package:test_lead');
     await flush();
     await submit();
     expect(posts(calls)).toHaveLength(1);
@@ -208,7 +211,7 @@ describe('New agent from a package', () => {
     pkg.inputs!.properties!.model.default = 'sonnet';
     vi.spyOn(src, 'getAgentPackage').mockResolvedValue(pkg);
     await dialog(src);
-    await choose(document, 'package', 'test_lead');
+    await choose(document, 'from', 'package:test_lead');
     expect(inputValue('model')).toBe('sonnet');
     await click(document.querySelector('.agent-form [data-harness="codex"]'));
     expect(inputValue('model')).toBe('');
@@ -219,7 +222,7 @@ describe('New agent from a package', () => {
   it('a field the person changes is sent over the package’s; an input goes in with', async () => {
     const { src, calls } = live('ok');
     await dialog(src);
-    await choose(document, 'package', 'test_lead');
+    await choose(document, 'from', 'package:test_lead');
     await flush();
     const name = document.querySelector('.agent-form input[name="name"]') as HTMLInputElement;
     await act(async () => {
@@ -235,7 +238,7 @@ describe('New agent from a package', () => {
   it('a multi-line role, edited by the person, is sent with its line breaks', async () => {
     const { src, calls } = live('ok');
     await dialog(src);
-    await choose(document, 'package', 'test_lead');
+    await choose(document, 'from', 'package:test_lead');
     await flush();
     const box = document.querySelector('.agent-form [name="description"]') as HTMLTextAreaElement;
     expect(box.tagName).toBe('TEXTAREA');
@@ -258,7 +261,7 @@ describe('New agent from a package', () => {
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text);
         box.dispatchEvent(new Event('input', { bubbles: true }));
       });
-    const left = () => box.closest('label')!.querySelector('[role="status"]')?.textContent;
+    const left = () => box.closest('.nd-field')!.querySelector('[role="status"]')?.textContent;
     await type('a'.repeat(8192));
     expect(left()).toBeUndefined();
     // Half the limit in characters, one letter over it in bytes.
@@ -280,26 +283,26 @@ describe('New agent from a package', () => {
     const { src, calls } = live('ok');
     await dialog(src);
     await act(async () => (document.querySelector('.agent-form [data-home="agent"]') as HTMLElement).click());
-    await choose(document, 'package', 'test_lead');
+    await choose(document, 'from', 'package:test_lead');
     await flush();
     expect(picked('home')).toBe('agent');
     await submit();
     expect(posts(calls)[0].body).toEqual({ from: { package: 'test_lead' }, with: { harness: 'claude' }, home: 'agent' });
   });
 
-  it('back to Blank sends no from', async () => {
+  it('back to a harness sends no from', async () => {
     const { src, calls } = live('ok');
     await dialog(src);
-    await choose(document, 'package', 'test_lead');
+    await choose(document, 'from', 'package:test_lead');
     await flush();
-    await choose(document, 'package', '');
+    await choose(document, 'from', 'harness:claude');
     await flush();
     expect(inputValue('name')).toBe('Claude Code');
     await submit();
     expect(posts(calls)[0].body).toEqual({ name: 'Claude Code', harness: 'claude', access: 'subscription', mode: 'direct', home: 'person' });
   });
 
-  it('holds Create while a newly picked package is still loading, so it never submits Blank or the previous package', async () => {
+  it('holds Create while a newly picked package is still loading, so it never submits the harness alone or the previous package', async () => {
     const reviewerPkg: AgentPackage = {
       ...GET_REPLY,
       package: 'test_reviewer',
@@ -334,11 +337,11 @@ describe('New agent from a package', () => {
     await flush();
 
     // Load package A first, then pick package B while its read is still in flight.
-    await choose(document, 'package', 'test_lead');
+    await choose(document, 'from', 'package:test_lead');
     await flush();
     expect(inputValue('name')).toBe('Test lead');
 
-    await choose(document, 'package', 'test_reviewer');
+    await choose(document, 'from', 'package:test_reviewer');
     const saveBtn = () => document.querySelector<HTMLButtonElement>('.agent-form .ad-save')!;
     expect(saveBtn().disabled).toBe(true);
     expect(document.querySelector<HTMLButtonElement>('.dlg-cancel')!.disabled).toBe(false);
@@ -357,7 +360,7 @@ describe('New agent from a package', () => {
     expect(createAgent).toHaveBeenCalledWith({ from: { package: 'test_reviewer' }, with: { harness: 'claude' }, home: 'person' });
   });
 
-  it('picking Blank while a package read is in flight re-enables Create and drops the late reply', async () => {
+  it('picking a harness while a package read is in flight re-enables Create and drops the late reply', async () => {
     let resolveLead!: (p: AgentPackage) => void;
     const createAgent = vi.fn(
       async (): Promise<SavedAgent> => ({ id: 'ag_new', name: 'Claude Code', harness: 'claude', access: 'subscription', mode: 'direct', home: 'person' })
@@ -379,17 +382,17 @@ describe('New agent from a package', () => {
     await flush();
     await flush();
 
-    await choose(document, 'package', 'test_lead');
+    await choose(document, 'from', 'package:test_lead');
     const saveBtn = () => document.querySelector<HTMLButtonElement>('.agent-form .ad-save')!;
     expect(saveBtn().disabled).toBe(true);
     await submit();
     expect(createAgent).not.toHaveBeenCalled();
 
-    // Going back to Blank cancels the pending pick and lets Create run immediately.
-    await choose(document, 'package', '');
+    // Going back to a harness cancels the pending pick and lets Create run immediately.
+    await choose(document, 'from', 'harness:claude');
     expect(saveBtn().disabled).toBe(false);
 
-    // Late resolution of the superseded read must not overwrite Blank or disable Create.
+    // Late resolution of the superseded read must not overwrite it or disable Create.
     await act(async () => {
       resolveLead(GET_REPLY);
     });
@@ -432,9 +435,9 @@ describe('New agent from a package', () => {
     await flush();
 
     const saveBtn = () => document.querySelector<HTMLButtonElement>('.agent-form .ad-save')!;
-    await choose(document, 'package', 'pkg_a');
+    await choose(document, 'from', 'package:pkg_a');
     expect(saveBtn().disabled).toBe(true);
-    await choose(document, 'package', 'pkg_b');
+    await choose(document, 'from', 'package:pkg_b');
     expect(saveBtn().disabled).toBe(true);
 
     // Stale pkg_a resolves first: Create must stay disabled while pkg_b is still loading.
@@ -451,7 +454,7 @@ describe('New agent from a package', () => {
       rejectB(new Error('package not found'));
     });
     await flush();
-    expect(document.querySelector('.ad-package .nd-note')?.textContent).toBe('package not found');
+    expect(document.querySelector('.ad-from-field .form-error')?.textContent).toBe('package not found');
     expect(saveBtn().disabled).toBe(false);
     await submit();
     expect(createAgent).toHaveBeenCalledTimes(1);
@@ -473,8 +476,9 @@ describe('an agent made from a package', () => {
     const line = document.querySelector('.agent-form .ad-from');
     expect(line?.textContent).toBe('Made from test_lead v3');
     expect(line?.querySelector('input, button, select, textarea')).toBeNull();
-    // Edit has no Package field: the agent's fields are its own now.
-    expect(selectIn(document, 'package')).toBeNull();
+    // Where it came from is fixed; its harness can still change.
+    expect(selectIn(document, 'from')).toBeNull();
+    expect(document.querySelectorAll('.agent-form [data-harness]')).toHaveLength(2);
     await submit();
     expect(updateAgent).toHaveBeenCalledTimes(1);
     expect(updateAgent.mock.calls[0][1]).not.toHaveProperty('from');

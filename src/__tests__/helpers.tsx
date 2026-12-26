@@ -271,7 +271,13 @@ export async function choose(scope: ParentNode, name: string, value: string): Pr
   await click(opt);
 }
 
-// The Machines tab of Settings alone, for a test: its list (the machines and
+// Opens the agent form's More, when it is closed.
+export async function openMore(scope: ParentNode = document): Promise<void> {
+  const more = scope.querySelector('.ad-more[aria-expanded="false"]');
+  if (more) await click(more);
+}
+
+// The Machines list alone, for a test: its list (the machines and
 // the queue) and the picked machine, as the page lays them out. The first
 // machine is picked, as a click on its row does.
 export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = ({ onBack: _onBack, ...p }) => {

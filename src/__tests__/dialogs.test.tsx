@@ -3,10 +3,10 @@ import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { ConfirmDialog } from '../components/Dialog';
-import { cleanPath, NewSessionDialog } from '../components/NewSessionDialog';
-import { RECENT_KEEP, recentFromSessions } from '../data/folders';
-import { Harness, SavedAgent, SessionSummary } from '../types';
-import { click, flush, render } from './helpers';
+import { NewSessionDialog } from '../components/NewSessionDialog';
+import { FolderInfo, foldersToOffer } from '../data/folders';
+import { Harness, SavedAgent } from '../types';
+import { click, flush, openMore, render } from './helpers';
 
 it('keeps Tab inside a confirmation while both actions are disabled', async () => {
   let finish!: () => void;
@@ -64,7 +64,7 @@ const AGENTS = [{ id: 'claude', name: 'Claude Code', harness: 'claude' } as Save
 const agentDialog = () =>
   render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} />);
 const sessionDialog = () =>
-  render(<NewSessionDialog loadAgents={async () => AGENTS} loadHarnesses={async () => HARNESSES} onStart={async () => {}} onClose={() => {}} recentFolders={() => ['/w/app']} />);
+  render(<NewSessionDialog loadAgents={async () => AGENTS} loadHarnesses={async () => HARNESSES} onStart={async () => {}} onClose={() => {}} folders={[{ ref: 'fld_1', name: 'app' }]} />);
 
 const textFields = () => [...document.querySelectorAll<HTMLInputElement>('.new-dialog input[type="text"]')];
 
@@ -73,6 +73,8 @@ describe('both dialogs', () => {
     for (const open of [agentDialog, sessionDialog]) {
       const r = await open();
       await flush();
+      await openMore();
+      await openMore();
       const fields = textFields();
       expect(fields.length).toBeGreaterThan(1);
       for (const f of fields) expect(f.placeholder, f.name).not.toBe('');
@@ -84,6 +86,7 @@ describe('both dialogs', () => {
     for (const open of [agentDialog, sessionDialog]) {
       const r = await open();
       await flush();
+      await openMore();
       const marks = [...document.querySelectorAll('.new-dialog .field-optional')];
       expect(marks.length).toBeGreaterThan(0);
       for (const m of marks) {
@@ -110,6 +113,7 @@ describe('New agent', () => {
   it('says Model’s default once, in its placeholder', async () => {
     const r = await agentDialog();
     await flush();
+    await openMore();
     const model = document.querySelector<HTMLInputElement>('.new-dialog input[name="model"]')!;
     const said = [model.placeholder, document.querySelector('.new-dialog')!.textContent ?? ''].join(' ').match(/default/gi) ?? [];
     expect(said.length).toBe(1);
@@ -120,6 +124,7 @@ describe('New agent', () => {
   it('calls the mode Mode, with one muted line for the one chosen', async () => {
     const r = await agentDialog();
     await flush();
+    await openMore();
     const field = document.querySelector('.new-dialog [data-mode]')!.closest('.nd-field')!;
     expect(field.querySelector(':scope > span:first-child')!.textContent).toBe('Mode');
     expect(field.querySelectorAll('.nd-note').length).toBe(1);
@@ -127,120 +132,36 @@ describe('New agent', () => {
     r.unmount();
   });
 
-  it('has Harness, Access and Model as plain rows after Mode, no heading, and the sign-in block as a row', async () => {
+  it('has every field as a plain row, no heading, and a wrong sign-in as a row', async () => {
     const r = await render(
       <AgentsDialog
         loadHarnesses={async () => HARNESSES}
         createAgent={vi.fn()}
         updateAgent={vi.fn()}
         onClose={() => undefined}
-        machines={[{ id: 'r1', name: 'mac', machine: 'm1', online: true, harnesses: [{ name: 'claude', found: true, login: 'yes' }] } as never]}
+        machines={[{ id: 'r1', name: 'mac', machine: 'm1', online: true, harnesses: [{ name: 'claude', found: true, login: 'no' }] } as never]}
       />
     );
     await flush();
+    await openMore();
     // Every field a direct row of the form: no group, no heading.
     const set = document.querySelector('.new-dialog .ad-set')!;
-    expect([...set.querySelectorAll(':scope > :is(label, .nd-field) > span:first-child')].map((s) => s.textContent)).toEqual(['Name', 'Description (optional)', 'Mode', 'Box', 'Setup', 'Harness', 'Access', 'Model (optional)']);
+    expect([...set.querySelectorAll(':scope > :is(label, .nd-field) > span:first-child, :scope > .nd-field > .ad-role-row > label > span')].map((s) => s.textContent)).toEqual(['Name', 'From', 'Model (optional)', 'Description (optional)', 'Access', 'Setup', 'Mode', 'Box']);
     expect(document.querySelector('.new-dialog .ad-run, .new-dialog .pg-ctl-h, .new-dialog h3')).toBeNull();
-    // The sign-in block, a row among the fields: whose, and where. Nothing is
-    // said to be wrong with one that works.
+    // The sign-in block, a row among the fields: whose, and what is wrong.
     const block = set.querySelector(':scope > .sign-in-row')!;
-    expect(block.textContent).toBe("Claude Code's sign-inOn mac");
-    expect(block.querySelector('[data-state]')).toBeNull();
+    expect(block.textContent).toBe("Claude Code's sign-inSign in to Claude Code on mac.");
+    expect(block.querySelector('[data-state]')).not.toBeNull();
     r.unmount();
   });
 });
 
-describe('recent folders', () => {
-  const s = (folder: string, started: string, extra: Partial<SessionSummary> = {}) => ({ folder, started, agent: 'claude', ...extra });
-
-  it('come only from sessions the person started: never an asked session’s or a command’s folder', () => {
-    const list = recentFromSessions(
-      [
-        s('/Users/me/app', '2026-12-09T10:00:00Z'),
-        s('/private/tmp/run/149', '2026-12-09T11:00:00Z', { origin: { kind: 'asked', session: 'p', turn: 't' } }),
-        s('/private/tmp/run/134', '2026-12-09T12:00:00Z', { agent: 'shell', first_agent: 'shell' }),
-        s('/Users/me/.local/share/agentbus-copies/ws_0123456789abcdef', '2026-12-09T13:00:00Z'),
-      ],
-      (p) => p
-    );
-    expect(list).toEqual(['/Users/me/app']);
-  });
-
-  it('orders newest first to the nanosecond, preserves input order on equal instants, and leaves input unchanged', () => {
-    const at = (t: string) => `2026-12-24T12:00:${t}`;
-    // Supplied oldest first; equal-instant .100Z precedes .1Z with reverse alphabetical folder names.
-    const input = [
-      s('/work/whole', at('00Z')),
-      s('/work/z', at('00.100Z')),
-      s('/work/a', at('00.1Z')),
-      s('/work/twelve', at('00.12Z')),
-      s('/work/ns_prev', at('00.123456788Z')),
-      s('/work/ns_last', at('00.123456789Z')),
-    ];
+describe('the folders to offer', () => {
+  it('come newest used first to the nanosecond, one never used last, a missing one never, and the input as it was', () => {
+    const f = (name: string, used?: string, extra: Partial<FolderInfo> = {}): FolderInfo => ({ ref: `fld_${name}`, name, ...(used ? { used: `2026-12-24T12:00:${used}` } : {}), ...extra });
+    const input = [f('never'), f('whole', '00Z'), f('z', '00.100Z'), f('a', '00.1Z'), f('gone', '09Z', { missing: true }), f('ns_prev', '00.123456788Z'), f('ns_last', '00.123456789Z')];
     const before = [...input];
-    expect(recentFromSessions(input, cleanPath)).toEqual([
-      '/work/ns_last',
-      '/work/ns_prev',
-      '/work/twelve',
-      '/work/z',
-      '/work/a',
-      '/work/whole',
-    ]);
-    expect(input.length).toBe(before.length);
-    expect(input.every((x, i) => x === before[i])).toBe(true);
-  });
-
-  it('keeps the newest eligible spelling of a duplicate path and preserves eligibility and machine filters', () => {
-    const at = (t: string) => `2026-12-24T12:00:${t}`;
-    const machineOf = (w: string) => ({ ws_1: 'm1', ws_2: 'm2' }[w]);
-    const list = recentFromSessions(
-      [
-        s('/work/Base', at('00Z'), { workspace: 'ws_1' }),
-        s('/work/App', at('00.1Z'), { workspace: 'ws_1' }),
-        s('/work/App/', at('00.12Z'), { workspace: 'ws_1' }),
-        s('/work/App//', at('00.5Z'), { workspace: 'ws_1', origin: { kind: 'asked', session: 'p', turn: 't' } }),
-        s('/work/App/.', at('00.6Z'), { workspace: 'ws_1', agent: 'shell', first_agent: 'shell' }),
-        s('/work/./App', at('00.7Z'), { workspace: 'ws_2' }),
-        s('/Users/me/.local/share/agentbus-copies/ws_0123456789abcdef', at('00.8Z'), { workspace: 'ws_1' }),
-        s('', at('00.9Z'), { workspace: 'ws_1' }),
-      ],
-      cleanPath,
-      'm1',
-      machineOf
-    );
-    expect(list).toEqual(['/work/App/', '/work/Base']);
-  });
-
-  it('keeps at most RECENT_KEEP newest folders across mixed fractional precisions', () => {
-    const at = (t: string) => `2026-12-24T12:00:${t}`;
-    const input = [
-      s('/work/f01', at('00Z')),
-      s('/work/f02', at('00.05Z')),
-      s('/work/f03', at('00.1Z')),
-      s('/work/f04', at('00.12Z')),
-      s('/work/f05', at('00.123456788Z')),
-      s('/work/f06', at('00.123456789Z')),
-      s('/work/f07', at('00.2Z')),
-      s('/work/f08', at('00.25Z')),
-      s('/work/f09', at('00.3Z')),
-      s('/work/f10', at('00.35Z')),
-      s('/work/f11', at('00.4Z')),
-      s('/work/f12', at('00.45Z')),
-    ];
-    const list = recentFromSessions(input, cleanPath);
-    expect(list.length).toBe(RECENT_KEEP);
-    expect(list).toEqual([
-      '/work/f12',
-      '/work/f11',
-      '/work/f10',
-      '/work/f09',
-      '/work/f08',
-      '/work/f07',
-      '/work/f06',
-      '/work/f05',
-      '/work/f04',
-      '/work/f03',
-    ]);
+    expect(foldersToOffer(input).map((x) => x.name)).toEqual(['ns_last', 'ns_prev', 'z', 'a', 'whole', 'never']);
+    expect(input).toEqual(before);
   });
 });
