@@ -169,8 +169,8 @@ describe('the session list under a busy stream', () => {
     svc.state.hold = true;
     await svc.burst(1);
 
-    await click(r.container.querySelector('#sessions .s-rename'));
-    const box = r.container.querySelector('#sessions .title-edit input') as HTMLInputElement;
+    await click(r.container.querySelector('#c-head .c-rename'));
+    const box = r.container.querySelector('#c-head input') as HTMLInputElement;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'Local rename');
       box.dispatchEvent(new Event('input', { bubbles: true }));
