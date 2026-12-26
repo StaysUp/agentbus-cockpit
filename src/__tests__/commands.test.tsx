@@ -437,3 +437,29 @@ describe('Stop on a command the service answers 410 for', () => {
     expect(svc.calls.length).toBe(n);
   });
 });
+
+describe('shortLine', () => {
+  it('keeps single-line commands and truncates long lines with an ellipsis', () => {
+    expect(shortLine('npm test')).toBe('npm test');
+    expect(shortLine('a'.repeat(80), 72)).toBe(`${'a'.repeat(71)}…`);
+    expect(shortLine('echo one\necho two')).toBe('echo one …');
+  });
+
+  it('skips leading blank lines and returns empty for whitespace-only input', () => {
+    expect(shortLine('\nnpm test')).toBe('npm test');
+    expect(shortLine('   \n  \n  npm test\necho ok')).toBe('npm test …');
+    expect(shortLine('   \n  ')).toBe('');
+  });
+
+  it('drops trailing blank lines and strips CR from CRLF line endings', () => {
+    expect(shortLine('npm test\n')).toBe('npm test');
+    expect(shortLine('npm test\r\n\r\n')).toBe('npm test');
+    expect(shortLine('echo hi\r\necho bye')).toBe('echo hi …');
+  });
+
+  it('respects max when appending the continuation marker on multiline commands', () => {
+    expect(shortLine(`${'a'.repeat(72)}\necho hi`, 72)).toBe(`${'a'.repeat(71)}…`);
+    expect(shortLine(`${'a'.repeat(71)}\necho hi`, 72)).toBe(`${'a'.repeat(71)}…`);
+    expect(shortLine(`${'a'.repeat(70)}\necho hi`, 72)).toBe(`${'a'.repeat(70)} …`);
+  });
+});
