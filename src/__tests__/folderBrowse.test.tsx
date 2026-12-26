@@ -340,6 +340,35 @@ describe('Choose a folder', () => {
     expect(onStart).not.toHaveBeenCalled();
   });
 
+  it('keeps the picker open while making a folder, then allows Cancel again', async () => {
+    const { make, onStart } = await open();
+    let made!: (path: string) => void;
+    make.mockImplementation(() => new Promise<string>((resolve) => { made = resolve; }));
+    await browse();
+    await click(picker()!.querySelector('.fd-new'));
+    await type(picker()!.querySelector('input[name="new-folder"]'), 'new');
+    await click(picker()!.querySelector('.fd-make'));
+    expect(make).toHaveBeenCalledWith(undefined, HOME, 'new');
+    const cancel = () => picker()!.querySelector<HTMLButtonElement>('.dlg-cancel')!;
+    // The request may still make a folder: Cancel, Esc and the backdrop
+    // must not dismiss the picker as though nothing happened.
+    expect(cancel().disabled).toBe(true);
+    await act(async () => {
+      picker()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      picker()!.parentElement!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(picker()).not.toBeNull();
+    expect(field().value).toBe('');
+    await act(async () => made(`${HOME}/new`));
+    await until(() => crumbs().length === 2, 'the made folder to be listed');
+    expect(crumbs().map((c) => c.textContent)).toEqual(['~', 'new']);
+    expect(cancel().disabled).toBe(false);
+    await click(cancel());
+    expect(picker()).toBeNull();
+    expect(field().value).toBe('');
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
   it('refuses an empty name or one with "/" before sending', async () => {
     const { make } = await open();
     await browse();
