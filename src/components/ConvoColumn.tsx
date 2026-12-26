@@ -169,6 +169,8 @@ interface ConvoColumnProps {
   // files, and Review, which opens the apply preview in the right panel.
   // tooBig: the copy has too many files to track, so no count and no Review.
   applyBar?: { count: number; onReview: () => void; tooBig?: boolean } | null;
+  // A failed read is distinct from no changes, even before the first preview.
+  changesError?: { message: string; reading: boolean; retry: () => void } | null;
   // The session's "!" commands from before AgentBus 0.5, oldest first, shown
   // read-only between its turns. A "!" message now runs its line as a turn
   // of the shell agent in this session, shown as a command.
@@ -894,6 +896,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   queuedTurns,
   onRename,
   applyBar,
+  changesError,
   commands,
   onBack,
   archived,
@@ -1968,6 +1971,14 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               );
             })}
           </div>
+        )}
+        {changesError && (
+          <Notice kind="error" className="changes-error" role="alert">
+            <span>Changes: <KeyLinks text={changesError.message} /></span>{' '}
+            <Button kind="link" small onClick={changesError.retry} disabled={changesError.reading}>
+              {changesError.reading ? 'Reading…' : 'Try again'}
+            </Button>
+          </Notice>
         )}
         {applyBar?.tooBig ? (
           <div className="apply-bar too-big">

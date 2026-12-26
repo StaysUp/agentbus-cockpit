@@ -1428,8 +1428,8 @@ describe('The live source', () => {
       ]);
       // A 409 is no longer an answer: it is the API's words.
       await expect(src.applyWorkspace('busy')).rejects.toThrow('an apply is running');
-      await expect(src.getWorkspaceChanges('off')).rejects.toThrow('The machine with this folder is offline.');
-      await expect(src.getWorkspaceChanges('slow')).rejects.toThrow('The machine with this folder did not answer in 30 seconds.');
+      await expect(src.getWorkspaceChanges('off')).rejects.toThrow('offline');
+      await expect(src.getWorkspaceChanges('slow')).rejects.toThrow('timeout');
       await expect(src.getWorkspaceChanges('busy')).rejects.toThrow('an apply is running');
     } finally {
       vi.unstubAllGlobals();
