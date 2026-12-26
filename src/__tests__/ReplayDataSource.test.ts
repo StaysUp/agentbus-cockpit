@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import jsonlContent from '../../testdata/sessions-v0.jsonl?raw';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { openSession } from './helpers';
+import { ev, jsonl, openSession } from './helpers';
 
 describe('ReplayDataSource', () => {
   const dataSource = new ReplayDataSource(jsonlContent);
@@ -28,7 +28,48 @@ describe('ReplayDataSource', () => {
 
     const recChat = sessions.find((s) => s.id === 'rec-chat');
     expect(recChat?.turns).toBe(1);
-    expect(recChat?.title).toContain('what is a table test in Go?');
+    expect(recChat?.title).toBe('In two sentences, what is a table test in Go?');
+  });
+
+  it.each([undefined, 't1'])('uses the latest rename in sequence order (turn: %s)', async (turn) => {
+    const source = new ReplayDataSource(jsonl([
+      ev({ kind: 'turn.started', seq: 1, turn, text: 'Original prompt' }),
+      ev({ kind: 'turn.completed', seq: 2, turn }),
+      ev({ kind: 'session.renamed', seq: 4, turn, title: '  Latest title  ' }),
+      ev({ kind: 'session.renamed', seq: 3, title: 'Earlier title' }),
+    ]));
+
+    const [session] = await source.getSessions();
+    expect.soft(session.title).toBe('Latest title');
+    expect(session.turns).toBe(1);
+    const { turns } = await source.getTurns(session.id);
+    expect(turns).toMatchObject([{ prompt: 'Original prompt', state: 'completed' }]);
+  });
+
+  it('uses the created title until the session is renamed', async () => {
+    const events = [
+      ev({ kind: 'session.created', title: 'Created title' }),
+      ev({ kind: 'turn.started', text: 'Original prompt' }),
+      ev({ kind: 'turn.completed' }),
+    ];
+    const [created] = await new ReplayDataSource(jsonl(events)).getSessions();
+    expect(created).toMatchObject({ title: 'Created title', turns: 1 });
+
+    const rename = ev({ kind: 'session.renamed', title: 'Renamed title' });
+    const [renamed] = await new ReplayDataSource(jsonl([...events, rename])).getSessions();
+    expect(renamed).toMatchObject({ title: 'Renamed title', turns: 1 });
+  });
+
+  it.each([undefined, 'Earlier title'])('skips empty renames (earlier title: %s)', async (title) => {
+    const source = new ReplayDataSource(jsonl([
+      ev({ kind: 'turn.started', text: 'Original prompt' }),
+      ev({ kind: 'turn.completed' }),
+      ev({ kind: 'session.renamed', title }),
+      ev({ kind: 'session.renamed', title: '  ' }),
+      ev({ kind: 'session.renamed' }),
+    ]));
+    const [session] = await source.getSessions();
+    expect(session).toMatchObject({ title: title || 'Original prompt', turns: 1 });
   });
 
   it('extracts session details and turns inline', async () => {

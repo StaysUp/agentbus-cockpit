@@ -397,6 +397,32 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a bare url leaves out the sentence marks of other scripts at its end, and a "）" it did not open', async () => {
+    for (const mark of ['።', '፡፡', '፣', '،', '؟', '۔', '।', '。', '，', '！', '？', '）。']) {
+      const r = await md(`（https://example.com/docs${mark} https://example.com/a${mark}\nnext`);
+      expect(Array.from(r.container.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+        'https://example.com/docs',
+        'https://example.com/a',
+      ]);
+      expect(r.container.textContent).toBe(`（https://example.com/docs${mark} https://example.com/a${mark}next`);
+      r.unmount();
+    }
+  });
+
+  it('a bare url keeps such a mark inside it', async () => {
+    for (const url of [
+      'https://ja.wikipedia.org/wiki/モーニング娘。の楽曲一覧',
+      'https://zh.wikipedia.org/wiki/你好，李焕英',
+      'https://example.com/a?q=何？&x=1',
+      'https://example.com/東京（駅）',
+    ]) {
+      const r = await md(`${url}。`);
+      expect(r.container.querySelector('a')?.textContent).toBe(url);
+      expect(r.container.textContent).toBe(`${url}。`);
+      r.unmount();
+    }
+  });
+
   it('a single newline is a line break, a blank line a new paragraph, and escapes keep marks', async () => {
     const r = await md('one\ntwo\n\nthree \\*not\\* em');
     const ps = r.container.querySelectorAll('p');

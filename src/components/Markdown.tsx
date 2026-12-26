@@ -378,15 +378,22 @@ function closeBracket(s: string, open: number): number {
 
 const BARE_URL = /^https?:\/\/[^\s<>]+/i;
 
-// A bare url stops before trailing punctuation, an ellipsis, and a ")" or "]"
-// it did not open.
+// Punctuation a bare url does not end with: Latin, Ethiopic, Arabic and Urdu,
+// Devanagari, and Chinese and Japanese. Inside a url it stays, as in the
+// address of a page named "モーニング娘。の楽曲一覧".
+const URL_TAIL =
+  /[.,;:!?'"*_~\u2026\u1361-\u1368\u060c\u061b\u061f\u06d4\u0964\u0965\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+$/u;
+
+// A bare url stops before trailing punctuation, an ellipsis, and a ")", "）" or
+// "]" it did not open.
 function trimUrl(u: string): string {
   const count = (s: string, c: string) => s.split(c).length - 1;
   let url = u;
   for (;;) {
     const before = url;
-    url = url.replace(/[.,;:!?'"*_~\u2026]+$/u, '');
+    url = url.replace(URL_TAIL, '');
     if (url.endsWith(')') && count(url, '(') < count(url, ')')) url = url.slice(0, -1);
+    if (url.endsWith('）') && count(url, '（') < count(url, '）')) url = url.slice(0, -1);
     if (url.endsWith(']') && count(url, '[') < count(url, ']')) url = url.slice(0, -1);
     if (url === before) return url;
   }

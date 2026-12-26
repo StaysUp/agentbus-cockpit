@@ -46,6 +46,8 @@ export function turnOrigin(o: unknown): TurnOrigin | undefined {
 // Kinds that belong to the session, not to any turn.
 const SESSION_KINDS = new Set([
   'session.registered',
+  'session.created',
+  'session.renamed',
   'run.started',
   'run.ended',
   'events.dropped',
@@ -409,7 +411,7 @@ export function summarizeSession(
     client,
     folder: folder || undefined,
     ...(named?.folder_ref ? { folder_ref: named.folder_ref as string } : {}),
-    title: turns[0]?.prompt || sessionId,
+    title: latestTitle(events, 'session.renamed') || latestTitle(events, 'session.created') || turns[0]?.prompt || sessionId,
     started: first?.time ?? '',
     last: last?.time ?? '',
     open: holds.size > 0,
@@ -418,6 +420,14 @@ export function summarizeSession(
     cost_usd: cost.usd,
     cost_complete: cost.complete && !dropped,
   };
+}
+
+function latestTitle(events: CockpitEvent[], kind: string): string | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.kind === kind && typeof e.title === 'string' && e.title.trim()) return e.title.trim();
+  }
+  return undefined;
 }
 
 // The events that can name a session's agent and folder: a run's turn.started,
