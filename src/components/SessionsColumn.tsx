@@ -7,7 +7,7 @@ import { useNow } from '../utils/useNow';
 import { formatAgo, formatCost, formatTokens } from '../utils/format';
 import { Cost } from './Cost';
 import { CopyButton, MapIcon, MenuIcon, SessionStatus } from './Icons';
-import { Row, RowAction, Rows } from './Row';
+import { Row, Rows } from './Row';
 import { oldWord } from '../data/oldSession';
 import { turnAtWork } from '../data/turnState';
 import { doingLook, endedState, TreeNode } from '../data/tree';
@@ -214,9 +214,9 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
                 isEditing ? (
                   <TitleEdit title={s.title} onSave={(t) => onRename!(s.id, t)} onDone={() => setEditing(null)} />
                 ) : isSelected && onRename ? (
-                  <span className="s-tt s-tt-edit" title={`${s.title} · Edit`} onClick={() => setEditing(s.id)}>
+                  <button type="button" className="s-tt s-tt-edit" title={`${s.title} · Edit`} onClick={() => setEditing(s.id)}>
                     {s.title}
-                  </span>
+                  </button>
                 ) : (
                   <span className="s-tt" title={s.title}>
                     {s.title}
@@ -235,7 +235,6 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
                     ]
                   : []
               }
-              actions={onRename && !isEditing && <RowAction act="edit" name={s.title} onClick={() => setEditing(s.id)} />}
             />
           );
         })}</Rows>}

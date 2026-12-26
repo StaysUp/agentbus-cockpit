@@ -632,6 +632,9 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .c-act-error { font-size: var(--fs-xs); color: var(--bad); max-width: 16rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-rename:hover { background: var(--row-hover); color: var(--ink); }
 .s-tt-edit, .c-title-edit { cursor: text; }
+button.s-tt-edit { display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row.pick:has(.s-tt-edit:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.s-tt-edit:focus-visible { outline: none; }
 .title-edit { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .title-edit input { width: 100%; box-sizing: border-box; font: inherit; color: var(--ink); padding: 0.125rem 0.375rem; border: 1px solid var(--line2); border-radius: 0.375rem; background: var(--panel); }
 .title-edit .form-error { font-size: var(--fs-s); font-weight: 400; white-space: normal; }
@@ -1359,16 +1362,14 @@ button.row-name:focus-visible { outline: none; }
 .row:has(> .row-main > .row-ic) > .row-more { padding-left: calc(var(--ic) + 0.625rem + var(--in, 0rem)); }
 /* A row that is picked shows its actions on hover, on the keyboard's focus,
    and while it is the one picked. */
-#agents .row-acts, #sessions .row-acts { position: absolute; top: 0.4rem; right: 0.375rem; opacity: 0; border-radius: 0.375rem; background: var(--row-sel); transition: opacity .12s; }
-#agents .row:hover .row-acts, #agents .row-acts:focus-within, #sessions .row:hover .row-acts, #sessions .row.on .row-acts, #sessions .row-acts:focus-within { opacity: 1; }
-#sessions .row.on .row-n { padding-right: 1.5rem; }
+#agents .row-acts { position: absolute; top: 0.4rem; right: 0.375rem; opacity: 0; border-radius: 0.375rem; background: var(--row-sel); transition: opacity .12s; }
+#agents .row:hover .row-acts, #agents .row-acts:focus-within { opacity: 1; }
 /* Where nothing hovers, or a button is wide (narrow.css), they always show, in
    a place of their own: laid over the name they would cover its status. */
 @media (hover: none), (max-width: 900px) {
-  #agents .row-acts, #sessions .row-acts { position: static; order: 1; opacity: 1; background: none; }
-  #agents .row-d, #sessions .row-d { order: 2; }
-  #agents .row-more, #sessions .row-more { order: 3; }
-  #agents .row.on .row-n, #sessions .row.on .row-n { padding-right: 0; }
+  #agents .row-acts { position: static; order: 1; opacity: 1; background: none; }
+  #agents .row-d { order: 2; }
+  #agents .row-more { order: 3; }
 }
 
 .rows.cols { display: grid; grid-template-columns: minmax(12rem, 1fr) var(--cols) auto; gap: 2px 0; margin-bottom: 1rem; }

@@ -113,8 +113,8 @@ describe('Archive, where it removes files', () => {
     const s = await open({ row: { sandbox: false, mode: 'direct' } });
     await click(s.btn());
     await flush();
-    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(archiveLine(true));
-    expect(archiveLine(true)).toBe('It leaves the list. To bring it back, unarchive it.');
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(archiveLine('direct'));
+    expect(archiveLine('direct')).toBe('It leaves the list. To bring it back, unarchive it.');
     s.r.unmount();
   });
 

@@ -24,6 +24,8 @@ function row(id: string, fields: Record<string, unknown> = {}) {
     id,
     agent: 'claude',
     folder: '/w',
+    // As the service sends it on every session with a folder.
+    mode: fields.sandbox ? 'copy' : 'direct',
     started: '2026-11-05T09:00:00Z',
     last: '2026-11-05T09:10:00Z',
     open: false,
@@ -31,6 +33,16 @@ function row(id: string, fields: Record<string, unknown> = {}) {
     usage: { input_tokens: 1, output_tokens: 1 },
     ...fields,
   };
+}
+
+// Renames a session from its row: its name does it, once the row is picked.
+async function editRow(container: HTMLElement, id: string): Promise<void> {
+  const card = () => container.querySelector(`#sessions .sess[data-session="${id}"]`)!;
+  if (!card().classList.contains('on')) {
+    await click(card().querySelector('.row-name'));
+    await settle();
+  }
+  await click(card().querySelector('button.s-tt-edit'));
 }
 
 function oneTurn(session: string, prompt: string, n = 1): CockpitEvent[] {
@@ -2460,7 +2472,7 @@ describe('The sessions list and rename', () => {
     });
     const r = await mount(svc);
     const card = (s: string) => r.container.querySelector(`#sessions .sess[data-session="${s}"]`)!;
-    const edit = (s: string) => click(card(s).querySelector('.act-edit'));
+    const edit = (s: string) => editRow(r.container, s);
     const input = (s: string) => card(s).querySelector<HTMLInputElement>('.title-edit input')!;
     try {
       await edit('s1');
@@ -2497,7 +2509,7 @@ describe('The sessions list and rename', () => {
     const r = await mount(svc);
     const list = r.container.querySelector('#sessions')!;
     try {
-      await click(list.querySelector('.act-edit'));
+      await editRow(r.container, 's1');
       const input = list.querySelector<HTMLInputElement>('.title-edit input')!;
       await setValue(input, 'Saved name');
       await act(async () => {
@@ -2518,14 +2530,14 @@ describe('The sessions list and rename', () => {
     }
   });
 
-  it('the pencil on a row renames it: Enter saves through PATCH, and the row shows the name', async () => {
+  it('the name of the picked row is a button that renames it: Enter saves through PATCH, and no row has a pencil', async () => {
     const svc = fakeService({
       sessions: [row('s1', { title: 'first words' }), row('s2', { title: 'other', last: '2026-11-05T09:05:00Z' })],
       events: { s1: oneTurn('s1', 'one'), s2: oneTurn('s2', 'two') },
     });
     const r = await mount(svc);
-    const s2 = r.container.querySelector('#sessions .sess[data-session="s2"]')!;
-    await click(s2.querySelector('.act-edit'));
+    expect(r.container.querySelector('#sessions .row-act')).toBeNull();
+    await editRow(r.container, 's2');
     const box = r.container.querySelector('#sessions .title-edit input') as HTMLInputElement;
     expect(box.value).toBe('other');
     await setValue(box, '  Login fix  ');
@@ -2537,15 +2549,14 @@ describe('The sessions list and rename', () => {
     expect(patch).toEqual([{ method: 'PATCH', path: '/api/v0/sessions/s2', query: '', body: { title: 'Login fix' } }]);
     expect(r.container.querySelector('#sessions .title-edit')).toBeNull();
     expect(r.container.querySelector('#sessions .sess[data-session="s2"] .s-tt')?.textContent).toBe('Login fix');
-    // The rename selects nothing: s1 stays on screen.
-    expect(shownSession(r.container)).toBe('s1');
+    expect(shownSession(r.container)).toBe('s2');
     r.unmount();
   });
 
   it.each([
-    { pencil: '#sessions .act-edit', isComposing: true, keyCode: 0 },
+    { pencil: '#sessions .s-tt-edit', isComposing: true, keyCode: 0 },
     { pencil: '#c-head .c-rename', isComposing: true, keyCode: 0 },
-    { pencil: '#sessions .act-edit', isComposing: false, keyCode: 229 },
+    { pencil: '#sessions .s-tt-edit', isComposing: false, keyCode: 229 },
     { pencil: '#c-head .c-rename', isComposing: false, keyCode: 229 },
   ])('Enter confirming an IME candidate keeps the name editor open ($pencil, isComposing=$isComposing, keyCode=$keyCode)', async ({ pencil, isComposing, keyCode }) => {
     const svc = fakeService({ sessions: [row('s1', { title: 'first words' })], events: { s1: oneTurn('s1', 'one') } });

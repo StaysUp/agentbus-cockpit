@@ -48,6 +48,6 @@ describe('app.css', () => {
   it("a row's Edit and Remove take a place of their own on a touch screen, off its status", () => {
     const css = readFileSync(new URL('../styles/app.css', import.meta.url), 'utf8');
     const touch = css.slice(css.indexOf('@media (hover: none), (max-width: 900px)')).split('\n}')[0];
-    expect(touch).toMatch(/#agents \.row-acts, #sessions \.row-acts \{ position: static;/);
+    expect(touch).toMatch(/#agents \.row-acts \{ position: static;/);
   });
 });

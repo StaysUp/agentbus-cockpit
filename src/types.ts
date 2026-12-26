@@ -237,6 +237,11 @@ export function modeOf(s: { mode?: string; sandbox?: boolean }): WorkspaceMode {
   return s.sandbox ? 'copy' : 'direct';
 }
 
+// Where a session works: its mode, or none for one with no folder (0.7.5). That
+// one runs in scratch files on one machine, with no copy and nothing to apply.
+export type SessionPlace = WorkspaceMode | 'none';
+export const placeOf = (s: { noFolder?: boolean; mode?: string; sandbox?: boolean }): SessionPlace => (s.noFolder ? 'none' : modeOf(s));
+
 export interface SessionSummary {
   id: string;
   // The agent (harness) of the session's latest turn, and of its first:
@@ -261,6 +266,11 @@ export interface SessionSummary {
   // The workspace's mode (see WorkspaceMode). Absent in the recorded
   // files: sandbox true is then a copy.
   mode?: WorkspaceMode;
+  // True for a session started with no folder. folder is then absent: what the
+  // service sends there is its scratch, which no screen shows.
+  noFolder?: boolean;
+  // For one with no folder: the machine it stays on (con_), once it ran.
+  runner?: string;
   title: string;
   started: string;
   last: string;

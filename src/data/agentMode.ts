@@ -2,7 +2,7 @@
 // a copy (Copy). What it may do is its key's lines' to say (data/apiKeys.ts). A
 // Copy agent always works in a copy: a turn of it in a session that works in
 // the folder is refused (409).
-import { modeOf, SavedAgent, WorkspaceMode } from '../types';
+import { modeOf, SavedAgent, SessionPlace, WorkspaceMode } from '../types';
 
 // Each mode's name on screen.
 export const MODE_WORD: Record<WorkspaceMode, string> = { direct: 'Direct', copy: 'Copy' };
@@ -16,5 +16,5 @@ export const agentMode = (a: Pick<SavedAgent, 'mode'> | undefined): WorkspaceMod
 
 // Whether a refused send is the mode refusal. The API's error carries no code,
 // so the cockpit reads it from what it already knows. Any other refusal is not.
-export const modeRefused = (err: unknown, sessionMode: WorkspaceMode, agent: SavedAgent | undefined): boolean =>
-  (err as { status?: number })?.status === 409 && sessionMode === 'direct' && agentMode(agent) === 'copy';
+export const modeRefused = (err: unknown, place: SessionPlace, agent: SavedAgent | undefined): boolean =>
+  (err as { status?: number })?.status === 409 && place === 'direct' && agentMode(agent) === 'copy';

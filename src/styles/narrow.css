@@ -61,7 +61,7 @@
   /* A link inside a line of text keeps the line's height. */
   #app .form-error .link-btn, #app .form-warn .link-btn, #app .nd-note .link-btn { min-height: 0; }
   /* A row picks as a whole, so its name need not be a target of its own. */
-  #app button.row-name { min-height: 1.25rem; }
+  #app button.row-name, #app .s-tt-edit { min-height: 1.25rem; }
   /* A status mark stays on the name's line; its tap area reaches 40px around it. */
   #app .status-why { min-height: 1.25rem; }
   #app .status-why.opens::before { content: ''; position: absolute; inset: -0.75rem; }

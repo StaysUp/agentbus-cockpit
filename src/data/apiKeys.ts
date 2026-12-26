@@ -411,6 +411,31 @@ export function keyLine(p: KeyPolicy | undefined, above: string | undefined): st
   return policyWords(p).join(' ');
 }
 
+// Whether a key's own lines leave it every session to read. A line of a shape
+// the cockpit cannot tell counts as one that hides some.
+export function readsEverySession(p: KeyPolicy | undefined): boolean {
+  if (!p) return false;
+  const reads = (r: PolicyRule) => isObject(r) && (r.action === 'read' || r.action === 'listSessions');
+  const all = (r: PolicyRule) => reads(r) && !r.except?.length && (r.on === undefined || /^(Session::)?\*\*?$/.test(r.on));
+  const elsewhere = (r: PolicyRule) => typeof r.on === 'string' && /^\w+::/.test(r.on) && !r.on.startsWith('Session::');
+  const hides = (r: PolicyRule) => !isObject(r) || typeof r.action !== 'string' || ((reads(r) || r.action.includes('*')) && !elsewhere(r));
+  if (p.allow !== undefined && !(Array.isArray(p.allow) && p.allow.some(all))) return false;
+  return p.forbid === undefined || (Array.isArray(p.forbid) && !p.forbid.some(hides));
+}
+
+// Whether the key a cockpit calls with lists every session: neither it nor a
+// key above it hides one. What cannot be read is a no.
+export async function listsEverySession(api: Pick<ApiKeysApi, 'offered' | 'me' | 'list'>): Promise<boolean> {
+  try {
+    if (!(await api.offered())) return true;
+    const me = await api.me();
+    const above = me.inherits?.length ? await api.list() : [];
+    return [me, ...(me.inherits ?? []).map((id) => above.find((k) => k.id === id))].every((k) => readsEverySession(k?.policy));
+  } catch {
+    return false;
+  }
+}
+
 // What a 403 a policy gave carries: the line that refused, with its key.
 // Any other refusal has no rule.
 export const ruleOf = (body: unknown): string | undefined => {

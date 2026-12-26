@@ -333,6 +333,7 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
       folder: (named?.folder as string) || undefined,
       folderRef: (named?.folder_ref as string) || undefined,
       origin: turnOrigin(named?.origin),
+      retry: (named?.origin as ApiOrigin | undefined)?.kind === 'retry' || undefined,
       state,
       stopped,
       outcome: completed ? (completed.outcome as string) || 'completed' : undefined,
