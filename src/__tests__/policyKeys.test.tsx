@@ -562,6 +562,22 @@ describe('a key in the address', () => {
     expect(window.location.hash).toBe('');
     expect(c.querySelector('.info-panel')).toBeNull();
 
+    // A second click on the row and Esc also close the detail and clear the address.
+    await click(row(c, CHILD.id));
+    expect(window.location.hash).toBe(`#${CHILD.id}`);
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('ci');
+    await click(row(c, CHILD.id));
+    expect(window.location.hash).toBe('');
+    expect(c.querySelector('.info-panel')).toBeNull();
+    await click(row(c, CHILD.id));
+    expect(window.location.hash).toBe(`#${CHILD.id}`);
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('ci');
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    });
+    expect(window.location.hash).toBe('');
+    expect(c.querySelector('.info-panel')).toBeNull();
+
     // A refusal link on the page opens the key, closes cleanly, and opens it again.
     await click(row(c, CHILD.id).querySelector('.act-edit'));
     await type(row(c, CHILD.id).querySelector('[name="lines"]'), '{"forbid": []}');
@@ -592,9 +608,13 @@ describe('a key in the address', () => {
     });
     expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('first key');
 
-    // Revoking the shown key closes its detail and clears its id from the address.
-    await click(row(c, NONE.id));
+    // Revoking a key opened from the address closes its detail, clears its id
+    // from the address, and shows no missing-key warning.
+    window.history.replaceState(null, '', `/keys#${NONE.id}`);
+    await act(async () => void window.dispatchEvent(new HashChangeEvent('hashchange')));
+    await flushTurns();
     expect(window.location.hash).toBe(`#${NONE.id}`);
+    expect(c.querySelector('.info-panel')!.getAttribute('aria-label')).toBe('nothing');
     await click(row(c, NONE.id).querySelector('.act-remove'));
     await flushTurns();
     await click([...c.querySelectorAll('.key-revoke-ask button')].find((b) => b.textContent === 'Remove')!);
