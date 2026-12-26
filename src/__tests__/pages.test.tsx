@@ -153,6 +153,109 @@ describe('turns at once on each machine row', () => {
     expect(set).toHaveBeenLastCalledWith('run_a', null);
   });
 
+  // The row with n stored. Rendered again with another n: the list was read again.
+  const stored = (n: number, set: () => Promise<unknown> = async () => ({})) => <MachinesView runners={[m({ capacity: n, capacity_set: true })]} error={null} setTurnsAtOnce={set} />;
+  // A row that held 5, with 6 saved on it and not read back yet.
+  async function savedSix(set?: () => Promise<unknown>) {
+    const r = await render(stored(5, set));
+    const row = r.container.querySelector('[data-runner="run_a"]')!;
+    const input = row.querySelector('input[aria-label="Turns at once on mac"]') as HTMLInputElement;
+    await type(input, '6');
+    await click(row.querySelector('.rn-atonce-save'));
+    await flush();
+    return { row, input, read: (n: number) => act(async () => r.root.render(stored(n, set))) };
+  }
+
+  it('the number saved here, read back, is no change made elsewhere', async () => {
+    const { row, input, read } = await savedSix();
+    await read(6);
+    await type(input, '7');
+    expect(row.textContent).not.toContain('Stored value changed');
+  });
+
+  it('nor is it when the next edit began before the read', async () => {
+    const { row, input, read } = await savedSix();
+    await type(input, '7');
+    await read(6);
+    expect(input.value).toBe('7');
+    expect(row.textContent).not.toContain('Stored value changed');
+  });
+
+  it('a number changed elsewhere during an edit is told, and the edit is kept', async () => {
+    const { row, input, read } = await savedSix();
+    await read(6);
+    await type(input, '7');
+    await read(9);
+    expect(input.value).toBe('7');
+    expect(row.textContent).toContain('Stored value changed (9).');
+    // Only the first read of 6 was this row's save: 6 set again elsewhere is told.
+    await read(6);
+    expect(row.textContent).toContain('Stored value changed (6).');
+  });
+
+  it('a number set elsewhere before the first read moves the box while nothing is typed', async () => {
+    const { row, input, read } = await savedSix();
+    await read(9);
+    expect(input.value).toBe('9');
+    expect(row.textContent).not.toContain('Stored value changed');
+  });
+
+  // 9 replaces the 6 before the save is answered, then 6 is set again elsewhere.
+  it.each<[string, number[]]>([
+    ['the first read after the answer', []],
+    ['a later read', [9]],
+  ])('a save answered late does not hide a number set again elsewhere, in %s', async (_, before) => {
+    let answer = (_: unknown) => {};
+    const { row, input, read } = await savedSix(() => new Promise((done) => (answer = done)));
+    await read(6);
+    await read(9);
+    await act(async () => answer({}));
+    for (const n of before) await read(n);
+    await type(input, '7');
+    await read(6);
+    expect(input.value).toBe('7');
+    expect(row.textContent).toContain('Stored value changed (6).');
+  });
+
+  it('Save and Reset go by the number saved, before the next read too', async () => {
+    const { row, input } = await savedSix();
+    expect(row.querySelector('.save-reset')).toBeNull();
+    await type(input, '7');
+    await click(row.querySelector('.rn-atonce-reset'));
+    expect(input.value).toBe('6');
+    expect(row.querySelector('.save-reset')).toBeNull();
+    // The number from before the save is a new edit now.
+    await type(input, '5');
+    expect(row.querySelector('.rn-atonce-save')).not.toBeNull();
+  });
+
+  it.each(['after the answer', 'with the answer'])('a read that left before the save and lands %s does not bring the old number back', async (when) => {
+    const reads: ((list: RunnerInfo[]) => void)[] = [];
+    const load = () => new Promise<RunnerInfo[]>((done) => reads.push(done));
+    const land = (n: number) => reads.shift()!([m({ capacity: n, capacity_set: true })]);
+    let answer = (_: unknown) => {};
+    const set = () => new Promise((done) => (answer = done));
+    const Page = () => <MachinesView {...useRunners(load, undefined, true)} setTurnsAtOnce={set} />;
+    const r = await render(<Page />);
+    await act(async () => land(5));
+    const input = r.container.querySelector('input[aria-label="Turns at once on mac"]') as HTMLInputElement;
+    // Coming back to the window starts a read, and 6 is saved before it lands.
+    act(() => void window.dispatchEvent(new Event('focus')));
+    await type(input, '6');
+    await click(r.container.querySelector('.rn-atonce-save'));
+    if (when === 'after the answer') await act(async () => answer({}));
+    // In one act, so both are drawn together.
+    await act(async () => {
+      land(5);
+      answer({});
+    });
+    expect(input.value).toBe('6');
+    // The list is read again at once, and that answer is taken.
+    await act(async () => land(6));
+    expect(input.placeholder).toBe('6');
+    r.unmount();
+  });
+
   it('shows the API’s words when the PUT is refused', async () => {
     const set = vi.fn(async () => {
       throw new Error('turns_at_once must be 1 to 64, or null');

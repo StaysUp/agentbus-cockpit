@@ -5,7 +5,7 @@ import { turnAtWork } from '../data/turnState';
 import { waitOf, waitWord } from '../data/waitWord';
 import { useNow } from '../utils/useNow';
 import type { WorkspaceOutcome } from '../data/outcome';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { CloseState, PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
 import { formatAgo } from '../utils/format';
 import { Facts, InfoPanel, InfoPart } from './InfoPanel';
@@ -211,9 +211,12 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A newer read moves the number while nothing is typed; an unsaved edit is
-  // kept and notes that the stored value changed.
+  // kept and notes that the stored value changed. base is the number taken as
+  // stored: the last one read, or the one in the box at a save's answer. The
+  // box and the next read are compared with it.
   const [base, setBase] = useState(cap);
   const [storedChanged, setStoredChanged] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (cap !== base) {
       const clean = text.trim() === String(base ?? '');
@@ -225,19 +228,24 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
         setStoredChanged(true);
       }
     }
-  }, [cap, base, text]);
+    // Each read brings a new r. Not on base: from a save's answer to the next
+    // read, cap is still the old number.
+  }, [r]);
   if (cap === undefined) return <span className="dim">—</span>;
   if (!set) {
     return <span className="t">{cap}</span>;
   }
   const n = Number(text.trim());
   const bad = !/^\d+$/.test(text.trim()) || n < 1 || n > 64;
-  const changed = text.trim() !== String(cap);
+  const changed = text.trim() !== String(base);
   const send = (v: number | null) => {
     setBusy(true);
     setErr(null);
     set(r.id, v).then(
       () => {
+        // Locked during the save, the box shows the number saved, or a newer
+        // one read meanwhile. text here is still the one from the click.
+        setBase(Number(box.current?.value));
         setBusy(false);
         setStoredChanged(false);
         onSet?.();
@@ -249,13 +257,14 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
     );
   };
   const reset = () => {
-    setText(String(cap));
+    setText(String(base));
     setErr(null);
     setStoredChanged(false);
   };
   return (
     <span className="rn-atonce">
       <input
+        ref={box}
         type="text"
         inputMode="numeric"
         className="pg-num"
@@ -266,7 +275,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
         onChange={(e) => {
           setText(e.target.value);
           setErr(null);
-          if (e.target.value.trim() === String(cap)) setStoredChanged(false);
+          if (e.target.value.trim() === String(base)) setStoredChanged(false);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && changed && !bad) send(n);
