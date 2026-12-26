@@ -320,6 +320,33 @@ describe('the state dot', () => {
 
 describe('the map', () => {
 
+  it('filters archived asks out of each branch and its finished count until shown', async () => {
+    const tree = workTree([
+      row('p'),
+      row('b1', { ...asked('p'), state: 'completed' }),
+      row('b2', { ...asked('p'), state: 'completed', archived: true }),
+      row('g', { ...asked('b1'), state: 'completed', archived: true }),
+    ]);
+    const map = (archived: boolean) => <MapPage tree={tree} archived={archived} onOpen={() => {}} onClose={() => {}} />;
+    const r = await render(map(false));
+    const node = (id: string) => r.container.querySelector(`.map-node[data-session="${id}"]`);
+    const fold = (id: string) => node(id)?.querySelector(':scope > .map-level > .map-fold .map-more') ?? null;
+
+    expect(fold('p')?.textContent).toBe('1 finished');
+    await click(fold('p'));
+    expect(node('b1')).not.toBeNull();
+    expect(node('b2')).toBeNull();
+    expect(fold('b1')).toBeNull();
+
+    await act(async () => r.root.render(map(true)));
+    expect(node('b2')).not.toBeNull();
+    expect(fold('b1')?.textContent).toBe('1 finished');
+    await click(fold('b1'));
+    expect(node('g')).not.toBeNull();
+    await click(fold('p'));
+    expect(fold('p')?.textContent).toBe('2 finished');
+  });
+
   it('draws the whole tree; finished work folds to a count that opens on a click', async () => {
     window.history.replaceState(null, '', '/map');
     const t = workTree(SESSIONS, turnsOf);

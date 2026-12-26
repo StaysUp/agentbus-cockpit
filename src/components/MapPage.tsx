@@ -29,7 +29,7 @@ interface MapPageProps {
   tree: WorkTree;
   // The saved agents, to name each node by its agent (Builder, Reviewer).
   agents?: readonly { id: string; name: string }[];
-  // Archived sessions at the top show too (the list's Show archived).
+  // Archived sessions show too (the list's Show archived).
   archived?: boolean;
   // Opens a session in the cockpit.
   onOpen: (id: string) => void;
@@ -104,9 +104,10 @@ export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, onOpen
   // to one count.
   const branch = (nodes: TreeNode[], key: string, depth: number): React.ReactNode => {
     const whole = depth <= OPEN_DEPTH;
-    const live = nodes.filter((n) => n.live);
-    const done = whole ? [] : nodes.filter((n) => !n.live);
-    const shown = whole ? nodes : open.has(key) ? [...live, ...done] : live;
+    const visible = archived ? nodes : nodes.filter((n) => !n.row.archived);
+    const live = visible.filter((n) => n.live);
+    const done = whole ? [] : visible.filter((n) => !n.live);
+    const shown = whole ? visible : open.has(key) ? [...live, ...done] : live;
     if (shown.length === 0 && done.length === 0) return null;
     return (
       <ul className="map-level">
