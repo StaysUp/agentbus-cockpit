@@ -437,6 +437,39 @@ describe('Combo, Switch and Button', () => {
     expect([...menu()!.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('data-value'))).toEqual(['sonnet', 'opus', 'haiku']);
   });
 
+  it.each(['ArrowDown', 'ArrowUp'])('Combo opens the whole list on %s after a search and a pick', async (arrow) => {
+    const Box: React.FC = () => {
+      const [v, setV] = useState('');
+      return <Combo name="m" label="Model" value={v} onChange={setV} suggestions={['gpt-6', 'gpt-6-mini', 'haiku']} />;
+    };
+    const r = await render(<Box />);
+    const input = r.container.querySelector('input[name="m"]') as HTMLInputElement;
+    const search = () =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'gpt');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    const listed = () => [...menu()!.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('data-value'));
+    await act(async () => input.focus());
+    const clickActive = async () => {
+      const option = menu()!.querySelector<HTMLButtonElement>('.act')!;
+      await act(async () => option.focus());
+      await click(option);
+    };
+    for (const pick of [() => key(input, 'Enter'), clickActive]) {
+      await search();
+      expect(listed()).toEqual(['gpt-6', 'gpt-6-mini']);
+      await key(input, 'ArrowDown');
+      await pick();
+      expect(input.value).toBe('gpt-6');
+      expect(document.activeElement).toBe(input);
+      expect(menu()).toBeNull();
+      await key(input, arrow);
+      expect(listed()).toEqual(['gpt-6', 'gpt-6-mini', 'haiku']);
+      expect(menu()!.querySelector('.act')!.getAttribute('data-value')).toBe(arrow === 'ArrowDown' ? 'gpt-6' : 'haiku');
+    }
+  });
+
   it('Combo opens again with no option active, so Enter keeps the value picked before', async () => {
     const Box: React.FC = () => {
       const [v, setV] = useState('');

@@ -409,6 +409,8 @@ export const Combo: React.FC<{
   };
   const take = (v: string) => {
     (onPick ?? onChange)(v);
+    setTyped(false);
+    setActiveValue(null);
     close();
   };
   useEffect(() => {
