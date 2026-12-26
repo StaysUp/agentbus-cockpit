@@ -476,6 +476,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const openAgent = (a: SavedAgent) => setAgentsDialog({ edit: a });
   // Moves when the saved agents changed, by anyone: they are read again.
   const [agentsChanges, setAgentsChanges] = useState(0);
+  // Provider revision: incremented on each settings.changed for providers,
+  // passed to AgentsDialog so it re-reads harnesses and provider access
+  // options without replacing the form the person has open.
+  const [providerRevision, setProviderRevision] = useState(0);
   // The saved agents: the rows of the Agents column, the picker beside Send
   // and each turn's agent name. Read at the start, whenever the agents form
   // closes, after a remove (agentsKey), and on coming back to the cockpit.
@@ -955,6 +959,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           if (event.setting === 'agents') {
             setAgentsChanges((n) => n + 1);
             setAgentsDialog((d) => (d?.edit && !d.stale && agentNamed(event.keys, d.edit.id) ? { ...d, stale: true } : d));
+          }
+          if (event.setting === 'providers') {
+            setProviderRevision((n) => n + 1);
+            setAgentsDialog((d) => (d?.edit && !d.stale ? { ...d, stale: true } : d));
           }
           return;
         }
@@ -2241,6 +2249,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       drafts={lineDrafts.current}
       onChanged={noteSaved}
       stale={agentsDialog.stale}
+      providerRevision={providerRevision}
       machines={runners.runners ?? undefined}
       onClose={() => {
         agentDraft.current = null;

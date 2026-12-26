@@ -50,6 +50,10 @@ interface AgentsDialogProps {
   machines?: RunnerInfo[];
   // The agent on edit was changed elsewhere since the form opened.
   stale?: boolean;
+  // Provider revision: when this changes, harnesses are re-loaded
+  // (including custom providers via withProviders) while the form state
+  // stays as the person left it.
+  providerRevision?: number;
   // The models a harness's access can use now (GET /api/v0/harnesses/<h>/
   // models), offered beside the harness's own. For OpenRouter this is the
   // AgentBus catalogue (control fetches OpenRouter server-side). Absent: only
@@ -215,6 +219,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   onOpenModels,
   machines,
   stale,
+  providerRevision,
   loadModels,
   loadPackages,
   readPackage,
@@ -265,6 +270,26 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   useEffect(() => {
     if (kept && form) kept.current = { form, pkg };
   }, [kept, form, pkg]);
+
+  // Providers changed elsewhere: reload the harnesses so their access options
+  // include the new set, without replacing the form the person is editing.
+  const seenProviders = useRef(providerRevision);
+  useEffect(() => {
+    if (seenProviders.current === providerRevision) return;
+    seenProviders.current = providerRevision;
+    let active = true;
+    loadHarnesses().then(
+      (hs) => {
+        if (!active) return;
+        setHarnesses(hs);
+        setLoadError(null);
+      },
+      (err: Error) => active && setLoadError(err.message),
+    );
+    return () => {
+      active = false;
+    };
+  }, [loadHarnesses, providerRevision]);
 
   // The list of models for the form's harness and access, read when either
   // changes; a typed name is still taken, and none is the tool's default.

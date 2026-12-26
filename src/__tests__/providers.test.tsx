@@ -250,7 +250,7 @@ describe('creating a custom provider from the Models dialog', () => {
 describe('removing a custom provider key', () => {
   it('removes the provider through the providers route and lets a refusal show', async () => {
     const { api, kept } = fakeSecrets([{ name: 'model/ollama', set: true, version: '5' }]);
-    const { api: providers } = fakeProviders([{ name: 'ollama', label: 'Ollama', url: 'http://localhost:11434' }]);
+    const { api: providers, store } = fakeProviders([{ name: 'ollama', label: 'Ollama', url: 'http://localhost:11434' }]);
     (providers.remove as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
       throw Object.assign(new Error('provider is in use'), { status: 409 });
     });
@@ -265,6 +265,7 @@ describe('removing a custom provider key', () => {
 
     (providers.remove as ReturnType<typeof vi.fn>).mockImplementationOnce(async (name: string) => {
       kept.delete(`model/${name}`);
+      store.delete(name);
     });
     await click(document.querySelector('.confirm-go'));
     await flush();
@@ -292,6 +293,7 @@ describe('custom providers in the agent form', () => {
         found: true,
         access: [{ kind: 'xai', label: 'xAI API key', models: ['grok'], any_model: true, key_name: 'xai' }],
       },
+      { name: 'claude', label: 'Claude Code', found: true, access: [{ kind: 'subscription', label: 'Claude subscription', models: ['sonnet'] }] },
     ];
     const out = withProviders(hs, [
       { name: 'xai', label: 'Existing xAI', url: 'https://x.test' },
@@ -301,6 +303,7 @@ describe('custom providers in the agent form', () => {
       { kind: 'xai', label: 'xAI API key', models: ['grok'], any_model: true, key_name: 'xai' },
       { kind: 'ollama', label: 'Ollama', models: ['llama3'], any_model: true, disabled: false },
     ]);
+    expect(out[1]).toBe(hs[1]);
     expect(withProviders(hs, null)).toBe(hs);
     expect(withProviders(hs, [])).toBe(hs);
   });

@@ -380,6 +380,9 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .pv-form input:disabled { opacity: 0.6; }
 .pv-form .nd-note { margin-top: 0; }
 .pv-form .form-error { margin: 0; }
+/* The new model key form, with its custom provider fields, can be taller than
+   the window; keep its actions reachable by scrolling inside the dialog. */
+.model-new { max-height: calc(100vh - 3rem); overflow-y: auto; }
 .nd-link { padding: 0; font-size: inherit; }
 /* A new API key (ApiKeys.tsx): its value wraps inside the dialog; its rules are code. */
 .key-value { overflow-wrap: anywhere; }
