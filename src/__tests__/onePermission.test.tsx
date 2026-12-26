@@ -327,6 +327,35 @@ describe('nothing typed is lost', () => {
     expect(lines(c, OWN.id)!.value).toBe(TYPED);
   });
 
+  it("cancelling an agent's form after opening Models still drops lines typed in it, and keeps those typed on API keys", async () => {
+    service();
+    const c = await open('/agents');
+    // Lines typed in the form stay while Models is open, and still go on Cancel.
+    await openForm(c);
+    await editKey(c);
+    await type(keyLines(c), TYPED);
+    await click(c.querySelector('[data-access="api"]'));
+    await follow(c.querySelector('.key-open'));
+    expect(window.location.pathname).toBe('/models');
+    await back('/agents');
+    expect(keyLines(c)!.value).toBe(TYPED);
+    await click(c.querySelector('.dlg-cancel'));
+    await back('/keys');
+    expect(lines(c, OWN.id)).toBeNull();
+    // Lines typed on the API keys page still stay after the same round trip.
+    await click(edit(c, OWN.id));
+    await type(lines(c, OWN.id), TYPED);
+    await back('/agents');
+    await openForm(c);
+    await click(c.querySelector('[data-access="api"]'));
+    await follow(c.querySelector('.key-open'));
+    await back('/agents');
+    expect(keyLines(c)!.value).toBe(TYPED);
+    await click(c.querySelector('.dlg-cancel'));
+    await back('/keys');
+    expect(lines(c, OWN.id)!.value).toBe(TYPED);
+  });
+
   it('a key set in Models shows as set when the form is back', async () => {
     const s = service();
     const c = await open('/agents');
