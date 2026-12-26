@@ -54,6 +54,7 @@ import { useCommands } from './data/commands';
 import { addRun } from './data/shell';
 import { sessionAgent } from './data/sessionAgent';
 import { startsWithoutWorkspace } from './data/sessionStart';
+import { coalesce, Coalesced } from './data/coalesce';
 import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail } from './data/turns';
 import {
   ApplyPreview,
@@ -592,8 +593,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   }, [allSessions]);
   // Bumped on each snapshot the stream starts from: read the shown session again.
   const [reloadKey, setReloadKey] = useState(0);
-  // Bumped when a session's summary changed: fetch the sessions again.
-  const [listKey, setListKey] = useState(0);
+  // Asks for the sessions to be read again (askList, below).
+  const listReads = useRef<Coalesced | null>(null);
+  const askList = useCallback(() => listReads.current?.ask(), []);
   // Bumped on every snapshot the stream starts from; a list read begun before
   // it is older than the stream's cursor and is dropped.
   const snapshotGen = useRef(0);
@@ -942,7 +944,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const streamOn = feed.stream;
   useEffect(() => {
     if (!dataSource.subscribe || !streamOn) return;
-    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
     let streamDropped = false;
     const unsubscribe = dataSource.subscribe(
       (event) => {
@@ -1059,19 +1060,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         if (event.kind === ARCHIVED) setArchivedOverride((m) => new Map(m).set(event.session, event.archived === true));
         // A turn's end, while the tab is hidden, counts in the tab title.
         if (event.kind === 'run.ended' && !event.probe) noteAttention();
+        // The rows are read again when the event changes one: at once, then
+        // at most once per LIST_REFRESH_MS however busy the stream is.
         if (SUMMARY_KINDS.has(event.kind) || (event.session && !knownSessionsRef.current.has(event.session))) {
           if (event.session) knownSessionsRef.current.add(event.session);
-          setListKey((k) => k + 1);
+          askList();
         } else {
           if (event.session && !ARCHIVE_KINDS.includes(event.kind)) setAllSessions((list) => list && list.map((row) => (row.id === event.session ? { ...row, last: event.time } : row)));
-          // Fetch the rows again only when the event changes one, at most once
-          // per LIST_REFRESH_MS however busy the stream is.
-          if (ROW_KINDS.has(event.kind) && !refreshTimer) {
-            refreshTimer = setTimeout(() => {
-              refreshTimer = null;
-              setListKey((k) => k + 1);
-            }, LIST_REFRESH_MS);
-          }
+          if (ROW_KINDS.has(event.kind)) askList();
         }
       },
       // The stream starts from this snapshot: show its list, and read the shown
@@ -1098,20 +1094,19 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         if (!up) streamDropped = true;
         else if (streamDropped) {
           streamDropped = false;
-          setListKey((k) => k + 1);
+          askList();
           setReloadKey((k) => k + 1);
           setAgentsChanges((n) => n + 1);
         }
       }
     );
     return () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
       // Let go on purpose: no stream is not a dropped one.
       setStreamUp(undefined);
       unsubscribe();
       feed.connected(false);
     };
-  }, [dataSource, streamOn, feed.hear, feed.restarted, feed.connected]);
+  }, [dataSource, streamOn, feed.hear, feed.restarted, feed.connected, askList]);
 
   // Read the session list. A source that streams hands its first list over
   // with the stream's snapshot, so this only runs for later refreshes there.
@@ -1123,18 +1118,28 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     },
     [dataSource]
   );
+  // One reader of the list for every reason to read it (data/coalesce.ts). A
+  // source with no stream is read once here; one that streams hands its first
+  // list over with the snapshot.
   useEffect(() => {
-    if (dataSource.subscribe && listKey === 0) return;
     let active = true;
     // A failed read keeps the list shown; the next event or reconnect reads
     // again.
-    readSessions(() => active).catch((err) => {
-      if (!isUnauthorized(err)) console.warn('Reading the sessions again failed:', err);
-    });
+    const reads = coalesce(
+      () =>
+        readSessions(() => active).catch((err) => {
+          if (!isUnauthorized(err)) console.warn('Reading the sessions again failed:', err);
+        }),
+      LIST_REFRESH_MS
+    );
+    listReads.current = reads;
+    if (!dataSource.subscribe) reads.ask();
     return () => {
       active = false;
+      reads.stop();
+      if (listReads.current === reads) listReads.current = null;
     };
-  }, [dataSource, listKey, readSessions]);
+  }, [dataSource, readSessions]);
   // While the turns are polled with no stream connected, no event says a
   // session is new: the list is read too, so a turn's session has its title.
   // Not once the tab is hidden: useHiddenTurnWatch counts the turns that end
@@ -1806,7 +1811,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         await dataSource.renameSession!(id, title);
         const t = title.trim();
         setAllSessions((list) => list && list.map((row) => (row.id === id ? { ...row, title: t } : row)));
-        setListKey((k) => k + 1);
+        askList();
       }
     : undefined;
 
@@ -1821,7 +1826,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
             next.set(id, on);
             return next;
           });
-          setListKey((k) => k + 1);
+          askList();
         }
         return r;
       }

@@ -272,9 +272,9 @@ describe('live rows in the app', () => {
     const send = async (e: Partial<CockpitEvent> & { kind: string }) => {
       await act(async () => push!(ev(e)));
     };
-    // An event that changes a row schedules one list refresh after
-    // LIST_REFRESH_MS; a priced call does not. Each step's list must be taken
-    // by that step, or the next one would take it.
+    // An event that changes a row reads the list at once, or LIST_REFRESH_MS
+    // after the last read began; a priced call does not. Each step puts its
+    // list there before its event, and must take it, or the next would.
     const refresh = async () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(LIST_REFRESH_MS);
@@ -297,8 +297,8 @@ describe('live rows in the app', () => {
     await refresh();
     expect(rowText('b')).toContain('$0.35');
     // An older list (seq 8) is ignored.
-    await send({ seq: 13, session: 'b', kind: 'session.agent' });
     lists.push({ store: 'st', seq: 8, sessions: rowsAt(0.1) });
+    await send({ seq: 13, session: 'b', kind: 'session.agent' });
     await refresh();
     expect(rowText('b')).toContain('$0.35');
     r.unmount();
