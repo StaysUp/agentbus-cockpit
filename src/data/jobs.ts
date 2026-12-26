@@ -6,6 +6,7 @@ import { STATE } from '../words';
 // contract.
 
 import { Usage } from '../types';
+import { createActiveTurns } from './activeTurns';
 import { AuthSession, createAuthSession, stopIfEnded } from './connection';
 import type { ApiOrigin } from './turns';
 import { apiError, statusError } from './turnNotReady';
@@ -192,10 +193,24 @@ export class TurnsClient implements QueueSource {
     return res.json();
   }
 
-  async listTurns(): Promise<ApiTurn[]> {
-    const data = await this.call<{ turns?: ApiTurn[] }>('GET', `/api/v0/turns?limit=${LIST_LIMIT}`);
-    // Each state under its A2A name, whichever names this service sends.
-    return Array.isArray(data.turns) ? data.turns.map(withTurnState) : [];
+  private readonly readTurns = createActiveTurns(
+    (before) => {
+      const cursor = before === undefined ? '' : `&before=${encodeURIComponent(before)}`;
+      return this.call('GET', `/api/v0/turns?limit=${LIST_LIMIT}${cursor}`);
+    },
+    async ({ id, session }) => {
+      const path = `/api/v0/turns/${encodeURIComponent(id)}?session=${encodeURIComponent(session)}`;
+      try {
+        return await this.call('GET', path);
+      } catch (err) {
+        if (err instanceof Error && 'status' in err && err.status === 404) return null;
+        throw err;
+      }
+    }
+  );
+
+  listTurns(): Promise<ApiTurn[]> {
+    return this.readTurns();
   }
 
   async stop(turnId: string): Promise<void> {
