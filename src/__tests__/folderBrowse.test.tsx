@@ -71,7 +71,6 @@ async function open(opts: { machines?: RunnerInfo[]; refuseMake?: string; refuse
       loadAgents={async () => AGENTS}
       onStart={onStart}
       onClose={() => {}}
-      recentFolders={() => []}
       machines={opts.machines}
       browseFolder={browse}
       makeFolder={make}
@@ -402,7 +401,6 @@ describe('Choose a folder', () => {
         loadAgents={async () => AGENTS}
         onStart={async () => {}}
         onClose={() => {}}
-        recentFolders={() => []}
         browseFolder={(machine, path) => src.browseFolder({ machine, path })}
         makeFolder={(machine, path, name) => src.makeFolder({ machine, path, name })}
       />
@@ -433,7 +431,6 @@ describe('Choose a folder', () => {
         loadAgents={async () => AGENTS}
         onStart={async () => {}}
         onClose={() => {}}
-        recentFolders={() => []}
         machines={machines}
         browseFolder={browseFn}
       />

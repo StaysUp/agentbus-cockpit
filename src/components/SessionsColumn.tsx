@@ -8,7 +8,7 @@ import { formatAgo, formatCost, formatTokens } from '../utils/format';
 import { Cost } from './Cost';
 import { CopyButton, MapIcon, MenuIcon, SessionStatus } from './Icons';
 import { Row, RowAction, Rows } from './Row';
-import { oldAfterDays, oldWord } from '../data/oldSession';
+import { oldWord } from '../data/oldSession';
 import { turnAtWork } from '../data/turnState';
 import { doingLook, endedState, TreeNode } from '../data/tree';
 import { TitleEdit } from './TitleEdit';
@@ -89,7 +89,6 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
   const [folded, setFolded] = useState(false);
   // "3 min ago" moves on with the clock, not only when an event arrives.
   const [now, setNow] = useState(() => Date.now());
-  const oldAfter = oldAfterDays();
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), AGO_TICK_MS);
     return () => clearInterval(id);
@@ -197,7 +196,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
               tone={look?.cls}
               word={look?.word}
               lock={s.archived ? 'Archived' : null}
-              old={busy ? null : oldWord(s.last, now, oldAfter)}
+              old={busy ? null : oldWord(s.last, now)}
               state={shownState}
             />
           );

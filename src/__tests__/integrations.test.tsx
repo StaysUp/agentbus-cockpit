@@ -221,7 +221,7 @@ describe('Packages', () => {
   it('has a sub-panel for agents and integrations, and lists each package with what it is and what it still needs', async () => {
     service();
     const c = await open('/packages');
-    expect([...c.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Library', 'Keys', 'Packages', 'Machines', 'Settings', 'Feedback']);
+    expect([...c.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Library', 'Keys', 'Packages', 'Machines', 'Feedback']);
     // A policy package makes nothing yet, so it is not here.
     expect([...c.querySelectorAll('[data-package]')].map((x) => x.getAttribute('data-package'))).toEqual(['agent/builder', 'agent/browser']);
     expect([...c.querySelectorAll('.pg-list .colbody .prow')].map((x) => [x.textContent, x.getAttribute('href')])).toEqual([

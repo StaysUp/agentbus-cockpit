@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { notReported, ownSignIn } from '../components/SignInDot';
 import { Harness, ModelList, RunnerInfo, SavedAgent } from '../types';
-import { flush, render, unmountAll } from './helpers';
+import { flush, optionsOf, render, selectIn, unmountAll } from './helpers';
 
 afterEach(() => {
   unmountAll();
@@ -147,10 +147,9 @@ describe('the harness picker', () => {
   it('does not offer a harness that cannot hold a model, even listed first', async () => {
     const { container } = await dialog([], [SHELL, CLAUDE]);
     await flush();
-    expect(container.querySelector('[data-harness="shell"]')).toBeNull();
-    expect(container.querySelector('[data-harness="claude"]')).not.toBeNull();
+    expect((await optionsOf(container, 'from')).map((o) => o[0])).toEqual(['harness:claude']);
     // The new agent starts on the first harness that is an agent.
-    expect(container.querySelector('[data-harness="claude"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(selectIn(container, 'from')!.value).toBe('harness:claude');
   });
 });
 

@@ -141,6 +141,25 @@ export const Dialog: React.FC<DialogProps> = ({ title, label, onClose, busy = fa
   );
 };
 
+// The fields of a dialog that makes something: they scroll between its title and
+// its buttons, with a hairline above the buttons while there is more below.
+export const DialogBody: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const end = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    if (!end.current || typeof IntersectionObserver === 'undefined') return;
+    const o = new IntersectionObserver((seen) => setMore(!seen[seen.length - 1].isIntersecting), { root: end.current.parentElement });
+    o.observe(end.current);
+    return () => o.disconnect();
+  }, []);
+  return (
+    <div className={`nd-scroll${more ? ' more' : ''}`}>
+      {children}
+      <div ref={end} className="nd-end" aria-hidden="true" />
+    </div>
+  );
+};
+
 // The dialog's row of actions, at the right: Cancel first, then the dialog's
 // own buttons, so the main action is always the last one on the right.
 // cancel={false} leaves Cancel out; a string names it (only for a dialog whose

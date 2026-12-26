@@ -276,12 +276,12 @@ describe('the Apps page', () => {
 
   it('marks Library in the menu, with the other panels as links', async () => {
     const { api } = fakeApi([def('list_turns')]);
-    const r = await render(<AppsPage api={api} nav={{ cockpit: () => {}, settings: () => {} }} />);
+    const r = await render(<AppsPage api={api} nav={{ cockpit: () => {}, machines: () => {} }} />);
     await flush();
     const current = r.container.querySelector('.side-link.pick.on');
     expect(current!.textContent).toBe('Library');
     const links = [...r.container.querySelectorAll('a.side-link')].map((a) => a.textContent?.trim());
-    expect(links).toEqual(['Cockpit', 'Settings']);
+    expect(links).toEqual(['Cockpit', 'Machines']);
   });
 });
 

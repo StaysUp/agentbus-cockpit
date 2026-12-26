@@ -1,35 +1,6 @@
 import { createContext, useContext } from 'react';
 import { compareApiTime } from './apiTime';
-import { startedByPerson } from './tree';
 import type { SessionSummary } from '../types';
-
-// The last few folders a session was started in, kept in localStorage so they
-// survive the tab: one list per machine (its id, a runner's connector), and
-// one for a service that names no machine. Folders only: never a token or
-// anything else. Recents are history, not settings.
-
-const KEY = 'agentbus.folders';
-const KEEP = 10;
-
-const keyOf = (machine?: string) => (machine ? `${KEY}.${machine}` : KEY);
-
-export function recentFolders(machine?: string): string[] {
-  try {
-    const list: unknown = JSON.parse(localStorage.getItem(keyOf(machine)) ?? '[]');
-    return Array.isArray(list) ? list.filter((f): f is string => typeof f === 'string').slice(0, KEEP) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function rememberFolder(folder: string, machine?: string): void {
-  try {
-    const list = [folder, ...recentFolders(machine).filter((f) => f !== folder)].slice(0, KEEP);
-    localStorage.setItem(keyOf(machine), JSON.stringify(list));
-  } catch {
-    // Storage blocked: the field just starts empty next time.
-  }
-}
 
 // The machine a session was last started on, so the dialog offers it first.
 const MACHINE_KEY = 'agentbus.machine';
@@ -101,79 +72,41 @@ export function sessionFolderRef(s: { folder_ref?: string; turnsList?: { folderR
 // How many recent folders the New session dialog offers.
 export const RECENT_KEEP = 10;
 
-// The folders sessions were started in, newest first, once each, at most
-// RECENT_KEEP: read from the record (GET /api/v0/sessions carries each
-// session's folder and workspace), so every browser shows the same list.
-//
-// machineOf gives a session's machine from its workspace (GET
-// /api/v0/workspaces): a workspace with no machine is on the service's own
-// machine. With machine given, only that machine's folders; a session whose
-// machine is not known is left out. clean makes two spellings of one path one.
-//
-// Only sessions the person started count (tree.ts startedByPerson, the
-// Sessions list's rule): an asked session or a command names whatever folder
-// its asker worked in, often a copy or a temp folder, never one to offer.
-export function recentFromSessions(
-  sessions: ({ folder?: string; workspace?: string; started: string } & Partial<Pick<SessionSummary, 'origin' | 'agent' | 'first_agent'>>)[],
-  clean: (p: string) => string,
-  machine?: string,
-  machineOf?: (workspace: string) => string | undefined
-): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  const newest = [...sessions].sort((a, b) => compareApiTime(b.started, a.started));
-  for (const s of newest) {
-    if (!s.folder || isAgentBusCopy(s.folder) || !startedByPerson({ origin: s.origin, agent: s.agent ?? '', first_agent: s.first_agent })) continue;
-    if (machine !== undefined && (!s.workspace || machineOf?.(s.workspace) !== machine)) continue;
-    const c = clean(s.folder);
-    if (seen.has(c)) continue;
-    seen.add(c);
-    out.push(s.folder);
-    if (out.length === RECENT_KEEP) break;
+// The folders to offer, from a machine's: the one used last first, one never
+// used last, a missing one never.
+export const foldersToOffer = (folders: FolderInfo[]): FolderInfo[] => folders.filter((f) => !f.missing).sort((a, b) => compareApiTime(b.used, a.used));
+
+const WORKSPACE_ID = /^ws_[0-9a-f]{16}$/;
+
+// Whether a path is in a copy AgentBus made: a copy is kept in a folder named by
+// its workspace's id, wherever its data folder is.
+const inCopy = (path: string) => path.split('/').some((p) => WORKSPACE_ID.test(p));
+
+// The whole path of each folder a session already read names, by reference.
+// Never a copy's, and never one whose last part is not the folder's name.
+export function folderPaths(sessions: Pick<SessionSummary, 'folder' | 'folder_ref'>[], folders: FolderInfo[]): Map<string, string> {
+  const names = new Map(folders.map((f) => [f.ref, f.name]));
+  const out = new Map<string, string>();
+  for (const { folder, folder_ref: ref } of sessions) {
+    if (!folder || !ref || out.has(ref) || inCopy(folder)) continue;
+    if (partsOf(folder).at(-1) === names.get(ref)) out.set(ref, folder);
   }
   return out;
 }
 
-// Each path's short label: its last part, or as many of its last parts as it
-// takes to tell it from the others in the list.
-export function shortPaths(paths: string[]): Map<string, string> {
-  const parts = paths.map((p) => p.replace(/\/+$/, '').split('/').filter(Boolean));
-  const depth = parts.map(() => 1);
-  for (let round = 0; round < 64; round++) {
-    const label = (i: number) => parts[i].slice(-depth[i]).join('/');
-    let changed = false;
-    for (let i = 0; i < parts.length; i++) {
-      const same = parts.map((_, j) => j).filter((j) => j !== i && label(j) === label(i));
-      if (same.length === 0) continue;
-      for (const j of [i, ...same]) if (depth[j] < parts[j].length) {
-        depth[j]++;
-        changed = true;
-      }
-    }
-    if (!changed) break;
-  }
-  // Every part needed: the path as it is.
-  return new Map(paths.map((p, i) => [p, depth[i] < parts[i].length ? parts[i].slice(-depth[i]).join('/') : p]));
-}
+const partsOf = (path: string) => path.split('/').filter(Boolean);
 
-const WORKSPACE_ID = /^ws_[0-9a-f]{16}$/;
-
-// AgentBus's own copies of a folder, in the two places they live: a ws_
-// folder in the sessions folder of AgentBus's data folder
-// (.../agentbus/sessions/ws_..., as ~/.local/share/agentbus by default) and a
-// ws_ folder in agentbus-copies (.../agentbus-copies/ws_...). Never offered as
-// a folder to start in. A project that merely has an agentbus folder above it
-// or a ws_ folder in it is not one. A copy in a data folder of any other name
-// (AGENTBUS_HOME) is told by its folder name: a workspace id, ws_ and 16 hex digits.
-export function isAgentBusCopy(path: string): boolean {
-  const parts = path.split('/').filter(Boolean);
-  // Whatever the data folder is called (AGENTBUS_HOME moves it), a copy is
-  // kept in a folder named by its workspace id: ws_ and 16 hex digits.
-  if (parts.some((p) => WORKSPACE_ID.test(p))) return true;
-  for (let i = 1; i < parts.length; i++) {
-    if (!parts[i].startsWith('ws_')) continue;
-    if (/^agentbus-copies$/i.test(parts[i - 1])) return true;
-    if (parts[i - 1] === 'sessions' && i >= 2 && /^\.?agentbus$/i.test(parts[i - 2])) return true;
+// What a folder is called among others: its name, and for two of one name as
+// much of the path before it as tells them apart. The end of its reference where
+// no path is known, or the paths are one.
+export function folderName(f: FolderInfo, among: FolderInfo[], paths: ReadonlyMap<string, string> | undefined): string {
+  const same = among.filter((x) => x.name === f.name && x.ref !== f.ref);
+  if (f.name && same.length === 0) return f.name;
+  const mine = partsOf(paths?.get(f.ref) ?? '');
+  const others = same.map((x) => partsOf(paths?.get(x.ref) ?? ''));
+  for (let n = 2; n <= mine.length; n++) {
+    const label = mine.slice(-n).join('/');
+    if (others.every((o) => o.slice(-n).join('/') !== label)) return label;
   }
-  return false;
+  return `${f.name} · ${f.ref.slice(-4)}`;
 }

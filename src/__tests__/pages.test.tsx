@@ -57,7 +57,8 @@ describe('the pages', () => {
     // Machines is its own page; no old address is kept.
     expect(pageOf('/machines')).toBe('machines');
     expect(pageOf('/runners')).toBe('cockpit');
-    expect(pageOf('/settings/')).toBe('settings');
+    // Settings is gone: a bookmark to it opens the cockpit.
+    expect(pageOf('/settings')).toBe('cockpit');
     expect(pageOf('/')).toBe('cockpit');
     expect(pageOf('/sessions/x')).toBe('cockpit');
   });
@@ -255,28 +256,18 @@ describe('the picked machine', () => {
       { ref: 'fld_0000000000000001', name: 'app', used: new Date().toISOString(), missing: false },
       { ref: 'fld_0000000000000004', name: 'gone', used: new Date().toISOString(), missing: true },
     ];
-    const paths = new Map([
-      ['fld_0000000000000001', '/w/app'],
-      ['fld_0000000000000004', '/w/gone'],
-    ]);
-    // Offered neither as a recent path nor, with no recent path, as a listed folder.
-    for (const recent of [['/w/gone', '/w/app'], []]) {
-      const r = await render(
-        <NewSessionDialog
-          loadAgents={async () => [{ id: 'claude', name: 'Claude Code', harness: 'claude' } as SavedAgent]}
-          folders={folders}
-          folderPaths={paths}
-          recentFolders={() => recent}
-          onStart={async () => {}}
-          onClose={() => {}}
-        />
-      );
-      await flush();
-      const picks = [...r.container.querySelectorAll('.nd-recent button')].map((b) => b.textContent);
-      expect(picks.some((t) => t?.includes('app'))).toBe(true);
-      expect(picks.some((t) => t?.includes('gone'))).toBe(false);
-      r.unmount();
-    }
+    const r = await render(
+      <NewSessionDialog
+        loadAgents={async () => [{ id: 'claude', name: 'Claude Code', harness: 'claude' } as SavedAgent]}
+        folders={folders}
+        onStart={async () => {}}
+        onClose={() => {}}
+      />
+    );
+    await flush();
+    const picks = [...r.container.querySelectorAll('.nd-recent button')].map((b) => b.textContent);
+    expect(picks).toEqual(['app']);
+    r.unmount();
   });
 
   it('says a machine runs an older AgentBus', async () => {
@@ -376,23 +367,18 @@ describe('the AgentBus card', () => {
 });
 
 describe('the links at the foot of the Agents column', () => {
-  it('shows Machines and Settings only when the source has them, and no Runners row', async () => {
-    const onSettings = vi.fn();
+  it('shows Machines only when the source has them, and no Runners row', async () => {
     const onMachines = vi.fn();
-    const a = await render(<AgentsColumn foot={{ nav: { machines: onMachines, settings: onSettings } }} agents={[]} />);
+    const a = await render(<AgentsColumn foot={{ nav: { machines: onMachines } }} agents={[]} />);
     expect(link(a.container, 'Runners')).toBeUndefined();
-    expect([...a.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Machines', 'Settings', 'Feedback']);
+    expect([...a.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Machines', 'Feedback']);
     const machinesLink = link(a.container, 'Machines')!;
     expect(machinesLink.getAttribute('href')).toBe('/machines');
     await click(machinesLink);
     expect(onMachines).toHaveBeenCalledTimes(1);
-    const settingsLink = link(a.container, 'Settings')!;
-    expect(settingsLink.getAttribute('href')).toBe('/settings');
-    await click(settingsLink);
-    expect(onSettings).toHaveBeenCalledTimes(1);
     a.unmount();
     const b = await render(<AgentsColumn foot={{ nav: {} }} agents={[]} />);
-    expect(link(b.container, 'Settings')).toBeUndefined();
+    expect(link(b.container, 'Machines')).toBeUndefined();
     // The current page's row stays, marked; Feedback is the one link every cockpit has.
     expect([...b.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Feedback']);
     const here = b.container.querySelector('.side-links [aria-current="page"]')!;
@@ -401,15 +387,15 @@ describe('the links at the foot of the Agents column', () => {
   });
 
   it('leaves a click with a modifier key to the browser', async () => {
-    const onSettings = vi.fn();
-    const a = await render(<AgentsColumn foot={{ nav: { settings: onSettings } }} agents={[]} />);
+    const onMachines = vi.fn();
+    const a = await render(<AgentsColumn foot={{ nav: { machines: onMachines } }} agents={[]} />);
     const ev = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
     // The browser would open a new tab; jsdom cannot, so the test stops it here.
     const stop = (e: Event) => e.preventDefault();
     document.addEventListener('click', stop);
-    link(a.container, 'Settings')!.dispatchEvent(ev);
+    link(a.container, 'Machines')!.dispatchEvent(ev);
     document.removeEventListener('click', stop);
-    expect(onSettings).not.toHaveBeenCalled();
+    expect(onMachines).not.toHaveBeenCalled();
     expect(ev.defaultPrevented).toBe(true);
   });
 });
@@ -447,11 +433,6 @@ describe('the Machines page in the app', () => {
     expect(window.location.pathname + window.location.hash).toBe('/machines#queue');
     expect(r.container.querySelector('.pg-main .rn-queue-all')).not.toBeNull();
     expect(r.container.querySelector('.pg-side')).toBeNull();
-    // Settings is reached from the foot, and holds no machines.
-    await click(link(r.container, 'Settings'));
-    await flush();
-    expect(window.location.pathname).toBe('/settings');
-    expect(r.container.querySelector('.rn-machines')).toBeNull();
   });
 });
 

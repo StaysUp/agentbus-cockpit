@@ -11,7 +11,7 @@ export const STREAM_HIDDEN_MS = 5_000;
 // Why: a browser opens at most six connections to one host over HTTP/1.1,
 // and each cockpit tab's event stream holds one for as long as it is open.
 // Six tabs on one control left a seventh with no connection to read
-// Settings with: its page stayed on "Reading…". A tab that is not seen
+// a page with: it stayed on "Reading…". A tab that is not seen
 // needs no stream.
 export function useTabShown(hiddenMs = STREAM_HIDDEN_MS): boolean {
   const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';

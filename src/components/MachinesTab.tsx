@@ -20,8 +20,7 @@ import { useWorkspaces, WorkspacesApi, WorkspacesTable } from './Workspaces';
 import { FolderInfo } from '../data/folders';
 import { harnessName, LOADING, STATE } from '../words';
 
-// The parts of the Machines page (/machines), which was the Runners page and
-// then a Settings tab: every machine, one runner each, with the machines
+// The parts of the Machines page (/machines), which was the Runners page: every machine, one runner each, with the machines
 // waiting for approval on top; each machine's turns at once, set on its row;
 // the picked machine, with what it reported; and the queue.
 

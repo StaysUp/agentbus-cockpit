@@ -37,7 +37,6 @@ import {
   Plug,
   Plus,
   Server,
-  Settings,
   ShieldCheck,
   Trash2,
   Unplug,
@@ -116,7 +115,6 @@ export const MachinesNavIcon = Server;
 export const LibraryNavIcon = Library;
 export const KeysNavIcon = KeyRound;
 export const PackagesNavIcon = Package;
-export const SettingsNavIcon = Settings;
 export const FeedbackNavIcon = MessageSquare;
 
 export const CopyButton: React.FC<{ text: string; copiedLabel?: string }> = ({ text, copiedLabel }) => {

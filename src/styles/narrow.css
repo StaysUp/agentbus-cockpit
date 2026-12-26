@@ -58,6 +58,8 @@
 
   /* Tap targets at least 40px high. */
   #app button, #app .tb.pick, #app [role="button"], #app [role="tab"] { min-height: 40px; }
+  /* A link inside a line of text keeps the line's height. */
+  #app .form-error .link-btn, #app .form-warn .link-btn, #app .nd-note .link-btn { min-height: 0; }
   /* A row picks as a whole, so its name need not be a target of its own. */
   #app button.row-name { min-height: 1.25rem; }
   /* A status mark stays on the name's line; its tap area reaches 40px around it. */

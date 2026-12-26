@@ -356,14 +356,10 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .empty-state .btn { margin-left: 0.75rem; }
 /* The agents dialog: the saved agents, and the + Agent form. */
 #agents .colhead .manage-agents { margin-left: auto; }
-.agents-dialog { width: 28rem; max-height: calc(100vh - 3rem); overflow-y: auto; }
-.settings-dialog { width: 34rem; max-height: calc(100vh - 3rem); overflow-y: auto; }
-.agent-form { display: flex; flex-direction: column; gap: 0.625rem; }
-.ad-set { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 0.625rem; }
+.ad-set { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: inherit; }
 .ad-role-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-.ad-role-row > span { font-size: var(--fs-xs); color: var(--ink3); }
-.agent-form label > .nd-seg, .agent-form .nd-field > .nd-seg { margin-top: 1px; }
-.agent-form label > .nd-note, .agent-form .nd-field > .nd-note { margin-top: 0.125rem; }
+.new-dialog label > .nd-seg, .new-dialog .nd-field > .nd-seg { margin-top: 1px; }
+.new-dialog label > .nd-note, .new-dialog .nd-field > .nd-note, .nd-folders > .nd-note { margin-top: 0.125rem; }
 .nd-seg button:disabled { color: var(--ink3); opacity: 0.55; cursor: not-allowed; }
 /* A secret's field, and a new key's value to copy. */
 .cs-code { font-family: var(--mono); font-size: 0.875rem; letter-spacing: 0.04em; color: var(--ink); }
@@ -392,8 +388,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .nd-frow input { flex: 1; min-width: 0; }
 .nd-frow .nd-remove { flex: none; width: 1.75rem; height: 1.75rem; }
 .nd-folders .nd-recent, .nd-folders .form-error { margin-top: 0; }
-.nd-add { display: flex; align-items: center; gap: 0.5rem; margin-top: -0.25rem; }
-.nd-add .nd-note { margin-top: 0; }
+.nd-add { display: flex; align-items: center; gap: 0.5rem; }
 .nd-recent button { text-align: left; color: var(--ink3); }
 .nd-recent button:hover, .nd-recent button.on { color: var(--ink); }
 .nd-recent code { font-size: var(--fs-xs); }
@@ -413,7 +408,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .fd-list { height: 16rem; overflow-y: auto; }
 .fd-list .fd-new { align-self: flex-start; }
 .nd-note { font-size: var(--fs-xs); color: var(--ink3); margin-top: -0.375rem; }
-/* A quiet confirmation: Settings' "Saved.", the apply panel's "Applied." */
+/* A quiet confirmation: the apply panel's "Applied." */
 .nd-note.ok { color: var(--green); }
 .nd-actions { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.1875rem; }
 /* Notice.tsx: an error is red, a warning amber, a hint (the next step) in the accent tints, in one box shape. */
@@ -714,7 +709,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .side-link { display: flex; align-items: center; gap: 0.5rem; font-size: var(--fs-m); color: var(--ink2); text-decoration: none; }
 .side-link.on { color: var(--ink); cursor: default; }
 
-/* ---------- The pages of their own (/runners, /settings) ----------
+/* ---------- The pages of their own (/machines, /keys) ----------
    The mockup's three columns (web/mockup-v4 permissions.html and runners.html):
    a list on the side colour, what was picked, and its detail on the panel colour.
    Mockup px at 1920 wide are rem here (1rem = 20px there). Each column scrolls on its own. */
@@ -754,7 +749,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .page .nd-note.ok, .apply-panel .nd-note.ok { margin: 0 0 0.7rem; }
 .pg-val { overflow-wrap: anywhere; white-space: pre-wrap; }
 
-/* The Settings page's editors. */
+/* A page's editors. */
 .page textarea { width: 100%; box-sizing: border-box; padding: 0.5rem 0.6rem; border: 1.5px solid var(--line); border-radius: var(--sel-r); background: var(--panel); font: inherit; font-size: var(--fs-s); line-height: 1.45; color: var(--ink); resize: vertical; }
 .page textarea:focus { border-color: var(--line2); }
 .page textarea[name="read"], .page textarea[name="hosts"] { font-family: var(--mono); font-size: var(--fs-xs); }
@@ -894,22 +889,22 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .rn-approve label { font-size: var(--fs-m); color: var(--ink2); }
 
 
-/* Settings: one plain control per setting, with its name and one line. */
-.pg-ctl { display: flex; flex-direction: column; gap: 0.35rem; padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
-.pg-ctl:first-child { padding-top: 0.2rem; }
-.pg-ctl:last-child { border-bottom: 0; }
-.pg-ctl .pg-ctl-n { font-size: var(--fs-m); font-weight: 650; color: var(--ink); }
-.pg-ctl > .pg-note { margin: 0; }
-.pg-ctl > .nd-note { margin: 0; }
-.pg-ctl .nd-seg, .pg-ctl .ctl-switch { align-self: flex-start; }
-.pg-ctl .pg-why { margin: 0; }
 .pg-num { font: inherit; font-size: var(--fs-m); width: 8rem; padding: 0.35rem 0.6rem; border: 1.5px solid var(--line); border-radius: var(--sel-r); background: var(--panel); color: var(--ink); }
 .pg-num:focus { border-color: var(--line2); }
 
 /* Feedback: a quiet link in the Agents foot, and its small box (a Dialog,
    drawn on the page body at z-index 70, above the narrow Agents menu). */
 .feedback-dialog { width: 26rem; max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
-.session-dialog { max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
+/* The two forms that make something, one shape: New agent and New session. */
+.agents-dialog, .session-dialog { max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
+/* Their fields scroll between the title and the buttons, which stay in view.
+   The scroll box reaches the dialog's edges, so no focus ring is cut. In a very
+   low window the fields keep a few lines and the whole dialog scrolls. */
+.nd-scroll { display: flex; flex-direction: column; gap: 0.875rem; flex: 0 1 auto; min-height: 7rem; margin: -0.25rem -1.5rem; padding: 0.25rem 1.5rem; overflow: hidden auto; }
+.nd-scroll > * { flex: none; }
+.nd-scroll.more { box-shadow: 0 1px 0 var(--line2); }
+.nd-end { height: 1px; margin-top: calc(-0.875rem - 1px); }
+.nd-foot { flex: none; display: flex; flex-direction: column; gap: 0.625rem; }
 .feedback-dialog input[type="email"] { font: inherit; font-size: var(--fs-s); line-height: 1rem; padding: 0.375rem 0.5rem; border: 1px solid var(--line2); border-radius: 0.375rem; background: var(--panel); color: var(--ink); }
 .feedback-dialog input[type="email"]:focus { border-color: var(--ink3); }
 .feedback-dialog .fb-hosted { align-self: flex-start; }
@@ -1348,7 +1343,11 @@ button.row-name:focus-visible { outline: none; }
 /* The session on screen stays picked: a click on its row does nothing more. */
 .row.on:not(:has(button.row-name)) { cursor: default; }
 .row-line { font-size: var(--fs-s); line-height: 1.3; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#agents .row-line { white-space: normal; overflow-wrap: anywhere; }
+#agents .row-line, .agent-key .row-line { white-space: normal; overflow-wrap: anywhere; }
+/* Each switch with its own note, and the form's two links in one size. */
+.agent-key .ad-set { gap: 0.625rem; }
+.agent-key .ad-set .nd-field { gap: 0; }
+.agent-form .link-btn { font-size: var(--fs-s); }
 .row-d { min-width: 0; flex: 1 0 100%; font-size: var(--fs-s); color: var(--ink2); overflow-wrap: anywhere; }
 .row-acts { flex: none; display: flex; align-items: center; gap: 0.125rem; }
 .row-act { width: 1.5rem; height: 1.5rem; display: inline-grid; place-items: center; border: 0; border-radius: 0.375rem; background: transparent; color: var(--ink3); cursor: pointer; vertical-align: middle; }

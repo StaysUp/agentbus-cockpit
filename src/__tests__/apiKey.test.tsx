@@ -5,7 +5,7 @@ import { AgentsDialog } from '../components/AgentsDialog';
 import { signInOf } from '../components/SignInDot';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { Harness, SecretStatus } from '../types';
-import { click, flush, render } from './helpers';
+import { click, flush, openMore, render } from './helpers';
 
 // Fake keys: no one's credential.
 const FAKE_ANTH = 'sk-ant-api03-fake0000111122223333';
@@ -49,6 +49,7 @@ describe('The API key agent form', () => {
       />,
     );
     await flush();
+    await openMore();
     await click(container.querySelector('[data-access="api"]'));
     await flush();
     const card = container.querySelector('[data-harness="anthropic"]');
@@ -148,16 +149,17 @@ describe('The provider agent form', () => {
     } as Harness,
   ];
 
-  it('shows the xAI key card, starts with its first model, and saves access xai', async () => {
+  it('shows no row for an xAI key that is set, starts with its first model, and saves access xai', async () => {
     const createAgent = vi.fn(async () => ({}) as never);
     const { container } = await render(
       <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} secrets={[{ name: 'model/xai', set: true }]} />,
     );
     await flush();
+    await openMore();
     await click(container.querySelector('[data-access="xai"]'));
     await flush();
-    expect(container.querySelector('[data-harness="xai"] [data-state]')).toBeNull();
-    expect(container.textContent).toContain('xAI API key');
+    // A key that is set has no row: only what is wrong shows.
+    expect(container.querySelector('.sign-in-row')).toBeNull();
     expect((container.querySelector('input[name="model"]') as HTMLInputElement).value).toBe('grok-4.7');
     await act(async () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();

@@ -95,6 +95,8 @@ export interface AgentPackage {
   description?: string;
   inputs?: { type?: string; properties?: Record<string, PackageInput>; required?: string[] };
   uses?: string[];
+  // The lines an agent made from it gets on its key, when it lists any.
+  needs?: Pick<PackageNeeds, 'policy'>;
   spec: AgentSpec;
   source?: string;
 }
@@ -113,7 +115,9 @@ export type AgentFromPackage = Partial<AgentFields> & {
   with?: Record<string, string>;
 };
 
-export type AgentCreate = AgentFields | AgentFromPackage;
+// policy is the whole of its key's lines. Absent, the service gives the
+// package's, or a Copy agent's two.
+export type AgentCreate = (AgentFields | AgentFromPackage) & { policy?: KeyPolicy };
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
@@ -163,6 +167,7 @@ export function packageOf(data: unknown): AgentPackage {
     description: str(raw.description),
     inputs,
     uses: Array.isArray(raw.uses) ? raw.uses.filter((u): u is string => typeof u === 'string') : undefined,
+    needs: (raw.needs as PackageNeeds | undefined)?.policy ? { policy: (raw.needs as PackageNeeds).policy } : undefined,
     spec,
     source: str(raw.source),
   };
@@ -197,6 +202,14 @@ export function startsOf(p: AgentPackage, k: keyof AgentSpec): string[] {
   if (g !== undefined) return [g];
   const input = inputName(p.spec[k]);
   return (input && p.inputs?.properties?.[input]?.enum) || [];
+}
+
+// The harnesses a package that leaves its harness open takes: null for any.
+// undefined: it names one.
+export function harnessesOf(p: AgentPackage): string[] | null | undefined {
+  const input = inputName(p.spec.harness);
+  if (!input) return p.spec.harness === undefined ? null : undefined;
+  return p.inputs?.properties?.[input]?.enum ?? null;
 }
 
 const SPEC_FIELDS = ['name', 'description', 'harness', 'access', 'model', 'mode'] as const;

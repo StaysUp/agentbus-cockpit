@@ -198,6 +198,8 @@ function objectWords(on: string): string {
   return /\*/.test(name) ? `every ${type} matching ${name}` : `${type} ${name}`;
 }
 
+const skipWords = (x: string) => (x.includes('::') ? objectWords(x) : actionWords(x));
+
 function ruleWords(r: PolicyRule): string {
   // A line of a shape the cockpit does not know is shown as it is, never left
   // out: a line not shown reads as a line not there.
@@ -209,7 +211,7 @@ function ruleWords(r: PolicyRule): string {
     Object.keys(r).every((k) => k === 'action' || k === 'on' || k === 'except');
   if (!known) return JSON.stringify(r);
   const on = r.on ? ` on ${objectWords(r.on)}` : '';
-  const except = r.except?.length ? ` (except ${r.except.map((x) => (x.includes('::') ? objectWords(x) : actionWords(x))).join(', ')})` : '';
+  const except = r.except?.length ? ` (except ${r.except.map(skipWords).join(', ')})` : '';
   return `${actionWords(r.action)}${on}${except}`;
 }
 
@@ -239,6 +241,174 @@ export function policyParts(p: KeyPolicy | undefined): { allow: string; forbid?:
     return v.map(ruleWords).join(', ');
   };
   return { allow: (part(p?.allow) ?? 'all its maker may') || 'nothing', forbid: part(p?.forbid) || undefined };
+}
+
+// What a Copy agent's key loses when nobody says its lines (the service's
+// policy.CopyLines). A sent policy replaces them, so a narrowed one holds them
+// too. It goes when Copy goes.
+export const COPY_LINES: readonly PolicyRule[] = [{ action: 'permissions' }, { action: 'applyWorkspace' }];
+
+// p as the service leaves the key of an agent that goes from Direct to Copy (its
+// policy.Losing): each Copy line its forbid lines do not hold yet, added.
+export function withCopyLines(p: KeyPolicy): KeyPolicy {
+  if (p.forbid !== undefined && !Array.isArray(p.forbid)) return p;
+  const held = p.forbid ?? [];
+  // A line holds another of its action, or of its level, on anything, when it
+  // skips nothing the other names.
+  const holdsLine = (r: PolicyRule, action: string, level: string) =>
+    (r.action === action || r.action === level) && !r.on && (Array.isArray(r.except) ? r.except : []).every((x) => action !== level && !x.includes('::') && x !== action);
+  const lost = COPY_LINES.filter((c) => !held.some((r) => holdsLine(r, c.action, c.action === 'applyWorkspace' ? 'write' : c.action)));
+  return lost.length ? { ...p, forbid: [...held, ...lost] } : p;
+}
+
+// The four switches under "May": a level each, and in one line what it is of
+// what an agent asks of AgentBus and of integrations (0.7.4's policy/actions.go).
+export const NARROWS = [
+  { action: 'permissions', label: 'Change permissions', what: 'Agents, keys, secrets, machines and programs, and adding or removing integrations.' },
+  { action: 'send', label: 'Send outside', what: 'Messages and posts through an integration.' },
+  { action: 'delete', label: 'Delete', what: 'Discarding or closing copies, removing triggers, taking back messages, and deletes through an integration.' },
+  { action: 'write', label: 'Write', what: 'Asking other agents, running commands through AgentBus, applying work, and any write through an integration.' },
+] as const;
+
+export type Narrow = (typeof NARROWS)[number]['action'];
+
+const skips = (r: PolicyRule): string[] => r.except ?? [];
+// Whether r forbids a whole level: on anything, but for what it skips.
+const onAnything = (r: unknown, action: string): r is PolicyRule =>
+  isObject(r) &&
+  r.action === action &&
+  Object.keys(r).every((k) => k === 'action' || k === 'except') &&
+  (r.except === undefined || (Array.isArray(r.except) && r.except.every((x) => typeof x === 'string')));
+const isBox = (x: string) => x === 'box' || x === 'Box::none';
+
+// Whether switches can stand for p. An allow list, and a forbid of a shape the
+// cockpit cannot read, are read and changed as lines alone.
+export const hasSwitches = (p: KeyPolicy) => p.allow === undefined && (p.forbid === undefined || Array.isArray(p.forbid));
+
+const levelLines = (p: KeyPolicy, action: Narrow) => (p.forbid ?? []).filter((r) => onAnything(r, action));
+
+// Whether a switch is on: no line forbids its whole level.
+export const mayDo = (p: KeyPolicy, action: Narrow): boolean => levelLines(p, action).length === 0;
+
+// What a level that is off still allows, in words: what each of its lines
+// skips. The box has its own switch.
+export const offExcept = (p: KeyPolicy, action: Narrow): string => {
+  const [first, ...more] = levelLines(p, action).map(skips);
+  return (first ?? []).filter((x) => !isBox(x) && more.every((m) => m.includes(x))).map(skipWords).join(', ');
+};
+
+// The forbid lines no switch stands for, in words.
+export const alsoMayNot = (p: KeyPolicy): string =>
+  (p.forbid ?? []).filter((r) => !NARROWS.some((n) => onAnything(r, n.action))).map(ruleWords).join(', ');
+
+const withForbid = (p: KeyPolicy, forbid: PolicyRule[]): KeyPolicy => {
+  const { forbid: _was, ...rest } = p;
+  return forbid.length ? { ...rest, forbid } : rest;
+};
+
+// p with one switch set, and no other line touched. On takes the level's lines
+// out. Off leaves one, for all of the level; noBox: the agent runs with no box,
+// which is an action of permissions, so that line skips it. Where p has no
+// switches, one set before still takes away and never adds.
+export function withMay(p: KeyPolicy, action: Narrow, may: boolean, noBox: boolean): KeyPolicy {
+  if (may ? !hasSwitches(p) : p.forbid !== undefined && !Array.isArray(p.forbid)) return p;
+  const others: PolicyRule[] = (p.forbid ?? []).filter((r) => !onAnything(r, action));
+  if (may) return withForbid(p, others);
+  const at = (p.forbid ?? []).findIndex((r) => onAnything(r, action));
+  const off: PolicyRule = action === 'permissions' && noBox ? { action, except: ['box'] } : { action };
+  others.splice(at < 0 ? others.length : at, 0, off);
+  return withForbid(p, others);
+}
+
+// p for an agent that starts, or stops, running with no box. A forbid on
+// permissions that does not skip box refuses each such turn. Lines that come out
+// the same are one.
+export function withNoBox(p: KeyPolicy, noBox: boolean): KeyPolicy {
+  if (!Array.isArray(p.forbid)) return p;
+  const forbid = p.forbid.map((r) => {
+    if (!onAnything(r, 'permissions') || skips(r).some(isBox) === noBox) return r;
+    const rest = noBox ? [...skips(r), 'box'] : skips(r).filter((x) => !isBox(x));
+    return rest.length ? { action: r.action, except: rest } : { action: r.action };
+  });
+  return { ...p, forbid: forbid.filter((r, i) => forbid.findIndex((x) => lineText(x) === lineText(r)) === i) };
+}
+
+// The lines the service gives a new agent's key when none are sent: its
+// package's, else for Copy its two.
+export const linesByDefault = (mode: string, ofPackage: KeyPolicy | undefined): KeyPolicy =>
+  ofPackage ?? (mode === 'copy' ? { forbid: [...COPY_LINES] } : {});
+
+const lineText = (r: unknown): string =>
+  isObject(r) ? JSON.stringify(Object.keys(r).filter((k) => !(k === 'except' && Array.isArray(r.except) && !r.except.length)).sort().map((k) => [k, r[k]])) : JSON.stringify(r);
+const holds = (lines: PolicyRule[], r: PolicyRule) => lines.some((x) => lineText(x) === lineText(r));
+const sameLines = (a: unknown, b: unknown): boolean =>
+  Array.isArray(a) && Array.isArray(b) ? a.every((r) => holds(b, r)) && b.every((r) => holds(a, r)) : JSON.stringify(a) === JSON.stringify(b);
+
+// Whether two policies hold the same lines, in any order. allow absent and
+// allow [] differ; forbid absent and forbid [] do not.
+export const samePolicy = (a: KeyPolicy, b: KeyPolicy) => sameLines(a.allow, b.allow) && sameLines(a.forbid ?? [], b.forbid ?? []);
+
+// What a person did to a key's lines in a form, not saved yet, and never the
+// lines that came of it: the switches they set, each with whether it may; or the
+// text they typed, with the lines it was typed over.
+export type SetLines = { may: Partial<Record<Narrow, boolean>> } | { text: string; over: KeyPolicy };
+export const NOTHING_SET: SetLines = { may: {} };
+export const anySet = (s: SetLines) => 'text' in s || Object.keys(s.may).length > 0;
+
+// The box of a form: whether the agent will run with none, and what the person
+// changed of it here. undefined: nothing.
+export interface BoxSet {
+  none: boolean;
+  set?: boolean;
+}
+
+export type FormLines = {
+  // The lines as text, as typed or as they are now.
+  text: string;
+  // The lines without what the person set, but for the box.
+  under: KeyPolicy;
+  // They typed the lines, and what is under them has changed since.
+  moved: boolean;
+} & ({ policy: KeyPolicy } | { why: string });
+
+// The lines of a form now, worked out each time from what the person did. base
+// is what the key holds, or gets by default. A typed text is the whole of them;
+// else they are base, then the box, then the switches set.
+export function linesNow(set: SetLines, base: KeyPolicy, box: BoxSet): FormLines {
+  const under = box.set === undefined ? base : withNoBox(base, box.set);
+  if ('text' in set) return { text: set.text, under, moved: !samePolicy(set.over, base), ...writtenPolicy(set.text) };
+  const policy = NARROWS.reduce((p, { action }) => {
+    const may = set.may[action];
+    return may === undefined ? p : withMay(p, action, may, box.none);
+  }, under);
+  return { text: policyText(policy), under, moved: false, policy };
+}
+
+// set after one more press of a switch: after a text was typed, it edits that.
+export function pressMay(set: SetLines, action: Narrow, may: boolean, noBox: boolean): SetLines {
+  if (!('text' in set)) return { may: { ...set.may, [action]: may } };
+  return editText(set, (p) => withMay(p, action, may, noBox));
+}
+
+// set after a press of the box: only a typed text is edited by it, since the
+// form holds the box itself.
+export const pressBox = (set: SetLines, noBox: boolean): SetLines => ('text' in set ? editText(set, (p) => withNoBox(p, noBox)) : set);
+
+function editText(set: { text: string; over: KeyPolicy }, edit: (p: KeyPolicy) => KeyPolicy): SetLines {
+  const read = writtenPolicy(set.text);
+  if (!('policy' in read)) return set;
+  const next = edit(read.policy);
+  return next === read.policy || samePolicy(next, read.policy) ? set : { ...set, text: policyText(next) };
+}
+
+// An agent's key's lines in one line: what they take away of what the key
+// above it, by its name, may.
+export function keyLine(p: KeyPolicy | undefined, above: string | undefined): string {
+  if (p && p.allow === undefined) {
+    if (samePolicy(p, {})) return `The same as the key above it${above ? `, ${above}` : ''}.`;
+    return policyWords(p).slice(1).join(' ');
+  }
+  return policyWords(p).join(' ');
 }
 
 // What a 403 a policy gave carries: the line that refused, with its key.
