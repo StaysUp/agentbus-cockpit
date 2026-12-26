@@ -594,8 +594,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const [reloadKey, setReloadKey] = useState(0);
   // Bumped when a session's summary changed: fetch the sessions again.
   const [listKey, setListKey] = useState(0);
-  // Bumped on every snapshot the stream starts from; a list read begun before
-  // it is older than the stream's cursor and is dropped.
+  // Bumped on every snapshot the stream starts from and after a local rename;
+  // a list read begun before it is dropped so it cannot replace a newer
+  // snapshot's cursor or undo the rename.
   const snapshotGen = useRef(0);
 
   const selectedSessionRef = useRef<string | null>(null);
@@ -1113,27 +1114,45 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     };
   }, [dataSource, streamOn, feed.hear, feed.restarted, feed.connected]);
 
+  // Keep reads valid across listKey bumps so a busy stream never drops every
+  // finished list; only unmount, a dataSource swap, a newer snapshot, or a
+  // newer applied read discards one.
+  const listSourceRef = useRef<DataSource | null>(null);
+  const listReqSeq = useRef(0);
+  const listAppliedSeq = useRef(0);
+  const listAppliedRef = useRef<SessionList | null>(null);
+  useEffect(() => {
+    listSourceRef.current = dataSource;
+    listAppliedSeq.current = 0;
+    listAppliedRef.current = null;
+    return () => {
+      listSourceRef.current = null;
+    };
+  }, [dataSource]);
+
   // Read the session list. A source that streams hands its first list over
   // with the stream's snapshot, so this only runs for later refreshes there.
   const readSessions = useCallback(
     async (wanted: () => boolean) => {
       const gen = snapshotGen.current;
+      const req = ++listReqSeq.current;
       const list: SessionList = dataSource.getSessionList ? await dataSource.getSessionList() : { sessions: await dataSource.getSessions() };
-      if (wanted() && gen === snapshotGen.current) takeList(list, false);
+      if (!wanted() || listSourceRef.current !== dataSource || gen !== snapshotGen.current) return;
+      if (req < listAppliedSeq.current) return;
+      listAppliedSeq.current = req;
+      if (list === listAppliedRef.current) return;
+      listAppliedRef.current = list;
+      takeList(list, false);
     },
     [dataSource]
   );
   useEffect(() => {
     if (dataSource.subscribe && listKey === 0) return;
-    let active = true;
     // A failed read keeps the list shown; the next event or reconnect reads
     // again.
-    readSessions(() => active).catch((err) => {
+    readSessions(() => true).catch((err) => {
       if (!isUnauthorized(err)) console.warn('Reading the sessions again failed:', err);
     });
-    return () => {
-      active = false;
-    };
   }, [dataSource, listKey, readSessions]);
   // While the turns are polled with no stream connected, no event says a
   // session is new: the list is read too, so a turn's session has its title.
@@ -1805,6 +1824,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     ? async (id: string, title: string) => {
         await dataSource.renameSession!(id, title);
         const t = title.trim();
+        snapshotGen.current++;
         setAllSessions((list) => list && list.map((row) => (row.id === id ? { ...row, title: t } : row)));
         setListKey((k) => k + 1);
       }
