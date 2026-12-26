@@ -5,21 +5,20 @@ import {
   ApiKeysApi,
   CostRow,
   endsMe,
+  FormLines,
   hasSwitches,
   isStale,
   keyLine,
   KeyMade,
   KeyNode,
   keyTree,
-  linesNow,
   MadeKey,
+  mayDo,
+  Narrow,
   NARROWS,
-  narrowed,
   policyParts,
   policyText,
   policyWords,
-  SetLines,
-  withNarrow,
   writtenPolicy,
   KEY_ID,
 } from '../data/apiKeys';
@@ -704,15 +703,15 @@ export function useAgentKey(api: ApiKeysApi | undefined, keyId: string | undefin
 }
 
 // An agent's key in its form: one row that says what it holds. Its pencil opens
-// four switches and the lines themselves, two views of one value the form holds
-// and saves. What it costs is on the API keys page.
+// four switches and the lines themselves, two views of one value the form works
+// out and saves. What it costs is on the API keys page.
 export const AgentKey: React.FC<{
   at: AgentKeyRead;
   keyId?: string;
-  lines: ReturnType<typeof linesNow>;
-  noBox: boolean;
-  onLines: (l: SetLines) => void;
-}> = ({ at, keyId, lines, noBox, onLines }) => {
+  lines: FormLines;
+  onMay: (action: Narrow, may: boolean) => void;
+  onText: (text: string) => void;
+}> = ({ at, keyId, lines, onMay, onText }) => {
   const [open, setOpen] = useState(false);
   const [asText, setAsText] = useState(false);
   const labelId = useId();
@@ -721,7 +720,9 @@ export const AgentKey: React.FC<{
   // Lines that cannot be read allow nothing: a switch here would widen them.
   const fixed = missing || (!!keyId && !at.k?.policy);
   const policy = 'policy' in lines ? lines.policy : null;
-  const line = missing ? (at.read ? notListed(keyId) : at.error ? undefined : 'Loading…') : fixed ? policyWords(undefined).join(' ') : 'why' in lines ? lines.why : keyLine(lines.policy, at.above);
+  // Why the text is no lines yet: under the text while that shows, else here.
+  const why = 'why' in lines ? lines.why : undefined;
+  const line = missing ? (at.read ? notListed(keyId) : at.error ? undefined : 'Loading…') : fixed ? policyWords(undefined).join(' ') : policy ? keyLine(policy, at.above) : open && asText ? undefined : why;
   return (
     <>
       <Rows label="Its key" className="sign-in-row agent-key">
@@ -730,31 +731,32 @@ export const AgentKey: React.FC<{
             <>
               <fieldset className="ad-set" aria-labelledby={labelId}>
                 <div className="nd-field">
-                  <FieldLabel name="May not" id={labelId} />
+                  <FieldLabel name="May" id={labelId} />
+                  <span className="nd-note">Never more than {at.above ?? 'the key above it'} may.</span>
                 </div>
                 {NARROWS.map((n) => (
                   <div className="nd-field" key={n.action}>
                     <Switch
-                      name={`may-not-${n.action}`}
+                      name={`may-${n.action}`}
                       label={n.label}
-                      on={!!policy && narrowed(policy, n.action)}
+                      on={!!policy && mayDo(policy, n.action)}
                       disabled={!policy || !hasSwitches(policy)}
-                      onChange={(on) => policy && onLines({ ...lines.at, text: policyText(withNarrow(policy, n.action, on, noBox)) })}
+                      onChange={(may) => onMay(n.action, may)}
                     />
-                    <span className="nd-note">{n.stops}</span>
+                    <span className="nd-note">{n.what}</span>
                   </div>
                 ))}
               </fieldset>
               <div>
                 <Button kind="link" className="key-lines" aria-expanded={asText} onClick={() => setAsText((v) => !v)}>
-                  Edit lines
+                  {asText ? 'Hide lines' : 'Edit lines'}
                 </Button>
               </div>
               {asText && (
                 <label>
                   <FieldLabel name="Its own lines" />
-                  <textarea name="lines" rows={7} value={lines.at.text} onChange={(e) => onLines({ ...lines.at, text: e.target.value })} spellCheck={false} />
-                  <span className="nd-note">{'why' in lines ? lines.why : policyWords(lines.policy).join(' ')}</span>
+                  <textarea name="lines" rows={7} value={lines.text} onChange={(e) => onText(e.target.value)} spellCheck={false} />
+                  {why && <span className="nd-note">{why}</span>}
                 </label>
               )}
             </>

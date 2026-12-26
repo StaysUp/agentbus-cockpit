@@ -36,7 +36,7 @@ import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
 import { ARCHIVE_KINDS, ARCHIVED, useArchive } from './data/lifecycle';
-import { FolderInfo, FoldersContext, rememberMachine } from './data/folders';
+import { FolderInfo, folderPaths, FoldersContext, rememberMachine } from './data/folders';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
@@ -1331,22 +1331,27 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // on another machine names its folder by reference, and this gives its
   // name. Read again when the list of sessions grows (a new folder), and
   // when New session opens, which offers them.
-  // null until the first read ends.
-  const [foldersRead, setFolders] = useState<FolderInfo[] | null>(dataSource.listFolders ? null : []);
-  const folders = foldersRead ?? NO_FOLDERS;
+  // While that is open, also when a machine comes online with folders of its own.
   const sessionCount = sessions.length;
   const picking = newSession !== null;
+  const online = picking && runners.runners ? runners.runners.flatMap((m) => (m.online ? [m.id] : [])).sort().join(' ') : '';
+  const foldersFor = `${sessionCount} ${picking} ${online}`;
+  // list: null until a read gave one. of: what the last read that ended was for.
+  const [foldersRead, setFolders] = useState<{ list: FolderInfo[] | null; of?: string }>({ list: null });
+  const folders = foldersRead.list ?? NO_FOLDERS;
+  const foldersReading = !!dataSource.listFolders && foldersRead.of !== foldersFor;
   useEffect(() => {
     if (!dataSource.listFolders) return;
     let active = true;
     dataSource.listFolders().then(
-      (list) => active && setFolders(list),
-      () => active && setFolders((cur) => cur ?? [])
+      (list) => active && setFolders({ list, of: foldersFor }),
+      () => active && setFolders((cur) => ({ ...cur, of: foldersFor }))
     );
     return () => {
       active = false;
     };
-  }, [dataSource, sessionCount, picking]);
+  }, [dataSource, foldersFor]);
+  const pathOfFolder = useMemo(() => (picking ? folderPaths(allSessions ?? [], folders) : undefined), [picking, allSessions, folders]);
   useEffect(() => {
     // API keys names each agent's key by its agent, and Models who uses a key.
     if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'agents' && page !== 'map' && page !== 'keys' && page !== 'models')) return;
@@ -2590,8 +2595,12 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           loadAgents={loadSaved}
           loadHarnesses={dataSource.getHarnesses ? loadHarnesses : undefined}
           onStart={startRun}
-          folders={foldersRead}
-          machines={runners.runners === undefined && !runners.error ? null : (runners.runners ?? [])}
+          folders={foldersRead.list ?? (foldersReading ? null : NO_FOLDERS)}
+          foldersReading={foldersReading}
+          folderPaths={pathOfFolder}
+          machines={runners.runners === undefined ? null : (runners.runners ?? [])}
+          machinesError={runners.error}
+          onRetryMachines={runners.reload}
           browseFolder={dataSource.browseFolder ? (machine, path) => dataSource.browseFolder!({ machine, path }) : undefined}
           makeFolder={dataSource.makeFolder ? (machine, path, name) => dataSource.makeFolder!({ machine, path, name }) : undefined}
           onClose={() => setNewSession(null)}

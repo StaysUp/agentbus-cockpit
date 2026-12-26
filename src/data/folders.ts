@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import { compareApiTime } from './apiTime';
+import type { SessionSummary } from '../types';
 
 // The machine a session was last started on, so the dialog offers it first.
 const MACHINE_KEY = 'agentbus.machine';
@@ -74,3 +75,38 @@ export const RECENT_KEEP = 10;
 // The folders to offer, from a machine's: the one used last first, one never
 // used last, a missing one never.
 export const foldersToOffer = (folders: FolderInfo[]): FolderInfo[] => folders.filter((f) => !f.missing).sort((a, b) => compareApiTime(b.used, a.used));
+
+const WORKSPACE_ID = /^ws_[0-9a-f]{16}$/;
+
+// Whether a path is in a copy AgentBus made: a copy is kept in a folder named by
+// its workspace's id, wherever its data folder is.
+const inCopy = (path: string) => path.split('/').some((p) => WORKSPACE_ID.test(p));
+
+// The whole path of each folder a session already read names, by reference.
+// Never a copy's, and never one whose last part is not the folder's name.
+export function folderPaths(sessions: Pick<SessionSummary, 'folder' | 'folder_ref'>[], folders: FolderInfo[]): Map<string, string> {
+  const names = new Map(folders.map((f) => [f.ref, f.name]));
+  const out = new Map<string, string>();
+  for (const { folder, folder_ref: ref } of sessions) {
+    if (!folder || !ref || out.has(ref) || inCopy(folder)) continue;
+    if (partsOf(folder).at(-1) === names.get(ref)) out.set(ref, folder);
+  }
+  return out;
+}
+
+const partsOf = (path: string) => path.split('/').filter(Boolean);
+
+// What a folder is called among others: its name, and for two of one name as
+// much of the path before it as tells them apart. The end of its reference where
+// no path is known, or the paths are one.
+export function folderName(f: FolderInfo, among: FolderInfo[], paths: ReadonlyMap<string, string> | undefined): string {
+  const same = among.filter((x) => x.name === f.name && x.ref !== f.ref);
+  if (f.name && same.length === 0) return f.name;
+  const mine = partsOf(paths?.get(f.ref) ?? '');
+  const others = same.map((x) => partsOf(paths?.get(x.ref) ?? ''));
+  for (let n = 2; n <= mine.length; n++) {
+    const label = mine.slice(-n).join('/');
+    if (others.every((o) => o.slice(-n).join('/') !== label)) return label;
+  }
+  return `${f.name} · ${f.ref.slice(-4)}`;
+}

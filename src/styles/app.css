@@ -897,6 +897,12 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .feedback-dialog { width: 26rem; max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
 /* The two forms that make something, one shape: New agent and New session. */
 .agents-dialog, .session-dialog { max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
+/* Their fields scroll between the title and the buttons, which stay in view.
+   The scroll box reaches the dialog's edges, so no focus ring is cut. In a very
+   low window the fields keep a few lines and the whole dialog scrolls. */
+.nd-scroll { display: flex; flex-direction: column; gap: 0.875rem; flex: 0 1 auto; min-height: 7rem; margin: -0.25rem -1.5rem; padding: 0.25rem 1.5rem; overflow: hidden auto; }
+.nd-scroll > * { flex: none; }
+.nd-foot { flex: none; display: flex; flex-direction: column; gap: 0.625rem; }
 .feedback-dialog input[type="email"] { font: inherit; font-size: var(--fs-s); line-height: 1rem; padding: 0.375rem 0.5rem; border: 1px solid var(--line2); border-radius: 0.375rem; background: var(--panel); color: var(--ink); }
 .feedback-dialog input[type="email"]:focus { border-color: var(--ink3); }
 .feedback-dialog .fb-hosted { align-self: flex-start; }

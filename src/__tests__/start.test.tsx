@@ -2015,12 +2015,13 @@ describe('Agents', () => {
     await settle();
     await openMore(r.container);
     await submitForm(r.container.querySelector('.agent-form'));
-    // Every field, choice and button, Cancel too, sits in one disabled
-    // fieldset (a browser disables all of them; jsdom does not say so per
-    // control).
-    const set = r.container.querySelector('.agent-form > fieldset') as HTMLFieldSetElement;
+    // Every field and choice sits in one disabled fieldset (a browser disables
+    // all of them; jsdom does not say so per control), and each button under it,
+    // Cancel too, is disabled itself.
+    const set = r.container.querySelector('.agent-form .nd-scroll > fieldset') as HTMLFieldSetElement;
     expect(set.disabled).toBe(true);
-    expect(set.querySelectorAll('input, button').length).toBe(r.container.querySelectorAll('.agent-form input, .agent-form button').length);
+    const under = [...r.container.querySelectorAll<HTMLButtonElement>('.agent-form input, .agent-form button')].filter((x) => !set.contains(x));
+    expect(under.map((x) => [x.textContent, x.disabled])).toEqual([['Cancel', true], ['Saving…', true]]);
     await act(async () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
     });
@@ -2731,13 +2732,104 @@ describe('New session: the machine, then a folder on it', () => {
       open();
       await settle();
       expect(dialog.querySelector('.nd-folders .loading')).toBeNull();
-      // Without the machines every folder is offered; without the folders, none.
-      expect(picks(dialog)).toEqual(answers ? ['app'] : read === 'listFolders' ? [] : ['app', 'infra']);
+      // Without the machines, or without the folders, none is offered.
+      expect(picks(dialog)).toEqual(answers ? ['app'] : []);
       expect(svc.reqs.filter((q) => q.method === 'GET' && q.path === '/api/v0/workspaces')).toEqual([]);
       r.unmount();
       spy.mockRestore();
     }
     localStorage.removeItem('agentbus.folders.con_a');
+  });
+
+  it('when the machines cannot be read it says so, offers no folder, takes a typed path, and lists the right ones once tried again', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: FOLDERS, runners: MACHINES });
+    let answers = false;
+    const real = LiveDataSource.prototype.readRunners;
+    const spy = vi.spyOn(LiveDataSource.prototype, 'readRunners').mockImplementation(async function (this: LiveDataSource) {
+      if (!answers) throw new Error('the store is busy');
+      return real.call(this);
+    });
+    const { r, dialog } = await openDialog(svc);
+    expect(dialog.querySelector('.nd-machines')?.textContent).toBe('The machines could not be read, so no folder is listed. the store is busy Try again');
+    expect(picks(dialog)).toEqual([]);
+    expect(dialog.querySelector('.nd-folders .loading')).toBeNull();
+    expect(dialog.textContent).not.toContain('A folder on');
+    await setValue(dialog.querySelector('input[name="folder"]'), '/work/new');
+    expect((dialog.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
+    answers = true;
+    await click(dialog.querySelector('.nd-retry'));
+    await settle();
+    expect(dialog.querySelector('.nd-machines')).toBeNull();
+    expect(picks(dialog)).toEqual(['app']);
+    expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('/work/new');
+    r.unmount();
+    spy.mockRestore();
+  });
+
+  // What a person would see in each drawing of the folders, from now on.
+  const drawings = (dialog: Element) => {
+    const seen: string[] = [];
+    const look = () => {
+      const now = dialog.querySelector('.nd-folders .loading') ? 'Loading' : picks(dialog).join() || 'empty';
+      if (seen.at(-1) !== now) seen.push(now);
+    };
+    look();
+    const o = new MutationObserver(look);
+    o.observe(dialog, { childList: true, subtree: true, characterData: true });
+    return seen;
+  };
+
+  it('has no empty list when the machines arrive after it opened', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: FOLDERS, runners: MACHINES });
+    const real = LiveDataSource.prototype.readRunners;
+    let open = () => {};
+    const held = new Promise<void>((done) => (open = done));
+    const spy = vi.spyOn(LiveDataSource.prototype, 'readRunners').mockImplementation(async function (this: LiveDataSource) {
+      await held;
+      return real.call(this);
+    });
+    const { r, dialog } = await openDialog(svc);
+    const seen = drawings(dialog);
+    open();
+    await settle();
+    expect(seen).toEqual(['Loading', 'app']);
+    r.unmount();
+    spy.mockRestore();
+  });
+
+  it('says Loading, not an empty list, when the first read of the folders failed', async () => {
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: FOLDERS, runners: MACHINES });
+    const real = LiveDataSource.prototype.listFolders;
+    let open = () => {};
+    const held = new Promise<void>((done) => (open = done));
+    const spy = vi.spyOn(LiveDataSource.prototype, 'listFolders').mockRejectedValue(new Error('no answer'));
+    const r = await mount(svc);
+    spy.mockImplementation(async function (this: LiveDataSource) {
+      await held;
+      return real.call(this);
+    });
+    await click(r.container.querySelector('#sessions button.new-session'));
+    const seen = drawings(r.container.querySelector('.new-dialog')!);
+    await settle();
+    open();
+    await settle();
+    expect(seen).toEqual(['Loading', 'app']);
+    r.unmount();
+    spy.mockRestore();
+  });
+
+  it('reads the folders again when a machine comes online with the form open: Loading, then its list', async () => {
+    const machines = [machine('mac', 'con_a', false)];
+    const folders: typeof FOLDERS = [];
+    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders, runners: machines });
+    const { r, dialog } = await openDialog(svc);
+    const seen = drawings(dialog);
+    machines[0] = machine('mac', 'con_a', true);
+    folders.push(FOLDERS[0]);
+    await svc.send({ id: 'evt_on', kind: 'runner.reported', time: '2026-11-12T08:01:00Z', session: '', runner: 'con_a' } as CockpitEvent);
+    await untilAdvanced(() => picks(dialog).length > 0, 'the folders read again', SETTLE_MS);
+    expect(seen).toEqual(['empty', 'Loading', 'app']);
+    r.unmount();
   });
 
   it('a typed path goes with the machine picked, and that machine is remembered', async () => {
@@ -3113,6 +3205,32 @@ describe('The folder picker: the folders used last first, the rest by typing', (
     await click(buttons(dialog)[1]);
     await startWith(r, dialog, 'go');
     expect(workspaceBody(svc)).toEqual({ folder_ref: R3A, mode: 'copy' });
+    r.unmount();
+  });
+
+  it('two of one name show the folder before it, and the whole path on hover, where a session names it; never a copy\'s', async () => {
+    const C = 'fld_000000000000c3c3';
+    const named = [...listed, { ref: C, name: 'r3', used: '2026-11-05T09:02:00Z' }];
+    const svc = fakeService({
+      sessions: [
+        row('s1', { folder: '/data/copies/ws_0123456789abcdef/r3', folder_ref: C }),
+        row('s2', { folder: '/Users/ana/Sites/r3', folder_ref: R3A }),
+        row('s3', { folder: '/Users/ana/career/r3', folder_ref: R3B }),
+      ],
+      events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: named,
+    });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    expect(buttons(dialog).slice(0, 3).map((b) => [b.textContent, b.title])).toEqual([
+      ['career/r3', '/Users/ana/career/r3'],
+      ['r3 · c3c3', C],
+      ['Sites/r3', '/Users/ana/Sites/r3'],
+    ]);
+    await setValue(dialog.querySelector('input[name="folder"]'), 'sites');
+    expect(buttons(dialog).map((b) => b.textContent)).toEqual(['Sites/r3']);
+    expect(svc.reqs.filter((q) => q.path === '/api/v0/workspaces')).toEqual([]);
     r.unmount();
   });
 

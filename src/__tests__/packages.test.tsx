@@ -142,14 +142,14 @@ describe('the live source reads packages', () => {
 });
 
 describe('New agent: From', () => {
-  it('lists the harnesses, then each package by name, version and summary; the first harness is picked', async () => {
+  it('lists the harnesses, then each package by title, version and summary; the first harness is picked', async () => {
     const { src } = live('ok');
     await dialog(src);
     expect(selectIn(document, 'from')?.textContent).toBe('Claude Code');
     expect(await optionsOf(document, 'from')).toEqual([
       ['harness:claude', 'Claude Code', false],
       ['harness:codex', 'Codex', false],
-      ['package:test_lead', 'test_leadLeads a test team.', false],
+      ['package:test_lead', 'Test leadLeads a test team.', false],
     ]);
     await act(async () => selectIn(document, 'from')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(document.querySelector('[role="option"][data-value="package:test_lead"] .tag')?.textContent).toBe('v3');

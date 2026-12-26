@@ -30,8 +30,8 @@ describe('the agent form', () => {
     expect(await fieldsOf()).toEqual(ORDER);
   });
 
-  it('an agent on edit: the same order', async () => {
-    expect(await fieldsOf(AGENT)).toEqual(ORDER);
+  it('an agent on edit: the same order, with its harness alone in the place of From', async () => {
+    expect(await fieldsOf(AGENT)).toEqual(ORDER.map((f) => (f === 'From' ? 'Harness' : f)));
   });
 
   // Every field the save accepts empty says "(optional)" after its name, muted;

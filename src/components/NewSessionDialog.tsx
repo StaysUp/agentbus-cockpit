@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FolderInfo, foldersToOffer, lastMachine, RECENT_KEEP } from '../data/folders';
+import { FolderInfo, folderName, foldersToOffer, lastMachine, RECENT_KEEP } from '../data/folders';
 import { agentMode } from '../data/agentMode';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
 import { agentLine } from './AgentsDialog';
@@ -28,11 +28,20 @@ interface NewSessionDialogProps {
   // with its machine: its name is the last part of a path that stays there.
   // null: not read yet.
   folders?: FolderInfo[] | null;
+  // The folders are being read again: a machine with none listed may have some
+  // a moment later.
+  foldersReading?: boolean;
+  // The whole path of a folder, by reference, where a session names it.
+  folderPaths?: ReadonlyMap<string, string>;
   // The machines, one runner each (GET /api/v0/runners). A session runs on
   // the machine picked, in a folder on it. Empty or absent: a service that
   // names no machine, where the folder is a path on the one AgentBus runs on.
   // null: not read yet.
   machines?: RunnerInfo[] | null;
+  // Why the machines, not read yet, could not be: the API's words. Whose a
+  // folder is is then not known, so none is offered.
+  machinesError?: string | null;
+  onRetryMachines?: () => void;
   // Browse: the machine's runner lists a folder's child folders (no path:
   // its home). Absent: no Browse button.
   browseFolder?: (machine: string | undefined, path?: string) => Promise<FolderListing>;
@@ -91,14 +100,17 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   initialAgent,
   onAddAgent,
   folders: folderList = [],
+  foldersReading,
+  folderPaths,
   machines: machineList = [],
+  machinesError,
+  onRetryMachines,
   browseFolder,
   makeFolder,
 }) => {
-  const allFolders = folderList ?? [];
+  const noMachines = !machineList && !!machinesError;
+  const allFolders = (!noMachines && folderList) || [];
   const machines = machineList ?? [];
-  // Before both are read, any list would be another one a moment later.
-  const reading = !folderList || !machineList;
   const [agents, setAgents] = useState<SavedAgent[] | null>(null);
   const [harnesses, setHarnesses] = useState<Harness[] | undefined>(undefined);
   const [agentsError, setAgentsError] = useState<string | null>(null);
@@ -114,18 +126,17 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     const last = lastMachine();
     return (on.find((m) => m.machine === last) ?? on[0])?.machine ?? '';
   };
-  const [machine, setMachine] = useState(() => firstMachine(usable));
-  const [machineTouched, setMachineTouched] = useState(false);
-  useEffect(() => {
-    if (machineTouched || machine !== '') return;
-    const m = firstMachine(usable);
-    if (m) setMachine(m);
-    // usable is derived from machines each render.
-  }, [machines, machineTouched, machine]);
+  const [machineSet, setMachine] = useState('');
+  // Known in the render that first has the machines, so no list is drawn for none.
+  const machine = machineSet || firstMachine(usable);
+  useEffect(() => setMachine(machine), [machine]);
   const picked = usable.find((m) => m.machine === machine);
   // The folders of the machine picked, the one used last first; all of them on
   // a service that names no machine.
   const folders = foldersToOffer(byMachine ? allFolders.filter((f) => f.machine === machine) : allFolders);
+  // Before both are read, any list would be another one a moment later. An empty
+  // one waits for a read on its way.
+  const reading = !noMachines && (!folderList || !machineList || (!!foldersReading && folders.length === 0));
   // No folder is picked for the person: the session runs where they say,
   // so Start waits for a listed folder or a typed path. A
   // listed folder that leaves the list is dropped.
@@ -175,7 +186,6 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   };
   // Another machine holds other folders: the folders are picked again.
   const pickMachine = (m: string) => {
-    setMachineTouched(true);
     if (m !== machine) {
       setWheres([null]);
       setActive(0);
@@ -196,10 +206,10 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // a path as typed. One row or several, the same way.
   const rowText = (w: Where | null) => (!w ? '' : 'path' in w ? w.path : (folders.find((f) => f.ref === w.ref)?.name ?? w.ref));
   // The picks: the RECENT_KEEP used last. While a row is being typed in, every
-  // folder whose name holds what is typed shows instead. Two of one name each
-  // get the end of their reference.
+  // folder whose name holds what is typed shows instead. Two of one name show the
+  // folders before it.
   const leadPicks = folders.slice(0, RECENT_KEEP);
-  const pickLabel = (f: FolderInfo) => (folders.filter((x) => x.name === f.name).length > 1 || !f.name ? `${f.name} · ${f.ref.slice(-4)}` : f.name);
+  const pickLabel = (f: FolderInfo) => folderName(f, folders, folderPaths);
   // The row being typed in, and what it holds. Picking a folder is not typing.
   const [typedRow, setTypedRow] = useState<number | null>(null);
   const [name, setName] = useState('');
@@ -259,16 +269,16 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const typing = (i: number, w: Where | null) => (typedRow === i && w && 'path' in w ? w.path.trim().toLowerCase() : '');
   const picksFor = (i: number, w: Where | null) => {
     const text = typing(i, w);
-    const found = text ? folders.filter((f) => f.name.toLowerCase().includes(text)) : [];
+    const found = text ? folders.filter((f) => [f.name, pickLabel(f)].some((n) => n.toLowerCase().includes(text))) : [];
     return found.length > 0 ? found : leadPicks;
   };
-  // One folder under the field, its reference on hover.
+  // One folder under the field, on hover its path where known, else its reference.
   const pickButton = (f: FolderInfo, w: Where | null) => (
     <button
       type="button"
       key={f.ref}
       className={`pick${keyOf(w) === `ref:${f.ref}` ? ' on' : ''}`}
-      title={f.ref}
+      title={folderPaths?.get(f.ref) ?? f.ref}
       onClick={() => pick({ ref: f.ref, machine: f.machine })}
     >
       <code>{pickLabel(f)}</code>
@@ -310,6 +320,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   return (
     <>
     <Dialog title={`New ${SESSION}`} onClose={onClose} busy={starting} onSubmit={submit} className="session-dialog">
+      <div className="nd-scroll">
         <div className="nd-field">
           <FieldLabel name="Agent" />
           <Select
@@ -427,6 +438,16 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               </React.Fragment>
             );
           })}
+          {noMachines && (
+            <Notice kind="error" className="nd-machines">
+              The machines could not be read, so no folder is listed. {machinesError}{' '}
+              {onRetryMachines && (
+                <Button kind="link" className="nd-retry" onClick={onRetryMachines}>
+                  Try again
+                </Button>
+              )}
+            </Notice>
+          )}
           {hasWhere && !twice && mixed && tried && (
             <Notice kind="error" className="nd-missing">
               All folders of a session are on one machine.
@@ -450,9 +471,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               </Button>
             </div>
           )}
-          <div className="nd-note">
-            {byMachine ? `A folder on ${picked?.name ?? 'the machine picked'}.` : `A folder on the machine ${PRODUCT} runs on.`}
-          </div>
+          {!noMachines && (
+            <div className="nd-note">
+              {byMachine ? `A folder on ${picked?.name ?? 'the machine picked'}.` : `A folder on the machine ${PRODUCT} runs on.`}
+            </div>
+          )}
         </div>
         <label>
           <FieldLabel name="Name" optional />
@@ -466,6 +489,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             autoComplete="off"
           />
         </label>
+      </div>
+      <div className="nd-foot">
         {checking && !error && <div className="nd-note nd-checking">The machine is checking the folder…</div>}
         {error && (
           <Notice kind="error">
@@ -477,6 +502,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             {checking ? 'Checking…' : starting ? 'Starting…' : 'Start'}
           </Button>
         </DialogActions>
+      </div>
     </Dialog>
     {browseFolder && browsing !== null && (
       <FolderBrowser
