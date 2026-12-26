@@ -276,6 +276,9 @@ export class LiveDataSource implements DataSource {
         for (const s of (data.sessions || []) as SessionSummary[]) {
           sessions.push({
             ...s,
+            // The service names a workspace and its mode on every session but
+            // one with no folder, whose folder is then its scratch (0.7.5).
+            ...(s.workspace || s.mode ? {} : { noFolder: true, folder: undefined }),
             title: s.title || s.id,
             archived: isArchived((s as { archived?: unknown }).archived) || undefined,
             // The latest turn's state, for display only, under its A2A name.

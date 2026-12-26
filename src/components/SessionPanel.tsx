@@ -4,8 +4,9 @@ import { clip, formatDuration, formatTokens, stateLabel, turnStateClass } from '
 import { Cost } from './Cost';
 import { COPY_TIP, CopyButton, ShieldIcon } from './Icons';
 import { PanelHead } from './PanelHead';
+import { promptLabel } from '../data/notice';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
-import { Session } from '../words';
+import { NO_FOLDER, Session } from '../words';
 import { Button } from './Controls';
 import { earlierTurns } from '../data/turnRows';
 
@@ -81,7 +82,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
           <span>Agent</span>
           <span>{agentName}</span>
           <span>Folder</span>
-          <span>{folder ? folder : <span className="dim">not known</span>}</span>
+          <span>{session.noFolder ? NO_FOLDER : folder ? folder : <span className="dim">not known</span>}</span>
           {modeOf(session) !== 'direct' && (
             <>
               <span>Mode</span>
@@ -124,7 +125,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
                 </td>
               </tr>
             )}
-            {turns.map((t) => (
+            {turns.map((t) => [t, promptLabel(t)] as const).map(([t, prompt]) => (
               <tr key={t.id} className="ev pick" onClick={() => onSelectTurn(t)}>
                 <td>
                   <button
@@ -139,7 +140,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
                     {t.turnNumber}
                   </button>
                 </td>
-                <td>{t.prompt.length > 80 ? `${clip(t.prompt, 80)}…` : t.prompt}</td>
+                <td>{prompt.length > 80 ? `${clip(prompt, 80)}…` : prompt}</td>
                 <td className="r">{formatDuration(t.durationMs)}</td>
                 <td className="r">
                   <Cost usd={t.costUsd} complete={t.costComplete} />

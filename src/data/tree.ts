@@ -141,6 +141,38 @@ export function runningAsks(tree: WorkTree, session: string): TreeNode[] {
   return tree.node(session)?.children.filter((c) => c.live) ?? [];
 }
 
+// What an archive of session takes with it, as the service picks them: every
+// session below it that is not archived, below an archived one too, whatever
+// its turns do. whole is false when a session still open may be below it by a
+// link the list does not hold, so count may be too low.
+export interface GoesWith {
+  ids: string[];
+  whole: boolean;
+}
+
+export function goesWith(sessions: readonly SessionSummary[], session: string): GoesWith {
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const ids: string[] = [];
+  let whole = true;
+  for (const s of sessions) {
+    if (s.archived || s.id === session) continue;
+    const seen = new Set<string>();
+    for (let cur: SessionSummary | undefined = s; cur && !seen.has(cur.id); ) {
+      seen.add(cur.id);
+      if (!cur.origin) break;
+      // Its first turn was AgentBus's: the row does not say who opened it.
+      const up: string | undefined = cur.origin.kind === 'asked' ? cur.origin.session : undefined;
+      if (up === session) {
+        ids.push(s.id);
+        break;
+      }
+      cur = up ? byId.get(up) : undefined;
+      if (!cur) whole = false;
+    }
+  }
+  return { ids, whole };
+}
+
 // Every queued or running turn at a node and below it: what its Stop stops.
 export function turnsBelow(n: TreeNode): string[] {
   return [...n.turns, ...n.children.flatMap(turnsBelow)];

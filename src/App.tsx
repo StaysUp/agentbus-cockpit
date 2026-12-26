@@ -26,7 +26,7 @@ import { IntegrationsPage } from './components/IntegrationsPage';
 import { TokensPage } from './components/TokensPage';
 import { ModelsPage } from './components/ModelsPage';
 import { PackagesPage } from './components/PackagesPage';
-import { ApiKeysApi } from './data/apiKeys';
+import { ApiKeysApi, listsEverySession } from './data/apiKeys';
 import { isUnauthorized } from './data/connection';
 import { Again, UnsentText } from './data/unsent';
 import { AgentStatus, signInOf } from './components/SignInDot';
@@ -42,7 +42,7 @@ import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCo
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
 import { workspaceTasks } from './data/workspaceTasks';
 import { keepRows, turnTotal } from './data/turnRows';
-import { runningAsks, startedByPerson, workTree } from './data/tree';
+import { goesWith, runningAsks, startedByPerson, workTree } from './data/tree';
 import { turnAtWork, turnOver } from './data/turnState';
 import { refreshNow } from './utils/useNow';
 import { versionLabel } from './utils/format';
@@ -502,7 +502,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const [archivedOverride, setArchivedOverride] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   // Moves when an archive, or what a machine removed for one, is recorded.
   const [archiveRev, setArchiveRev] = useState(0);
-  const sessions = useMemo(
+  // The sessions of each archive being saved: their rows hide at once, and show
+  // again if it is refused.
+  const [hiding, setHiding] = useState<readonly ReadonlySet<string>[]>([]);
+  const saved = useMemo(
     () =>
       (allSessions ?? []).map((s) => {
         let row = s;
@@ -511,6 +514,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         return row;
       }),
     [allSessions, archivedOverride]
+  );
+  const sessions = useMemo(
+    () => (hiding.length === 0 ? saved : saved.map((s) => (!s.archived && hiding.some((h) => h.has(s.id)) ? { ...s, archived: true } : s))),
+    [saved, hiding]
   );
   // The list shows only the sessions the person started (his rule,
   // 2026-12-09): a session another session asked for, a command included, sits
@@ -581,7 +588,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     }
   }, [dataSource, shownId, queuedIds, textRetry]);
   const queuedRows: QueuedRow[] | undefined = queueView
-    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: shownId ? queuedTexts[`${shownId}\n${t.id}`] : undefined, byOthers: !!t.origin }))
+    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: shownId ? queuedTexts[`${shownId}\n${t.id}`] : undefined, byOthers: !!t.origin, byAgentBus: t.origin?.kind === 'result' || t.origin?.kind === 'retry' }))
     : undefined;
   const loading = allSessions === null;
   // A session's title, from the sessions the cockpit holds (GET /sessions).
@@ -1783,21 +1790,25 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     : undefined;
 
   // PATCH archived: true|false. The row hides or shows at once
-  // (archivedOverride) and the list is read again.
+  // (archivedOverride) and the list is read again. An archive takes the open
+  // sessions below too; bringing one back brings back that one.
   const archiveSession = dataSource.archiveSession
     ? async (id: string, on: boolean) => {
-        const r = await dataSource.archiveSession!(id, on);
-        if (r === 'ok') {
-          setArchivedOverride((m) => {
-            const next = new Map(m);
-            next.set(id, on);
-            return next;
-          });
-          setListKey((k) => k + 1);
+        const all = new Set(on ? [id, ...goesWith(saved, id).ids] : [id]);
+        if (on) setHiding((h) => [...h, all]);
+        try {
+          const r = await dataSource.archiveSession!(id, on);
+          if (r === 'ok') {
+            setArchivedOverride((m) => new Map([...m, ...[...all].map((x) => [x, on] as const)]));
+            setListKey((k) => k + 1);
+          }
+          return r;
+        } finally {
+          setHiding((h) => h.filter((x) => x !== all));
         }
-        return r;
       }
     : undefined;
+  const shownGoesWith = useMemo(() => (shownId === null ? undefined : goesWith(saved, shownId)), [saved, shownId]);
   // Every event of the session, saved as one .jsonl file.
   const exportSession = dataSource.getSessionEvents
     ? async (id: string, opts?: SessionEventsOptions) => {
@@ -2450,6 +2461,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
                 : null
           }
           onArchiveSession={archiveSession}
+          goesWith={shownGoesWith}
+          listsEvery={keysApi && (() => listsEverySession(keysApi))}
           archive={removes ? archive : undefined}
           archiveRemoves={dataSource.archiveRemoves ? () => dataSource.archiveRemoves!() : undefined}
           machineName={(id) => runners.runners?.find((r) => r.id === id || r.machine === id)?.name ?? id}

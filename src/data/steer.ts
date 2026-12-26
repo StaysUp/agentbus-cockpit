@@ -11,6 +11,8 @@
 
 import { CockpitEvent } from '../types';
 import { harnessName } from '../words';
+import { goTrim } from '../utils/goSpace';
+import { Notice, readMessage, readNotice } from './notice';
 
 export const STEER_API = {
   // GET /api/v0/sessions/{id}/messages/{message}: one message. Its fields.
@@ -51,15 +53,9 @@ export const STEER_API = {
 // space around the message (noteText), so the cockpit does too.
 export const NOTE_BYTES = 2048;
 
-// The space Go's strings.TrimSpace takes off (unicode.IsSpace), which is what
-// noteText trims. It is not JavaScript's trim(): that also takes U+FEFF, which
-// Go keeps, and keeps U+0085, which Go takes.
-const SERVICE_SPACE = '\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000';
-const SERVICE_TRIM = new RegExp(`^[${SERVICE_SPACE}]+|[${SERVICE_SPACE}]+$`, 'g');
-
 // A message as the service measures it for a note: trimmed as noteText trims it.
 export function noteBytes(text: string): number {
-  return new TextEncoder().encode(text.replace(SERVICE_TRIM, '')).length;
+  return new TextEncoder().encode(goTrim(text)).length;
 }
 
 // The harnesses steer does not reach: the gateway has no note for their
@@ -146,19 +142,23 @@ export interface Sender {
   agent?: string;
 }
 
-// One steer note in a turn's record: a note piece that carries a message.
+// One note in a turn's record. message: the id of the message it carries (a
+// steer); absent on AgentBus's own, such as "your folder changed".
 export interface SteerNote {
-  message: string;
+  message?: string;
   from?: Sender;
+  // What it says, without the words AgentBus puts around it.
   text: string;
+  // What AgentBus itself sent as the message: a result, say.
+  notice?: Notice;
   // The model call that first carried it.
   exchange?: string;
   time: string;
 }
 
-// The turn's steer notes, in the order its calls took them. A note with no
-// message (such as "your folder changed") is AgentBus's own, not a steer.
-export function steerNotes(events: CockpitEvent[] | undefined): SteerNote[] {
+// The notes the turn was given while it worked, in the order its calls took
+// them. A piece of its context is none: the Context tab shows that.
+export function givenNotes(events: CockpitEvent[] | undefined): SteerNote[] {
   const out: SteerNote[] = [];
   for (const e of events ?? []) {
     if (e.kind !== 'context.added') continue;
@@ -167,15 +167,25 @@ export function steerNotes(events: CockpitEvent[] | undefined): SteerNote[] {
     for (const p of added) {
       if (str(p, 'kind') !== STEER_API.noteKind) continue;
       const message = str(p, STEER_API.noteMessage);
-      if (!message) continue;
+      const text = str(p, 'text') ?? '';
+      const n = readNotice(text);
+      if (!message && n?.kind === 'context') continue;
       const f = (p as Record<string, unknown>)[STEER_API.noteFrom];
       const kind = str(f, 'kind');
       const from = kind ? { kind, session: str(f, 'session'), turn: str(f, 'turn'), agent: str(f, 'agent') } : undefined;
-      out.push({ message, from, text: str(p, 'text') ?? '', exchange: e.exchange, time: e.time });
+      // A message is what its sender wrote, whatever it looks like.
+      const said = (n && (message ? readMessage(n)?.text : n.body)) ?? text;
+      // Only the record says AgentBus sent it: anyone's words can look so.
+      const notice = (from?.kind === STEER_API.agentbus && readNotice(said)) || undefined;
+      out.push({ message, from, text: notice?.body ?? said, notice, exchange: e.exchange, time: e.time });
     }
   }
   return out;
 }
+
+// Those that carry a message sent to the session: the steers.
+export const steerNotes = (events: CockpitEvent[] | undefined) =>
+  givenNotes(events).filter((n): n is SteerNote & { message: string } => !!n.message);
 
 export function fromPerson(from: Sender | undefined): boolean {
   return from?.kind === STEER_API.person;

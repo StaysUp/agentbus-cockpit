@@ -145,7 +145,7 @@ describe('the rename pencil', () => {
     expect(base).toMatch(/opacity:\s*0\b/);
     expect(base).toMatch(/color:\s*var\(--ink3\)/);
     const opens = (sel: string) => all.some(([x, body]) => x.split(',').some((y) => y.trim() === sel) && /opacity:\s*1\b/.test(body));
-    for (const sel of ['#c-head:hover .c-rename', '.c-rename:focus-visible', '#sessions .row:hover .row-acts', '#sessions .row-acts:focus-within', '#agents .row:hover .row-acts', '#agents .row-acts:focus-within']) {
+    for (const sel of ['#c-head:hover .c-rename', '.c-rename:focus-visible', '#agents .row:hover .row-acts', '#agents .row-acts:focus-within']) {
       expect(opens(sel), sel).toBe(true);
     }
     // Still in the page, so it can be reached by keyboard: never removed.

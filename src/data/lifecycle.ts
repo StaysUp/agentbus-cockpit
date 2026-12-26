@@ -26,6 +26,9 @@ export interface MachineRemoval {
   homeBytes?: number;
   copy: boolean;
   copyBytes?: number;
+  // The scratch files of a session with no folder.
+  scratch: boolean;
+  scratchBytes?: number;
   // Why something stayed on purpose, and why something could not be removed,
   // each in the API's words.
   kept?: string;
@@ -35,6 +38,8 @@ export interface MachineRemoval {
 export interface ArchiveFacts {
   // person (by hand) or retention (idle past the setting's days).
   why: string;
+  // The session it was archived with, since that one opened it (0.7.5).
+  with?: string;
   time: string;
   machines: MachineRemoval[];
 }
@@ -60,18 +65,22 @@ export function archiveFacts(events: readonly CockpitEvent[]): ArchiveFacts | nu
       homeBytes: size(r.home_bytes),
       copy: r.copy === true,
       copyBytes: size(r.copy_bytes),
+      scratch: r.scratch === true,
+      scratchBytes: size(r.scratch_bytes),
       kept: text(r.kept),
       error: text(r.error),
     });
   }
-  return { why, time: last.time, machines };
+  return { why, with: text(last.archived_with), time: last.time, machines };
 }
 
 const DAY_MS = 86_400_000;
 
 // Why the session was archived, in words. last is its latest activity, which
-// an archive is not: the time between is how long it was idle.
-export function archiveReason(facts: ArchiveFacts, last: string | undefined): string {
+// an archive is not: the time between is how long it was idle. nameOf gives a
+// session's name.
+export function archiveReason(facts: ArchiveFacts, last: string | undefined, nameOf: (session: string) => string = (id) => id): string {
+  if (facts.with) return `Archived with ${nameOf(facts.with)}.`;
   if (facts.why === 'person') return 'Archived by hand.';
   if (facts.why !== 'retention') return 'Archived.';
   const days = Math.floor((Date.parse(facts.time) - Date.parse(last ?? '')) / DAY_MS);
@@ -93,7 +102,7 @@ export function diskSize(bytes: number): string {
 // What one machine removed, or undefined when it held nothing.
 export function removedWords(m: MachineRemoval): string | undefined {
   const part = (what: string, bytes?: number) => (bytes ? `${what} (${diskSize(bytes)})` : what);
-  const parts = [m.home && part('its home', m.homeBytes), m.copy && part('its copy', m.copyBytes)].filter(Boolean);
+  const parts = [m.home && part('its home', m.homeBytes), m.copy && part('its copy', m.copyBytes), m.scratch && part('its scratch files', m.scratchBytes)].filter(Boolean);
   return parts.length ? `removed ${parts.join(' and ')}` : undefined;
 }
 

@@ -23,6 +23,9 @@ export const SESSIONS = 'sessions';
 export const Session = 'Session';
 export const Sessions = 'Sessions';
 
+// What stands where a session's folder shows, for one that has none.
+export const NO_FOLDER = 'No folder';
+
 // Where a key or a sign-in is kept, said the same way everywhere.
 export const KEPT = `It stays in ${PRODUCT} and is never shown.`;
 

@@ -170,11 +170,12 @@ describe('3. a delivered answer is a reply card', () => {
     expect(whole.container.querySelector('.reply-card .reply-more')).toBeNull();
   });
 
-  it('an older record, with no reply_to, keeps today’s look', async () => {
+  it('an older record, with no reply_to, keeps the dashed box, with what the result says', async () => {
     const t = turn({ id: 'T2', turnNumber: 2, prompt, origin: { kind: 'result', session: 'c', turn: 't_c1', agent: 'ag_reviewer' } });
     const r = await render(<ConvoColumn session={session([turn(), t])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} />);
     expect(r.container.querySelector('.reply-card')).toBeNull();
-    expect(r.container.querySelector('.bubble.delivered')!.textContent).toContain('This message is from AgentBus');
+    expect(r.container.querySelector('.m-origin')!.textContent).toBe('Result from Reviewer, sent by AgentBus');
+    expect(r.container.querySelector('.bubble.delivered')!.textContent).toMatch(/^the turn you asked for has ended, and this is its result\./);
   });
 });
 

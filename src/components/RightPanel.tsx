@@ -17,7 +17,7 @@ import {
 } from '../utils/format';
 import { Markdown } from './Markdown';
 import { Loading } from './Notice';
-import { Session, STATE } from '../words';
+import { NO_FOLDER, Session, STATE } from '../words';
 import { Cost } from './Cost';
 import { CallPanel, CallTab } from './CallPanel';
 import { LoadContext } from './ContextTab';
@@ -27,6 +27,7 @@ import { ToolsTab } from './ToolsTab';
 import { formatElapsed, liveStatus, toolResult } from '../data/liveStatus';
 import { useNow } from '../utils/useNow';
 import { SessionPanel } from './SessionPanel';
+import { promptLabel } from '../data/notice';
 import { folderLabel, useFolders } from '../data/folders';
 import { TurnChangesTab } from './Changes';
 import { ContextView } from './ContextView';
@@ -192,7 +193,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   openRow,
   setOpenRow,
   live,
-  loadDiff,
+  loadDiff: readDiff,
   loadChanges,
   loadTurnContext,
   loadSessionContext,
@@ -267,12 +268,16 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   // its latest run's, so it is not offered for an earlier turn.
   // The name shown: the folder's, when the service lists its reference.
   // Tool paths are shortened by the path the turn ran in (turn.folder).
-  const folder = folderLabel(turn.folder, turn.folderRef, folders);
+  // A session with no folder has its scratch there, which is not shown.
+  const folder = session?.noFolder ? NO_FOLDER : folderLabel(turn.folder, turn.folderRef, folders);
+  const prompt = promptLabel(turn);
 
   // How the turn continued, from its turn.started: the chat no longer shows it.
   const continued = continuedLine(turn.detail, session?.turnsList ?? []);
 
   const hasContext = !!loadTurnContext && !!loadSessionContext;
+  // With no folder there is nothing to change, so no Changes tab.
+  const loadDiff = session?.noFolder ? undefined : readDiff;
   let baseTabs = loadDiff ? TURN_TABS : TURN_TABS.filter(([k]) => k !== 'changes');
   if (!hasContext) baseTabs = baseTabs.filter(([k]) => k !== 'context');
   const tabs = baseTabs;
@@ -287,7 +292,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           Turn {turn.turnNumber} of {totalTurns}
         </span>
         <span className="ch-sub ph-t">
-          {turn.prompt.length > 50 || turn.promptTruncated ? `${clip(turn.prompt, 50)}…` : turn.prompt}
+          {prompt.length > 50 || (prompt === turn.prompt && turn.promptTruncated) ? `${clip(prompt, 50)}…` : prompt}
         </span>
       </PanelHead>
 
