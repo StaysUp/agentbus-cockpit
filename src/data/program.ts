@@ -89,8 +89,22 @@ function envProgram(words: string[], start: number): string | undefined {
   return undefined;
 }
 
+// A trailing unescaped backslash joins the next line without adding a space.
+function firstLine(text: string): string {
+  const lines = text.split(/\r?\n/);
+  let result = '';
+  for (const [i, line] of lines.entries()) {
+    if (!result && RUNS_NOTHING.test(line)) continue;
+    let end = line.length;
+    while (end > 0 && line[end - 1] === '\\') end--;
+    if (i === lines.length - 1 || (line.length - end) % 2 === 0) return result + line;
+    result += line.slice(0, -1);
+  }
+  return result;
+}
+
 export function programOf(line: string): Program {
-  let rest = line.split('\n').find((l) => !RUNS_NOTHING.test(l)) ?? '';
+  let rest = firstLine(line);
   for (let m = LEADING_CD.exec(rest); m; m = LEADING_CD.exec(rest)) rest = rest.slice(m[0].length);
   const first = rest.match(WORD) ?? [];
   const at = first.findIndex((w) => !ASSIGNMENT.test(w));
