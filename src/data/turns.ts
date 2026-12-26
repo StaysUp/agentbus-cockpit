@@ -565,15 +565,18 @@ export interface AddedPiece {
 }
 
 // What AgentBus added to the turn (context.added), in the order the agent got
-// it. Empty when the record has none, as for a turn before 0.4.
+// it. A turn can carry more than one context.added event (for example initial
+// instructions plus a mid-turn note), so collect every one in order. Empty
+// when the record has none, as for a turn before 0.4.
 export function addedContext(detail?: TurnDetail): AddedPiece[] {
-  const e = detail?.events.find((x) => x.kind === 'context.added');
-  if (!e || !Array.isArray(e.added)) return [];
   const out: AddedPiece[] = [];
-  for (const p of e.added as unknown[]) {
-    const r = p as { kind?: unknown; bytes?: unknown; text?: unknown };
-    if (typeof r?.kind !== 'string' || typeof r.text !== 'string' || r.text === '') continue;
-    out.push({ kind: r.kind, bytes: typeof r.bytes === 'number' ? r.bytes : new TextEncoder().encode(r.text).length, text: r.text });
+  for (const e of detail?.events ?? []) {
+    if (e.kind !== 'context.added' || !Array.isArray(e.added)) continue;
+    for (const p of e.added as unknown[]) {
+      const r = p as { kind?: unknown; bytes?: unknown; text?: unknown };
+      if (typeof r?.kind !== 'string' || typeof r.text !== 'string' || r.text === '') continue;
+      out.push({ kind: r.kind, bytes: typeof r.bytes === 'number' ? r.bytes : new TextEncoder().encode(r.text).length, text: r.text });
+    }
   }
   return out;
 }

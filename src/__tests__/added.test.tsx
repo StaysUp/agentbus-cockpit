@@ -43,6 +43,29 @@ describe('Added by AgentBus', () => {
     expect(addedContext(undefined)).toEqual([]);
   });
 
+  it('collects pieces from every context.added event in a turn, in order', () => {
+    const detail = (events: ReturnType<typeof ev>[]): TurnDetail => ({ events, modelCalls: [], toolCalls: [] }) as unknown as TurnDetail;
+    const note = { kind: 'note', bytes: 20, text: 'also check the tests' };
+    // Non-empty first event followed by a mid-turn note event.
+    expect(
+      addedContext(
+        detail([
+          ev({ session: 's1', kind: 'context.added', turn: 'T1', exchange: 'x1', added }),
+          ev({ session: 's1', kind: 'context.added', turn: 'T1', exchange: 'x2', added: [note] }),
+        ]),
+      ),
+    ).toEqual([...added, note]);
+    // An earlier empty or malformed context.added does not hide later ones.
+    expect(
+      addedContext(
+        detail([
+          ev({ session: 's1', kind: 'context.added', turn: 'T1', exchange: 'x1', added: [] }),
+          ev({ session: 's1', kind: 'context.added', turn: 'T1', exchange: 'x2', added: [note] }),
+        ]),
+      ),
+    ).toEqual([note]);
+  });
+
   it('finds a text in a piece as JSON escapes it', () => {
     expect(holdsAdded({ type: 'text', text: `x ${instr} y` }, added)).toBe(true);
     expect(holdsAdded({ type: 'text', text: 'You are Claude Code.' }, added)).toBe(false);
