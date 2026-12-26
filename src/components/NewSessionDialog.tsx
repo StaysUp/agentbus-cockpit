@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FolderInfo, isAgentBusCopy, lastMachine, RECENT_KEEP, recentFolders, shortPaths } from '../data/folders';
-import { agentMode } from '../data/agentMode';
+import { agentMode, MODE_WORD } from '../data/agentMode';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
 import { agentLine } from './AgentsDialog';
 import { Button, FieldLabel, Select } from './Controls';
@@ -9,7 +9,7 @@ import { FolderListing } from '../data/folderBrowse';
 import { FolderBrowser } from './FolderBrowser';
 import { CloseIcon, PlusIcon } from './Icons';
 import { Notice, WithCode } from './Notice';
-import { LOADING, PRODUCT, SESSION } from '../words';
+import { LOADING, MODE_NOTE, PRODUCT, SESSION } from '../words';
 
 interface NewSessionDialogProps {
   // The folders sessions were started in, from the record, newest first:
@@ -98,9 +98,7 @@ export function cleanPath(p: string): string {
 // A session works in at most this many folders (the service's limit).
 const MAX_FOLDERS = 8;
 
-// A new session is a saved agent and a folder, with an optional name and an
-// optional first message. The service isolates it: the session works on its own copy of the folder,
-// and nothing reaches the folder until a turn's changes are applied.
+// The saved agent's mode determines whether edits land in the folder or a copy.
 export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   recentFolders: fromRecord,
   folderPaths,
@@ -390,6 +388,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           />
         </label>
         {chosen && <div className="nd-note">{agentLine(chosen, harnesses)}</div>}
+        {mode && (
+          <div className="nd-note" role="status">
+            <strong>{MODE_WORD[mode]}</strong> · {MODE_NOTE[mode]}
+          </div>
+        )}
         {agentsError && <Notice kind="error">{agentsError}</Notice>}
         {agents && agents.length === 0 && (
           <div className="nd-note">
