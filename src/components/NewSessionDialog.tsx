@@ -8,15 +8,16 @@ import { Dialog, DialogActions } from './Dialog';
 import { FolderListing } from '../data/folderBrowse';
 import { FolderBrowser } from './FolderBrowser';
 import { CloseIcon, PlusIcon } from './Icons';
-import { Notice, WithCode } from './Notice';
+import { Loading, Notice, WithCode } from './Notice';
 import { LOADING, PRODUCT, SESSION } from '../words';
 
 interface NewSessionDialogProps {
   // The folders sessions were started in, from the record, newest first:
   // only the given machine's, or all with none. null: the record cannot say
   // (machines are listed, but no session's machine is known), and the
-  // folders started from this browser are offered instead.
-  recentFolders?: (machine?: string) => string[] | null;
+  // folders started from this browser are offered instead. undefined: the
+  // record is still being read, and no folder is offered yet.
+  recentFolders?: (machine?: string) => string[] | null | undefined;
   // The saved agents (GET /api/v0/agents).
   loadAgents: () => Promise<SavedAgent[]>;
   // The harnesses, to say which agents cannot start here. Optional.
@@ -147,10 +148,10 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // that is one.
   const onMachine = byMachine ? allFolders.filter((f) => f.machine === machine) : allFolders;
   const folders = onMachine.filter((f) => !f.missing);
-  const recent = useMemo(
-    () => fromRecord?.(byMachine ? machine : undefined) ?? recentFolders(byMachine ? machine : undefined),
-    [fromRecord, byMachine, machine]
-  );
+  const record = useMemo(() => (fromRecord ? fromRecord(byMachine ? machine : undefined) : null), [fromRecord, byMachine, machine]);
+  // While the record is read, any list would be another one a moment later.
+  const reading = record === undefined;
+  const recent = useMemo(() => record ?? (reading ? [] : recentFolders(byMachine ? machine : undefined)), [record, reading, byMachine, machine]);
   // No folder is picked for the person: the session runs where they say,
   // so Start waits for a listed folder, a recent one or a typed path. A
   // listed folder that leaves the list is dropped.
@@ -484,7 +485,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
                     This folder is already in the list.
                   </Notice>
                 )}
-                {atRow && everyPick.length > 0 && (
+                {atRow && reading && <Loading />}
+                {atRow && !reading && everyPick.length > 0 && (
                   <div className="nd-recent">
                     {typing(i, w) && everyPick.some((e) => matches(e, (w as { path: string }).path))
                       ? everyPick.filter((e) => matches(e, (w as { path: string }).path)).map((e) => pickButton(e, w))

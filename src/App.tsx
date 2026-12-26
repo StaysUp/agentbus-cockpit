@@ -1495,19 +1495,24 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // folders, each session's machine from its workspace. Read when the dialog
   // opens; a workspace with no machine is on the service's own machine.
   const [wsMachines, setWsMachines] = useState<Map<string, string | undefined> | null>(null);
+  // Whether that read has ended, with an answer or without: until then no
+  // folder list is right, so the dialog shows none.
+  const [wsRead, setWsRead] = useState(false);
   const [folderPaths, setFolderPaths] = useState<ReadonlyMap<string, string> | undefined>(undefined);
   useEffect(() => {
     if (!newSession || !workspacesApi) return;
     let live = true;
     workspacesApi.list().then(
       (rows) => {
-        if (!live || !rows) return;
+        if (!live) return;
+        setWsRead(true);
+        if (!rows) return;
         setWsMachines(new Map(rows.map((w) => [w.workspace, w.machine])));
         // A listed folder carries only the last part of its path: the whole
         // is on the workspaces that run in it.
         setFolderPaths(new Map(rows.flatMap((w) => (w.folder_ref && w.folder ? [[w.folder_ref, w.folder] as [string, string]] : []))));
       },
-      () => {}
+      () => live && setWsRead(true)
     );
     return () => {
       live = false;
@@ -1515,7 +1520,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   }, [newSession, workspacesApi]);
   const homeMachine = runners.runners?.find((r) => r.role !== 'connector' && r.machine)?.machine;
   const recentFoldersOf = useCallback(
-    (machine?: string): string[] | null => {
+    (machine?: string): string[] | null | undefined => {
+      if (workspacesApi && !wsRead) return undefined;
       const list = allSessions ?? [];
       if (machine === undefined) return recentFromSessions(list, cleanPath);
       // Machines are listed, but which session ran where is not known: the
@@ -1523,7 +1529,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       if (!wsMachines) return null;
       return recentFromSessions(list, cleanPath, machine, (w) => (wsMachines.has(w) ? (wsMachines.get(w) ?? homeMachine) : undefined));
     },
-    [allSessions, wsMachines, homeMachine]
+    [allSessions, workspacesApi, wsRead, wsMachines, homeMachine]
   );
   // Which build the service is, read once: it is fixed for the life of the
   // process. A source without the route, or a read that fails, shows none.

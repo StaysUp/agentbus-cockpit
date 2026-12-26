@@ -2734,6 +2734,42 @@ describe('New session: the machine, then a folder on it', () => {
     r.unmount();
   });
 
+  it('offers no folder until the record says where each session ran: no other list shows first', async () => {
+    // This browser's own list, which only stands in when the record cannot say.
+    localStorage.setItem('agentbus.folders.con_a', JSON.stringify(['/tmp/one', '/tmp/two']));
+    for (const answers of [true, false]) {
+      const svc = fakeService({
+        sessions: [row('s1', { folder: '/Users/ana/web', workspace: 'ws_a' })],
+        workspaceList: [{ workspace: 'ws_a', machine: 'con_a', sandbox: true, created: '2026-11-05T09:00:00Z' }],
+        events: { s1: oneTurn('s1', 'hi') },
+        agents: AGENTS,
+        folders: FOLDERS,
+        runners: MACHINES,
+      });
+      let open = () => {};
+      const held = new Promise<void>((done) => (open = done));
+      const list = LiveDataSource.prototype.listWorkspaces;
+      const spy = vi.spyOn(LiveDataSource.prototype, 'listWorkspaces').mockImplementation(async function (this: LiveDataSource) {
+        await held;
+        if (!answers) throw new Error('no answer');
+        return list.call(this);
+      });
+      const { r, dialog } = await openDialog(svc);
+      expect(picks(dialog)).toEqual([]);
+      expect(dialog.querySelector('.nd-folders .loading')).not.toBeNull();
+      // A path can be typed meanwhile.
+      expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).disabled).toBe(false);
+      open();
+      await settle();
+      expect(dialog.querySelector('.nd-folders .loading')).toBeNull();
+      // The record's list, or this browser's when the read failed.
+      expect(picks(dialog)).toEqual(answers ? ['web'] : ['one', 'two']);
+      r.unmount();
+      spy.mockRestore();
+    }
+    localStorage.removeItem('agentbus.folders.con_a');
+  });
+
   it('a typed path goes with the machine picked, and is remembered for that machine', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: FOLDERS, runners: MACHINES });
     const { r, dialog } = await openDialog(svc);
