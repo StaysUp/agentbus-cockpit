@@ -26,7 +26,7 @@ import { ArchiveRead } from '../data/lifecycle';
 import { ArchivedNote } from './ArchivedNote';
 import { ConfirmDialog } from './Dialog';
 import { KeyLinks, Notice } from './Notice';
-import { PRODUCT, SESSION, STATE } from '../words';
+import { PRODUCT, RUN, SESSION, SHELL_CUE, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
 import { commandsAfter } from '../data/shell';
 import { BackButton } from './BackButton';
@@ -1388,14 +1388,18 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const runningTurn = session.turnsList.find((t) => turnAtWork(t.state));
   // The harness a message to this session runs on, to name it in a why line.
   const ownHarness = ownSaved?.harness ?? runningTurn?.agent;
+  // A "!" line is a shell command, not a message to the agent: while one is
+  // typed, Send reads Run and one line under the box says so.
+  const shellLine = bangLine(draft) !== null;
   const steer = steerOf({
     steers: !!steers,
     running: runningTurn,
     agent: ownAgent,
-    command: bangLine(draft) !== null,
+    command: shellLine,
     text: draft,
   });
-  const sendLabel = busy && !steer.steer ? 'Queue' : 'Send';
+  const sendLabel = busy && !steer.steer ? 'Queue' : shellLine ? RUN : 'Send';
+  const shellCue = shellLine && canSend ? SHELL_CUE : undefined;
   const noSteer = draft.trim() !== '' ? steer.why : undefined;
 
   // Sends one message. A failed one stays on screen with the API's words
@@ -1999,6 +2003,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             placeholder={`Message ${nextName || agentName || 'the agent'}…`}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            aria-describedby={shellCue ? 'shell-cue' : undefined}
             onKeyDown={(e) => {
               // Safari can deliver the IME's confirming Enter after composition ends.
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
@@ -2014,16 +2019,22 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             <button
               type="submit"
               className="go"
-              title={sendLabel === 'Queue' ? 'Runs after the running turn' : undefined}
+              title={sendLabel === 'Queue' ? (shellLine ? 'Runs as a shell command after the running turn' : 'Runs after the running turn') : undefined}
               disabled={!canSend || draft.trim() === ''}
             >
               {sendLabel}
             </button>
           </div>
         </form>
-        {onSend && (why || noSteer) && (
+        {onSend && (why || shellCue || noSteer) && (
           <div className="reply-foot">
-            <span className="reply-why"><KeyLinks text={(why ?? noSteer)!} /></span>
+            {why || !shellCue ? (
+              <span className="reply-why"><KeyLinks text={(why ?? noSteer)!} /></span>
+            ) : (
+              <span className="reply-why" id="shell-cue">
+                {shellCue}
+              </span>
+            )}
           </div>
         )}
         {sendError && <Notice kind="error">{sendError}</Notice>}

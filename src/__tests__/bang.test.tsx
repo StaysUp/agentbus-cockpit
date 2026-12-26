@@ -12,6 +12,7 @@ import { bangLine, turnCommand } from '../data/commands';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { createEmptyUsage } from '../data/turns';
 import { SessionDetail, Turn } from '../types';
+import { SHELL_CUE } from '../words';
 import { click, flush, render, unmountAll } from './helpers';
 
 function turn(fields: Partial<Turn> = {}): Turn {
@@ -90,6 +91,41 @@ describe('Edit of a queued "!" message', () => {
     // One sent from this page kept its "!".
     expect(editText({ prompt: '!! false', agent: 'shell' })).toBe('!! false');
     expect(editText({ prompt: 'hello', agent: 'ag_claude', fromRecord: true })).toBe('hello');
+  });
+});
+
+describe('typing a "!" line', () => {
+  const box = async (turns: Turn[]) => {
+    const r = await render(
+      <ConvoColumn session={session(turns)} resumable selectedTurn={null} onSelectTurn={() => {}} onSend={vi.fn()} agents={agents} />
+    );
+    const input = r.container.querySelector('#input') as HTMLTextAreaElement;
+    const go = () => r.container.querySelector('#c-reply .go')!;
+    const cue = () => r.container.querySelector('#shell-cue');
+    return { input, go, cue };
+  };
+
+  it('says it runs as a shell command, and Send reads Run, until the "!" is gone', async () => {
+    const b = await box([turn()]);
+    expect([b.go().textContent, b.cue()]).toEqual(['Send', null]);
+    await type(b.input, '!rm -rf build');
+    expect(b.go().textContent).toBe('Run');
+    expect(b.cue()?.textContent).toBe(SHELL_CUE);
+    // The box names the cue, so a screen reader says it too.
+    expect(b.input.getAttribute('aria-describedby')).toBe('shell-cue');
+    await type(b.input, 'rm -rf build');
+    expect([b.go().textContent, b.cue(), b.input.getAttribute('aria-describedby')]).toEqual(['Send', null, null]);
+    // "!" alone is a message: there is no line to run.
+    await type(b.input, '!');
+    expect([b.go().textContent, b.cue()]).toEqual(['Send', null]);
+  });
+
+  it('while a turn runs, Queue says the line runs as a shell command after it', async () => {
+    const b = await box([turn({ state: 'working' })]);
+    await type(b.input, '!make test');
+    expect(b.go().textContent).toBe('Queue');
+    expect(b.go().getAttribute('title')).toBe('Runs as a shell command after the running turn');
+    expect(b.cue()?.textContent).toBe(SHELL_CUE);
   });
 });
 

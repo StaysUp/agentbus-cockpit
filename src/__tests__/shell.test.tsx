@@ -15,6 +15,7 @@ import { CockpitEvent, DataSource, Turn } from '../types';
 import { click, ev, flush, jsonl, render } from './helpers';
 import { SHELL_FOLD_LINES } from '../components/ShellEntry';
 import { STREAM_HIDDEN_MS, useTabShown } from '../data/useTabShown';
+import { SHELL_CUE } from '../words';
 
 const BASE = 'http://cockpit.test';
 
@@ -158,11 +159,12 @@ afterEach(() => {
 const state = (el: Element) => el.getAttribute('data-state');
 
 describe('A "!" message', () => {
-  it('runs its line as a turn of the shell agent in the session: Send, no Run, no command route', async () => {
+  it('runs its line as a turn of the shell agent in the session: Run, said under the box, no command route', async () => {
     const svc = fakeService({ events: finishedTurn() });
     const r = await mount(svc);
     await type(r, '!ls -la');
-    expect(goBtn(r).textContent).toBe('Send');
+    expect(goBtn(r).textContent).toBe('Run');
+    expect(r.container.querySelector('#shell-cue')?.textContent).toBe(SHELL_CUE);
     expect(goBtn(r).disabled).toBe(false);
     expect((r.container.querySelector('#input') as HTMLTextAreaElement).placeholder).not.toContain('!');
     await click(goBtn(r));

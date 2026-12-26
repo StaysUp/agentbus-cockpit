@@ -29,6 +29,11 @@ export const KEPT = `It stays in ${PRODUCT} and is never shown.`;
 // Who reads Feedback.
 export const FEEDBACK_TEAM = `the ${PRODUCT} team`;
 
+// A message that starts with "!" runs as a shell command: what the message
+// box says while one is typed, beside its Run.
+export const SHELL_CUE = 'Runs as a shell command in this session, not sent to the agent.';
+export const RUN = 'Run';
+
 // The one word for loading, with its ellipsis, wherever something is read.
 export const LOADING = 'Loading…';
 
