@@ -29,8 +29,10 @@ interface MapPageProps {
   tree: WorkTree;
   // The saved agents, to name each node by its agent (Builder, Reviewer).
   agents?: readonly { id: string; name: string }[];
-  // Archived sessions show too (the list's Show archived).
+  // The Map and Sessions list share the preference.
   archived?: boolean;
+  archivedCount?: number;
+  onToggleArchived?: () => void;
   // Opens a session in the cockpit.
   onOpen: (id: string) => void;
   // Leaves the map: the X at the top right, or Escape.
@@ -41,7 +43,9 @@ interface MapPageProps {
 // root is always its own line, even when all under it is finished.
 const OPEN_DEPTH = 0;
 
-export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, onOpen, onClose }) => {
+export const MapPage: React.FC<MapPageProps> = ({
+  tree, agents, archived, archivedCount = 0, onToggleArchived, onOpen, onClose,
+}) => {
   // Escape leaves the map, unless a dialog took the key first (Dialog.tsx
   // marks it on document, before this runs on window).
   const closeRef = useRef(onClose);
@@ -64,7 +68,10 @@ export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, onOpen
       return next;
     });
 
-  const roots = tree.roots.filter((r) => archived || !r.row.archived);
+  // Skip archived rows while keeping their visible descendants at this level.
+  const visibleNodes = (nodes: TreeNode[]): TreeNode[] =>
+    archived ? nodes : nodes.flatMap((n) => n.row.archived ? visibleNodes(n.children) : [n]);
+  const roots = visibleNodes(tree.roots);
   const now = useNow(roots.some((r) => r.live));
   const total = treeCost(roots);
 
@@ -104,17 +111,16 @@ export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, onOpen
   // to one count.
   const branch = (nodes: TreeNode[], key: string, depth: number): React.ReactNode => {
     const whole = depth <= OPEN_DEPTH;
-    const visible = archived ? nodes : nodes.filter((n) => !n.row.archived);
-    const live = visible.filter((n) => n.live);
-    const done = whole ? [] : visible.filter((n) => !n.live);
-    const shown = whole ? visible : open.has(key) ? [...live, ...done] : live;
+    const live = nodes.filter((n) => n.live);
+    const done = whole ? [] : nodes.filter((n) => !n.live);
+    const shown = whole ? nodes : open.has(key) ? [...live, ...done] : live;
     if (shown.length === 0 && done.length === 0) return null;
     return (
       <ul className="map-level">
         {shown.map((n) => (
           <li key={n.id} className="map-node" data-session={n.id} data-doing={n.doing}>
             {line(n, depth === 0)}
-            {n.children.length > 0 && branch(n.children, n.id, depth + 1)}
+            {n.children.length > 0 && branch(visibleNodes(n.children), n.id, depth + 1)}
           </li>
         ))}
         {done.length > 0 && (
@@ -134,9 +140,16 @@ export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, onOpen
         title="Map"
         sub={formatCost(total.usd) ? <Cost className="map-total" usd={total.usd} complete={total.complete} /> : undefined}
         action={
-          <button type="button" className="icon-btn p-close map-close" onClick={onClose} aria-label="Close the map" title="Close (Esc)">
-            <CloseIcon />
-          </button>
+          <>
+            {onToggleArchived && (archivedCount > 0 || archived) && (
+              <Button kind="quiet" small className="show-archived" onClick={onToggleArchived}>
+                {archived ? 'Hide archived' : `Show archived (${archivedCount})`}
+              </Button>
+            )}
+            <button type="button" className="icon-btn p-close map-close" onClick={onClose} aria-label="Close the map" title="Close (Esc)">
+              <CloseIcon />
+            </button>
+          </>
         }
       />
       <div className="colbody pg-body map">{branch(roots, '', 0) ?? <p className="empty">No {SESSIONS} yet.</p>}</div>

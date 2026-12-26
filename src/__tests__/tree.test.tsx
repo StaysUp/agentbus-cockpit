@@ -320,6 +320,33 @@ describe('the state dot', () => {
 
 describe('the map', () => {
 
+  it('keeps unarchived descendants reachable through archived parents', async () => {
+    const tree = workTree([
+      row('p'),
+      row('b1', { ...asked('p'), archived: true, state: 'completed' }),
+      row('r', { ...asked('b1'), archived: true, state: 'completed' }),
+      row('g', { ...asked('r'), state: 'working' }),
+      row('b2', { ...asked('b1'), state: 'completed' }),
+    ]);
+    const map = (archived: boolean) => <MapPage tree={tree} archived={archived} onOpen={() => {}} onClose={() => {}} />;
+    const r = await render(map(false));
+    const node = (id: string) => r.container.querySelector(`.map-node[data-session="${id}"]`);
+    const parentOf = (id: string) => node(id)?.parentElement?.closest('.map-node')?.getAttribute('data-session');
+
+    expect(node('b1')).toBeNull();
+    expect(node('r')).toBeNull();
+    expect(parentOf('g')).toBe('p');
+    const fold = node('p')!.querySelector(':scope > .map-level > .map-fold .map-more');
+    expect(fold?.textContent).toBe('1 finished');
+    await click(fold);
+    expect(parentOf('b2')).toBe('p');
+
+    await act(async () => r.root.render(map(true)));
+    expect(parentOf('g')).toBe('r');
+    expect(parentOf('r')).toBe('b1');
+    expect(parentOf('b1')).toBe('p');
+  });
+
   it('filters archived asks out of each branch and its finished count until shown', async () => {
     const tree = workTree([
       row('p'),
@@ -467,6 +494,26 @@ describe('the map', () => {
     await until(() => !!r.container.querySelector('#agents [data-agent="a1"]'), 'the saved agent on the map');
     expect(listAgents).toHaveBeenCalled();
     r.unmount();
+  });
+
+  it('offers Show archived on the map when only an asked session is archived', async () => {
+    const sessions = [row('p'), row('b1', { ...asked('p'), archived: true, state: 'completed' })];
+    const lr = liveReplay([], { getSessions: async () => sessions, subscribe: undefined });
+    const r = await render(<App dataSource={lr.source} />);
+    await until(() => !!r.container.querySelector('#sessions [data-session="p"]'), 'the person’s session');
+    expect(r.container.querySelector('#sessions .show-archived')).toBeNull();
+    await click(r.container.querySelector('#sessions .list-map'));
+
+    const map = r.container.querySelector('main[aria-label="Map"]')!;
+    const toggle = () => map.querySelector('.show-archived');
+    expect(toggle()?.textContent).toBe('Show archived (1)');
+    expect(map.querySelector('.map-more')).toBeNull();
+    await click(toggle());
+    expect(toggle()?.textContent).toBe('Hide archived');
+    await click(map.querySelector('.map-more'));
+    expect(map.querySelector('[data-session="b1"]')).not.toBeNull();
+    await click(toggle());
+    expect(map.querySelector('[data-session="b1"]')).toBeNull();
   });
 
   it('opens the agent dialog from the Agents column, as the cockpit does', async () => {
