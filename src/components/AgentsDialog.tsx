@@ -50,6 +50,10 @@ interface AgentsDialogProps {
   machines?: RunnerInfo[];
   // The agent on edit was changed elsewhere since the form opened.
   stale?: boolean;
+  // Provider revision: when this changes, harnesses are re-loaded
+  // (including custom providers via withProviders) while the form state
+  // stays as the person left it.
+  providerRevision?: number;
   // The models a harness's access can use now (GET /api/v0/harnesses/<h>/
   // models), offered beside the harness's own. For OpenRouter this is the
   // AgentBus catalogue (control fetches OpenRouter server-side). Absent: only
@@ -137,7 +141,7 @@ function autoName(f: FormState, harnesses: Harness[]): string {
 // OpenRouter or a provider such as xAI, which need one.
 function startModel(acc: AccessOption | undefined): string {
   if (!acc || acc.kind === "subscription" || acc.kind === "api") return "";
-  return acc.models[0] ?? "";
+  return (acc.models ?? [])[0] ?? "";
 }
 
 function freshForm(harnesses: Harness[]): FormState {
@@ -215,6 +219,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   onOpenModels,
   machines,
   stale,
+  providerRevision,
   loadModels,
   loadPackages,
   readPackage,
@@ -265,6 +270,26 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   useEffect(() => {
     if (kept && form) kept.current = { form, pkg };
   }, [kept, form, pkg]);
+
+  // Providers changed elsewhere: reload the harnesses so their access options
+  // include the new set, without replacing the form the person is editing.
+  const seenProviders = useRef(providerRevision);
+  useEffect(() => {
+    if (seenProviders.current === providerRevision) return;
+    seenProviders.current = providerRevision;
+    let active = true;
+    loadHarnesses().then(
+      (hs) => {
+        if (!active) return;
+        setHarnesses(hs);
+        setLoadError(null);
+      },
+      (err: Error) => active && setLoadError(err.message),
+    );
+    return () => {
+      active = false;
+    };
+  }, [loadHarnesses, providerRevision]);
 
   // The list of models for the form's harness and access, read when either
   // changes; a typed name is still taken, and none is the tool's default.
@@ -343,7 +368,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
           cur.access === f.access &&
           f.model !== "" &&
           !(ownVendor && cur.harness !== f.harness);
-        if (acc && !keep && !acc.models.includes(f.model))
+        if (acc && !keep && !(acc.models ?? []).includes(f.model))
           f.model = startModel(acc);
       }
       if (!f.named) f.name = autoName(f, hs);
@@ -648,7 +673,9 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                 />
               )}
               {secrets && openRouter && <KeyCard vendor="openrouter" secrets={secrets} onOpen={onOpenModels} />}
-              {secrets && apiKey && access?.key_name && <KeyCard vendor={access.key_name} secrets={secrets} onOpen={onOpenModels} />}
+              {secrets && apiKey && access?.key_name && (
+                <KeyCard vendor={access.key_name} label={access.label} secrets={secrets} onOpen={onOpenModels} />
+              )}
               <label>
                 <FieldLabel name="Model" optional />
                 {access?.any_model ? (
@@ -806,14 +833,22 @@ const OwnSignInCard: React.FC<{ harness: string; name: string; machines?: Runner
 };
 
 // KeyCard is the key an agent on a key uses, with a link to Models, where it
-// is set. The value is never typed here.
-const KeyCard: React.FC<{ vendor: string; secrets: SecretStatus[]; onOpen?: () => void }> = ({ vendor, secrets, onOpen }) => {
+// is set. The value is never typed here. label is the access's own name for a
+// kind this file does not know by vendor (a custom provider, whose label is
+// its own).
+const KeyCard: React.FC<{ vendor: string; label?: string; secrets: SecretStatus[]; onOpen?: () => void }> = ({
+  vendor,
+  label,
+  secrets,
+  onOpen,
+}) => {
+  const name = MODEL_KEYS[vendor]?.label ?? label ?? `${vendor} API key`;
   const st = secrets.find((x) => x.name === modelSecret(vendor));
   const reason = !st?.set ? "Not set" : st.unusable ? "It cannot be used. Set it again." : undefined;
   return (
     <SignInRow
       harness={vendor}
-      name={MODEL_KEYS[vendor]?.label ?? `${vendor} API key`}
+      name={name}
       state={!st?.set ? "needs" : st.unusable ? "refused" : undefined}
       reason={reason}
       line={reason}

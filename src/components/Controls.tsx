@@ -297,7 +297,13 @@ export const Combo: React.FC<{
   // shown with the value beside it, and searched too.
   labels?: Record<string, string>;
   choices?: ComboChoice[];
-}> = ({ name, label, value, suggestions, onChange, placeholder, disabled, className, labels, choices }) => {
+  // multi: the value is a list separated by commas or spaces. The suggestions
+  // filter by the last (unfinished) item and a pick fills only that item.
+  multi?: boolean;
+  // onKeyDown gets each key the combo leaves to the field, such as Enter when
+  // no suggestion is active.
+  onKeyDown?: (e: React.KeyboardEvent) => void;
+}> = ({ name, label, value, suggestions, onChange, placeholder, disabled, className, labels, choices, multi, onKeyDown }) => {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   // The list filters by what the person typed since it opened, never by a
@@ -308,19 +314,28 @@ export const Combo: React.FC<{
   const input = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const q = typed ? value.trim().toLowerCase() : '';
+  const match = multi ? value.match(/^(.*[\s,]+)?([^\s,]*)$/) : null;
+  const prefix = match?.[1] ?? '';
+  const q = typed ? (multi ? (match?.[2] ?? value) : value).trim().toLowerCase() : '';
+  const taken = multi ? new Set(value.split(/[\s,]+/).filter(Boolean)) : null;
   const options: Option[] = choices
     ? choices
         .filter((c) => {
+          if (taken?.has(c.value)) return false;
           if (!q) return true;
           if (c.value.toLowerCase() === q) return false;
           return [c.label, c.value, c.search ?? ''].join('\n').toLowerCase().includes(q);
         })
         .map((c) => ({ value: c.value, label: c.label, detail: c.detail || undefined, group: c.group }))
     : suggestions
-        .filter((s) => !q || ((s.toLowerCase().includes(q) || !!labels?.[s]?.toLowerCase().includes(q)) && s.toLowerCase() !== q))
+        .filter((s) => {
+          if (taken?.has(s)) return false;
+          if (!q) return true;
+          return (s.toLowerCase().includes(q) || !!labels?.[s]?.toLowerCase().includes(q)) && s.toLowerCase() !== q;
+        })
         .map((s) => (labels?.[s] ? { value: s, label: labels[s], hint: s } : { value: s, label: s }));
   const shown = open && options.length > 0 && !disabled;
+  const fill = (v: string) => onChange(multi ? `${prefix}${v}` : v);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => {
@@ -378,7 +393,9 @@ export const Combo: React.FC<{
             e.preventDefault();
             e.stopPropagation();
             setOpen(false);
-          } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            return;
+          }
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             setOpen(true);
             const n = options.length;
@@ -387,9 +404,13 @@ export const Combo: React.FC<{
             if (!n) return;
             const next = active < 0 ? (down ? 0 : n - 1) : (active + (down ? 1 : -1) + n) % n;
             setActive(next);
-          } else if (e.key === 'Tab') {
+            return;
+          }
+          if (e.key === 'Tab') {
             setOpen(false);
-          } else if (
+            return;
+          }
+          if (
             // Enter that confirms an IME candidate (Safari reports it as keyCode 229) is the input method's.
             e.key === 'Enter' &&
             !e.nativeEvent.isComposing &&
@@ -399,9 +420,11 @@ export const Combo: React.FC<{
             active < options.length
           ) {
             e.preventDefault();
-            onChange(options[active].value);
+            fill(options[active].value);
             setOpen(false);
+            return;
           }
+          onKeyDown?.(e);
         }}
       />
       {shown && input.current && (
@@ -414,7 +437,7 @@ export const Combo: React.FC<{
           active={active}
           setActive={setActive}
           onPick={(v) => {
-            onChange(v);
+            fill(v);
             setOpen(false);
             picked.current = true;
             input.current?.focus();

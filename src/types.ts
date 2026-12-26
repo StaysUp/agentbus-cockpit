@@ -941,6 +941,35 @@ export interface SecretStatus {
   integration?: SavedFor;
 }
 
+// One custom OpenAI-compatible provider, as GET /api/v0/providers lists it:
+// an access kind an agent names like xai, reached by a base URL. It holds no
+// key: that is the secret model/<name>, and may be unset (a local provider
+// needs none).
+export interface ProviderInfo {
+  // The access kind an agent names: small letters, digits, - and _, 1 to 64,
+  // and not a model key's name (openrouter, xai, ...), which is reserved.
+  name: string;
+  // Its name for a screen, such as Ollama.
+  label: string;
+  // Its API base, above /v1: calls go to <url>/v1/chat/completions and the
+  // list to <url>/v1/models.
+  url: string;
+  // The models the person listed, or the ones the service fetched last.
+  // Absent: the service reads them from <url>/v1/models.
+  models?: string[];
+}
+
+// The body of PUT /api/v0/providers/{name}: the label and base URL, and
+// optionally the models the person listed and the key the provider's calls
+// get. The key is write-only — its value is never read back — and an empty
+// one leaves the key the provider has as it is.
+export interface ProviderPut {
+  label: string;
+  url: string;
+  models?: string[];
+  secret?: string;
+}
+
 // AppSummary is an app as the list carries it (GET /api/v0/tools): facts only.
 // The full definition is read from GET /api/v0/tools/{name}. An app carries no
 // effect: nothing about it is trusted, and a call is decided by its name
@@ -1110,6 +1139,14 @@ export interface DataSource {
   apiKeyMade?(id: string): Promise<KeyMade>;
   revokeApiKey?(id: string): Promise<void>;
   listCosts?(by: 'acting_key' | 'starting_key' | 'agent', from: string): Promise<CostRow[]>;
+  // The custom OpenAI-compatible providers (/api/v0/providers): null when the
+  // service keeps none (404). putProvider adds or replaces one by name — the
+  // routes carry no ETag, so there is no version — and removeProvider forgets
+  // it, its key with it. Each refuses with the API's own words, thrown with
+  // its status.
+  listProviders?(): Promise<ProviderInfo[] | null>;
+  putProvider?(name: string, f: ProviderPut): Promise<ProviderInfo>;
+  removeProvider?(name: string): Promise<void>;
   // GET /api/v0/settings: when control's settings database was made.
   getSettings?(): Promise<{ created?: string }>;
   // The apps (tools) control serves, for the Apps page. The list carries facts

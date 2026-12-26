@@ -11,6 +11,8 @@ import {
   QueuedTurn,
   ConnectView,
   SecretStatus,
+  ProviderInfo,
+  ProviderPut,
   SubscriptionList,
   SubscriptionState,
   CallContext,
@@ -806,6 +808,47 @@ export class LiveDataSource implements DataSource {
         q = new URLSearchParams({ by, from, limit: '1000', before: String(d.next_before), store: d.store, after: String(d.seq) });
       }
     }
+  }
+
+  // GET /api/v0/providers: the person's custom providers, each an access
+  // kind an agent names. null when the service keeps none (404), as a
+  // service predating the routes answers.
+  async listProviders(): Promise<ProviderInfo[] | null> {
+    const res = await this.request(`${this.baseUrl}/api/v0/providers`, { headers: this.headers() });
+    if (res.status === 404) return null;
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    const data = await res.json();
+    const list: unknown[] = Array.isArray(data?.providers) ? data.providers : [];
+    return list.filter((x): x is ProviderInfo => !!x && typeof (x as ProviderInfo).name === 'string');
+  }
+
+  // PUT /api/v0/providers/<name>: the label and base URL in the body, with
+  // the person's model list and the key when they are sent. The name is the
+  // path, so it never carries a value; the routes hold no ETag, and a
+  // replace needs no version. The key is write-only: an empty one leaves the
+  // key the provider has as it is, and its value never comes back. 200 with
+  // the provider as stored.
+  async putProvider(name: string, f: ProviderPut): Promise<ProviderInfo> {
+    const body: ProviderPut = { label: f.label, url: f.url };
+    if (f.models?.length) body.models = f.models;
+    if (f.secret) body.secret = f.secret;
+    const res = await this.request(`${this.baseUrl}/api/v0/providers/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    return (await res.json()) as ProviderInfo;
+  }
+
+  // DELETE /api/v0/providers/<name>: 204, its key forgotten with it; 404
+  // when no such provider.
+  async removeProvider(name: string): Promise<void> {
+    const res = await this.request(`${this.baseUrl}/api/v0/providers/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
   }
 
   // POST /api/v0/subscriptions/<harness>/connect: 202 with the login started
