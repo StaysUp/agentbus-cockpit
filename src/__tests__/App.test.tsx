@@ -3,6 +3,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App, LIST_REFRESH_MS } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
+import recorded from '../../testdata/sessions-v0.jsonl?raw';
 import { CockpitEvent, DataSource, SessionSummary } from '../types';
 import { click, ev, flush, jsonl, liveReplay, nextTurn, render, openCall, rowSession, shownSession, untilAdvanced } from './helpers';
 
@@ -78,7 +79,7 @@ describe('App', () => {
 
   it('renders the recorded test data with no console errors', async () => {
     const errors = vi.spyOn(console, 'error');
-    const r = await render(<App />);
+    const r = await render(<App dataSource={new ReplayDataSource(recorded)} />);
     await flush();
     await flush();
     expect(r.container.querySelectorAll('.tb').length).toBeGreaterThan(0);
@@ -246,7 +247,7 @@ describe('App', () => {
 
   // A tool a call asked for (its Reply tab) opens in the turn's Events tab.
   it('R4#3 clicking the same tool row of a call again reopens it in Events', async () => {
-    const r = await render(<App />);
+    const r = await render(<App dataSource={new ReplayDataSource(recorded)} />);
     await flush();
     await flush();
     const tab = (label: string) =>

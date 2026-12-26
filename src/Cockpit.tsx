@@ -23,7 +23,8 @@ import { LiveDataSource } from './data/LiveDataSource';
 import { probeQueue, TurnsClient } from './data/jobs';
 import { sendFailure, splitBack, storedUnsent, storeUnsent, Unsent, UnsentText } from './data/unsent';
 import { ReplayDataSource } from './data/ReplayDataSource';
-import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
+import { loadRecorded } from './data/recorded';
+import { Loading } from './components/Notice';
 
 // The sign-in link's code, taken from the address bar once per page load:
 // React may run an initializer twice, and the code works only once.
@@ -147,11 +148,27 @@ export const Cockpit: React.FC = () => {
     });
   }, [live]);
 
+  // The recording, read when the replay is asked for (data/recorded.ts): a
+  // production build has none, and never asks.
+  const [recording, setRecording] = useState<string | null>(null);
+  const replay = saved?.mode === 'replay';
+  useEffect(() => {
+    if (!replay || recording !== null) return;
+    let on = true;
+    loadRecorded().then(
+      (text) => on && setRecording(text),
+      (err) => on && setError((err as Error).message)
+    );
+    return () => {
+      on = false;
+    };
+  }, [replay, recording]);
+
   const dataSource = useMemo(() => {
-    if (saved?.mode === 'replay') return new ReplayDataSource(rawSessionsJsonl);
+    if (saved?.mode === 'replay') return recording === null ? null : new ReplayDataSource(recording);
     if (live && auth) return new LiveDataSource({ baseUrl: live.address, token: live.token, auth });
     return null;
-  }, [saved, live, auth]);
+  }, [saved, live, auth, recording]);
   const queue = useMemo(
     () => (live && auth && hasQueue ? new TurnsClient(live.address, live.token, auth) : undefined),
     [live, auth, hasQueue]
@@ -236,6 +253,14 @@ export const Cockpit: React.FC = () => {
 
   // Where the AgentBus card's data comes from: its address, or the recording.
   const label = live ? live.address.replace(/^https?:\/\//, '') : 'Recorded data';
+
+  if (!dataSource && replay && !error) {
+    return (
+      <div id="app" className="app-loading">
+        <Loading />
+      </div>
+    );
+  }
 
   if (!dataSource) {
     return (

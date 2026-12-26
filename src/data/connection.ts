@@ -1,6 +1,7 @@
 // Where the cockpit connects, kept for this tab only. The token goes in
 // sessionStorage (cleared when the tab closes), never localStorage, never a URL.
 
+import { HAS_RECORDED } from './recorded';
 import { holdsNoPolicy, refusalWords, ruleOf } from './apiKeys';
 
 export const DEFAULT_ADDRESS = 'http://127.0.0.1:8787';
@@ -35,7 +36,8 @@ function get(key: string): string | null {
 }
 
 export function loadSaved(): Saved {
-  if (get(MODE_KEY) === 'replay') return { mode: 'replay' };
+  // A replay kept from a development build means nothing to one without it.
+  if (get(MODE_KEY) === 'replay') return HAS_RECORDED ? { mode: 'replay' } : null;
   const address = get(ADDRESS_KEY);
   const token = get(TOKEN_KEY);
   if (!address || !token) return null;
@@ -181,9 +183,10 @@ export function servedByAgentbus(doc: Document = document): boolean {
 }
 
 // The recorded sample is for development and tests only, so the connect
-// screen offers no way in. A developer opens it with ?recorded in the address.
+// screen offers no way in. A developer opens it with ?recorded in the address;
+// a production build has none (data/recorded.ts), and ignores it.
 export function wantsRecorded(loc: Location = window.location): boolean {
-  return new URL(loc.href).searchParams.has('recorded');
+  return HAS_RECORDED && new URL(loc.href).searchParams.has('recorded');
 }
 
 // The one-time code of agentbus up's sign-in link, /?t=<code>. Read once and

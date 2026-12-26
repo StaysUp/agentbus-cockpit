@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { noteAttention } from './utils/tabAttention';
-import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn, AgentsPage } from './components/AgentsColumn';
 import type { FootProps } from './components/ColumnFoot';
 import { agentNameOf, authorHarnesses, ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
@@ -38,7 +37,6 @@ import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
 import { ARCHIVE_KINDS, ARCHIVED, useArchive } from './data/lifecycle';
 import { FolderInfo, FoldersContext, recentFromSessions, rememberFolder, rememberMachine } from './data/folders';
-import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
 import { workspaceTasks } from './data/workspaceTasks';
@@ -333,7 +331,7 @@ interface AppProps {
   onSettled?: (key: string, err?: unknown) => void;
   // A new session's first message started it.
   onOpened?: (draft: string, session: string) => void;
-  dataSource?: DataSource;
+  dataSource: DataSource;
   // Where the data comes from, shown at the foot of the Agents column.
   sourceLabel?: string;
   onDisconnect?: () => void;
@@ -356,9 +354,8 @@ export const App: React.FC<AppProps> = (props) => {
 };
 
 const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: string) => void }> = ({ page, goPage, dataSource: propDataSource, sourceLabel, onDisconnect, disconnectLabel, queue, unsent, restored, offered, onLetGo, onSettled, onOpened }) => {
-  const [dataSource] = useState<DataSource>(
-    () => propDataSource || new ReplayDataSource(rawSessionsJsonl)
-  );
+  // The source is the one it was first given: Cockpit keys App by it.
+  const [dataSource] = useState<DataSource>(() => propDataSource);
   // Says when the turns, the ons and the sent messages changed,
   // from the one stream (subscribe, below).
   // Off the cockpit (Apps, Models, Settings), and in a hidden tab, the app holds
