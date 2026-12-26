@@ -85,27 +85,55 @@ async function acted(
   machine?: string
 ): Promise<Partial<FolderListing>> {
   const doFetch = http.fetch ?? fetch;
-  const body: Record<string, unknown> = { kind, input };
-  if (machine) body.machine = machine;
-  const res = await doFetch(`${http.baseUrl}${FOLDER_BROWSE_API.actions}`, {
-    method: 'POST',
-    headers: { ...http.headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+  const controller = new AbortController();
+  const { signal } = controller;
+  const tooLate = new Error(kind === FOLDER_BROWSE_API.make
+    ? 'the machine did not answer in time; the folder may already have been created. Check the folder list before trying again.'
+    : 'the machine did not answer in time; try again');
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let poll: ReturnType<typeof setTimeout> | undefined;
+  // One deadline for the POST, all reads (including their bodies), and the
+  // waits between reads. Aborting stops the HTTP request, not the action on
+  // the machine. Race as well, so even a transport that ignores abort cannot
+  // leave a busy dialog waiting, and a late answer cannot start another poll.
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(tooLate);
+      controller.abort();
+    }, http.timeoutMs);
   });
-  if (!res.ok) throw new Error(await reasonOf(res));
-  const { id } = (await res.json()) as { id?: string };
-  if (!id) throw new Error('the service named no machine action');
-  const deadline = Date.now() + http.timeoutMs;
-  for (;;) {
-    const r = await doFetch(`${http.baseUrl}${FOLDER_BROWSE_API.action(id)}`, { headers: http.headers });
-    if (!r.ok) throw new Error(await reasonOf(r));
-    const a = (await r.json()) as Action;
-    if (a.state !== FOLDER_BROWSE_API.queued) {
-      if (a.state === FOLDER_BROWSE_API.refused || a.refused) throw new Error(a.refused || 'the machine refused; try again');
-      return a.result ?? {};
+  const run = async (): Promise<Partial<FolderListing>> => {
+    const body: Record<string, unknown> = { kind, input };
+    if (machine) body.machine = machine;
+    const res = await doFetch(`${http.baseUrl}${FOLDER_BROWSE_API.actions}`, {
+      method: 'POST',
+      headers: { ...http.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (signal.aborted) throw tooLate;
+    if (!res.ok) throw new Error(await reasonOf(res));
+    const { id } = (await res.json()) as { id?: string };
+    if (!id) throw new Error('the service named no machine action');
+    while (!signal.aborted) {
+      const r = await doFetch(`${http.baseUrl}${FOLDER_BROWSE_API.action(id)}`, { headers: http.headers, signal });
+      if (signal.aborted) throw tooLate;
+      if (!r.ok) throw new Error(await reasonOf(r));
+      const a = (await r.json()) as Action;
+      if (signal.aborted) throw tooLate;
+      if (a.state !== FOLDER_BROWSE_API.queued) {
+        if (a.state === FOLDER_BROWSE_API.refused || a.refused) throw new Error(a.refused || 'the machine refused; try again');
+        return a.result ?? {};
+      }
+      await new Promise((done) => { poll = setTimeout(done, http.pollMs); });
     }
-    if (Date.now() + http.pollMs > deadline) throw new Error('the machine did not answer in time; try again');
-    await new Promise((done) => setTimeout(done, http.pollMs));
+    throw tooLate;
+  };
+  try {
+    return await Promise.race([run(), timeout]);
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(poll);
   }
 }
 

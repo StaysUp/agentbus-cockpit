@@ -129,6 +129,53 @@ describe('the data module', () => {
     expect(bodies).toEqual([{ kind: 'folder.make', input: { path: HOME, name: 'x' }, machine: 'con_1' }]);
   });
 
+  it.each(['POST', 'POST body', 'GET', 'GET body', 'error body'])(
+    'bounds a stalled %s and does not send another request after timeout', async (stage) => {
+      vi.useFakeTimers();
+      let answer!: (value: Response | unknown) => void;
+      const stalled = new Promise<unknown>((resolve) => { answer = resolve; });
+      const signals: AbortSignal[] = [];
+      const body = (status: number) => ({ ok: status < 400, status, json: () => stalled, text: () => stalled }) as Response;
+      const get = vi.fn(async (_url: string, init?: RequestInit): Promise<Response> => {
+        if (init?.signal) signals.push(init.signal);
+        if (init?.method === 'POST') {
+          if (stage === 'POST') return stalled as Promise<Response>;
+          if (stage === 'POST body') return body(202);
+          if (stage === 'error body') return body(500);
+          return json({ id: 'm', state: 'queued' }, 202);
+        }
+        if (stage === 'GET') return stalled as Promise<Response>;
+        return body(200);
+      });
+      vi.stubGlobal('fetch', get);
+      const src = new LiveDataSource({ baseUrl: BASE, token: 't', folderCheckPollMs: 0, folderCheckTimeoutMs: 100 });
+      const result = src.makeFolder({ path: HOME, name: 'new' });
+      const outcome = expect(result).rejects.toThrow('the folder may already have been created');
+      await vi.advanceTimersByTimeAsync(100);
+      await outcome;
+      expect(signals.length).toBeGreaterThan(0);
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+      const sent = get.mock.calls.length;
+      // Even if a mock transport ignores abort and answers late, it must not
+      // start a poll or make a second request.
+      if (stage === 'POST') answer(json({ id: 'late' }, 202));
+      else if (stage === 'GET') answer(json({ state: 'queued' }));
+      else if (stage === 'error body') answer('late response');
+      else answer({ id: 'late', state: 'queued' });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(get).toHaveBeenCalledTimes(sent);
+    }
+  );
+
+  it('still bounds an unanswered read-only listing without assuming a creation', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', () => new Promise<Response>(() => {}));
+    const result = listFolder({ ...http, timeoutMs: 100 }, {});
+    const outcome = expect(result).rejects.toThrow('the machine did not answer in time; try again');
+    await vi.advanceTimersByTimeAsync(100);
+    await outcome;
+  });
+
   it("a refused action rejects with the service's refused text", async () => {
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) =>
       posted(url, init, FOLDER_BROWSE_API.make)
@@ -367,6 +414,40 @@ describe('Choose a folder', () => {
     expect(picker()).toBeNull();
     expect(field().value).toBe('');
     expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('allows the picker to refresh or cancel after an uncertain creation timeout', async () => {
+    const { make, browse: b, onStart } = await open();
+    const src = new LiveDataSource({ baseUrl: BASE, token: 't', folderCheckTimeoutMs: 100 });
+    make.mockImplementation((machine, path, name) => src.makeFolder({ machine, path, name }));
+    await browse();
+    await click(picker()!.querySelector('.fd-new'));
+    await type(picker()!.querySelector('input[name="new-folder"]'), 'new');
+    vi.useFakeTimers();
+    try {
+      let reply!: (value: Response) => void;
+      const fetch = vi.fn(() => new Promise<Response>((resolve) => { reply = resolve; }));
+      vi.stubGlobal('fetch', fetch);
+      await click(picker()!.querySelector('.fd-make'));
+      const cancel = () => picker()!.querySelector<HTMLButtonElement>('.dlg-cancel')!;
+      expect(cancel().disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(cancel().disabled).toBe(false);
+      expect(picker()!.querySelector('.fd-make-error')!.textContent).toContain('the folder may already have been created');
+      expect(crumbs().map((c) => c.textContent)).toEqual(['~']);
+      await act(async () => reply(json({ id: 'late' }, 202)));
+      await click(crumbs()[0]);
+      await flush();
+      expect(b).toHaveBeenLastCalledWith(undefined, HOME);
+      expect(picker()!.querySelector('.fd-make-error')).toBeNull();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      await click(cancel());
+      expect(picker()).toBeNull();
+      expect(field().value).toBe('');
+      expect(onStart).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refuses an empty name or one with "/" before sending', async () => {
