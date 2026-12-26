@@ -58,7 +58,7 @@ describe('Added by AgentBus', () => {
     expect(heads.slice(0, 2)).toEqual(['Added by AgentBus', 'Request']);
     const rows = Array.from(body.querySelectorAll('.ctx-fold.ctx-added'));
     expect(rows.map((f) => f.querySelector('.ctx-title')!.textContent)).toEqual(['Instructions (instructions.md)', 'Who asked for this work']);
-    expect(rows[0].querySelector('.ctx-meta')!.textContent).toBe(`${instr.length} B`);
+    expect(rows[0].querySelector('.ctx-meta')!.textContent).toBe(`${instr.length.toLocaleString()} B`);
     await click(rows[0].querySelector('.ctx-row'));
     expect(rows[0].textContent).toContain('"Quoted" line.');
 
