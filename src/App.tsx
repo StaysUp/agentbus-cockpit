@@ -2442,6 +2442,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           stopping={stopping}
           discardedTurns={discardedTurns}
           live={dataSource.subscribe ? liveTurns[sessionView.id] : undefined}
+          disconnected={streamUp === false}
           selectedTurn={selectedTurn}
           onSelectTurn={clickTurn}
           level={shownLevel}

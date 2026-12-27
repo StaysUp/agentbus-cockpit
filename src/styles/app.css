@@ -553,6 +553,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .live-line .mark { font-weight: 600; flex: none; }
 .live-line.run { color: var(--run); }
 .live-line.bad { color: var(--bad); }
+.live-line.down { color: var(--amber); }
 .m-live { height: 1.5rem; display: flex; align-items: center; font-size: 0.9375rem; margin: 0.125rem 0 0.25rem; overflow: hidden; }
 /* What a turn whose reply is in still waits on, in full: it wraps, never cut. */
 .tb-foot .tb-live { font-size: var(--fs-s); white-space: normal; min-width: 0; }
