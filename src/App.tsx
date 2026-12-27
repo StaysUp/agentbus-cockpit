@@ -2359,7 +2359,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         }
         onRename={renameSession}
         agents={savedAgents}
-        empty={personSessions.length === 0}
+        // Empty whatever the agent filter: an agent with no sessions is not
+        // "no sessions yet", the list names the agent instead.
+        empty={!sessions.some((s) => startedByPerson(s) && (showArchived || !s.archived))}
         emptyState={
           columns.narrow && noAgentYet
             ? <NextStepHint step={{ kind: 'add-agent' }} onAddAgent={() => setAgentsDialog({})} />
