@@ -90,7 +90,10 @@ function envProgram(words: string[], start: number): string | undefined {
 }
 
 export function programOf(line: string): Program {
-  let rest = line.split('\n').find((l) => !RUNS_NOTHING.test(l)) ?? '';
+  // A line that ends in a backslash goes on in the next one: the shell reads
+  // them as one. A backslash that is itself escaped (\\) continues nothing.
+  const joined = line.replace(/(^|[^\\])((?:\\\\)*)\\\r?\n/g, '$1$2');
+  let rest = joined.split('\n').find((l) => !RUNS_NOTHING.test(l)) ?? '';
   for (let m = LEADING_CD.exec(rest); m; m = LEADING_CD.exec(rest)) rest = rest.slice(m[0].length);
   const first = rest.match(WORD) ?? [];
   const at = first.findIndex((w) => !ASSIGNMENT.test(w));
