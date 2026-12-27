@@ -317,7 +317,8 @@ function matchRank(c: ComboChoice, text: string): number {
 // over the choice's value, which is never shown or searched, and the caller
 // says what the field then reads. It opens on a click, on typing and on an
 // arrow key, not on focus alone. Enter takes the row it is on; with none, it is
-// the form's.
+// the form's. A field of typed text is the exception: while names are offered
+// for what was typed, Enter closes the list and keeps the text.
 export const Combo: React.FC<{
   name: string;
   label: string;
@@ -496,6 +497,12 @@ export const Combo: React.FC<{
           } else if (e.key === 'Enter' && shown && at >= 0) {
             e.preventDefault();
             take(options[at].value);
+          } else if (e.key === 'Enter' && shown && !onPick && typed && options.length > 0) {
+            // Names are still offered for half-typed text: Enter closes the
+            // list and keeps the text, rather than sending a form with it. A
+            // whole name is offered nothing, so Enter is then the form's.
+            e.preventDefault();
+            close();
           }
         }}
       />

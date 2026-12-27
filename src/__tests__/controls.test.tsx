@@ -185,6 +185,41 @@ describe('Combo, Switch and Button', () => {
     expect(pick).not.toHaveBeenCalled();
   });
 
+  it('Combo: Enter while names are offered for half-typed text keeps the text and the form unsent', async () => {
+    const Box: React.FC = () => {
+      const [v, setV] = useState('');
+      return <Combo name="m" label="Model" value={v} onChange={setV} suggestions={['sonnet', 'opus', 'haiku']} />;
+    };
+    const r = await render(<Box />);
+    const input = r.container.querySelector('input[name="m"]') as HTMLInputElement;
+    await act(async () => input.focus());
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(input, 'op');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(menu()!.querySelector('[role="option"]')!.getAttribute('data-value')).toBe('opus');
+    // Enter with no row moved to: a form would be sent, so it is taken here.
+    const enter = () => {
+      const e = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+      act(() => void input.dispatchEvent(e));
+      return e.defaultPrevented;
+    };
+    expect(enter()).toBe(true);
+    expect(input.value).toBe('op');
+    expect(menu()).toBeNull();
+    // The list closed, so the next Enter is the form's.
+    expect(enter()).toBe(false);
+    // A whole name is offered nothing, so Enter is the form's at once.
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(input, 'opus');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(menu()).toBeNull();
+    expect(enter()).toBe(false);
+  });
+
   it('Combo leaves every key to an input method that composes', async () => {
     const r = await render(<Combo name="m" label="Model" value="" onChange={() => {}} suggestions={['one', 'two']} />);
     const input = r.container.querySelector('input[name="m"]')!;
