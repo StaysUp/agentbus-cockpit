@@ -104,7 +104,7 @@ and links to that key.
 again. No runner or agent holds it. An agent on a subscription uses its tool's own sign-in on the
 machine that runs it, which **Machines** shows.
 
-An agent's **Mode** says where its edits land: in your folder, or in a copy. **Runs with no box**
+An agent's **Mode** says where its edits land: in your folder, or in a copy. Turning off **Runs in a box**
 takes the wall off a Direct agent, if its key allows it.
 
 The agent form shows a name, where the agent comes from (a harness or a package), its model and its

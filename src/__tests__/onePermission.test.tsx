@@ -158,7 +158,7 @@ describe('running with no box', () => {
     const s = service();
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
-    expect(box(c).getAttribute('aria-checked')).toBe('false');
+    expect(box(c).getAttribute('aria-checked')).toBe('true');
     await submit(c);
     await click(c.querySelector('.add-agent'));
     await click(box(c));
@@ -173,7 +173,7 @@ describe('running with no box', () => {
     let c = await open('/agents');
     expect(c.querySelector('[data-agent="a_b"]')!.textContent).toContain('Direct, no box');
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
-    expect(box(c).getAttribute('aria-checked')).toBe('true');
+    expect(box(c).getAttribute('aria-checked')).toBe('false');
     await click(box(c));
     await submit(c);
     unmountAll();

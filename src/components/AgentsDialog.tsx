@@ -892,7 +892,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   {/* In a copy the box always stays, so there is only an ask to take back. */}
                   {(form.mode === "direct" || form.noBox) && (
                     <div className="may-row box-row">
-                      <Switch name="box" label="Runs with no box" title={AGENT_HELP.box} on={form.noBox} onChange={(v) => update({ noBox: v, lines: pressBox(form.lines, v) })} />
+                      <Switch name="box" label="Runs in a box" title={AGENT_HELP.box} on={!form.noBox} onChange={(v) => update({ noBox: !v, lines: pressBox(form.lines, !v) })} />
                     </div>
                   )}
                   {boxless(form) && (
