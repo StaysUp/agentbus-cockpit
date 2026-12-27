@@ -23,6 +23,20 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a line of backticks indented four or more past the fence does not close it', async () => {
+    const code = 'def add(a, b):\n    """Return the sum.\n\n    ```\n    >>> add(1, 2)\n    ```\n    """\n    return a + b';
+    const r = await md('```python\n' + code + '\n```\n\nAfter');
+    const codes = Array.from(r.container.querySelectorAll('pre > code')).map((c) => c.textContent);
+    expect(codes).toEqual([code]);
+    expect(Array.from(r.container.querySelectorAll('p')).map((p) => p.textContent)).toEqual(['After']);
+    // A closing fence may still be indented up to three spaces.
+    const three = await md('```\nx\n   ```\n\nAfter');
+    expect(Array.from(three.container.querySelectorAll('pre > code')).map((c) => c.textContent)).toEqual(['x']);
+    expect(Array.from(three.container.querySelectorAll('p')).map((p) => p.textContent)).toEqual(['After']);
+    r.unmount();
+    three.unmount();
+  });
+
   it('a ```text block and an unclosed fence are code to their end', async () => {
     const r = await md('```text\n/Users/test/x\n**not bold**\n```\n\n~~~\nopen fence\n# not a heading');
     const codes = Array.from(r.container.querySelectorAll('pre > code')).map((c) => c.textContent);

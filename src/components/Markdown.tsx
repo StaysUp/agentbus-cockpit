@@ -129,7 +129,10 @@ function parseBlocks(src: string, depth = 0): Block[] {
       while (i < lines.length) {
         const l = lines[i];
         const close = l.trim();
-        if (close.length >= mark.length && close === mark[0].repeat(close.length)) {
+        // A closing fence is indented at most three columns past the opening
+        // one (CommonMark): deeper, it is a line of the code, such as a fenced
+        // example inside a docstring.
+        if (close.length >= mark.length && close === mark[0].repeat(close.length) && indentOf(l) - indentOf(pad) < 4) {
           i++;
           break;
         }
