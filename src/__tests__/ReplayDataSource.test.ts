@@ -46,6 +46,31 @@ describe('ReplayDataSource', () => {
     expect(turns).toMatchObject([{ prompt: 'Original prompt', state: 'completed' }]);
   });
 
+  it.each([undefined, 't1'])('replays an archive without adding a turn (turn: %s)', async (turn) => {
+    const source = new ReplayDataSource(jsonl([
+      ev({ kind: 'turn.started', seq: 1, turn, text: 'Original prompt' }),
+      ev({ kind: 'turn.completed', seq: 2, turn }),
+      ev({ kind: 'session.archived', seq: 3, archived: true }),
+    ]));
+
+    const [session] = await source.getSessions();
+    expect(session).toMatchObject({ archived: true, turns: 1 });
+    const { turns } = await source.getTurns(session.id);
+    expect(turns).toMatchObject([{ prompt: 'Original prompt', state: 'completed' }]);
+  });
+
+  it.each([undefined, null, false])('uses the latest archive event in sequence order (archived: %s)', async (archived) => {
+    const source = new ReplayDataSource(jsonl([
+      ev({ kind: 'turn.started', seq: 1, turn: 't1', text: 'Original prompt' }),
+      ev({ kind: 'turn.completed', seq: 2, turn: 't1' }),
+      ev({ kind: 'session.archived', seq: 4, archived }),
+      ev({ kind: 'session.archived', seq: 3, archived: true }),
+    ]));
+
+    const [session] = await source.getSessions();
+    expect(session.archived).toBeUndefined();
+  });
+
   it('uses the created title until the session is renamed', async () => {
     const events = [
       ev({ kind: 'session.created', title: 'Created title' }),
