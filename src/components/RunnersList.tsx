@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ListFeed, ListName, useListRead } from '../data/listEvents';
 import { PendingMachine, RunnerInfo, RunnersRead } from '../types';
 
@@ -21,7 +21,8 @@ const PAGE_LISTS: readonly ListName[] = ['runners', 'busy'];
 
 // What useRunners holds: undefined before the first read, null when the
 // service has no such route, else the list; the machines waiting for
-// approval; the last read's error; and a read now, after a decision.
+// approval; the last read's error; and a read now, after a decision. A read
+// that left before the decision may hold what was there before: it is dropped.
 export interface RunnersState {
   runners: RunnerInfo[] | null | undefined;
   error: string | null;
@@ -41,19 +42,25 @@ export function useRunners(load?: () => Promise<RunnerInfo[] | RunnersRead | nul
   useEffect(() => {
     if (!load) setRunners(null);
   }, [load]);
+  // Counts the decisions, so a read can tell that one was made since it left.
+  const decisions = useRef(0);
+  const shown = useRef({ runners, pending, error });
+  shown.current = { runners, pending, error };
   const read = useMemo(
     () =>
       load &&
       (async (wanted: () => boolean) => {
+        const before = decisions.current;
+        const fresh = () => wanted() && before === decisions.current;
         try {
           const got = await load();
-          if (!wanted()) return;
+          if (!fresh()) return;
           const alone = got === null || Array.isArray(got);
           setRunners(alone ? got : got.runners);
           setPending(alone ? [] : got.pending);
           setError(null);
         } catch (e) {
-          if (wanted()) setError(e instanceof Error ? e.message : String(e));
+          if (fresh()) setError(e instanceof Error ? e.message : String(e));
           throw e;
         }
       }),
@@ -65,7 +72,7 @@ export function useRunners(load?: () => Promise<RunnerInfo[] | RunnersRead | nul
   // one that does not say when a machine asks to join, this list alone is
   // polled there.
   const pageFeed = useMemo(() => (feed && page && feed.stream && !says ? { ...feed, polled: true } : feed), [feed, page, says]);
-  const reload = useListRead(
+  const readNow = useListRead(
     pageFeed,
     page ? PAGE_LISTS : LISTS,
     read,
@@ -73,10 +80,18 @@ export function useRunners(load?: () => Promise<RunnerInfo[] | RunnersRead | nul
     true,
     slow ? RUNNERS_SLOW_MS : undefined
   );
+  const reload = useCallback(() => {
+    decisions.current++;
+    // A read that has landed but is not drawn yet is dropped too.
+    setRunners(shown.current.runners);
+    setPending(shown.current.pending);
+    setError(shown.current.error);
+    readNow();
+  }, [readNow]);
   useEffect(() => {
     if (!page) return;
-    window.addEventListener('focus', reload);
-    return () => window.removeEventListener('focus', reload);
-  }, [page, reload]);
+    window.addEventListener('focus', readNow);
+    return () => window.removeEventListener('focus', readNow);
+  }, [page, readNow]);
   return { runners, error, pending, reload };
 }
