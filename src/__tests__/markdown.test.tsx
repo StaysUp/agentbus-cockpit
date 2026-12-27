@@ -23,6 +23,19 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a bracket inside a code span in a link label neither opens nor closes the label', async () => {
+    const r = await md('See [`]` closing](https://example.com/a) and [parse `[` token](src/parser.ts:10) then [plain](https://example.com/b).');
+    const links = Array.from(r.container.querySelectorAll('a')).map((a) => [a.getAttribute('href'), a.textContent]);
+    expect(links).toEqual([
+      ['https://example.com/a', '] closing'],
+      ['https://example.com/b', 'plain'],
+    ]);
+    expect(r.container.querySelectorAll('.md-file')).toHaveLength(1);
+    expect(r.container.querySelector('.md-file-path')!.textContent).toBe('src/parser.ts:10');
+    expect(r.container.querySelector('p')!.textContent).not.toContain('](');
+    r.unmount();
+  });
+
   it('a ```text block and an unclosed fence are code to their end', async () => {
     const r = await md('```text\n/Users/test/x\n**not bold**\n```\n\n~~~\nopen fence\n# not a heading');
     const codes = Array.from(r.container.querySelectorAll('pre > code')).map((c) => c.textContent);
