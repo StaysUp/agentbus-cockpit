@@ -111,6 +111,11 @@ html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 body { font-family: var(--sans); color: var(--ink); font-size: 1rem; line-height: 1.45; -webkit-font-smoothing: antialiased; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
 button:focus { outline: none; }
+/* Cursors, the same everywhere: the arrow over text and labels, the hand on what is pressed, the text cursor only where you can type. */
+body { cursor: default; }
+input:not([type]), input[type=text], input[type=search], input[type=password], input[type=email], input[type=url], input[type=number], textarea, [contenteditable=true] { cursor: text; }
+select, summary, label:has(input[type=checkbox], input[type=radio]), [role=button], [role=switch], [role=radio], [role=tab], [role=menuitem], a[href] { cursor: pointer; }
+:disabled, [aria-disabled=true] { cursor: default; }
 [hidden] { display: none !important; }
 
 #app { width: 100vw; height: 100vh; display: flex; transform-origin: 0 0; background: var(--bg); overflow: hidden; }

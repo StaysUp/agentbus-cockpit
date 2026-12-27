@@ -265,6 +265,23 @@ describe('the apply panel', () => {
   });
 });
 
+describe('cursors', () => {
+  const baseCss = readFileSync(new URL('../styles/base.css', import.meta.url), 'utf8');
+
+  it('the arrow is the default, so a label or text never shows a text cursor', () => {
+    expect(baseCss).toMatch(/\nbody \{ cursor: default; \}/);
+  });
+
+  it('the text cursor is only for a place where you can type', () => {
+    expect(baseCss).toMatch(/textarea, \[contenteditable=true\] \{ cursor: text; \}/);
+  });
+
+  it('what is pressed shows the hand, and a disabled control does not', () => {
+    expect(baseCss).toMatch(/select, summary,[^{]*a\[href\] \{ cursor: pointer; \}/);
+    expect(baseCss).toMatch(/\n:disabled, \[aria-disabled=true\] \{ cursor: default; \}/);
+  });
+});
+
 describe('theme contrast', () => {
   const baseCss = readFileSync(new URL('../styles/base.css', import.meta.url), 'utf8');
   const darkAt = baseCss.indexOf('@media (prefers-color-scheme: dark)');
