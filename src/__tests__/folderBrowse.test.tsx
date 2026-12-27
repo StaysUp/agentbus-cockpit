@@ -226,6 +226,19 @@ describe('Choose a folder', () => {
     expect(crumbs().map((c) => c.textContent)).toEqual(['/', 'w', 'app']);
   });
 
+  it("opens at the machine's home when the field holds a name rather than a path", async () => {
+    const { browse: b } = await open();
+    await type(field(), 'notes');
+    await browse();
+    expect(b).toHaveBeenCalledWith(undefined, undefined);
+    expect(crumbs().map((c) => c.textContent)).toEqual(['~']);
+    await click(byText(picker()!, 'button', 'Cancel'));
+    expect(field().value).toBe('notes');
+    await type(field(), '  ~/Sites  ');
+    await browse();
+    expect(b).toHaveBeenLastCalledWith(undefined, '~/Sites');
+  });
+
   it('says in one muted line when the runner cut the list', async () => {
     const { browse: b } = await open();
     b.mockImplementation(async (_m: string | undefined, path?: string) => ({ ...listing(path ?? HOME), more: path === undefined }));

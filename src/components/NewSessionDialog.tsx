@@ -180,7 +180,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // changes (picked, or first known once the machines load), it closes.
   useEffect(() => setBrowsing(null), [machine]);
   const browseStart = (w: Where | null): string | undefined => {
-    return (w && 'path' in w && w.path.trim()) || undefined;
+    return w && 'path' in w && isPath(w.path) ? w.path.trim() : undefined;
   };
   // Two folders of one name show the folders before it.
   const labelOf = (f: FolderInfo) => folderName(f, folders, folderPaths);
