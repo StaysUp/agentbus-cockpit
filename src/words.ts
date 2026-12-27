@@ -15,7 +15,7 @@ export const AGENT_HELP = {
   access: "How it reaches its model: the tool's own subscription, or a key that is billed by use.",
   model: 'Pick one, or type a model id. Left empty, the harness uses its own default.',
   mode: 'Direct: its edits land in your folder. Copy: its edits land in a copy of your folder.',
-  box: 'The box keeps its commands inside your folder. Leave this off unless a tool it needs cannot run in the box.',
+  box: 'The box keeps its commands inside your folder. Keep this on unless a tool it needs cannot run in the box.',
   setup: 'Whose setup its turns use: yours, or a home of its own with its own sign-in. It is set when the agent is made and cannot change after.',
 } as const;
 

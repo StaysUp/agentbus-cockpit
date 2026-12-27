@@ -243,6 +243,19 @@ describe('the harness under From', () => {
 });
 
 describe('no box', () => {
+  it('names the switch for what on does: on is the box, the default', async () => {
+    await form();
+    const sw = () => q('[name="box"]')!;
+    expect(sw().textContent).toBe('Runs in a box');
+    expect(sw().getAttribute('aria-checked')).toBe('true');
+    await click(sw());
+    expect(sw().getAttribute('aria-checked')).toBe('false');
+    expect(q('.box-warn')).not.toBeNull();
+    await click(sw());
+    expect(sw().getAttribute('aria-checked')).toBe('true');
+    expect(q('.box-warn')).toBeNull();
+  });
+
   it('has its switch under Direct, and says the risk only while it is on', async () => {
     await form();
     const mode = () => q('[data-mode]')!.closest('.nd-field')!;
