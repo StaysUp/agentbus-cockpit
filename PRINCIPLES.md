@@ -12,8 +12,18 @@ page, side by side.
 Write them down, walk them, and count steps and surprises. The person
 sees a mockup before any code. The reviewer walks the same tasks on the
 built form and counts again. What a choice reveals appears right below
-it, never above. Helper text shows on hover over the field's own
-label: no icon, and no line under each field.
+it, never above.
+
+**Help in every dialog follows one rule, in this order:**
+
+1. A control that is clear from itself has a short hover text on the
+   control. "Mine" or "The agent's own" is one, and so is a switch of an
+   agent's key. The mouse already shows a hand there.
+2. An input's placeholder is its help text.
+3. Only when those are not enough, the control's label has a hover text
+   too. The mouse shows an arrow over it, never a text cursor.
+
+No info icon, no line under each field, and nothing said twice.
 
 References are in `~/Sites/agentbus-framework/_references` (`ref/`
 below); the new ones are in `ref/frontend/`.
