@@ -9,7 +9,7 @@ import { Markdown } from './Markdown';
 import { clip, formatCost, formatTokens, stateLabel, turnStateClass } from '../utils/format';
 import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
-import { LiveLine } from './LiveLine';
+import { DisconnectedLine, LiveLine } from './LiveLine';
 import { doingLook, kindOf, nodeTitle, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
 import { sessionAgent } from '../data/sessionAgent';
 import { MODE_WORD, modeRefused } from '../data/agentMode';
@@ -140,6 +140,8 @@ interface ConvoColumnProps {
   // events. A running turn then shows one live status line where its reply
   // will be. Recorded data has none, and its turns show as they are.
   live?: LiveTurn;
+  // The stream is down: a running turn says so instead of its live line.
+  disconnected?: boolean;
   // A prompt to put in the message box. It replaces the draft once, and is
   // then handed back with onPrefillTaken. The person edits it and presses
   // Send; nothing is sent by itself. Its agent is not used here: a session
@@ -672,6 +674,8 @@ interface TurnBlockProps {
   folder?: string;
   // Whether the source streams (ConvoColumn's live is set).
   live: boolean;
+  // The stream is down, so the status of a running turn is not known.
+  disconnected: boolean;
   // The events a running turn's status is read from, and the clock for it.
   liveEvents?: CockpitEvent[];
   now: number;
@@ -700,6 +704,7 @@ const TurnBlock = React.memo(function TurnBlock({
   files,
   folder,
   live,
+  disconnected,
   liveEvents,
   now,
   stopping,
@@ -896,7 +901,9 @@ const TurnBlock = React.memo(function TurnBlock({
 
         {showLive && (
           <div className="m-live">
-            {status ? (
+            {disconnected ? (
+              <DisconnectedLine />
+            ) : status ? (
               <LiveLine status={status} />
             ) : (
               <span className="live-line run">
@@ -935,7 +942,7 @@ const TurnBlock = React.memo(function TurnBlock({
             // The reply is in and the turn waits on something (a
             // background command, the agent's exit): the same line
             // the session card shows, in full, with its time.
-            <LiveLine status={status} className="tb-live" />
+            disconnected ? <DisconnectedLine className="tb-live" /> : <LiveLine status={status} className="tb-live" />
           ) : (turn.state !== 'completed' || turn.stopped) && !(showLive && !stopping) && (
             <span
               className={`tb-state ${turnStateClass(turn)}`}
@@ -1008,6 +1015,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   stopping,
   discardedTurns,
   live,
+  disconnected,
   prefill,
   onPrefillTaken,
   savedDraft,
@@ -2025,6 +2033,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   files={files}
                   folder={folder && folder !== sessionFolder ? folder : undefined}
                   live={live !== undefined}
+                  disconnected={!!disconnected}
                   liveEvents={liveEvents}
                   // The clock matters only to a turn with a live status; the
                   // others get a fixed value, so its ticks leave them alone.

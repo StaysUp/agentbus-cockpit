@@ -72,6 +72,51 @@ describe('live status on screen', () => {
     r.unmount();
   });
 
+  // AgentBus stopped while a turn ran: nothing more can arrive, so the line
+  // must not go on counting as if the agent still worked.
+  it('says the connection is lost where a running turn waits, and goes on once it is back', async () => {
+    vi.useFakeTimers();
+    at(events[cut - 1], 1500);
+    let state: ((up: boolean) => void) | undefined;
+    const { source, push } = liveReplay(events.slice(0, cut));
+    const subscribe = source.subscribe!;
+    source.subscribe = (onEvent, onSnapshot, onState) => {
+      state = onState;
+      return subscribe(onEvent, onSnapshot, onState);
+    };
+    const r = await render(<App dataSource={source} />);
+    await flush();
+    await flush();
+    await act(async () => state!(true));
+    await flush();
+    expect(text(r, '#convo .tb .m-live')).toBe('2 tools running · 1s');
+
+    await act(async () => state!(false));
+    expect(text(r, '#convo .tb .m-live')).toBe('Disconnected from AgentBus · reconnecting…');
+    expect(q(r, '#convo .tb .m-live .spin')).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(text(r, '#convo .tb .m-live')).toBe('Disconnected from AgentBus · reconnecting…');
+
+    await act(async () => state!(true));
+    await flush();
+    expect(text(r, '#convo .tb .m-live')).toBe('2 tools running · 6s');
+
+    // The reply is in and the turn waits for the agent to exit: its line
+    // moves to the foot, and says the same.
+    for (const e of events.slice(cut)) {
+      if (e.kind === 'turn.ended' || q(r, '#convo .tb .tb-live')) break;
+      await act(async () => push(e));
+      await flush();
+    }
+    expect(q(r, '#convo .tb .tb-live .spin')).not.toBeNull();
+    await act(async () => state!(false));
+    expect(text(r, '#convo .tb .tb-live')).toBe('Disconnected from AgentBus · reconnecting…');
+    expect(q(r, '#convo .tb .tb-live .spin')).toBeNull();
+    r.unmount();
+  });
+
   it('follows a claude turn from its tools to its reply, in one line that never grows', async () => {
     vi.useFakeTimers();
     at(events[cut - 1], 1500);
