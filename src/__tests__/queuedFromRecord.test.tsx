@@ -160,6 +160,45 @@ describe('queued turns from the record', () => {
     r.unmount();
   });
 
+  it('two sessions with the same queued turn id read and show their own prompt text', async () => {
+    vi.useFakeTimers();
+    let r: Awaited<ReturnType<typeof render>> | undefined;
+    try {
+      const getTurnText = vi.fn(async (s: string, id: string) => ({
+        prompt: s === 'p' ? `prompt of ${id} in p` : `prompt of ${id} in q`,
+      }));
+      const lr = twoSessions({ getTurnText });
+      const list: ApiTurn[] = [
+        { id: 'Qshared', session: 'p', agent: 'claude', agent_id: 'claude', folder: '/w', state: 'submitted', ahead: 1, asked: '2026-12-01T10:00:00Z' },
+        { id: 'Qshared', session: 'q', agent: 'claude', agent_id: 'claude', folder: '/w', state: 'submitted', ahead: 1, asked: '2026-12-01T10:00:01Z' },
+      ];
+      const queue: QueueSource = { address: 'http://cockpit.test', pollMs: 10, listTurns: async () => list, stop: async () => {} };
+      r = await render(<App dataSource={lr.source} queue={queue} />);
+      await wait(() => !!r!.container.querySelector('#sessions [data-session="p"]'), 'the session row');
+      await click(r.container.querySelector('#sessions [data-session="p"]'));
+      await wait(() => shownSession(r!.container) === 'p' && prompts(r!.container)[0] === 'prompt of Qshared in p', 'p queued prompt');
+      expect(prompts(r.container)).toEqual(['prompt of Qshared in p']);
+
+      await click(r.container.querySelector('#sessions [data-session="q"]'));
+      await wait(() => shownSession(r!.container) === 'q' && prompts(r!.container)[0] === 'prompt of Qshared in q', 'q queued prompt');
+      expect(prompts(r.container)).toEqual(['prompt of Qshared in q']);
+      expect(getTurnText).toHaveBeenCalledWith('p', 'Qshared');
+      expect(getTurnText).toHaveBeenCalledWith('q', 'Qshared');
+
+      // Switching back keeps each session's own cached text without refetching.
+      const callsAfterBoth = getTurnText.mock.calls.filter(([, id]) => id === 'Qshared').length;
+      await click(r.container.querySelector('#sessions [data-session="p"]'));
+      await wait(() => shownSession(r!.container) === 'p' && prompts(r!.container)[0] === 'prompt of Qshared in p', 'p queued prompt again');
+      expect(getTurnText.mock.calls.filter(([, id]) => id === 'Qshared').length).toBe(callsAfterBoth);
+    } finally {
+      try {
+        r?.unmount();
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
   it('a message the browser marked failed, which the record lists as queued by its key, is that queued turn: Cancel stops it', async () => {
     const failed: Pending = { key: 'k9', prompt: 'my words', turnsAtSend: 0, state: 'failed', error: 'the answer did not come back' };
     const cancel = vi.fn(async (): Promise<'stopping' | 'not-running'> => 'stopping');

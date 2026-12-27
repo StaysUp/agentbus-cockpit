@@ -103,7 +103,7 @@ const Fold: React.FC<{
   return (
     <div className={`ctx-fold ${open ? 'open' : ''} ${className}`}>
       <button
-        className="ctx-row"
+        className="ctx-row pick"
         aria-expanded={open}
         onClick={() => {
           setOpen((o) => !o);
@@ -371,7 +371,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
     groups && groups.key === groupKey
       ? groups.groups
       : replayedRows.length > 0
-        ? [{ kind: 'earlier', from: 0, to: replayedRows.length, why: LOADING }]
+        ? [{ kind: 'earlier', from: 0, to: replayedCount, why: LOADING }]
         : [];
   const otherFields = shown.request ? Object.keys(shown.request) : [];
 

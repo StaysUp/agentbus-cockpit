@@ -1,3 +1,5 @@
+import { refusalWords } from './apiKeys';
+
 // A workspace whose turn job has not ended yet: control does not hold the
 // turn's changes, so the preview (GET /api/v0/workspaces/{id}/changes) and a
 // whole-workspace apply answer 409, and the error says the turn is not ready.
@@ -13,4 +15,17 @@ export function turnNotReady(err: unknown): boolean {
 // so turnNotReady can tell a 409 from other refusals.
 export function statusError(message: string, status: number): Error {
   return Object.assign(new Error(message), { status });
+}
+
+// The API's own words for a refusal, with the key's line that refused it; else
+// the body's text, else the status.
+export async function apiError(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '');
+  try {
+    const words = refusalWords(JSON.parse(text));
+    if (words) return words;
+  } catch {
+    // Not JSON: use the text.
+  }
+  return text.trim() || `agentbus answered ${res.status}`;
 }

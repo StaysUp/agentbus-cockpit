@@ -1,5 +1,3 @@
-import type { WorkspaceMode } from './types';
-
 // The cockpit's own words for the things it names, in one place, so a rename
 // is one edit here. The nouns match the API (/api/v0/sessions, /agents,
 // /runners, /subscriptions). Text the API sends is shown in its own words and
@@ -9,13 +7,17 @@ import type { WorkspaceMode } from './types';
 // screen: that is the framework's word for its own part.
 export const PRODUCT = 'AgentBus';
 
-// What each mode does, one line under the choice: in the New session dialog
-// and in the agent dialog.
-export const MODE_NOTE: Record<WorkspaceMode, string> = {
-  direct: 'Works in your folder, like your terminal.',
-  copy: 'Works in a copy. Your folder changes only when you apply.',
-  sandbox: 'Works in a copy, under your Sandbox rules.',
-};
+// What each field of the agent form is for, on hover over its label.
+export const AGENT_HELP = {
+  from: 'A harness is the tool that runs the agent. A package is a ready agent: it fills the fields below, and you can still change them.',
+  harness: 'The tool that runs the agent.',
+  name: 'What the agent is called. It follows From until you type one.',
+  access: "How it reaches its model: the tool's own subscription, or a key that is billed by use.",
+  model: 'Pick one, or type a model id. Left empty, the harness uses its own default.',
+  mode: 'Direct: its edits land in your folder. Copy: its edits land in a copy of your folder.',
+  box: 'The box keeps its commands inside your folder. Leave this off unless a tool it needs cannot run in the box.',
+  setup: 'Whose setup its turns use: yours, or a home of its own with its own sign-in. It is set when the agent is made and cannot change after.',
+} as const;
 
 // One name for a list of turns: the API's "session". Never "conversation" or
 // "chat" on screen.
@@ -23,6 +25,9 @@ export const SESSION = 'session';
 export const SESSIONS = 'sessions';
 export const Session = 'Session';
 export const Sessions = 'Sessions';
+
+// What stands where a session's folder shows, for one that has none.
+export const NO_FOLDER = 'No folder';
 
 // Where a key or a sign-in is kept, said the same way everywhere.
 export const KEPT = `It stays in ${PRODUCT} and is never shown.`;
@@ -70,7 +75,6 @@ export const STATE = {
   // A turn's states, with A2A's names (data/turnState.ts).
   submitted: 'submitted',
   working: 'working',
-  'waiting-for-approval': 'waiting for approval',
   completed: 'completed',
   failed: 'failed',
   canceled: 'canceled',

@@ -1,87 +1,104 @@
 import React from 'react';
-import { ColumnFoot } from './ColumnFoot';
-import type { Page } from '../page';
+import { ColumnFoot, type FootProps } from './ColumnFoot';
+import { follow, hrefOf, panelOf, type Page, type Place } from '../page';
 
-interface PageFrameProps {
+// One sub-panel of a panel: its name, its address, and how to open it.
+export interface SubPanel {
+  id: string;
+  name: string;
+  href: string;
+  on: boolean;
+  open: () => void;
+  // A mark after the name, such as "Unsaved".
+  mark?: React.ReactNode;
+}
+
+interface PageFrameProps extends FootProps {
+  // The open sub-panel, or the page where the panel has none.
   title: string;
-  // current is the page this frame is, so the foot nav leaves its row out.
-  // onBack is the Cockpit row, the way back. onApps and onSettings open the
-  // sibling pages, absent when the source does not have them. The rest feed the
-  // shared foot (ColumnFoot): the Feedback box, and the AgentBus card (build,
-  // live dot, address, Disconnect).
+  // current is the page this frame is, marked in the foot nav.
   current: Page;
-  // subtitle is a small, muted note just above the column foot, such as when the settings
-  // last changed.
-  subtitle?: React.ReactNode;
-  onBack: () => void;
-  onApps?: () => void;
-  onMachines?: () => void;
-  onSecrets?: () => void;
-  onSettings?: () => void;
-  version?: string;
-  sourceLabel?: string;
-  streamUp?: boolean;
-  onDisconnect?: () => void;
-  disconnectLabel?: string;
-  // The left column holds only the list to pick from; the foot is the shared
-  // ColumnFoot, the same as the cockpit's. listAction sits beside its title.
-  list: React.ReactNode;
-  listAction?: React.ReactNode;
+  // The sub-panel on screen, when it is not the page itself.
+  at?: Place;
+  // The sub-panels, when the page keeps its own (Machines): main then brings its
+  // own header. Else they are the panel's (PANELS), and main is the open one's
+  // list, under its title.
+  list?: SubPanel[];
+  // Beside the title, such as "+ New".
+  action?: React.ReactNode;
   // The middle column (what was picked) and the right one (its detail).
   // Without side, the middle column takes the width.
   main: React.ReactNode;
   side?: React.ReactNode;
 }
 
+// SubPanels are a panel's parts, in the left column, the same on every panel.
+const SubPanels: React.FC<{ of: SubPanel[] }> = ({ of }) =>
+  of.map((s) => (
+    <a key={s.id} href={s.href} className={`prow pick${s.on ? ' on' : ''}`} data-part={s.id} aria-current={s.on} onClick={follow(s.open)}>
+      <span className="pr-n">
+        {s.name}
+        {s.mark}
+      </span>
+    </a>
+  ));
+
 // PageFrame is a page of its own beside the cockpit, in the mockup's three
-// columns: a list with the page's title, then what was picked, then its detail.
+// columns: the panel's name and its sub-panels, then the open one, then the
+// detail of what was picked in it. A panel of one kind has no sub-panels.
 // Each column scrolls on its own. The foot is ColumnFoot, identical to the
 // cockpit's; its Cockpit row is the way back.
 export const PageFrame: React.FC<PageFrameProps> = ({
   title,
   current,
-  subtitle,
-  onBack,
-  onApps,
-  onMachines,
-  onSecrets,
-  onSettings,
-  version,
-  sourceLabel,
-  streamUp,
-  onDisconnect,
-  disconnectLabel,
+  at = current,
   list,
-  listAction,
+  action,
   main,
   side,
-}) => (
+  ...foot
+}) => {
+  const panel = panelOf(current)!;
+  const subs =
+    list ??
+    (panel.subs.length > 1
+      ? panel.subs
+          .filter(([p]) => p === at || foot.nav[p])
+          .map(([p, name]) => ({ id: p, name, href: hrefOf(p), on: p === at, open: foot.nav[p] ?? (() => undefined) }))
+      : []);
+  // The page's one h1: the panel's name, or the page's own where there are no
+  // sub-panels.
+  const Title = subs.length ? 'h2' : 'h1';
+  return (
   <div id="page" className="page" aria-label={title}>
     <aside className="pg-list">
-      <header className="colhead">
-        <h1 className="colhead-title">{title}</h1>
-        {listAction}
-      </header>
-      <div className="colbody">{list}</div>
-      {subtitle && <p className="pg-foot-note">{subtitle}</p>}
-      <ColumnFoot
-        current={current}
-        onCockpit={onBack}
-        onApps={onApps}
-        onMachines={onMachines}
-        onSecrets={onSecrets}
-        onSettings={onSettings}
-        version={version}
-        sourceLabel={sourceLabel}
-        streamUp={streamUp}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
-      />
+      {subs.length > 0 && (
+        <header className="colhead">
+          <h1 className="colhead-title">{panel.label}</h1>
+        </header>
+      )}
+      <div className="colbody">
+        <SubPanels of={subs} />
+      </div>
+      <ColumnFoot {...foot} current={current} />
     </aside>
-    <main className={`pg-main${side ? '' : ' wide'}`}>{main}</main>
+    <main className={`pg-main${side ? '' : ' wide'}`}>
+      {list ? (
+        main
+      ) : (
+        <>
+          <header className="colhead">
+            <Title className="colhead-title">{title}</Title>
+            {action}
+          </header>
+          <div className="colbody pg-body">{main}</div>
+        </>
+      )}
+    </main>
     {side && <section className="pg-side">{side}</section>}
   </div>
-);
+  );
+};
 
 // ColHead is a column's 72px header row: a title, a quiet note after it, and
 // an action on the right.

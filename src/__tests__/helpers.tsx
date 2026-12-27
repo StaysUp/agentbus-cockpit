@@ -1,4 +1,4 @@
-import React, { act, useState } from 'react';
+import React, { act, useEffect, useRef, useState } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { CockpitEvent, DataSource, EventSelection, SessionDetail } from '../types';
@@ -219,7 +219,7 @@ export async function openCall(container: HTMLElement, turn = 0, call = 0): Prom
   await click(tab);
   const row = container.querySelectorAll('#d-body tr.ev')[call];
   if (!row) throw new Error(`no call row ${call}`);
-  if (!row.classList.contains('sel')) await click(row);
+  if (!row.classList.contains('on')) await click(row);
   await click(container.querySelector('#d-body .open-call'));
 }
 
@@ -271,12 +271,19 @@ export async function choose(scope: ParentNode, name: string, value: string): Pr
   await click(opt);
 }
 
-// The Machines tab of Settings alone, for a test: its list (the machines and
-// the queue) and the picked machine, as the page lays them out.
+// The names of the agent form's fields, in order.
+export const fieldNames = () =>
+  [...document.querySelectorAll('.agent-form .ad-set > *')].map((f) => f.querySelector(':scope > .ad-role-row :is(label, .nd-lab), :scope > label > span, :scope > span')?.textContent ?? '');
+
+// The Machines list alone, for a test: its list (the machines and
+// the queue) and the picked machine, as the page lays them out. The first
+// machine is picked, as a click on its row does.
 export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = ({ onBack: _onBack, ...p }) => {
   const mv = useMachines(p);
+  const page = useRef<HTMLDivElement>(null);
+  useEffect(() => page.current?.querySelector<HTMLElement>('.rn-machines .row-name')?.click(), []);
   return (
-    <div id="page">
+    <div id="page" ref={page}>
       <div className="pg-main">
         {mv.list}
         {mv.queue}
@@ -285,3 +292,14 @@ export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = (
     </div>
   );
 };
+
+// What a pane says of its row (InfoPanel.tsx Facts): each value by its name.
+export const factsOf = (pane: Element) =>
+  new Map([...pane.querySelectorAll('.kvs > span:nth-child(odd)')].map((n) => [n.textContent!, n.nextElementSibling!] as const));
+
+// New session's folder field: its box, a click that opens its dropdown, and the
+// folders the dropdown shows.
+export const folderInput = (dialog: ParentNode, name = 'folder') => dialog.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+export const openFolders = (dialog: ParentNode, name = 'folder') => click(folderInput(dialog, name));
+export const folderRows = () => [...document.querySelectorAll<HTMLButtonElement>('.ctl-menu [role="option"]')];
+export const folderNames = () => folderRows().map((o) => o.querySelector('.mi-l')!.textContent);

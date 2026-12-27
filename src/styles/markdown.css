@@ -15,6 +15,8 @@
 .md-reply li { margin: 0.125rem 0; }
 .md-reply li > p { margin: 0 0 0.25rem; }
 .md-reply li > ul, .md-reply li > ol { margin: 0.125rem 0 0; }
+.md-reply li.md-task { position: relative; list-style: none; min-height: 1.25em; }
+.md-reply .md-task-mark { position: absolute; inset-inline-start: -1.125rem; top: 0.24em; width: 0.875rem; height: 0.875rem; box-sizing: border-box; display: grid; place-items: center; border: 1px solid var(--ink3); border-radius: 0.2rem; color: var(--ink2); }
 .md-reply blockquote { margin: 0 0 0.5rem; padding: 0; padding-inline-start: 0.75rem; border-inline-start: 3px solid var(--line2); color: var(--ink2); }
 .md-reply hr { border: 0; border-top: 1px solid var(--line); margin: 0.75rem 0; }
 .md-reply a { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }

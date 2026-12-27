@@ -8,7 +8,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AgentsColumn } from '../components/AgentsColumn';
-import { isReset, leftNow, planLine, shortLabel, shortLine, stale, usageOf, windowLabel } from '../components/PlanUsage';
+import { isReset, percentLeft, planLine, shortLabel, shortLine, stale, usageOf, windowLabel } from '../components/PlanUsage';
 import { CockpitEvent, DataSource, PlanReading, RunnerInfo, SavedAgent, SubscriptionList } from '../types';
 import { ev, flushTurns, liveReplay, render, unmountAll, until } from './helpers';
 
@@ -58,27 +58,23 @@ describe('the plan line', () => {
     expect(planLine({ ...fiveHour, used_percent: 104 }, now)).toMatch(/· 0% left ·/);
     expect(planLine({ ...fiveHour, used_percent: 0 }, now)).toMatch(/· 100% left ·/);
   });
-  it('says "as of" once the reading is older than a tenth of its window, or its window reset since', () => {
+  it('says "as of" once the reading is older than a tenth of its window', () => {
     expect(stale({ ...fiveHour, read_at: iso(minutes(-29)) }, now)).toBe(false);
     const old = { ...fiveHour, read_at: iso(minutes(-31)) };
     expect(stale(old, now)).toBe(true);
     expect(planLine(old, now)).toBe('5-hour limit · 62% left · resets 14:20 · as of 09:29');
-    // A window whose reset time has passed is reset: what the reading said is
-    // over, and what was used since shows after the next turn.
-    const reset = { ...fiveHour, resets_at: iso(minutes(-1)) };
-    expect(planLine(reset, now)).toBe('5-hour limit · reset at 09:59 · use since then shows after the next turn');
     // A week's reading holds longer.
     expect(stale({ ...weekly, read_at: iso(minutes(-600)) }, now)).toBe(false);
   });
-  it('reads a window past its reset time as reset, its use unknown (not full) until a new reading', () => {
+  it('leaves out a window past its reset time until a new reading', () => {
     const spent = { ...fiveHour, used_percent: 100, resets_at: iso(minutes(-240)), read_at: iso(minutes(-400)) };
     expect(isReset(spent, now)).toBe(true);
-    expect(leftNow(spent, now)).toBeUndefined();
-    expect(shortLine(spent, now)).toBe('5h · reset at 06:00');
+    expect(usageOf(claude, subs([spent, weekly]), null, now)).toEqual([weekly]);
+    expect(usageOf(claude, subs([spent]), null, now)).toBeUndefined();
     // Before its reset time the reading holds, used up as it says.
     const live = { ...spent, resets_at: iso(minutes(30)) };
     expect(isReset(live, now)).toBe(false);
-    expect(leftNow(live, now)).toBe(0);
+    expect(usageOf(claude, subs([live]), null, now)).toEqual([live]);
     expect(shortLine(live, now)).toBe('5h · 0% left · 10:30');
     // No reset time: never claimed reset.
     expect(isReset({ ...spent, resets_at: undefined }, now)).toBe(false);
@@ -91,7 +87,7 @@ describe('a reading with no number', () => {
   for (const [what, used] of [['absent', undefined], ['null', null], ['not a number', 'x']] as const) {
     it(`says unknown when used_percent is ${what}`, () => {
       const p = { ...fiveHour, used_percent: used } as unknown as PlanReading;
-      expect(leftNow(p, now)).toBeUndefined();
+      expect(percentLeft(p)).toBeUndefined();
       expect(planLine(p, now)).toBe('5-hour limit · unknown · resets 14:20');
       expect(shortLine(p, now)).toBe('5h · unknown · 14:20');
     });
@@ -120,7 +116,7 @@ const noNumber = { used_percent: undefined } as unknown as Partial<PlanReading>;
 
 describe('which readings show', () => {
   const shown = (usage: PlanReading[], runners: RunnerInfo[] | null | undefined) =>
-    usageOf(claude, subs(usage), runners, now)?.map((p) => leftNow(p, now));
+    usageOf(claude, subs(usage), runners, now)?.map(percentLeft);
   const both = (a: PlanReading, b: PlanReading) => [[a, b], [b, a]];
 
   it('shows the least left of two windows of one length', () => {
@@ -138,15 +134,38 @@ describe('which readings show', () => {
       expect(usageOf(codex, list, [runner('r1')], now)?.map((p) => p.used_percent)).toEqual([68]);
     }
   });
-  it('shows the lower of two current runners', () => {
-    for (const u of both(on('r1', { used_percent: 40 }), on('r2', { used_percent: 60 }))) {
-      expect(shown(u, [runner('r1'), runner('r2')])).toEqual([40]);
-    }
-  });
   it("keeps each runner's newest reading of a window, though an older one had less left", () => {
     for (const u of both(on('r1', { used_percent: 90, read_at: iso(minutes(-60)) }), on('r1', { used_percent: 5 }))) {
       expect(shown(u, [runner('r1')])).toEqual([95]);
     }
+  });
+  it('shows the lower of two current readings: they may be of two accounts', () => {
+    for (const u of both(on('r1', { used_percent: 99, read_at: iso(minutes(-60)) }), on('r2', { used_percent: 5 }))) {
+      expect(shown(u, [runner('r1'), runner('r2')])).toEqual([1]);
+    }
+  });
+  it('lets a newer reading of the window replace a stale one, from another runner too', () => {
+    for (const u of both(on('r1', { used_percent: 99, read_at: iso(minutes(-1009)) }), on('r2', { used_percent: 5 }))) {
+      expect(shown(u, [runner('r1'), runner('r2')])).toEqual([95]);
+    }
+    // With no newer one, a stale reading is the best known.
+    expect(shown([on('r1', { used_percent: 99, read_at: iso(minutes(-1009)) })], [runner('r1')])).toEqual([1]);
+    expect(shown([on('r1', { used_percent: 99, read_at: iso(minutes(-1009)) }), on('r2', noNumber)], [runner('r1'), runner('r2')])).toEqual([1]);
+  });
+  it("shows codex's plan as its newest readings say, with nothing of a window that has reset", () => {
+    // As GET /api/v0/plan-usage gave it on 2026-12-26: the VM's readings are
+    // three days old, and both 5-hour windows have reset.
+    const at = new Date('2026-12-26T20:16:00Z');
+    const read = (id: string, window: string, window_minutes: number, used_percent: number, resets_at: string, read_at: string): PlanReading =>
+      ({ window, window_minutes, used_percent, resets_at, read_at, runner: id });
+    const usage = [
+      read('vm', 'primary', 300, 2, '2026-12-23T09:58:11Z', '2026-12-23T04:59:08Z'),
+      read('mac', 'primary', 300, 5, '2026-12-26T15:10:26Z', '2026-12-26T10:30:54Z'),
+      read('vm', 'secondary', 10080, 71, '2026-12-26T23:29:21Z', '2026-12-23T04:58:08Z'),
+      read('mac', 'secondary', 10080, 1, '2027-01-02T10:10:26Z', '2026-12-26T10:30:54Z'),
+    ];
+    const list: SubscriptionList = { subscriptions: [{ harness: 'codex', usage }] };
+    expect(usageOf(codex, list, [runner('vm'), runner('mac')], at)).toEqual([usage[3]]);
   });
   it('lets an unknown reading neither hide a known one nor count as full', () => {
     const known = on('r1', { used_percent: 75, read_at: iso(minutes(-60)) });
@@ -177,7 +196,7 @@ describe('the Agents column', () => {
   afterEach(() => vi.useRealTimers());
   it('shows the longest window on the bar, in its tooltip, and the shortest on the line', async () => {
     const r = await render(
-      <AgentsColumn agents={[claude, codex]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([{ ...fiveHour, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 2 * 3600000)) }, { ...weekly, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 3 * 86400000)) }])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude, codex]} subscriptions={subs([{ ...fiveHour, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 2 * 3600000)) }, { ...weekly, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 3 * 86400000)) }])} />
     );
     const row = rowOf(r.container, 'claude');
     const bar = barOf(row);
@@ -193,10 +212,8 @@ describe('the Agents column', () => {
   });
   it("reads the bar and its tooltip from the current runners' lowest reading", async () => {
     const r = await render(
-      <AgentsColumn
+      <AgentsColumn foot={{ nav: {} }}
         agents={[claude]}
-        selectedAgentId={null}
-        onSelectAgent={() => undefined}
         machines={[runner('r1')]}
         subscriptions={subs([on('r1', { window: 'gemini-weekly', used_percent: 75 }), on('r1', { window: '3p-weekly', used_percent: 0 }), on('old', { used_percent: 99 })])}
       />
@@ -209,7 +226,7 @@ describe('the Agents column', () => {
   });
   it('shows one window on the bar only, its words on hover', async () => {
     const r = await render(
-      <AgentsColumn agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([weekly])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([weekly])} />
     );
     const row = rowOf(r.container, 'claude');
     expect(barOf(row).getAttribute('aria-valuenow')).toBe('31');
@@ -219,14 +236,14 @@ describe('the Agents column', () => {
   it("puts 'as of' in the tooltip when the bar's reading is stale", async () => {
     const old = { ...weekly, read_at: new Date(Date.now() - 20 * 3600000).toISOString(), resets_at: new Date(Date.now() + 86400000).toISOString() };
     const r = await render(
-      <AgentsColumn agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([old])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([old])} />
     );
     expect(barOf(rowOf(r.container, 'claude')).getAttribute('title')).toMatch(/ · as of /);
   });
   it('shows a bar whose use is unknown as unknown: no fill, no value, never 100% left', async () => {
     const unknown = { ...weekly, used_percent: null, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 86400000)) } as unknown as PlanReading;
     const r = await render(
-      <AgentsColumn agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([unknown])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([unknown])} />
     );
     const bar = barOf(rowOf(r.container, 'claude'));
     expect(bar.classList.contains('unknown')).toBe(true);
@@ -236,21 +253,18 @@ describe('the Agents column', () => {
     expect(bar.getAttribute('title')).toMatch(/^Weekly limit · unknown/);
     expect(bar.getAttribute('title')).not.toMatch(/100% left/);
   });
-  it('shows a window that reset since its reading as unknown, not full', async () => {
+  it('shows no bar when every window has reset since its reading', async () => {
     const reset = { ...weekly, used_percent: 90, read_at: iso(new Date(Date.now() - 8 * 86400000)), resets_at: iso(new Date(Date.now() - 3600000)) };
     const r = await render(
-      <AgentsColumn agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([reset])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([reset])} />
     );
-    const bar = barOf(rowOf(r.container, 'claude'));
-    expect(bar.classList.contains('unknown')).toBe(true);
-    expect(bar.hasAttribute('aria-valuenow')).toBe(false);
-    expect(bar.querySelector('i')).toBeNull();
+    expect(barOf(rowOf(r.container, 'claude'))).toBeNull();
   });
   it('colours the bar by the known windows only', async () => {
     const low = { ...fiveHour, used_percent: 85, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 3600000)) };
     const unknown = { ...weekly, used_percent: undefined, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 86400000)) } as unknown as PlanReading;
     const r = await render(
-      <AgentsColumn agents={[claude]} selectedAgentId={null} onSelectAgent={() => undefined} subscriptions={subs([low, unknown])} />
+      <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([low, unknown])} />
     );
     const row = rowOf(r.container, 'claude');
     // The weekly bar is unknown; the 5-hour line still says what it knows.
@@ -262,8 +276,12 @@ describe('the Agents column', () => {
 // The cockpit reads the subscriptions again when a subscription agent's
 // turn ends, not only once a minute; an API-key agent's turn end does not.
 describe("reading usage at a turn's end", () => {
-  // The clock is the test's: the once-a-minute read does not come.
-  beforeEach(() => vi.useFakeTimers());
+  // The clock is the test's: the once-a-minute read does not come, and the
+  // readings' reset times are ahead as written.
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(now);
+  });
   afterEach(() => vi.useRealTimers());
   const turn = (session: string, t: string, access?: string): CockpitEvent[] => [
     ev({ session, kind: 'turn.started', turn: t, text: 'hi', agent: 'claude', agent_id: 'claude', folder: '/w', ...(access ? { access } : {}) }),
@@ -293,6 +311,17 @@ describe("reading usage at a turn's end", () => {
     await act(async () => live.push(done('s1', 'T1')));
     await until(() => listSubscriptions.mock.calls.length === before + 1, 'a read at the turn end');
   });
+
+  it('shows the plan on the Agents page opened by its address', async () => {
+    window.history.replaceState(null, '', '/agents');
+    try {
+      const listSubscriptions = vi.fn(async () => subs([fiveHour]));
+      const r = await render(<App dataSource={{ ...liveReplay([]).source, listAgents: async () => [claude], listSubscriptions }} />);
+      await until(() => r.container.querySelector('.rows.cols .agent .quota') !== null, 'the bar');
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
 });
 
 describe('the bar colour', () => {
@@ -301,10 +330,8 @@ describe('the bar colour', () => {
   it('is red at 5% left or less in any window, yellow at 20% or less, plain otherwise', async () => {
     const at = (used: number[]) =>
       render(
-        <AgentsColumn
+        <AgentsColumn foot={{ nav: {} }}
           agents={[claude]}
-          selectedAgentId={null}
-          onSelectAgent={() => undefined}
           subscriptions={subs(used.map((u, i) => ({ ...(i === 0 ? fiveHour : weekly), used_percent: u })))}
         />
       ).then((r) => barOf(rowOf(r.container, 'claude')).className);
@@ -312,12 +339,10 @@ describe('the bar colour', () => {
     expect(await at([85, 10])).toBe('quota low');
     expect(await at([8, 40])).toBe('quota');
   });
-  it('does not count a window that reset since its reading: the bar shows it full', async () => {
+  it('does not show or count a window that reset since its reading', async () => {
     const r = await render(
-      <AgentsColumn
+      <AgentsColumn foot={{ nav: {} }}
         agents={[claude]}
-        selectedAgentId={null}
-        onSelectAgent={() => undefined}
         subscriptions={subs([
           { ...fiveHour, used_percent: 100, resets_at: iso(minutes(-240)), read_at: iso(minutes(-400)) },
           { ...weekly, used_percent: 26 },
@@ -327,7 +352,7 @@ describe('the bar colour', () => {
     const row = rowOf(r.container, 'claude');
     expect(barOf(row).className).toBe('quota');
     expect(barOf(row).getAttribute('aria-valuenow')).toBe('74');
-    expect(row.querySelector('.plan-line')?.textContent).toBe('5h · reset at 06:00');
+    expect(row.querySelector('.plan-line')).toBeNull();
   });
 });
 

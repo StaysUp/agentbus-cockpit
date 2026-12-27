@@ -1,62 +1,50 @@
 import React, { useState } from 'react';
-import { AppsNavIcon, CockpitNavIcon, FeedbackNavIcon, MachinesNavIcon, SecretsNavIcon, SettingsNavIcon } from './Icons';
-import { follow, PAGE_PATHS, type Page } from '../page';
+import { CockpitNavIcon, FeedbackNavIcon, KeysNavIcon, LibraryNavIcon, MachinesNavIcon, PackagesNavIcon } from './Icons';
+import { follow, hrefOf, PANELS, type Nav, type Page } from '../page';
 import { FeedbackDialog } from './FeedbackDialog';
 
 interface FootNavProps {
   // The page on screen; its row is shown as the current one.
   current: Page;
-  // Each target opens its page; absent means the source does not have it, so
-  // the row is not shown. onCockpit is the way back from a page.
-  onCockpit?: () => void;
-  onApps?: () => void;
-  onMachines?: () => void;
-  onSecrets?: () => void;
-  onSettings?: () => void;
+  nav: Nav;
   // The AgentBus build, for the Feedback box.
   version?: string;
 }
 
-// Each page's icon, before its name in the foot nav.
-const NAV_ICONS: Partial<Record<Page, typeof CockpitNavIcon>> = {
-  cockpit: CockpitNavIcon,
-  apps: AppsNavIcon,
-  machines: MachinesNavIcon,
-  secrets: SecretsNavIcon,
-  settings: SettingsNavIcon,
+// Each panel's icon, by its name (PANELS in page.ts).
+const ICONS: Record<string, typeof CockpitNavIcon> = {
+  Cockpit: CockpitNavIcon,
+  Library: LibraryNavIcon,
+  Keys: KeysNavIcon,
+  Packages: PackagesNavIcon,
+  Machines: MachinesNavIcon,
 };
 
 // FootNav is the one foot nav list, the same rows in the same order on the
-// cockpit and on every page: Cockpit, Apps, Machines, Secrets, Settings, Feedback. The page you
-// are on stays in its place, marked as current rather than left out, so nothing
-// moves. A page the source does not have is the only row not shown. Feedback
-// opens a small box rather than a page; this owns that box, so the cockpit and
-// the pages both open it the same way.
-export const FootNav: React.FC<FootNavProps> = ({
-  current,
-  onCockpit,
-  onApps,
-  onMachines,
-  onSecrets,
-  onSettings,
-  version,
-}) => {
+// cockpit and on every page. The panel you are on stays in its place, marked as
+// current rather than left out, so nothing moves. A panel the source has no
+// page of is the only row not shown. Feedback opens a small box rather than a
+// page; this owns that box, so the cockpit and the pages both open it the same
+// way.
+export const FootNav: React.FC<FootNavProps> = ({ current, nav, version }) => {
   const [feedback, setFeedback] = useState(false);
-  // One row: the current page as plain marked text, any other as a link.
-  const row = (page: Page, label: string, go: (() => void) | undefined) => {
-    const Icon = NAV_ICONS[page];
-    const icon = Icon ? <Icon className="sl-ic" size={16} strokeWidth={1.8} aria-hidden="true" /> : null;
-    if (page === current) {
+  // One row: the panel on screen as plain marked text, any other as a link to
+  // its first sub-panel the source has.
+  const row = ({ label, subs }: (typeof PANELS)[number]) => {
+    const Icon = ICONS[label];
+    const icon = <Icon className="sl-ic" size={16} strokeWidth={1.8} aria-hidden="true" />;
+    if (subs.some(([at]) => at === current)) {
       return (
-        <span className="side-link pick on" aria-current="page">
+        <span key={label} className="side-link pick on" aria-current="page">
           {icon}
           <span>{label}</span>
         </span>
       );
     }
-    if (!go) return null;
+    const to = subs.find(([at]) => nav[at])?.[0];
+    if (!to) return null;
     return (
-      <a className="side-link" href={PAGE_PATHS[page]} onClick={follow(go)}>
+      <a key={label} className="side-link pick" title={label} href={hrefOf(to)} onClick={follow(nav[to]!)}>
         {icon}
         <span>{label}</span>
       </a>
@@ -65,12 +53,8 @@ export const FootNav: React.FC<FootNavProps> = ({
   return (
     <>
       <nav className="side-links" aria-label="Pages">
-        {row('cockpit', 'Cockpit', onCockpit)}
-        {row('apps', 'Apps', onApps)}
-        {row('machines', 'Machines', onMachines)}
-        {row('secrets', 'Secrets', onSecrets)}
-        {row('settings', 'Settings', onSettings)}
-        <button type="button" className="side-link feedback-link" onClick={() => setFeedback(true)}>
+        {PANELS.map(row)}
+        <button type="button" className="side-link pick feedback-link" onClick={() => setFeedback(true)}>
           <FeedbackNavIcon className="sl-ic" size={16} strokeWidth={1.8} aria-hidden="true" />
           <span>Feedback</span>
         </button>

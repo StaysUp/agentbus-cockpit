@@ -36,18 +36,13 @@ describe('both dialogs', () => {
     expect(last).toMatch(/color:\s*var\(--ink3\)/);
   });
 
-  it('draw the sign-in block as a row like the inputs: their border, radius and padding, no shadow', () => {
-    // The value an input ends with: the last rule that sets it wins.
-    const final = (prop: string) =>
-      rules('.new-dialog input[type="text"]')
-        .map((r) => r.match(new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`))?.[1].trim())
-        .filter(Boolean)
-        .at(-1)!;
-    const block = rules('.agent-form .connect-step.own-signin').at(-1)!;
-    for (const prop of ['padding', 'border-radius', 'min-height']) expect(block).toContain(`${prop}: ${final(prop)}`);
-    expect(block).toMatch(/border:\s*1px solid var\(--line2\)/);
-    expect(block).toMatch(/box-shadow:\s*none/);
-    expect(block).toMatch(/line-height:\s*1rem/);
+  it('hang New agent alone from the top of the page, so a taller form grows down', () => {
+    const top = rules('.modal-back:has(> .agent-new)').at(-1)!;
+    expect(top).toMatch(/align-items:\s*flex-start/);
+    expect(top).toMatch(/padding-top:\s*max\(0\.75rem, 3vh\)/);
+    expect(rules('.modal-back').some((r) => /align-items:\s*center/.test(r))).toBe(true);
+    // It ends above the window's lower edge.
+    expect(rules('.agent-new').at(-1)!).toContain('max-height: calc(100dvh - 0.75rem - max(0.75rem, 3vh))');
   });
 
   it('draw "(optional)" plain, not in the label’s bold', () => {

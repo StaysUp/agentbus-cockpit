@@ -6,6 +6,7 @@ import { Cost } from './Cost';
 import { belowWord, doingLook, endedState, kindOf, nodeTitle, TreeNode, treeCost, WorkTree } from '../data/tree';
 import { formatElapsed } from '../data/liveStatus';
 import { formatAgo, formatCost } from '../utils/format';
+import { composing } from '../utils/composing';
 import { useNow } from '../utils/useNow';
 import { SESSIONS } from '../words';
 
@@ -48,7 +49,7 @@ export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, onOpen
   closeRef.current = onClose;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || composing(e)) return;
       e.preventDefault();
       closeRef.current();
     };

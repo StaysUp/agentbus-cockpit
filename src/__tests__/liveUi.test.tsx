@@ -10,7 +10,7 @@ import { RightPanel } from '../components/RightPanel';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { buildTurns } from '../data/turns';
 import { CockpitEvent, DataSource } from '../types';
-import { click, flush, jsonl, liveReplay, render } from './helpers';
+import { click, flush, jsonl, liveReplay, openCall, render } from './helpers';
 
 const TURN = 't_b230d16a85658ec2';
 const recorded: CockpitEvent[] = raw
@@ -33,6 +33,32 @@ afterEach(() => {
 });
 
 describe('live status on screen', () => {
+  // The failed exec returns exit_code 1 in a later exchange, without tool_error.
+  it('marks the failed Codex result in Events even though the turn finished', async () => {
+    const rows = recorded.filter((e) => e.turn === 't_e70c27064a2477aa');
+    const r = await render(<App dataSource={new ReplayDataSource(jsonl(rows))} />);
+    await click(q(r, '#convo .tb'));
+    const tab = (name: string) => Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((t) => t.textContent === name);
+    await click(tab('Tools'));
+    expect(text(r, '#d-body .tab-sum')).toBe('1 tool call · 1 failed');
+    expect(text(r, '.tcard.failed[data-tool="exec"] .d')).toContain('exit 1');
+    await click(tab('Events'));
+    const row = q(r, '[aria-label^="tool.completed"]')!.closest('tr')!;
+    expect(row.querySelector('.sm span span')).toMatchObject({ textContent: 'failed', className: 'bad' });
+    expect(row.classList.contains('denied')).toBe(true);
+    r.unmount();
+  });
+
+  it('marks the failed Codex exec in the reply of the model call that asked for it', async () => {
+    const rows = recorded.filter((e) => e.turn === 't_e70c27064a2477aa');
+    const r = await render(<App dataSource={new ReplayDataSource(jsonl(rows))} />);
+    await openCall(r.container);
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((t) => t.textContent === 'Reply'));
+    const row = q(r, '.asked [aria-label="Open exec"]')!.closest('tr')!;
+    expect(row.querySelector('td:last-child span')).toMatchObject({ textContent: 'failed', className: 'bad' });
+    r.unmount();
+  });
+
   it.each([
     ['Codex', 't_e70c27064a2477aa', '1 tool call · 1 failed'],
     ['Codex', 't_54f6f60868721cb6', '2 tool calls'],
@@ -60,8 +86,8 @@ describe('live status on screen', () => {
     // cost on the title line.
     expect(q(r, '#sessions .s-status')).toBeNull();
     expect(q(r, '#sessions .sess .s-icons .live')).not.toBeNull();
-    expect(text(r, '#sessions .sess .s-m')).toMatch(/ · 12s$/);
-    expect(text(r, '#sessions .sess .s-cost')).toBe('$0.27');
+    // Its cost and how long it has run, once, on its line.
+    expect(text(r, '#sessions .sess .s-m')).toBe('$0.27 · 12s');
     // The chat: the prompt, then one line where the reply will be. The words
     // the agent put beside its tools are not shown.
     expect(r.container.querySelectorAll('#convo .tb .m-live')).toHaveLength(1);

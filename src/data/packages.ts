@@ -1,10 +1,64 @@
-// Agent packages (DESIGN_packages 5.1, 5.2, 6.1): a named, versioned
+// The catalog (PackagesPage) lists what each package needs. The rest is
+// agent packages (DESIGN_packages 5.1, 5.2, 6.1): a named, versioned
 // definition an agent can start from. The cockpit lists them, reads one, and
 // creates the agent with POST /api/v0/agents {"from": {...}, ...}. The body's
 // own fields lie over the package's, so the cockpit sends only what the
 // person set or changed. Nothing compares versions afterwards.
 
-import { AgentFields, WorkspaceMode } from '../types';
+import type { KeyPolicy } from './apiKeys';
+import { AgentFields } from '../types';
+
+// How to meet a need, and whether it is met now, in the service's words. how
+// is the long text agents read; short is one line for a person, and url where
+// the step happens, when that is outside AgentBus. Both are absent on an
+// older service.
+interface HowTo {
+  how: string;
+  short?: string;
+  url?: string;
+  // Absent for a caller who may not know.
+  met?: boolean;
+}
+
+// What a package needs. policy is the lines an agent made from it gets on its
+// key.
+export interface PackageNeeds {
+  secret?: HowTo;
+  runner?: (HowTo & { name: string })[];
+  policy?: KeyPolicy;
+}
+
+// One need, with what it is.
+export interface Need extends HowTo {
+  title: string;
+}
+
+export const needsOf = (n: PackageNeeds | undefined): Need[] => [
+  ...(n?.secret ? [{ title: 'Token', ...n.secret }] : []),
+  ...(n?.runner ?? []).map((r) => ({ title: r.name, ...r })),
+];
+
+// One row of GET /api/v0/packages that Add can make.
+export interface CatalogPackage {
+  kind: 'agent' | 'integration';
+  package: string;
+  title: string;
+  summary: string;
+  version: number;
+  needs: PackageNeeds;
+}
+
+// The list reply's agents and integrations. Any other kind, such as a policy,
+// makes nothing, so it is left out.
+export function catalogOf(data: unknown): CatalogPackage[] {
+  const rows = (data as { packages?: unknown } | null)?.packages;
+  if (!Array.isArray(rows)) return [];
+  return (rows as (Partial<CatalogPackage> | null)[]).flatMap((p) =>
+    p && typeof p.package === 'string' && (p.kind === 'agent' || p.kind === 'integration')
+      ? [{ kind: p.kind, package: p.package, title: p.title || p.package, summary: p.summary ?? '', version: num(p.version), needs: p.needs ?? {} }]
+      : [],
+  );
+}
 
 // One row of GET /api/v0/packages?kind=agent (PackageFacts): facts only,
 // with the first line of the description as summary.
@@ -41,6 +95,8 @@ export interface AgentPackage {
   description?: string;
   inputs?: { type?: string; properties?: Record<string, PackageInput>; required?: string[] };
   uses?: string[];
+  // The lines an agent made from it gets on its key, when it lists any.
+  needs?: Pick<PackageNeeds, 'policy'>;
   spec: AgentSpec;
   source?: string;
 }
@@ -59,7 +115,9 @@ export type AgentFromPackage = Partial<AgentFields> & {
   with?: Record<string, string>;
 };
 
-export type AgentCreate = AgentFields | AgentFromPackage;
+// policy is the whole of its key's lines. Absent, the service gives the
+// package's, or a Copy agent's two.
+export type AgentCreate = (AgentFields | AgentFromPackage) & { policy?: KeyPolicy };
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
@@ -109,6 +167,7 @@ export function packageOf(data: unknown): AgentPackage {
     description: str(raw.description),
     inputs,
     uses: Array.isArray(raw.uses) ? raw.uses.filter((u): u is string => typeof u === 'string') : undefined,
+    needs: (raw.needs as PackageNeeds | undefined)?.policy ? { policy: (raw.needs as PackageNeeds).policy } : undefined,
     spec,
     source: str(raw.source),
   };
@@ -145,9 +204,13 @@ export function startsOf(p: AgentPackage, k: keyof AgentSpec): string[] {
   return (input && p.inputs?.properties?.[input]?.enum) || [];
 }
 
-const MODES: WorkspaceMode[] = ['direct', 'copy', 'sandbox'];
-export const modeOf = (v: string | undefined): WorkspaceMode | undefined =>
-  MODES.includes(v as WorkspaceMode) ? (v as WorkspaceMode) : undefined;
+// The harnesses a package that leaves its harness open takes: null for any.
+// undefined: it names one.
+export function harnessesOf(p: AgentPackage): string[] | null | undefined {
+  const input = inputName(p.spec.harness);
+  if (!input) return p.spec.harness === undefined ? null : undefined;
+  return p.inputs?.properties?.[input]?.enum ?? null;
+}
 
 const SPEC_FIELDS = ['name', 'description', 'harness', 'access', 'model', 'mode'] as const;
 
@@ -169,6 +232,9 @@ export function fromPackageBody(p: AgentPackage, fields: AgentFields): AgentFrom
     const input = inputName(p.spec[k]);
     if (input) {
       if (now) inputs[input] = now;
+      // Omitting the input would bring back the package's default model.
+      // An explicit override leaves the choice to the new harness.
+      else if (k === 'model' && given(p, k)) body.model = '';
       continue;
     }
     // The form sends trimmed text; a role from YAML ends in a newline.

@@ -1,41 +1,49 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { noteAttention } from './utils/tabAttention';
+import { composing } from './utils/composing';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
-import { AgentsColumn } from './components/AgentsColumn';
-import { agentNameOf, authorHarnesses, ConvoColumn, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
-import { ApprovalsPanel } from './components/ApprovalsPanel';
-import { AgentsDialog } from './components/AgentsDialog';
-import { SettingsPage } from './components/SettingsPage';
+import { AgentsColumn, AgentsPage } from './components/AgentsColumn';
+import type { FootProps } from './components/ColumnFoot';
+import { agentNameOf, authorHarnesses, ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
+import { AgentDraft, AgentSaved, AgentsDialog, saysMore } from './components/AgentsDialog';
 import { AppsPage, AppsApi } from './components/AppsPage';
 import { MachinesPage } from './components/MachinesPage';
 import { MapPage } from './components/MapPage';
 import { useRunners } from './components/RunnersList';
-import { usePage } from './page';
-import { Loading } from './components/Notice';
+import { usePage, type Nav, type Page } from './page';
+import { Loading, Notice, OpenKey } from './components/Notice';
+import { UnsentCards } from './components/UnsentCards';
 import { NextStep as NextStepHint } from './components/NextStep';
 import { nextStep } from './data/nextStep';
 import { turnNotReady } from './data/turnNotReady';
 import { PRODUCT, SESSION, Sessions, SESSIONS } from './words';
 import { useColumns } from './columns';
 import { BackButton } from './components/BackButton';
-import { type SettingsApi } from './data/settings';
 import { useTabShown } from './data/useTabShown';
 import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
-import { SecretsApi, SecretsPage } from './components/SecretsPage';
-import { SignInDot, signInOf } from './components/SignInDot';
-import { cleanPath, NewSessionDialog } from './components/NewSessionDialog';
+import { SecretsApi } from './components/SecretField';
+import { ApiKeysPage, LineDrafts } from './components/ApiKeys';
+import { IntegrationsPage } from './components/IntegrationsPage';
+import { TokensPage } from './components/TokensPage';
+import { ModelsPage } from './components/ModelsPage';
+import { PackagesPage } from './components/PackagesPage';
+import { ApiKeysApi, listsEverySession } from './data/apiKeys';
+import { isUnauthorized } from './data/connection';
+import { Again, UnsentText } from './data/unsent';
+import { AgentStatus, signInOf } from './components/SignInDot';
+import { NewSessionDialog } from './components/NewSessionDialog';
 import { ApplyPanel, MERGE_REQUEST, refusedTooBig, reviewRequest } from './components/Changes';
 import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
-import { ARCHIVE_KINDS, ARCHIVED, useArchive } from './data/lifecycle';
-import { FolderInfo, FoldersContext, recentFromSessions, rememberFolder, rememberMachine } from './data/folders';
+import { ARCHIVE_KINDS, ARCHIVED, ArchiveSaid, eventSaid, saidAfter, useArchive, withSaid } from './data/lifecycle';
+import { FolderInfo, folderPaths, FoldersContext, rememberMachine } from './data/folders';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
 import { workspaceTasks } from './data/workspaceTasks';
 import { keepRows, turnTotal } from './data/turnRows';
-import { runningAsks, startedByPerson, workTree } from './data/tree';
+import { goesWith, runningAsks, startedByPerson, workTree } from './data/tree';
 import { turnAtWork, turnOver } from './data/turnState';
 import { refreshNow } from './utils/useNow';
 import { versionLabel } from './utils/format';
@@ -46,7 +54,7 @@ import { useCommands } from './data/commands';
 import { addRun } from './data/shell';
 import { sessionAgent } from './data/sessionAgent';
 import { startsWithoutWorkspace } from './data/sessionStart';
-import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail } from './data/turns';
+import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail, turnOrigin } from './data/turns';
 import {
   ApplyPreview,
   CockpitEvent,
@@ -72,17 +80,21 @@ import {
 } from './types';
 
 // Whether page is a page of its own that the source has the routes for:
-// Machines needs the runners route, Settings every settings route. A source
-// without them shows the cockpit at that address instead.
+// Machines needs the runners route. A source without them shows the cockpit at
+// that address instead.
 function ownPageShown(page: string, d: DataSource): boolean {
-  if (page === 'apps') return !!(d.listApps && d.getApp && d.addApp && d.removeApp);
+  if (page === 'apps') return !!(d.listApps && d.getApp && d.addApp);
   if (page === 'machines') return !!(d.readRunners || d.listRunners);
-  if (page === 'secrets') return !!(d.listSecrets && d.putSecret && d.removeSecret);
-  if (page === 'settings') return !!(d.getSettings && d.getPolicy && d.patchPolicy && d.getInstructions && d.putInstructions);
-  if (page === 'map') return true;
-  return false;
+  if (page === 'agents') return !!d.listAgents;
+  if (page === 'models') return !!(d.listSecrets && d.putSecret && d.removeSecret);
+  if (page === 'keys') return !!(d.takesKeyPolicy && d.listApiKeys && d.ownApiKey && d.createApiKey && d.updateApiKey && d.apiKeyMade && d.revokeApiKey);
+  if (page === 'integrations' || page === 'packages') return !!d.integrations;
+  if (page === 'tokens') return !!(d.integrations && d.listSecrets && d.putSecret && d.removeSecret);
+  return page === 'map';
 }
 
+// No folders, the same array each time.
+const NO_FOLDERS: FolderInfo[] = [];
 // No pending messages, the same array each time.
 const NO_PENDING: Pending[] = [];
 // The texts read when a session's turns are read: its newest turns, which the
@@ -98,10 +110,13 @@ async function inBatches<T>(items: T[], n: number, work: (item: T) => Promise<vo
   };
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, lane));
 }
+const againOf = (u: UnsentText): Again => ({ key: u.id, prompt: u.text, agent: u.sent?.agent, maybe: !!u.sent?.maybe });
 // A session with no first message yet, open in the conversation: its workspace
 // is made, and session is set once its first message started one.
 interface Draft {
   id: number;
+  // The same new session after another sign-in, whose app counts id anew.
+  uid: string;
   req: SessionSetup;
   title?: string;
   session?: string;
@@ -110,6 +125,7 @@ interface Draft {
   // when the first message is sent.
   workspace?: string;
 }
+const draftOf = (id: number, { draft: uid, req, title, workspace }: NonNullable<UnsentText['setup']>): Draft => ({ id, uid, req, title, workspace });
 // The pending list of a draft, before it has a session.
 const draftKey = (id: number) => `draft-${id}`;
 
@@ -211,19 +227,6 @@ const TURN_DATA_KINDS = new Set([
   'run.ended',
 ]);
 
-// The settings a settings.changed event can name, each read again when one
-// does. After a gap in the stream all are read again: a change in the gap
-// was not seen.
-const SETTINGS_NAMES = ['agents', 'permissions', 'instructions'];
-
-// bumpSettings counts one more change of each name: a reader of a setting
-// reads it again when its count moves.
-function bumpSettings(cur: Record<string, number>, names: string[]): Record<string, number> {
-  const next = { ...cur };
-  for (const n of names) next[n] = (next[n] ?? 0) + 1;
-  return next;
-}
-
 // agentNamed says a settings.changed of agents names agent id: its keys are
 // agent ids, or id.field such as a_1234.model.
 function agentNamed(keys: unknown, id: string): boolean {
@@ -238,8 +241,6 @@ const ROW_KINDS = new Set([
   'turn.asked',
   'turn.taken',
   'turn.ended',
-  'approval.requested',
-  'approval.decided',
   'session.created',
   'session.agent',
   'session.archived',
@@ -321,6 +322,19 @@ function emptyRow(id: string): SessionSummary {
 }
 
 interface AppProps {
+  // Set here to say which messages the service has not accepted, for whoever
+  // holds the sign-in, which may end at any time (data/unsent.ts).
+  unsent?: React.MutableRefObject<() => UnsentText[]>;
+  // The ones a sign-in that ended left, to put back in their boxes. Read once.
+  restored?: UnsentText[];
+  // The others it left, whose box another text went back to: offered over the
+  // message box until put back or dismissed (onLetGo).
+  offered?: UnsentText[];
+  onLetGo?: (u: UnsentText) => void;
+  // A send ended, by its idempotency key: accepted, or failed with err.
+  onSettled?: (key: string, err?: unknown) => void;
+  // A new session's first message started it.
+  onOpened?: (draft: string, session: string) => void;
   dataSource?: DataSource;
   // Where the data comes from, shown at the foot of the Agents column.
   sourceLabel?: string;
@@ -331,21 +345,31 @@ interface AppProps {
   queue?: QueueSource;
 }
 
-export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabel, onDisconnect, disconnectLabel, queue }) => {
+// App gives every message on its screens a way to open a key it names.
+export const App: React.FC<AppProps> = (props) => {
+  const [page, goPage] = usePage();
+  const keys = !!props.dataSource && ownPageShown('keys', props.dataSource);
+  const openKey = useMemo(() => (keys ? (id: string) => goPage('keys', `#${id}`) : undefined), [keys, goPage]);
+  return (
+    <OpenKey.Provider value={openKey}>
+      <Screens {...props} page={page} goPage={goPage} />
+    </OpenKey.Provider>
+  );
+};
+
+const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: string) => void }> = ({ page, goPage, dataSource: propDataSource, sourceLabel, onDisconnect, disconnectLabel, queue, unsent, restored, offered, onLetGo, onSettled, onOpened }) => {
   const [dataSource] = useState<DataSource>(
     () => propDataSource || new ReplayDataSource(rawSessionsJsonl)
   );
-  // Says when the turns, the ons, the approvals and the sent messages changed,
+  // Says when the turns, the ons and the sent messages changed,
   // from the one stream (subscribe, below).
-  // Off the cockpit (Apps, Secrets), and in a hidden tab, the app holds no
-  // stream (useTabShown says why). Settings keeps it: a settings.changed on it
-  // reads the tab again. The map keeps it too: its nodes come and go with the
-  // sessions. Machines wants it for its machines and its queue.
-  const [page, goPage] = usePage();
+  // Off the cockpit (Apps, Models), and in a hidden tab, the app holds
+  // no stream (useTabShown says why). The map keeps it: its nodes come and go with the
+  // sessions. Agents keeps it for each agent's status and plan. Machines wants it for its machines and its queue.
   const pageShown = ownPageShown(page, dataSource);
   const tabShown = useTabShown();
   const wish: StreamWish =
-    tabShown && (!pageShown || page === 'settings' || page === 'map') ? 'always' : tabShown && page === 'machines' ? 'if-it-tells' : 'no';
+    tabShown && (!pageShown || page === 'agents' || page === 'map') ? 'always' : tabShown && page === 'machines' ? 'if-it-tells' : 'no';
   const feed = useListFeed(dataSource, wish);
   // The turn list, read again when the feed says so.
   const queueView = useQueue(queue, feed);
@@ -357,9 +381,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // column lists all of them, whatever agent is selected: a session can use
   // many agents. null until the first list arrives.
   const [allSessions, setAllSessions] = useState<SessionSummary[] | null>(null);
-  // The saved agent selected in the Agents column: "+ Session" starts on it.
-  // It does not filter the sessions. null means nothing is selected.
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
 
   // The session on screen, its turns and the turns whose events are loaded.
@@ -386,8 +407,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const [level, setLevel] = useState<Level>('turn');
   const [selectedCallId, setSelectedCallId] = useState<string | null>(null);
   // The right panel starts closed, so the chat has the full width. Only a
-  // click on a turn or a call opens it (mockup v3, round 15). Picking an agent
-  // or a session leaves it as it is. Its × and Esc close it.
+  // click on a turn or a call opens it (mockup v3, round 15). Picking a
+  // session leaves it as it is. Its × and Esc close it.
   const [panelOpen, setPanelOpen] = useState(false);
   const panelOpenRef = useRef(false);
   panelOpenRef.current = panelOpen;
@@ -402,7 +423,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // One rule for every way a session gets picked (the list, a session the
   // cockpit started, or a pick made because the shown one left the list):
   // the pick selects the session level. Only the first pick on load keeps
-  // the default, turn 1. The selected agent stays as it is.
+  // the default, turn 1.
   const chooseSession = (sessionId: string | null) => {
     setSelectedSessionId(sessionId);
     selectSessionLevel();
@@ -441,52 +462,54 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // The agents form: closed (null), or open for a new agent or on one to
   // edit. stale: the agent on edit was changed elsewhere since it opened.
   const [agentsDialog, setAgentsDialog] = useState<{ edit?: SavedAgent; stale?: boolean } | null>(null);
+  // What was typed in the agents form, and in a key's lines on the API keys
+  // page, not saved yet: kept while another page is open.
+  const agentDraft = useRef<AgentDraft | null>(null);
+  const lineDrafts = useRef<LineDrafts>(new Map());
+  // The agent just saved, while there is something to say about its key.
+  const [savedAgent, setSavedAgent] = useState<SavedAgent | null>(null);
+  const noteSaved = (a: SavedAgent) => saysMore(a) && setSavedAgent(a);
+  // Its key opened from it: it has said what it had to.
+  useEffect(() => {
+    if (page === 'keys') setSavedAgent(null);
+  }, [page]);
   // Opens a saved agent's dialog from a send its mode refused.
   const openAgent = (a: SavedAgent) => setAgentsDialog({ edit: a });
-  // How many settings.changed events named each setting (agents,
-  // permissions, instructions). One rule: whatever an event names, its
-  // reader reads again from the API, so a change made anywhere shows at once.
-  const [settingsChanges, setSettingsChanges] = useState<Record<string, number>>({});
-  // The highest settings version a settings.changed named: Settings knows a
-  // read below it is not the newest.
-  const [settingsVersion, setSettingsVersion] = useState<number | undefined>(undefined);
+  // Moves when the saved agents changed, by anyone: they are read again.
+  const [agentsChanges, setAgentsChanges] = useState(0);
   // The saved agents: the rows of the Agents column, the picker beside Send
   // and each turn's agent name. Read at the start, whenever the agents form
   // closes, after a remove (agentsKey), and on coming back to the cockpit.
-  const [savedAgents, setSavedAgents] = useState<SavedAgent[] | undefined>(undefined);
   const [agentsKey, setAgentsKey] = useState(0);
+  const [savedAgents, setSavedAgents] = useState<SavedAgent[] | undefined>(undefined);
   // The subscriptions control keeps, for how much of each agent's plan is
   // left: read with the agents. Undefined before the first read, null when
   // the service keeps none.
   const [subs, setSubs] = useState<SubscriptionList | null | undefined>(undefined);
   // The secrets control keeps, for the sign-in dot of an agent on a key:
-  // read with the agents, and again on coming back to the cockpit (Secrets
+  // read with the agents, and again on coming back to the cockpit (Models
   // is where a key is set). Undefined before the first read, null when the
   // service keeps none.
   const [secrets, setSecrets] = useState<SecretStatus[] | null | undefined>(undefined);
+  // Moves when the secrets must be read again.
+  const [secretsReads, setSecretsReads] = useState(0);
   // Reads the subscriptions again now, while the cockpit shows them.
   const readSubsRef = useRef<(() => void) | undefined>(undefined);
-  // Settings opens on Subscriptions when an agent's sign-in dot sent it.
   // An agent's name for a screen: a saved agent's, else its harness's.
   const nameOf = (id?: string) => (id ? agentNameOf(id, savedAgents) : undefined);
   // An archived session is hidden by default, shown with "Show archived".
-  // archivedOverride holds what an Archive/Unarchive click just did, so the
-  // row reflects it before the list is read again. A later session.archived
-  // (a message brought it back) replaces it.
   const [showArchived, setShowArchived] = useState(false);
-  const [archivedOverride, setArchivedOverride] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  // What was said of an archive and is not in the list yet (data/lifecycle.ts),
+  // and how many reads of the list have begun.
+  const [archiveSaid, setArchiveSaid] = useState<readonly ArchiveSaid[]>([]);
+  const listReads = useRef(0);
   // Moves when an archive, or what a machine removed for one, is recorded.
   const [archiveRev, setArchiveRev] = useState(0);
-  const sessions = useMemo(
-    () =>
-      (allSessions ?? []).map((s) => {
-        let row = s;
-        const ov = archivedOverride.get(s.id);
-        if (ov !== undefined && !!row.archived !== ov) row = { ...row, archived: ov || undefined };
-        return row;
-      }),
-    [allSessions, archivedOverride]
-  );
+  // saved leaves out an archive still being saved: its confirm and the header
+  // say what is stored. The rows show it at once.
+  const settledSaid = useMemo(() => archiveSaid.filter((s) => s.settled !== undefined), [archiveSaid]);
+  const saved = useMemo(() => withSaid(allSessions ?? [], settledSaid), [allSessions, settledSaid]);
+  const sessions = useMemo(() => withSaid(allSessions ?? [], archiveSaid), [allSessions, archiveSaid]);
   // The list shows only the sessions the person started (his rule,
   // 2026-12-09): a session another session asked for, a command included, sits
   // under its asker in the tree of asks (data/tree.ts) and is reached from it
@@ -540,12 +563,13 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   useEffect(() => {
     if (!dataSource.getTurnText || !shownId || queuedIds === '') return;
     for (const id of queuedIds.split(',')) {
-      if (queuedRead.current.has(id)) continue;
-      queuedRead.current.add(id);
+      const key = `${shownId}\n${id}`;
+      if (queuedRead.current.has(key)) continue;
+      queuedRead.current.add(key);
       dataSource.getTurnText(shownId, id).then(
-        (t) => setQueuedTexts((m) => ({ ...m, [id]: t.prompt })),
+        (t) => setQueuedTexts((m) => ({ ...m, [key]: t.prompt })),
         () => {
-          queuedRead.current.delete(id);
+          queuedRead.current.delete(key);
           textTimer.current ??= setTimeout(() => {
             textTimer.current = null;
             setTextRetry((n) => n + 1);
@@ -555,7 +579,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     }
   }, [dataSource, shownId, queuedIds, textRetry]);
   const queuedRows: QueuedRow[] | undefined = queueView
-    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: queuedTexts[t.id], byOthers: !!t.origin }))
+    ? queuedAsked.map((t) => ({ id: t.id, key: t.idempotency_key, agent: t.agent_id ?? t.agent, ahead: t.ahead, notBefore: t.not_before, retry: t.origin?.kind === 'retry', prompt: shownId ? queuedTexts[`${shownId}\n${t.id}`] : undefined, byOthers: !!t.origin, origin: turnOrigin(t.origin) }))
     : undefined;
   const loading = allSessions === null;
   // A session's title, from the sessions the cockpit holds (GET /sessions).
@@ -594,14 +618,16 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
 
   // Show a list. One from the stream's snapshot always wins and starts the
   // buffer over (the stream resends everything after it). A refresh older than
-  // the shown list is ignored.
-  const takeList = (list: SessionList, fromStream: boolean) => {
-    if (fromStream) costBufferRef.current = [];
+  // the shown list is ignored. read is the number of the read it came from.
+  const takeList = (list: SessionList, read: number | 'stream') => {
+    if (read === 'stream') costBufferRef.current = [];
     else if (!isNewerList(listCursorRef.current, list)) return;
     listCursorRef.current = { store: list.store, seq: list.seq };
     const { sessions, buffer } = applyList(list, costBufferRef.current);
     costBufferRef.current = buffer;
     setAllSessions(sessions);
+    // An archive after a snapshot is streamed again, so it ends all but a save.
+    setArchiveSaid((said) => saidAfter(said, read === 'stream' ? Infinity : read));
   };
 
   // Read the shown session's turns again. At most one read per session is in
@@ -826,11 +852,17 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     let active = true;
     let reading = false;
     const check = async () => {
-      if (reading) return;
+      if (reading || !active) return;
       reading = true;
       try {
         for (const turn of runningTurns.split(',')) {
-          const st = await dataSource.queuedTurn!(shownSession, turn).catch(() => null);
+          const st = await dataSource.queuedTurn!(shownSession, turn).catch((err) => {
+            if (isUnauthorized(err)) {
+              active = false;
+              clearInterval(id);
+            }
+            return null;
+          });
           if (!active) return;
           if (st?.ended) {
             // The job ended with no event to say so. Read the list again: it
@@ -896,16 +928,16 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   for (const s of sessions) knownSessionsRef.current.add(s.id);
 
   // Follow new events while the cockpit itself is on screen in a tab that is
-  // shown. Settings and Runners need no stream, and a tab left hidden gives
+  // shown. Most other pages need no stream, and a tab left hidden gives
   // its stream back (useTabShown): each stream holds one of the browser's
   // few connections to control. Back on the cockpit, the stream starts again
   // from a new snapshot, which reads the list and the shown session again.
   // Once the tab has let its stream go, a turn that ends is seen by reading
   // the session list now and then, so the tab title can still count it.
-  useHiddenTurnWatch(dataSource, !tabShown, allSessions, !feed.polled);
+  useHiddenTurnWatch(dataSource, !tabShown, allSessions);
   // Whether the live stream is up, for the AgentBus card's dot. Undefined
   // before it first says, while the page on screen holds no stream (Apps,
-  // Secrets, and Machines on an older service), and for a source that does
+  // Models, and Machines on an older service), and for a source that does
   // not stream: the card then shows the address and no dot.
   const [streamUp, setStreamUp] = useState<boolean | undefined>(undefined);
   const streamOn = feed.stream;
@@ -918,20 +950,17 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         noteEventTime(event.time);
         refreshNow();
         feed.hear(event);
-        // A settings change has no session: whatever it names is read again.
+        // A change of the saved agents has no session: they are read again.
         if (event.kind === 'settings.changed') {
-          const name = typeof event.setting === 'string' ? event.setting : '';
-          if (name) setSettingsChanges((cur) => bumpSettings(cur, [name]));
-          const sv = (event as { settings_version?: unknown }).settings_version;
-          if (typeof sv === 'number') setSettingsVersion((cur) => Math.max(cur ?? 0, sv));
-          if (name === 'agents') {
+          if (event.setting === 'agents') {
+            setAgentsChanges((n) => n + 1);
             setAgentsDialog((d) => (d?.edit && !d.stale && agentNamed(event.keys, d.edit.id) ? { ...d, stale: true } : d));
           }
           return;
         }
         // A machine changed: the feed reads the runners again (useRunners).
         if (event.kind !== 'events.dropped' && listsOf(event).includes('runners')) return;
-        if (event.kind === 'events.dropped') setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
+        if (event.kind === 'events.dropped') setAgentsChanges((n) => n + 1);
         // An event with no session (turn.asked, turn.ended) is in no session's
         // live turn.
         if (event.session) {
@@ -1028,7 +1057,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           setAllSessions((list) => list && list.map((row) => addStreamedCost(row, event)));
         }
         if (ARCHIVE_KINDS.includes(event.kind)) setArchiveRev((n) => n + 1);
-        if (event.kind === ARCHIVED) setArchivedOverride((m) => new Map(m).set(event.session, event.archived === true));
+        if (event.kind === ARCHIVED) setArchiveSaid((said) => eventSaid(said, event.session, event.archived === true, listReads.current));
         // A turn's end, while the tab is hidden, counts in the tab title.
         if (event.kind === 'run.ended' && !event.probe) noteAttention();
         if (SUMMARY_KINDS.has(event.kind) || (event.session && !knownSessionsRef.current.has(event.session))) {
@@ -1051,9 +1080,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       (snapshot, cursor) => {
         snapshotGen.current++;
         feed.restarted();
-        takeList({ sessions: snapshot, store: cursor?.store, seq: cursor?.seq }, true);
-        // It says which sessions are archived; a later archive is streamed again.
-        setArchivedOverride(new Map());
+        takeList({ sessions: snapshot, store: cursor?.store, seq: cursor?.seq }, 'stream');
         // The stream starts over: the live turns are read again from it.
         liveTurnsRef.current = {};
         setLiveTurns({});
@@ -1072,7 +1099,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           streamDropped = false;
           setListKey((k) => k + 1);
           setReloadKey((k) => k + 1);
-          setSettingsChanges((cur) => bumpSettings(cur, SETTINGS_NAMES));
+          setAgentsChanges((n) => n + 1);
         }
       }
     );
@@ -1090,8 +1117,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const readSessions = useCallback(
     async (wanted: () => boolean) => {
       const gen = snapshotGen.current;
+      const read = ++listReads.current;
       const list: SessionList = dataSource.getSessionList ? await dataSource.getSessionList() : { sessions: await dataSource.getSessions() };
-      if (wanted() && gen === snapshotGen.current) takeList(list, false);
+      if (wanted() && gen === snapshotGen.current) takeList(list, read);
     },
     [dataSource]
   );
@@ -1100,7 +1128,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     let active = true;
     // A failed read keeps the list shown; the next event or reconnect reads
     // again.
-    readSessions(() => active).catch((err) => console.warn('Reading the sessions again failed:', err));
+    readSessions(() => active).catch((err) => {
+      if (!isUnauthorized(err)) console.warn('Reading the sessions again failed:', err);
+    });
     return () => {
       active = false;
     };
@@ -1119,22 +1149,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const sessionsPolled = !!dataSource.subscribe && wish !== 'no' && feed.polled && !feed.up;
   useListRead(feed, 'sessions', sessionsPolled ? pollSessions : undefined, SESSIONS_POLL_MS, false);
 
-  // After any list change, keep the agent and session if they still exist;
-  // otherwise take the newest session, and the saved agent it started on
-  // (none when that agent is not saved). With no session, the first saved
-  // agent. Nothing is picked before the sessions are read: a saved agent
-  // listed first would otherwise be kept once they arrive.
-  useEffect(() => {
-    if (allSessions === null) return;
-    const saved = savedAgents ?? [];
-    const has = (id?: string | null) => !!id && saved.some((a) => a.id === id);
-    // The newest session the person started, to match what the list selects:
-    // a hidden asked child (another agent) must not set the + Session agent.
-    const newest = openFirst;
-    setSelectedAgentId((cur) =>
-      has(cur) ? cur : newest ? (has(newest.first_agent_id) ? newest.first_agent_id! : null) : (saved[0]?.id ?? null)
-    );
-  }, [allSessions, personSessions, savedAgents, openFirst]);
+  // The agent "+ New" in Sessions starts on when none is picked: the saved
+  // agent the newest session the person started ran on, or the first saved
+  // agent while there is no session. A hidden asked child does not set it.
+  const usualAgentId = openFirst ? savedAgents?.find((a) => a.id === openFirst.first_agent_id)?.id : savedAgents?.[0]?.id;
+  // After any list change, keep the session if it still exists; otherwise
+  // take the newest one.
   useEffect(() => {
     // Keep a session chosen by hand even when it is an asked one off the list
     // (opened from its ask's origin link); only fall back to a person session.
@@ -1300,7 +1320,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           : undefined,
     [dataSource]
   );
-  // The runners, with the machines waiting for approval.
+  // The runners, with the machines that wait to join.
   const runners = useRunners(loadRunners, feed, page === 'machines');
   const firstStep =
     canStart && allSessions
@@ -1310,22 +1330,30 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // on another machine names its folder by reference, and this gives its
   // name. Read again when the list of sessions grows (a new folder), and
   // when New session opens, which offers them.
-  const [folders, setFolders] = useState<FolderInfo[]>([]);
+  // While that is open, also when a machine comes online with folders of its own.
   const sessionCount = sessions.length;
   const picking = newSession !== null;
+  const online = picking && runners.runners ? runners.runners.flatMap((m) => (m.online ? [m.id] : [])).sort().join(' ') : '';
+  const foldersFor = `${sessionCount} ${picking} ${online}`;
+  // list: null until a read gave one. of: what the last read that ended was for.
+  const [foldersRead, setFolders] = useState<{ list: FolderInfo[] | null; of?: string }>({ list: null });
+  const folders = foldersRead.list ?? NO_FOLDERS;
+  const foldersReading = !!dataSource.listFolders && foldersRead.of !== foldersFor;
   useEffect(() => {
     if (!dataSource.listFolders) return;
     let active = true;
     dataSource.listFolders().then(
-      (list) => active && setFolders(list),
-      () => undefined
+      (list) => active && setFolders({ list, of: foldersFor }),
+      () => active && setFolders((cur) => ({ ...cur, of: foldersFor }))
     );
     return () => {
       active = false;
     };
-  }, [dataSource, sessionCount, picking]);
+  }, [dataSource, foldersFor]);
+  const pathOfFolder = useMemo(() => (picking ? folderPaths(allSessions ?? [], folders) : undefined), [picking, allSessions, folders]);
   useEffect(() => {
-    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'settings' && page !== 'map')) return;
+    // API keys names each agent's key by its agent, and Models who uses a key.
+    if (!dataSource.listAgents || agentsDialog !== null || (page !== 'cockpit' && page !== 'agents' && page !== 'map' && page !== 'keys' && page !== 'models')) return;
     let active = true;
     dataSource.listAgents().then(
       (list) => active && setSavedAgents(list),
@@ -1334,11 +1362,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     return () => {
       active = false;
     };
-  }, [dataSource, agentsDialog, agentsKey, page, settingsChanges.agents]);
+  }, [dataSource, agentsDialog, agentsKey, page, agentsChanges]);
   // Read with the agents, so the secrets (each agent's key-set) are read at
-  // the same moment.
+  // the same moment; when an agent's form opens, also on Packages; and after a key
+  // typed in it was saved or refused, so no older read undoes it.
   useEffect(() => {
-    if (!dataSource.listSecrets || agentsDialog !== null || (page !== 'cockpit' && page !== 'map')) return;
+    if (!dataSource.listSecrets || (page !== 'cockpit' && page !== 'agents' && page !== 'map' && page !== 'packages')) return;
     let active = true;
     dataSource.listSecrets().then(
       (list) => active && setSecrets(list),
@@ -1347,12 +1376,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     return () => {
       active = false;
     };
-  }, [dataSource, agentsDialog, agentsKey, page, settingsChanges.agents]);
+  }, [dataSource, agentsDialog, agentsKey, page, agentsChanges, secretsReads]);
   // The subscriptions, read with the agents; then when a subscription
   // agent's turn ends (the stream calls readSubsRef), for how much of its
   // plan is left, and once a minute in case no turn tells.
   useEffect(() => {
-    if (!dataSource.listSubscriptions || agentsDialog !== null || (page !== 'cockpit' && page !== 'map')) return;
+    if (!dataSource.listSubscriptions || agentsDialog !== null || (page !== 'cockpit' && page !== 'agents' && page !== 'map')) return;
     let active = true;
     const read = () =>
       dataSource.listSubscriptions!().then(
@@ -1367,44 +1396,22 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       readSubsRef.current = undefined;
       clearInterval(timer);
     };
-  }, [dataSource, agentsDialog, agentsKey, page, settingsChanges.agents]);
+  }, [dataSource, agentsDialog, agentsKey, page, agentsChanges]);
   // Removes a saved agent from its row, then lists the agents again. A
   // refusal throws the API's words for the row to show.
   // The runners, for the list at the foot of the Agents column.
-  // The Settings page, when the source has every settings route.
-  const settingsApi = useMemo<SettingsApi | undefined>(() => {
-    const d = dataSource;
-    if (!d.getSettings || !d.getPolicy || !d.patchPolicy || !d.getInstructions || !d.putInstructions) return undefined;
-    return {
-      getSettings: () => d.getSettings!(),
-      getPolicy: () => d.getPolicy!(),
-      patchPolicy: (change, etag) => d.patchPolicy!(change, etag),
-      getInstructions: () => d.getInstructions!(),
-      putInstructions: (t, etag) => d.putInstructions!(t, etag),
-      getCompaction: d.getCompaction ? () => d.getCompaction!() : undefined,
-      putCompaction: d.putCompaction ? (c, etag) => d.putCompaction!(c, etag) : undefined,
-    };
-  }, [dataSource]);
   // The apps the source serves, for the Apps page. Absent when the source has
   // no tool routes.
   const appsApi = useMemo<AppsApi | undefined>(() => {
     const d = dataSource;
-    if (!d.listApps || !d.getApp || !d.addApp || !d.removeApp) return undefined;
+    if (!d.listApps || !d.getApp || !d.addApp) return undefined;
     return {
       listApps: () => d.listApps!(),
       getApp: (name) => d.getApp!(name),
       addApp: (def) => d.addApp!(def),
-      removeApp: (name) => d.removeApp!(name),
     };
   }, [dataSource]);
-  const openApps = appsApi ? () => goPage('apps') : undefined;
-  // The Machines page, when the source lists runners.
-  const machinesShown = !!(dataSource.readRunners || dataSource.listRunners);
-  const openMachines = machinesShown ? () => goPage('machines') : undefined;
-  // The Settings link opens Settings on its first tab. Absent when the
-  // source has no Settings page.
-  const openSettings = () => goPage('settings');
-  // The Secrets page, when the source has the secrets routes.
+  // The model keys and the integrations' tokens, when the source keeps them.
   const secretsApi = useMemo<SecretsApi | undefined>(() => {
     const d = dataSource;
     if (!d.listSecrets || !d.putSecret || !d.removeSecret) return undefined;
@@ -1414,20 +1421,63 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       remove: (n, version) => d.removeSecret!(n, version),
     };
   }, [dataSource]);
-  const openSecrets = secretsApi ? () => goPage('secrets') : undefined;
+  const keysApi = useMemo<ApiKeysApi | undefined>(() => {
+    const d = dataSource;
+    if (!d.takesKeyPolicy || !d.listApiKeys || !d.ownApiKey || !d.createApiKey || !d.updateApiKey || !d.apiKeyMade || !d.revokeApiKey) return undefined;
+    // Costs only where the service sums them (GET /api/v0/costs).
+    const sums = d.takesCosts && d.listCosts ? d.takesCosts().catch(() => false) : Promise.resolve(false);
+    return {
+      offered: () => d.takesKeyPolicy!(),
+      list: () => d.listApiKeys!(),
+      me: () => d.ownApiKey!(),
+      create: (req) => d.createApiKey!(req),
+      update: (id, version, policy) => d.updateApiKey!(id, version, policy),
+      made: (id) => d.apiKeyMade!(id),
+      revoke: (id) => d.revokeApiKey!(id),
+      costs: d.listCosts ? async (by, from) => ((await sums) ? d.listCosts!(by, from) : []) : undefined,
+    };
+  }, [dataSource]);
+  // Whether this service's keys hold lines, and whether it has integrations,
+  // by its own description. Until it says, their pages are in the nav.
+  const [kinds, setKinds] = useState<{ keys?: boolean; integrations?: boolean }>({});
+  useEffect(() => {
+    let active = true;
+    setKinds({});
+    keysApi?.offered().then(
+      (keys) => active && setKinds((o) => ({ ...o, keys })),
+      // It could not say: the page asks, and shows the API's words.
+      () => active && setKinds((o) => ({ ...o, keys: true })),
+    );
+    dataSource.integrations?.().then(
+      (i) => active && setKinds((o) => ({ ...o, integrations: !!i })),
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [dataSource, keysApi]);
+  // The foot nav: the pages this source has.
+  const has = (p: Page) => p === 'cockpit' || (ownPageShown(p, dataSource) && !(p === 'keys' && kinds.keys === false) && !((p === 'integrations' || p === 'packages' || p === 'tokens') && kinds.integrations === false));
+  const go = (p: Page, hash = '') => (has(p) ? () => goPage(p, hash) : undefined);
+  const nav: Nav = {
+    cockpit: go('cockpit'),
+    agents: go('agents'),
+    apps: go('apps'),
+    machines: go('machines'),
+    keys: go('keys'),
+    models: go('models'),
+    integrations: go('integrations'),
+    tokens: go('tokens'),
+    packages: go('packages'),
+    'packages#integrations': go('packages', '#integrations'),
+  };
   // An agent on a plan opens Machines, where each machine's login is; one on
-  // a key opens Secrets.
-  const openSignIn =
-    machinesShown || secretsApi
-      ? (a: SavedAgent) => {
-          if (a.access === 'subscription') {
-            if (machinesShown) goPage('machines');
-          } else if (secretsApi) goPage('secrets');
-        }
-      : undefined;
+  // a key opens Models.
+  const signInPage = (a: SavedAgent) => (a.access === 'subscription' ? nav.machines : nav.models);
+  const openSignIn = nav.machines || nav.models ? (a: SavedAgent) => signInPage(a)?.() : undefined;
 
-  // The sign-in dot beside the agent picker near Send.
-  const agentDot = (a: SavedAgent) => <SignInDot signIn={signInOf(a, secrets, runners.runners)} onOpen={openSignIn && (() => openSignIn(a))} />;
+  // The status of the session's agent, beside its name.
+  const agentStatus = (a: SavedAgent) => <AgentStatus agent={a} signIn={signInOf(a, secrets, runners.runners)} onOpen={openSignIn && (() => openSignIn(a))} />;
   const runnerActions = useMemo(() => {
     const d = dataSource;
     if (!d.approveMachine || !d.refuseMachine || !d.removeRunner) return undefined;
@@ -1447,40 +1497,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       outcome: d.getWorkspaceOutcome ? (id: string, event: string) => d.getWorkspaceOutcome!(id, event) : undefined,
     };
   }, [dataSource]);
-  // The New session dialog's recent folders, from the record: the sessions'
-  // folders, each session's machine from its workspace. Read when the dialog
-  // opens; a workspace with no machine is on the service's own machine.
-  const [wsMachines, setWsMachines] = useState<Map<string, string | undefined> | null>(null);
-  const [folderPaths, setFolderPaths] = useState<ReadonlyMap<string, string> | undefined>(undefined);
-  useEffect(() => {
-    if (!newSession || !workspacesApi) return;
-    let live = true;
-    workspacesApi.list().then(
-      (rows) => {
-        if (!live || !rows) return;
-        setWsMachines(new Map(rows.map((w) => [w.workspace, w.machine])));
-        // A listed folder carries only the last part of its path: the whole
-        // is on the workspaces that run in it.
-        setFolderPaths(new Map(rows.flatMap((w) => (w.folder_ref && w.folder ? [[w.folder_ref, w.folder] as [string, string]] : []))));
-      },
-      () => {}
-    );
-    return () => {
-      live = false;
-    };
-  }, [newSession, workspacesApi]);
-  const homeMachine = runners.runners?.find((r) => r.role !== 'connector' && r.machine)?.machine;
-  const recentFoldersOf = useCallback(
-    (machine?: string): string[] | null => {
-      const list = allSessions ?? [];
-      if (machine === undefined) return recentFromSessions(list, cleanPath);
-      // Machines are listed, but which session ran where is not known: the
-      // record cannot split them, so the dialog uses this browser's list.
-      if (!wsMachines) return null;
-      return recentFromSessions(list, cleanPath, machine, (w) => (wsMachines.has(w) ? (wsMachines.get(w) ?? homeMachine) : undefined));
-    },
-    [allSessions, wsMachines, homeMachine]
-  );
   // Which build the service is, read once: it is fixed for the life of the
   // process. A source without the route, or a read that fails, shows none.
   // Whether it steers a message to a running turn (data/steer.ts) is read
@@ -1533,8 +1549,19 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // then; otherwise the service makes it with the session.
   // The latest workspace.updated result per workspace, as streamed.
   const [lastUpdates, setLastUpdates] = useState<Record<string, { result?: string; conflicts?: string[] }>>({});
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const draftSeq = useRef(0);
+  // A new session's first message left by a sign-in that ended opens it again.
+  const [draft, setDraft] = useState<Draft | null>(() => {
+    const setup = restored?.find((u) => u.setup)?.setup;
+    return setup ? draftOf(1, setup) : null;
+  });
+  const draftSeq = useRef(draft?.id ?? 0);
+  // Every draft made, by its draftKey: one left while its message was still
+  // being sent is needed to say what the message was for.
+  const draftsMade = useRef(new Map<string, Draft>(draft ? [[draftKey(draft.id), draft]] : []));
+  useEffect(() => {
+    if (draft && page === 'cockpit') columns.forward('convo');
+    // Only for a draft put back as the app opens.
+  }, []);
   const startRun = async (req: SessionSetup, title?: string) => {
     // Make the workspace now, while the form is still open. That is where the
     // runner checks the folder, so a bad one is refused here: the error
@@ -1543,7 +1570,6 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     // used. A listed folder goes by its reference; a typed path goes with the
     // machine picked, whose runner checks it.
     const workspace = startsWithoutWorkspace(ownWorkspace, req) ? undefined : await dataSource.createWorkspace!(req);
-    if (req.folder) rememberFolder(req.folder, req.machine);
     if (req.machine) rememberMachine(req.machine);
     // Only now that the workspace exists do we make this the newest send and
     // open the draft. Bumping after the refusal above would have stranded any
@@ -1552,7 +1578,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setAwaitedTurn(null);
     setAwaitedSession(null);
     setPanelOpen(false);
-    setDraft({ id: ++draftSeq.current, req, title, workspace });
+    const made: Draft = { id: ++draftSeq.current, uid: messageKey(), req, title, workspace };
+    draftsMade.current.set(draftKey(made.id), made);
+    setDraft(made);
     setNewSession(null);
     columns.forward('convo');
   };
@@ -1589,6 +1617,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       if (draftRun.current?.started === run) draftRun.current = null;
       throw err;
     }
+    onOpened?.(d.uid, started.session);
     // The session reads the draft's messages from here on, so the first one,
     // queued, carries over when the session replaces the draft.
     setPendingAlias((m) => ({ ...m, [started.session]: draftKey(id) }));
@@ -1596,7 +1625,18 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     setDraft((cur) => (cur && cur.id === id ? { ...cur, session: started.session } : cur));
     return started;
   };
-  const sendDraft = draft ? (prompt: string, agent: string | undefined, key: string) => sendInDraft(draft, prompt, agent, key) : undefined;
+  // Says how a send ended, to whoever holds its text.
+  const settle = async <T,>(key: string, run: Promise<T>): Promise<T> => {
+    try {
+      const done = await run;
+      onSettled?.(key);
+      return done;
+    } catch (err) {
+      onSettled?.(key, err);
+      throw err;
+    }
+  };
+  const sendDraft = draft ? (prompt: string, agent: string | undefined, key: string) => settle(key, sendInDraft(draft, prompt, agent, key)) : undefined;
   // The draft's session is on screen: the draft is done.
   useEffect(() => {
     if (draft?.session && shown?.session.id === draft.session) setDraft(null);
@@ -1617,7 +1657,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     if (!dataSource.getSettings) return;
     let active = true;
     dataSource.getSettings().then(
-      (got) => active && setSettingsMade({ at: got.value.created }),
+      (got) => active && setSettingsMade({ at: got.created }),
       () => active && setSettingsMade({})
     );
     return () => {
@@ -1653,11 +1693,43 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   const pendingKey = (session: string) => pendingAlias[session] ?? session;
   // What the person had typed in each session's box, so a switch to another
   // session and back shows it again. Read once, when the session is shown.
-  const draftsRef = useRef(new Map<string, string>());
+  const [boxes] = useState(() => {
+    const m = new Map<string, string>();
+    for (const u of restored ?? []) m.set(u.session ?? draftKey(1), u.text);
+    return m;
+  });
+  // Which of them was sent before, to go again under its own key.
+  const [again] = useState(() => new Map((restored ?? []).flatMap((u) => (u.sent ? [[u.session ?? draftKey(1), againOf(u)] as const] : []))));
   const onDraftChange = useCallback((id: string, text: string) => {
-    if (text === '') draftsRef.current.delete(id);
-    else draftsRef.current.set(id, text);
-  }, []);
+    if (text === '') boxes.delete(id);
+    else boxes.set(id, text);
+  }, [boxes]);
+  // What the service has not accepted, as the screen last showed it: each
+  // message being sent or refused, then what is in each box. A message is done
+  // only once the service answers with its turn.
+  if (unsent)
+    unsent.current = () => {
+      const says = (id: string | undefined, k: string, text: string, was?: UnsentText['sent']): UnsentText => {
+        // With no key to keep, the text is a message of its own from here on.
+        const own = { id: id ?? messageKey(), text, ...(id && was ? { sent: was } : {}) };
+        const made = draft && draftKey(draft.id) === k ? draft : draftsMade.current.get(k);
+        const session = made ? (made.session ?? Object.keys(pendingAlias).find((s) => pendingAlias[s] === k)) : k;
+        if (made && !session) return { ...own, title: 'a new session', setup: { draft: made.uid, req: made.req, title: made.title, workspace: made.workspace } };
+        return { ...own, session, title: titleOf(session!) || made?.title || session! };
+      };
+      const sends = Object.entries(pendingBySession).flatMap(([k, list]) =>
+        list.filter((p) => p.state === 'sending' || (p.state === 'failed' && !p.turn)).map((p) => says(p.failure?.sameKey === false ? undefined : p.key, k, p.prompt, { agent: p.agent, maybe: p.failure?.maybe ?? true }))
+      );
+      // A new session left before its first message was sent is given up.
+      const typed = [...boxes].filter(([k, text]) => text.trim() !== '' && (!draftsMade.current.has(k) || (draft && draftKey(draft.id) === k)));
+      return [
+        ...sends,
+        ...typed.map(([k, text]) => {
+          const was = again.get(k);
+          return was?.prompt === text ? says(was.key, k, text, { agent: was.agent, maybe: was.maybe }) : says(undefined, k, text);
+        }),
+      ];
+    };
   const shownSessionId = shownId;
   const onPending = useCallback(
     (update: PendingUpdate) => {
@@ -1690,7 +1762,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         if (shownId === null) return undefined;
         const gen = nextSend();
         const from = shownId;
-        const started = await dataSource.sendMessage!(from, { prompt, agent, idempotency_key: key });
+        const started = await settle(key, dataSource.sendMessage!(from, { prompt, agent, idempotency_key: key }));
         refreshQueue?.();
         awaitTurn(gen, started, from);
         return started;
@@ -1710,21 +1782,28 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     : undefined;
 
   // PATCH archived: true|false. The row hides or shows at once
-  // (archivedOverride) and the list is read again.
+  // (archiveSaid) and the list is read again. An archive takes the open
+  // sessions below too; bringing one back brings back that one.
   const archiveSession = dataSource.archiveSession
     ? async (id: string, on: boolean) => {
-        const r = await dataSource.archiveSession!(id, on);
-        if (r === 'ok') {
-          setArchivedOverride((m) => {
-            const next = new Map(m);
-            next.set(id, on);
-            return next;
-          });
-          setListKey((k) => k + 1);
+        const click: ArchiveSaid = { key: Symbol(), sessions: on ? [id, ...goesWith(saved, id)] : [id], archived: on };
+        const takeBack = () => setArchiveSaid((said) => said.filter((s) => s.key !== click.key));
+        setArchiveSaid((said) => [...said, click]);
+        try {
+          const r = await dataSource.archiveSession!(id, on);
+          if (r === 'ok') {
+            const settled = listReads.current;
+            setArchiveSaid((said) => said.map((s) => (s.key === click.key ? { ...s, settled } : s)));
+            setListKey((k) => k + 1);
+          } else takeBack();
+          return r;
+        } catch (err) {
+          takeBack();
+          throw err;
         }
-        return r;
       }
     : undefined;
+  const shownGoesWith = useMemo(() => (shownId === null ? undefined : goesWith(saved, shownId)), [saved, shownId]);
   // Every event of the session, saved as one .jsonl file.
   const exportSession = dataSource.getSessionEvents
     ? async (id: string, opts?: SessionEventsOptions) => {
@@ -1901,9 +1980,8 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // The session as the screens see it: its latest row and its turns.
   const sessionView: SessionDetail | null = shown
     ? {
-        ...(shownRow ?? shown.session),
+        ...withSaid<SessionSummary>([shownRow ?? shown.session], settledSaid)[0],
         turnsList: turns,
-        archived: (archivedOverride.get(shown.session.id) ?? !!shownRow?.archived) || undefined,
       }
     : null;
 
@@ -1945,6 +2023,45 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // A Review prefill for the message box: the Review button beside Apply
   // fills it, the conversation takes it once, then it is cleared.
   const [prefill, setPrefill] = useState<{ session: string; text: string; agent?: string } | null>(null);
+  // Puts an offered text back in its box: its session's, or its new session,
+  // opened again. Only in an empty box, so two texts never become one.
+  const [offerSays, setOfferSays] = useState<string | null>(null);
+  const putBack = (u: UnsentText) => {
+    const k = u.session ?? (draft && !draft.session && draft.uid === u.setup?.draft ? draftKey(draft.id) : draftKey(draftSeq.current + 1));
+    if ([k, draft && draftKey(draft.id)].some((b) => b && boxes.get(b)?.trim())) {
+      setOfferSays('Send or clear the text in the box first.');
+      return;
+    }
+    setOfferSays(null);
+    onLetGo?.(u);
+    if (u.sent) again.set(k, againOf(u));
+    boxes.set(k, u.text);
+    // The box on screen takes it from here; one that opens now reads it above.
+    setPrefill({ session: k, text: u.text });
+    if (k === (draft ? draftKey(draft.id) : shownId)) return;
+    nextSend();
+    setAwaitedTurn(null);
+    setAwaitedSession(null);
+    if (u.session) {
+      setDraft(null);
+      chooseSession(u.session);
+    } else if (u.setup) {
+      const made = draftOf(++draftSeq.current, u.setup);
+      draftsMade.current.set(draftKey(made.id), made);
+      setDraft(made);
+    }
+    columns.forward('convo');
+  };
+  const offers = offered && offered.length > 0 && (
+    <section className="unsent-offer" aria-label="Not sent">
+      <UnsentCards
+        list={offered.map((u) => ({ ...u, title: (u.session && titleOf(u.session)) || u.title }))}
+        onPutBack={putBack}
+        onDismiss={onLetGo}
+      />
+      {offerSays && <Notice kind="error">{offerSays}</Notice>}
+    </section>
+  );
   // The harness (vendor) an agent reference belongs to: a saved agent's
   // harness, or the reference itself when it already names a harness.
   const harnessOfRef = (ref: string) => savedAgents?.find((a) => a.id === ref)?.harness ?? ref;
@@ -2018,14 +2135,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
   // The page of its own on screen, if any. A source without the page's
   // routes shows the cockpit at that address instead.
   // A page of its own counts as a dialog: Esc leaves the cockpit under it as it is.
-  dialogOpenRef.current = newSession !== null || agentsDialog !== null || pageShown;
+  dialogOpenRef.current = newSession !== null || agentsDialog !== null || savedAgent !== null || pageShown;
 
   // Esc first leaves a focused text box, then collapses an open row in the
   // turn panel, then closes the panel. The panel's Session and Turn links
   // step up a level.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || dialogOpenRef.current) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || composing(e) || dialogOpenRef.current) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.isContentEditable)) {
         t.blur();
@@ -2043,89 +2160,64 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const foot: FootProps = { nav, version: version ? versionLabel(version) : undefined, sourceLabel, streamUp, onDisconnect, disconnectLabel };
   // The pages of their own, each at its address. A source without the
   // page's routes shows the cockpit.
   if (pageShown && page === 'apps') {
     return (
       <AppsPage
         api={appsApi!}
-        onBack={() => goPage('cockpit')}
-        onMachines={openMachines}
-        onSecrets={openSecrets}
-        onSettings={settingsApi ? openSettings : undefined}
-        version={version ? versionLabel(version) : undefined}
-        sourceLabel={sourceLabel}
-        streamUp={streamUp}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
+        {...foot}
       />
     );
   }
-  if (pageShown && page === 'settings') {
-    return (
-      <SettingsPage
-        api={settingsApi!}
-        onBack={() => goPage('cockpit')}
-        onApps={openApps}
-        onMachines={openMachines}
-        onSecrets={openSecrets}
-        onSettings={settingsApi ? openSettings : undefined}
-        version={version ? versionLabel(version) : undefined}
-        sourceLabel={sourceLabel}
-        streamUp={streamUp}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
-        changes={settingsChanges}
-        settingsVersion={settingsVersion}
-      />
-    );
-  }
-  // The Agents column, the same on the cockpit and the map.
-  const agentsColumn = () => (
-    <AgentsColumn
-      agents={savedAgents ?? []}
-      selectedAgentId={selectedAgentId}
-      sourceLabel={sourceLabel}
-      streamUp={streamUp}
-      onDisconnect={onDisconnect}
-      disconnectLabel={disconnectLabel}
-      // Selecting an agent only marks it, for "+ Session": the session on
-      // screen and the list stay.
-      onSelectAgent={(id) => {
-        setSelectedAgentId(id);
-        setAgentsMenu(false);
-      }}
-      onAddAgent={canKeepAgents ? () => setAgentsDialog({}) : undefined}
-      onEditAgent={canKeepAgents && dataSource.updateAgent ? (a) => setAgentsDialog({ edit: a }) : undefined}
-      onRemoveAgent={canKeepAgents && dataSource.removeAgent ? removeAgent : undefined}
-      removesHome={removes}
-      version={version ? versionLabel(version) : undefined}
-      onApps={openApps}
-      onMachines={openMachines}
-      onSecrets={openSecrets}
-      onSettings={settingsApi ? openSettings : undefined}
-      subscriptions={subs}
-      secrets={secrets}
-      machines={runners.runners}
-      onOpenSignIn={openSignIn}
-    />
-  );
+  // The agents, in the column of the cockpit and the map, and on their page.
+  const agentsProps = {
+    foot,
+    agents: savedAgents ?? [],
+    onAddAgent: canKeepAgents ? () => setAgentsDialog({}) : undefined,
+    onEditAgent: canKeepAgents && dataSource.updateAgent ? (a: SavedAgent) => setAgentsDialog({ edit: a }) : undefined,
+    onRemoveAgent: canKeepAgents && dataSource.removeAgent ? removeAgent : undefined,
+    subscriptions: subs,
+    secrets,
+    machines: runners.runners,
+    onOpenSignIn: openSignIn,
+  };
+  const agentsColumn = () => <AgentsColumn {...agentsProps} />;
   // The agent dialog, opened by the Agents column's New and Edit: drawn on
-  // the cockpit and the map alike.
-  const agentsDialogEl = agentsDialog && canKeepAgents && (
+  // the cockpit, the map, the Agents page and the Packages page alike.
+  const agentsDialogEl = savedAgent ? (
+    <AgentSaved agent={savedAgent} onClose={() => setSavedAgent(null)} />
+  ) : agentsDialog && canKeepAgents && (
     <AgentsDialog
       loadHarnesses={loadHarnesses}
       createAgent={(f) => dataSource.createAgent!(f)}
       updateAgent={(id, f) => dataSource.updateAgent!(id, f)}
       secrets={secrets}
-      onOpenSecrets={openSecrets}
+      saveSecret={
+        secretsApi && {
+          put: secretsApi.put,
+          onSaved: (now) => {
+            setSecrets((l) => [...(l ?? []).filter((x) => x.name !== now.name), now]);
+            setSecretsReads((n) => n + 1);
+          },
+          onStale: () => setSecretsReads((n) => n + 1),
+        }
+      }
+      agents={savedAgents}
       loadModels={dataSource.getModels ? loadModels : undefined}
       loadPackages={dataSource.listAgentPackages ? loadPackages : undefined}
       readPackage={dataSource.getAgentPackage ? readPackage : undefined}
       edit={agentsDialog.edit}
+      kept={agentDraft}
+      keys={keysApi}
+      onChanged={noteSaved}
       stale={agentsDialog.stale}
       machines={runners.runners ?? undefined}
-      onClose={() => setAgentsDialog(null)}
+      onClose={() => {
+        agentDraft.current = null;
+        setAgentsDialog(null);
+      }}
     />
   );
   // The map: the cockpit's frame, the Agents column as always, then the map.
@@ -2152,35 +2244,45 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
       </div>
     );
   }
-  if (pageShown && page === 'secrets') {
+  if (pageShown && page === 'agents') {
     return (
-      <SecretsPage
-        api={secretsApi}
-        integrations={dataSource}
-        onBack={() => goPage('cockpit')}
-        onApps={openApps}
-        onMachines={openMachines}
-        onSettings={settingsApi ? openSettings : undefined}
-        version={version ? versionLabel(version) : undefined}
-        sourceLabel={sourceLabel}
-        streamUp={streamUp}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
+      <>
+        <AgentsPage {...agentsProps} />
+        {agentsDialogEl}
+      </>
+    );
+  }
+  if (pageShown && page === 'keys') {
+    return (
+      <ApiKeysPage
+        {...foot}
+        api={keysApi!}
+        offered={kinds.keys}
+        drafts={lineDrafts.current}
+        agents={(id) => savedAgents?.find((a) => a.id === id)?.name}
+        onOpenTurn={(id) => {
+          goPage('cockpit');
+          openSession(id);
+        }}
+        onOpenAgent={nav.agents && ((id) => goPage('agents', `#${id}`))}
       />
+    );
+  }
+  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} agents={savedAgents} />;
+  if (pageShown && page === 'integrations') return <IntegrationsPage {...foot} source={dataSource} onNew={nav['packages#integrations']} onToken={nav.tokens} />;
+  if (pageShown && page === 'tokens') return <TokensPage {...foot} source={dataSource} api={secretsApi!} />;
+  if (pageShown && page === 'packages') {
+    return (
+      <>
+        <PackagesPage {...foot} source={dataSource} onAgent={noteSaved} />
+        {agentsDialogEl}
+      </>
     );
   }
   if (pageShown && page === 'machines') {
     return (
       <MachinesPage
-        onBack={() => goPage('cockpit')}
-        onApps={openApps}
-        onSecrets={openSecrets}
-        onSettings={settingsApi ? openSettings : undefined}
-        version={version ? versionLabel(version) : undefined}
-        sourceLabel={sourceLabel}
-        streamUp={streamUp}
-        onDisconnect={onDisconnect}
-        disconnectLabel={disconnectLabel}
+        {...foot}
         machines={
           loadRunners
             ? {
@@ -2252,7 +2354,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
         // With no agent saved yet, New waits: the column and the chat say to add one first.
         onNewSession={
           canStart && (!canKeepAgents || (savedAgents?.length ?? 0) > 0)
-            ? () => setNewSession({ agent: savedAgents?.find((a) => a.id === selectedAgentId)?.id })
+            ? () => setNewSession({ agent: usualAgentId })
             : undefined
         }
         onRename={renameSession}
@@ -2284,6 +2386,12 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           }}
           resumable
           focusOnOpen
+          savedDraft={boxes.get(draftKey(draft.id))}
+          again={again}
+          offers={offers}
+          prefill={prefill}
+          onPrefillTaken={() => setPrefill(null)}
+          onDraftChange={onDraftChange}
           onSend={sendDraft}
           onOpenAgent={canKeepAgents && dataSource.updateAgent ? openAgent : undefined}
           pending={pendingBySession[draftKey(draft.id)] ?? NO_PENDING}
@@ -2296,7 +2404,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           agentName={nameOf(draft.req.agent)}
           agents={savedAgents}
           defaultAgent={draft.req.agent}
-          agentDot={agentDot}
+          agentStatus={agentStatus}
           onRename={async (_id, t) => setDraft((d) => (d ? { ...d, title: t.trim() } : d))}
           onBack={() => columns.back('convo')}
         />
@@ -2317,7 +2425,9 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           sessionOf={sessionOf}
           prefill={prefill}
           onPrefillTaken={() => setPrefill(null)}
-          savedDraft={draftsRef.current.get(sessionView.id)}
+          savedDraft={boxes.get(sessionView.id)}
+          again={again}
+          offers={offers}
           onDraftChange={onDraftChange}
           queuedTurn={queuedTurn}
           keyed={!!dataSource.queuedTurn}
@@ -2338,7 +2448,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
           panelOpen={panelOpen}
           agentName={nameOf(sessionView.agent)}
           agents={savedAgents}
-          agentDot={agentDot}
+          agentStatus={agentStatus}
           state={shownRow?.state}
           replyFacts={replyFacts}
           waits={runningAsks(tree, sessionView.id)}
@@ -2355,13 +2465,14 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
                 : null
           }
           onArchiveSession={archiveSession}
+          goesWith={shownGoesWith}
+          listsEvery={keysApi && (() => listsEverySession(keysApi))}
           archive={removes ? archive : undefined}
           archiveRemoves={dataSource.archiveRemoves ? () => dataSource.archiveRemoves!() : undefined}
           machineName={(id) => runners.runners?.find((r) => r.id === id || r.machine === id)?.name ?? id}
           onExport={exportSession}
           hidden={columns.narrow && columns.column !== 'convo'}
           commands={commandsBySession[sessionView.id]}
-          approvals={<ApprovalsPanel dataSource={dataSource} sessionId={sessionView.id} feed={feed} />}
           onBack={() => columns.back('convo')}
         />
       ) : (
@@ -2393,6 +2504,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
               </p>
             )}
           </div>
+          {offers}
         </main>
       )}
 
@@ -2437,7 +2549,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
               : undefined
           }
           discard={
-            // Discard drops a sandbox copy's changes; a direct session has none.
+            // Discard drops a copy's changes; a direct session has none.
             sessionView?.sandbox && sessionView?.workspace && dataSource.discardWorkspace
               ? () => dataSource.discardWorkspace!(sessionView.workspace!)
               : undefined
@@ -2447,7 +2559,7 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
             readPreview(previewSession, true);
           }}
           update={
-            // Update merges the person's folder into a sandbox copy; a direct
+            // Update merges the person's folder into the copy; a direct
             // session has no copy to update.
             sessionView?.sandbox && sessionView?.workspace && dataSource.updateWorkspace
               ? (mode?: 'merge') => dataSource.updateWorkspace!(sessionView.workspace!, mode)
@@ -2497,13 +2609,15 @@ export const App: React.FC<AppProps> = ({ dataSource: propDataSource, sourceLabe
 
       {newSession && canStart && (
         <NewSessionDialog
-          recentFolders={recentFoldersOf}
-          folderPaths={folderPaths}
           loadAgents={loadSaved}
           loadHarnesses={dataSource.getHarnesses ? loadHarnesses : undefined}
           onStart={startRun}
-          folders={folders}
-          machines={runners.runners ?? []}
+          folders={foldersRead.list ?? (foldersReading ? null : NO_FOLDERS)}
+          foldersReading={foldersReading}
+          folderPaths={pathOfFolder}
+          machines={runners.runners === undefined ? null : (runners.runners ?? [])}
+          machinesError={runners.error}
+          onRetryMachines={runners.reload}
           browseFolder={dataSource.browseFolder ? (machine, path) => dataSource.browseFolder!({ machine, path }) : undefined}
           makeFolder={dataSource.makeFolder ? (machine, path, name) => dataSource.makeFolder!({ machine, path, name }) : undefined}
           onClose={() => setNewSession(null)}

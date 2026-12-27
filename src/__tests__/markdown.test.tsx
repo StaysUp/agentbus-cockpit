@@ -90,6 +90,20 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('shows task-list status marks and leaves ordinary items alone', async () => {
+    const r = await md('- [x] **Done**\n- [ ] Next\n  - [X] Nested\n- [x]\n- [ ]\n- [ ]\n  Continued\n- [label] Ordinary\n- \\[x] Literal');
+    const marks = Array.from(r.container.querySelectorAll('.md-task-mark'));
+    expect(marks.map((mark) => [mark.getAttribute('aria-label'), !!mark.querySelector('svg')])).toEqual([
+      ['Completed task', true], ['Incomplete task', false], ['Completed task', true], ['Completed task', true],
+      ['Incomplete task', false], ['Incomplete task', false],
+    ]);
+    expect(r.container.querySelector('li strong')?.textContent).toBe('Done');
+    expect(r.container.textContent).toContain('[label] Ordinary');
+    expect(r.container.textContent).toContain('[x] Literal');
+    expect(r.container.textContent).toContain('Continued');
+    r.unmount();
+  });
+
   it('a year at the start of a line does not start a list inside a paragraph', async () => {
     const r = await md('It was\n2024. A good year.');
     expect(r.container.querySelector('ol')).toBeNull();
@@ -268,6 +282,54 @@ describe('Markdown: the agent reply in the chat', () => {
     }
   });
 
+  it('a backslash escape in a web link address is dropped, and an escaped parenthesis need not balance', async () => {
+    const r = await md(
+      '[wiki](https://en.wikipedia.org/wiki/Foo_\\(bar\\)) [open](https://e.com/a\\(b) [close](https://e.com/a\\)b) [angle](<https://e.com/a\\(b\\)>)',
+    );
+    const links = Array.from(r.container.querySelectorAll('a'));
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'https://en.wikipedia.org/wiki/Foo_(bar)',
+      'https://e.com/a(b',
+      'https://e.com/a)b',
+      'https://e.com/a(b)',
+    ]);
+    expect(r.container.textContent).toBe('wiki open close angle');
+    r.unmount();
+  });
+
+  it('a file link drops the escapes of a parenthesis pair, and keeps the backslashes of a Windows path', async () => {
+    const r = await md(
+      '[page](src/app/\\(shop\\)/page.tsx) [angle](<src/app/\\(shop\\)/page.tsx>) [win](src\\app\\page.tsx) [hidden](src\\.hidden\\a.ts) [group](src\\app\\(shop)\\page.tsx)',
+    );
+    const refs = Array.from(r.container.querySelectorAll('.md-file'));
+    expect(refs.map((f) => f.getAttribute('title'))).toEqual([
+      'src/app/(shop)/page.tsx',
+      'src/app/(shop)/page.tsx',
+      'src\\app\\page.tsx',
+      'src\\.hidden\\a.ts',
+      'src\\app\\(shop)\\page.tsx',
+    ]);
+    r.unmount();
+  });
+
+  it('a file link whose label is its own path shows the path once, escaped or not', async () => {
+    for (const [src, shown] of [
+      ['[src/app/\\(shop\\)/page.tsx](src/app/\\(shop\\)/page.tsx)', 'src/app/(shop)/page.tsx'],
+      ['[src/app/\\(shop\\)/page.tsx](<src/app/\\(shop\\)/page.tsx>)', 'src/app/(shop)/page.tsx'],
+      ['[src\\.hidden\\a.ts](src\\.hidden\\a.ts)', 'src\\.hidden\\a.ts'],
+    ]) {
+      const r = await md(src);
+      expect(r.container.textContent).toBe(shown);
+      r.unmount();
+    }
+  });
+
+  it('an address that is neither web nor local stays text when its punctuation is escaped', async () => {
+    const r = await md('[a](javascript\\:alert) [b](data\\:text/html,x) [c](\\/\\/evil.com)');
+    expect(r.container.querySelectorAll('a, .md-file')).toHaveLength(0);
+    r.unmount();
+  });
+
   it('a link inside a link text is not nested', async () => {
     const r = await md('[https://a.com](https://b.com)');
     const links = r.container.querySelectorAll('a');
@@ -333,6 +395,32 @@ describe('Markdown: the agent reply in the chat', () => {
     ]);
     expect(r.container.textContent).toBe('[https://example.com/docs] (see https://e.com/a_(b)) https://x.org/y…');
     r.unmount();
+  });
+
+  it('a bare url leaves out the sentence marks of other scripts at its end, and a "）" it did not open', async () => {
+    for (const mark of ['።', '፡፡', '፣', '،', '؟', '۔', '।', '。', '，', '！', '？', '）。']) {
+      const r = await md(`（https://example.com/docs${mark} https://example.com/a${mark}\nnext`);
+      expect(Array.from(r.container.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+        'https://example.com/docs',
+        'https://example.com/a',
+      ]);
+      expect(r.container.textContent).toBe(`（https://example.com/docs${mark} https://example.com/a${mark}next`);
+      r.unmount();
+    }
+  });
+
+  it('a bare url keeps such a mark inside it', async () => {
+    for (const url of [
+      'https://ja.wikipedia.org/wiki/モーニング娘。の楽曲一覧',
+      'https://zh.wikipedia.org/wiki/你好，李焕英',
+      'https://example.com/a?q=何？&x=1',
+      'https://example.com/東京（駅）',
+    ]) {
+      const r = await md(`${url}。`);
+      expect(r.container.querySelector('a')?.textContent).toBe(url);
+      expect(r.container.textContent).toBe(`${url}。`);
+      r.unmount();
+    }
   });
 
   it('a single newline is a line break, a blank line a new paragraph, and escapes keep marks', async () => {

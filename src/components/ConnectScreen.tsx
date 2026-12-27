@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Button } from './Controls';
+import { UnsentCards } from './UnsentCards';
 import { Notice, WithCode } from './Notice';
+import { Unsent } from '../data/unsent';
 import { PRODUCT } from '../words';
 import { useMedia } from '../columns';
 
@@ -18,6 +20,9 @@ interface ConnectScreenProps {
   onConnect: (address: string, token: string) => void;
   // Served by agentbus itself: say how to get a sign-in link.
   served?: boolean;
+  // The messages not sent when the last sign-in ended (data/unsent.ts).
+  unsent?: Unsent[];
+  onDismissUnsent?: (u: Unsent) => void;
 }
 
 export const ConnectScreen: React.FC<ConnectScreenProps> = ({
@@ -27,6 +32,8 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
   error,
   onConnect,
   served = false,
+  unsent = [],
+  onDismissUnsent,
 }) => {
   // The token lives only in this field until a check passes.
   const [token, setToken] = useState('');
@@ -86,6 +93,12 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
           </Button>
         </div>
       </form>
+      {unsent.length > 0 && (
+        <section className="connect unsent" aria-label="Not sent">
+          <p className="connect-hint">Sign in again in this tab to put back what you typed.</p>
+          <UnsentCards list={unsent} detail={(u) => (u.address === address ? undefined : u.address)} onDismiss={onDismissUnsent} />
+        </section>
+      )}
     </div>
   );
 };

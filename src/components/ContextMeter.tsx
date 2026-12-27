@@ -10,7 +10,7 @@ import { harnessName } from '../words';
 //
 // The mark is the CLI's own compaction point, named by the CLI, and marked
 // as its default setting where the harness publishes only that. It is not
-// AgentBus's history budget (Settings, Context), which is a different
+// AgentBus's history budget which is a different
 // measure: what AgentBus carries into a turn, not when the CLI compacts.
 // That budget gets its own mark, at the value the turn recorded when it
 // started. A turn that recorded none shows no budget mark, never today's

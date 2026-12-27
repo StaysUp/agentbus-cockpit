@@ -1,9 +1,9 @@
 import React from 'react';
-import { WorkspaceMode } from '../types';
 import { stateTone, stateWord, TurnState } from '../data/turnState';
 import type { Tone } from '../data/tree';
 import {
   ArrowDown,
+  Bot,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -12,30 +12,34 @@ import {
   CircleCheck,
   CircleDashed,
   CircleDot,
-  CirclePause,
   CircleStop,
   CircleX,
   Clock,
   Copy,
+  Cpu,
+  ExternalLink,
   FileDiff,
   Folder,
+  Info,
   LayoutGrid,
+  Library,
   KeyRound,
   Lock,
+  LogIn,
   Menu,
   MessageSquare,
   Monitor,
   Network,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Plug,
   Plus,
   Server,
-  Settings,
-  Shield,
   ShieldCheck,
-  ShieldLock,
-  ShieldOff,
+  Trash2,
+  Unplug,
   X,
 } from 'lucide-react';
 
@@ -52,6 +56,24 @@ export const BackIcon: React.FC = () => <ChevronLeft size={14} strokeWidth={2} a
 export const MenuIcon: React.FC = () => <Menu size={14} strokeWidth={1.9} aria-hidden="true" />;
 
 export const PencilIcon: React.FC = () => <Pencil size={12} strokeWidth={1.8} aria-hidden="true" />;
+
+// The three things a row can do besides the pencil: open a need's long how-to
+// in the right pane, add, and remove.
+export const InfoIcon: React.FC = () => <Info size={14} strokeWidth={1.8} aria-hidden="true" />;
+
+export const TrashIcon: React.FC = () => <Trash2 size={13} strokeWidth={1.8} aria-hidden="true" />;
+
+// OutsideIcon marks a link that leaves the cockpit.
+export const OutsideIcon: React.FC = () => <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />;
+
+// What a row is: a key by who holds it, and the kinds that have no mark.
+export const AgentIcon: React.FC = () => <Bot size={16} strokeWidth={1.7} aria-hidden="true" />;
+export const KeyIcon: React.FC = () => <KeyRound size={16} strokeWidth={1.7} aria-hidden="true" />;
+export const SignInIcon: React.FC = () => <LogIn size={16} strokeWidth={1.7} aria-hidden="true" />;
+export const ModelIcon: React.FC = () => <Cpu size={16} strokeWidth={1.7} aria-hidden="true" />;
+export const IntegrationIcon: React.FC = () => <Plug size={16} strokeWidth={1.7} aria-hidden="true" />;
+export const AppIcon: React.FC = () => <LayoutGrid size={16} strokeWidth={1.7} aria-hidden="true" />;
+export const MachineIcon: React.FC = () => <Server size={16} strokeWidth={1.7} aria-hidden="true" />;
 
 export const ArrowDownIcon: React.FC = () => <ArrowDown size={16} strokeWidth={2} aria-hidden="true" />;
 
@@ -72,30 +94,8 @@ export const TickIcon: React.FC = () => <Check size={13} strokeWidth={2.5} aria-
 
 export const CloseIcon: React.FC = () => <X size={16} strokeWidth={2.2} aria-hidden="true" />;
 
-// ShieldIcon marks a session that runs in a copy of the folder (Copy or Sandbox).
+// ShieldIcon marks a session that runs in a copy of the folder.
 export const ShieldIcon: React.FC = () => <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />;
-
-// An agent's mode as one small icon, in the status marks' style. One shield
-// family, read as permission levels: Direct, in the folder as it is, has
-// none (the shield struck through); Copy, behind the copy wall, a shield;
-// Sandbox, in a copy under the permission rules, a shield with a lock.
-// title is its hover text; the mode's name is its label.
-const MODE_ICON: Record<WorkspaceMode, React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: 'true' }>> = {
-  direct: ShieldOff,
-  copy: Shield,
-  sandbox: ShieldLock,
-};
-
-export const ModeIcon: React.FC<{ mode: WorkspaceMode; label: string; title?: string }> = ({ mode, label, title }) => {
-  const Icon = MODE_ICON[mode];
-  return (
-    <span className="s-icons">
-      <span className={`s-ic mode-ic ${mode}`} data-mode={mode} role="img" title={title || label} aria-label={label}>
-        <Icon size={13} strokeWidth={1.8} aria-hidden="true" />
-      </span>
-    </span>
-  );
-};
 
 // LockIcon marks an archived session, hidden from the list.
 export const LockIcon: React.FC = () => <Lock size={14} strokeWidth={1.8} aria-hidden="true" />;
@@ -111,10 +111,10 @@ export const MapIcon: React.FC = () => <Network size={14} strokeWidth={1.8} aria
 
 // Navigation icons for the left column's foot nav.
 export const CockpitNavIcon = Monitor;
-export const AppsNavIcon = LayoutGrid;
 export const MachinesNavIcon = Server;
-export const SecretsNavIcon = KeyRound;
-export const SettingsNavIcon = Settings;
+export const LibraryNavIcon = Library;
+export const KeysNavIcon = KeyRound;
+export const PackagesNavIcon = Package;
 export const FeedbackNavIcon = MessageSquare;
 
 export const CopyButton: React.FC<{ text: string; copiedLabel?: string }> = ({ text, copiedLabel }) => {
@@ -141,27 +141,55 @@ export const CopyButton: React.FC<{ text: string; copiedLabel?: string }> = ({ t
 };
 
 // What a copy session's shield says on hover.
-export const MODE_TIP: Record<'copy' | 'sandbox', string> = {
-  copy: 'Copy: runs in a copy of the folder; apply its changes when ready',
-  sandbox: 'Sandbox: runs in a copy of the folder, under your permission rules; apply its changes when ready',
+export const COPY_TIP = 'Copy: its edits land in a copy of the folder; apply them when ready';
+
+type Glyph = React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: 'true' }>;
+
+// What a row's status can be: a turn's state, with A2A's names, or what is
+// wrong with an agent, a key, an integration, a package or a machine.
+export type StatusState = TurnState | 'needs' | 'refused' | 'offline' | 'checking';
+
+// The one map from a state to its icon, its tone (the cockpit's ok, warn and
+// bad classes) and its words. There is no state for "all is well": then
+// nothing is drawn.
+const turn = (state: TurnState, Icon: Glyph) => ({ Icon, tone: stateTone(state), word: stateWord(state) });
+const STATUS: Record<StatusState, { Icon: Glyph; tone: string; word: string }> = {
+  submitted: turn('submitted', CircleDashed),
+  working: turn('working', CircleDot),
+  completed: turn('completed', CircleCheck),
+  failed: turn('failed', CircleX),
+  canceled: turn('canceled', CircleStop),
+  needs: { Icon: CircleAlert, tone: 'warn', word: 'Not ready' },
+  refused: { Icon: CircleX, tone: 'bad', word: 'Cannot be used' },
+  offline: { Icon: Unplug, tone: 'warn', word: 'Offline' },
+  checking: { Icon: CircleDashed, tone: '', word: 'Checking' },
 };
 
-// A turn's state as one small icon, with A2A's names. The word is only its
-// tooltip and label, so the mark stays quiet.
-const STATE_ICON: Record<TurnState, React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: 'true' }>> = {
-  submitted: CircleDashed,
-  working: CircleDot,
-  'waiting-for-approval': CirclePause,
-  completed: CircleCheck,
-  failed: CircleX,
-  canceled: CircleStop,
-};
-
-export const TurnStateIcon: React.FC<{ state: TurnState }> = ({ state }) => {
-  const Icon = STATE_ICON[state];
-  const word = stateWord(state);
+// Status is the one status mark: an icon in its tone, with the reason as its
+// hover text and its accessible name. Without a state it draws nothing. With
+// a reason it takes the keyboard's focus, which shows the reason too (app.css
+// .status-why). onOpen goes to where it is put right. It is a span, since it
+// may sit in a control.
+export const Status: React.FC<{ state?: StatusState; reason?: string; onOpen?: () => void }> = ({ state, reason, onOpen }) => {
+  if (!state) return null;
+  const { Icon, tone, word } = STATUS[state];
+  const words = reason || word;
+  const open = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onOpen?.();
+  };
   return (
-    <span className={`s-ic turn-state ${stateTone(state)}`} data-state={state} title={word} aria-label={word}>
+    <span
+      className={`s-ic turn-state ${tone}${reason ? ' status-why' : ''}${onOpen ? ' opens' : ''}`}
+      data-state={state}
+      title={words}
+      aria-label={words}
+      role={onOpen ? 'button' : 'img'}
+      tabIndex={reason || onOpen ? 0 : undefined}
+      onClick={onOpen && open}
+      onKeyDown={onOpen && ((e) => (e.key === 'Enter' || e.key === ' ') && open(e))}
+    >
       <Icon size={13} strokeWidth={1.8} aria-hidden="true" />
     </span>
   );
@@ -171,7 +199,7 @@ export const TurnStateIcon: React.FC<{ state: TurnState }> = ({ state }) => {
 // list card and the conversation header: the running dot (as today), the
 // latest turn's state, and a lock when it is archived, or a clock when it is
 // old. No mode: a session works the way its agent does, so the mode shows
-// once, on the agent's card (ModeIcon). Each has its own tooltip. Colour and size are
+// once, on the agent's row. Each has its own tooltip. Colour and size are
 // the muted tokens.
 export const SessionStatus: React.FC<{
   running?: boolean;
@@ -183,7 +211,7 @@ export const SessionStatus: React.FC<{
   // dot shows, "working" says nothing more and is left out.
   state?: TurnState;
   // What is under way, for the running dot (data/tree.ts doingLook): its
-  // colour (toneOf: green working, amber held for you, grey the rest) and its tooltip. With
+  // colour (toneOf: green working, grey the rest) and its tooltip. With
   // a tone the dot carries the state, so the state icon is left out.
   tone?: Tone;
   word?: string;
@@ -194,7 +222,7 @@ export const SessionStatus: React.FC<{
   return (
     <span className="s-icons">
       {running ? <i className={`live${tone ? ` ${tone}` : ''}`} role="img" title={label} aria-label={label} /> : null}
-      {shown ? <TurnStateIcon state={shown} /> : null}
+      {shown ? <Status state={shown} /> : null}
       {lock ? (
         <span className="s-ic s-lock" title={lock} aria-label={lock}>
           <LockIcon />

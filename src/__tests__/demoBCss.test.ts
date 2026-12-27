@@ -29,14 +29,11 @@ describe('the All agents row', () => {
   });
 });
 
-describe('1. an agent card’s name', () => {
-  it('takes the row up to the icon, cut with an ellipsis, in the name’s own type; the icon never shrinks', () => {
-    const name = '#agents .ag-t b > .ag-name';
-    expect(last(name, 'min-width')).toBe('0');
-    expect(last(name, 'white-space')).toBe('nowrap');
-    expect(last(name, 'text-overflow')).toBe('ellipsis');
-    expect(last(name, 'font-size')).toBe('inherit');
-    expect(last('#agents .pick.on .ag-t b > .ag-name', 'color')).toBe('inherit');
-    expect(last('#agents .ag-t b > .s-icons', 'flex')).toBe('none');
+describe('1. a row’s name', () => {
+  it('takes the row up to its status, cut with an ellipsis; the status never shrinks', () => {
+    expect(last('.row-name', 'min-width')).toBe('0');
+    expect(last('.row-name', 'white-space')).toBe('nowrap');
+    expect(last('.row-name', 'text-overflow')).toBe('ellipsis');
+    expect(last('.row-n > .s-icons', 'flex')).toBe('none');
   });
 });

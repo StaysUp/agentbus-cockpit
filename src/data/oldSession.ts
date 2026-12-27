@@ -1,9 +1,7 @@
 // Whether an idle session is old. AgentBus removes no idle session by itself
 // (his decision, 2026-12-23), so the Sessions list marks the old ones.
 
-// A session with no activity for this many days is old.
 export const OLD_AFTER_DAYS = 7;
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // What the mark of an old session says, by its last activity; null while it

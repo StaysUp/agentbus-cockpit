@@ -25,24 +25,30 @@ export function usageOf(
 
 // planOf is one tool's plan, one reading per window length, shortest first
 // (a window of unknown length stands alone, last), or undefined when there is
-// none. Of the newest readings of the runners control lists, each length
-// shows the one with the least left. A reading whose runner is not listed is
-// left out, and so is every reading that names a runner while the list is not
-// known (not read yet, or its read failed): nothing says it still holds.
+// none. Two runners may read one account or two, and not every tool names
+// its account. So a reading that is stale (below) gives way to a newer one of
+// its window, whichever runner read that; and of those left, each length
+// shows the one with the least left. A reading whose window has reset since is left out: it says nothing
+// about now. So is a reading whose runner is not listed, and every reading
+// that names a runner while the list is not known (not read yet, or its read
+// failed): nothing says it still holds.
 export function planOf(
   sub: SubscriptionState | undefined,
   runners: RunnerInfo[] | null | undefined,
   now: Date
 ): PlanReading[] | undefined {
   const listed = new Set(runners?.map((r) => r.id));
-  const current = (sub?.usage ?? []).filter((p) => !p.runner || listed.has(p.runner));
+  const current = (sub?.usage ?? []).filter((p) => (!p.runner || listed.has(p.runner)) && !isReset(p, now));
   // A reading with no number says nothing, so it replaces no known one.
   const newest = pick(current, (p) => JSON.stringify([p.runner, p.window]), (p, q) => {
     const known = percentLeft(p) !== undefined;
     if (known !== (percentLeft(q) !== undefined)) return known;
     return new Date(p.read_at).getTime() > new Date(q.read_at).getTime();
   });
-  const least = pick(newest, (p) => p.window_minutes || p.window, (p, q) => (leftNow(p, now) ?? Infinity) < (leftNow(q, now) ?? Infinity));
+  const newer = (p: PlanReading, q: PlanReading) =>
+    q.window === p.window && percentLeft(q) !== undefined && new Date(q.read_at).getTime() > new Date(p.read_at).getTime();
+  const holds = newest.filter((p) => !stale(p, now) || !newest.some((q) => newer(p, q)));
+  const least = pick(holds, (p) => p.window_minutes || p.window, (p, q) => (percentLeft(p) ?? Infinity) < (percentLeft(q) ?? Infinity));
   if (least.length === 0) return undefined;
   const len = (p: PlanReading) => p.window_minutes || Infinity;
   return least.sort((a, b) => len(a) - len(b));
@@ -96,33 +102,21 @@ export function when(d: Date, now: Date): string {
 // isReset says the reading's window has reset since it was read: its reset
 // time, which the vendor sent with it, has passed. What was used then no
 // longer counts; what was used since is not known until the next model reply
-// on the subscription brings a new reading.
+// on the subscription brings a new reading, so the old one is not shown.
 export function isReset(p: PlanReading, now: Date): boolean {
   return !!p.resets_at && new Date(p.resets_at).getTime() <= now.getTime();
 }
 
-// leftNow is what is left of the window as far as is known now: the
-// reading's own figure, or undefined when it is not known. Once the window
-// has reset, what was used since is not known until the next reading, so it
-// is unknown, not full.
-export function leftNow(p: PlanReading, now: Date): number | undefined {
-  return isReset(p, now) ? undefined : percentLeft(p);
-}
-
-// stale says the reading may no longer hold: its window reset since, or it
-// is older than a tenth of its window (an hour when the length is unknown).
+// stale says the reading may no longer hold: it is older than a tenth of its
+// window (an hour when the length is unknown).
 // No model call on the subscription since then would have updated it.
 export function stale(p: PlanReading, now: Date): boolean {
-  if (p.resets_at && new Date(p.resets_at).getTime() <= now.getTime()) return true;
   const span = (p.window_minutes || 600) * 60000;
   return now.getTime() - new Date(p.read_at).getTime() > span / 10;
 }
 
 // planLine is the line under the bar.
 export function planLine(p: PlanReading, now: Date): string {
-  if (isReset(p, now)) {
-    return `${windowLabel(p)} · reset at ${when(new Date(p.resets_at!), now)} · use since then shows after the next turn`;
-  }
   const parts = [windowLabel(p), leftWords(percentLeft(p))];
   if (p.resets_at && new Date(p.resets_at).getTime() > now.getTime()) parts.push(`resets ${when(new Date(p.resets_at), now)}`);
   if (stale(p, now)) parts.push(`as of ${when(new Date(p.read_at), now)}`);
@@ -142,7 +136,6 @@ export function shortLabel(p: PlanReading): string {
 // "5h · 62% left · 14:20", the time being when it resets. The full words,
 // "as of" included, are its tooltip (planLine).
 export function shortLine(p: PlanReading, now: Date): string {
-  if (isReset(p, now)) return `${shortLabel(p)} · reset at ${when(new Date(p.resets_at!), now)}`;
   const parts = [shortLabel(p), leftWords(percentLeft(p))];
   if (p.resets_at && new Date(p.resets_at).getTime() > now.getTime()) parts.push(when(new Date(p.resets_at), now));
   return parts.join(' · ');
@@ -152,13 +145,13 @@ export const PlanUsage: React.FC<{ usage: PlanReading[] | undefined; now?: Date 
   if (!usage || usage.length === 0) return null;
   const shortest = usage[0];
   const longest = usage[usage.length - 1];
-  const left = leftNow(longest, now);
+  const left = percentLeft(longest);
   const words = planLine(longest, now);
   // The bar's colour is the tightest known limit as it stands now: red at 5%
   // left or less in any window, yellow at 20% or less. A window whose use is
-  // not known (no number, or reset since its reading) does not count. A bar
+  // not known (no number) does not count. A bar
   // whose own window is not known shows no fill and says "unknown".
-  const known = usage.map((p) => leftNow(p, now)).filter((n): n is number => n !== undefined);
+  const known = usage.map(percentLeft).filter((n): n is number => n !== undefined);
   const least = known.length > 0 ? Math.min(...known) : undefined;
   const tone = least === undefined ? '' : least <= 5 ? ' out' : least <= 20 ? ' low' : '';
   return (

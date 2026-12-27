@@ -90,7 +90,7 @@ describe('RightPanel collapse', () => {
     expect(open()).toBe(0);
     await click(r.container.querySelector('#d-body tr.ev'));
     expect(open()).toBe(1);
-    await click(r.container.querySelector('#d-body tr.ev.sel'));
+    await click(r.container.querySelector('#d-body tr.ev.on'));
     expect(open()).toBe(0);
     await act(async () => rerender!());
     expect(open()).toBe(0);
@@ -115,7 +115,7 @@ describe('RightPanel ledger rows', () => {
   it('R3#3 a model row opened through its reply collapses on one click', async () => {
     const r = await openedThrough('Model calls', (t) => t.detail!.modelCalls[0].responded!.id);
     expect(r.container.querySelectorAll('#d-body tr.ev-open')).toHaveLength(1);
-    await click(r.container.querySelector('#d-body tr.ev.sel'));
+    await click(r.container.querySelector('#d-body tr.ev.on'));
     expect(r.container.querySelectorAll('#d-body tr.ev-open')).toHaveLength(0);
     r.unmount();
   });
@@ -381,7 +381,9 @@ describe('the session card', () => {
     expect(on.tagName).toBe('DIV');
     expect(on.querySelector('.s-id code')!.textContent).toBe('a');
     expect(on.querySelector('.s-id button.copy')).not.toBeNull();
-    const other = r.container.querySelector('button.sess')!;
+    // Both look like rows to pick, and the selected one like the one picked.
+    expect(r.container.querySelector('.sess.on')!.classList.contains('pick')).toBe(true);
+    const other = r.container.querySelector('.sess:not(.on)')!;
     expect(other.querySelector('.s-id')).toBeNull();
     expect(other.querySelector('.s-m')!.textContent).toMatch(/^1\.2k tokens · \d+ days? ago$/);
     expect(other.querySelector('.s-m')!.getAttribute('title')).toMatch(/^2 turns · last active /);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The status is the turn's state, with A2A's names (his decision, 2026-12-08):
-// submitted, working, waiting-for-approval, completed, failed, canceled. Only
+// submitted, working, completed, failed, canceled. Only
 // AgentBus sets them (his call, 10:25: there is no input-required). Session
 // rows carry the latest turn's state, for display only.
 // 1. The status icons show the latest turn's state; the word is in the tooltip.
@@ -73,9 +73,9 @@ const header = (c: HTMLElement) => c.querySelector('#c-head .turn-state');
 
 describe('1. the status icons show the latest turn’s state', () => {
   it('a row’s state shows in the list and the header, its word only in the tooltip, and moves when the row is read again', async () => {
-    let state = 'waiting-for-approval';
+    let state = 'working';
     const { r, push } = await app(() => ({ state }));
-    await until(() => listed(r.container)?.getAttribute('title') === 'waiting for approval' && header(r.container)?.getAttribute('title') === 'waiting for approval', 'the first state');
+    await until(() => listed(r.container)?.getAttribute('title') === 'working' && header(r.container)?.getAttribute('title') === 'working', 'the first state');
     expect(listed(r.container)!.textContent).toBe('');
     // The latest turn ends: the rows are read again, with its new state.
     state = 'completed';
@@ -101,7 +101,7 @@ describe('1. the status icons show the latest turn’s state', () => {
 
   it('every state has its own icon and word', async () => {
     const words = TURN_STATES.map((s) => STATE[s]);
-    expect(words).toEqual(['submitted', 'working', 'waiting for approval', 'completed', 'failed', 'canceled']);
+    expect(words).toEqual(['submitted', 'working', 'completed', 'failed', 'canceled']);
     expect(TURN_STATES as readonly string[]).not.toContain('input-required');
   });
 });
@@ -109,10 +109,9 @@ describe('1. the status icons show the latest turn’s state', () => {
 describe('2. turn views use the new names', () => {
   it('the turn and queue labels say submitted, working, completed, canceled', () => {
     const t = (state: string) => ({ id: 't', session: 's', agent: 'claude', folder: '', state }) as ApiTurn;
-    expect(['submitted', 'working', 'waiting-for-approval', 'completed', 'failed', 'canceled'].map((s) => outcome(t(s)).label)).toEqual([
+    expect(['submitted', 'working', 'completed', 'failed', 'canceled'].map((s) => outcome(t(s)).label)).toEqual([
       'submitted',
       'working',
-      'waiting for approval',
       'completed',
       'failed',
       'canceled',
@@ -145,15 +144,15 @@ describe('3. nothing reads the session status', () => {
       row('chief'),
       // A status that says working, but no turn of it is at work: not listed.
       row('b', { status: 'working', origin: { kind: 'asked', session: 'chief', turn: 'T1' } }),
-      // A turn held by an Ask rule is at work: listed, with its state.
+      // Its turn is at work, held for a person before 0.7.4: listed, as working.
       row('r', { origin: { kind: 'asked', session: 'chief', turn: 'T1' } }),
     ];
     const turns = [
       { id: 'B1', session: 'b', agent: 'claude', folder: '/w', state: 'completed' },
-      { id: 'R1', session: 'r', agent: 'codex', folder: '/w', state: 'waiting-for-approval' },
+      { id: 'R1', session: 'r', agent: 'codex', folder: '/w', state: 'waiting-for-approval' as never },
     ] as ApiTurn[];
     const waits = runningAsks(workTree(sessions, (s) => turns.filter((t) => t.session === s)), 'chief');
-    expect(waits.map((w) => [w.id, w.doing])).toEqual([['r', 'waiting-for-approval']]);
+    expect(waits.map((w) => [w.id, w.doing])).toEqual([['r', 'working']]);
   });
 });
 

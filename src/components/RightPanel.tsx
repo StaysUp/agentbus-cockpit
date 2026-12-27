@@ -17,7 +17,7 @@ import {
 } from '../utils/format';
 import { Markdown } from './Markdown';
 import { Loading } from './Notice';
-import { Session, STATE } from '../words';
+import { NO_FOLDER, Session, STATE } from '../words';
 import { Cost } from './Cost';
 import { CallPanel, CallTab } from './CallPanel';
 import { LoadContext } from './ContextTab';
@@ -27,6 +27,7 @@ import { ToolsTab } from './ToolsTab';
 import { formatElapsed, liveStatus, toolResult } from '../data/liveStatus';
 import { useNow } from '../utils/useNow';
 import { SessionPanel } from './SessionPanel';
+import { promptLabel } from '../data/notice';
 import { folderLabel, useFolders } from '../data/folders';
 import { TurnChangesTab } from './Changes';
 import { ContextView } from './ContextView';
@@ -192,7 +193,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   openRow,
   setOpenRow,
   live,
-  loadDiff,
+  loadDiff: readDiff,
   loadChanges,
   loadTurnContext,
   loadSessionContext,
@@ -267,12 +268,16 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   // its latest run's, so it is not offered for an earlier turn.
   // The name shown: the folder's, when the service lists its reference.
   // Tool paths are shortened by the path the turn ran in (turn.folder).
-  const folder = folderLabel(turn.folder, turn.folderRef, folders);
+  // A session with no folder has its scratch there, which is not shown.
+  const folder = session?.noFolder ? NO_FOLDER : folderLabel(turn.folder, turn.folderRef, folders);
+  const prompt = promptLabel(turn);
 
   // How the turn continued, from its turn.started: the chat no longer shows it.
   const continued = continuedLine(turn.detail, session?.turnsList ?? []);
 
   const hasContext = !!loadTurnContext && !!loadSessionContext;
+  // With no folder there is nothing to change, so no Changes tab.
+  const loadDiff = session?.noFolder ? undefined : readDiff;
   let baseTabs = loadDiff ? TURN_TABS : TURN_TABS.filter(([k]) => k !== 'changes');
   if (!hasContext) baseTabs = baseTabs.filter(([k]) => k !== 'context');
   const tabs = baseTabs;
@@ -287,7 +292,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           Turn {turn.turnNumber} of {totalTurns}
         </span>
         <span className="ch-sub ph-t">
-          {turn.prompt.length > 50 || turn.promptTruncated ? `${clip(turn.prompt, 50)}…` : turn.prompt}
+          {prompt.length > 50 || (prompt === turn.prompt && turn.promptTruncated) ? `${clip(prompt, 50)}…` : prompt}
         </span>
       </PanelHead>
 
@@ -363,7 +368,15 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
     onSelectEvent?.(next);
   };
 
-  const renderEventSummary = (e: CockpitEvent) => {
+  // Use the turn's pairs: a result can arrive in a later exchange.
+  const toolFailures = new Map<CockpitEvent, boolean>();
+  if (tab === 'events') {
+    for (const { requested, completed } of detail.toolCalls) {
+      if (completed) toolFailures.set(completed, toolResult(requested, completed).failed);
+    }
+  }
+
+  const renderEventSummary = (e: CockpitEvent, toolError?: boolean) => {
     switch (e.kind) {
       case 'turn.started':
         return <span>{STATE.starting}</span>;
@@ -387,14 +400,16 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             <code>{e.tool_name}</code> {toolInputSummary(e.tool_input, 80)}
           </span>
         );
-      case 'tool.completed':
+      case 'tool.completed': {
+        const state = { tool_error: toolError };
         return (
           <span>
-            <span className={toolStateClass(e)}>{toolStateLabel(e)}</span>
+            <span className={toolStateClass(state)}>{toolStateLabel(state)}</span>
             {' · '}
             {clip(e.tool_output || '', 80).replace(/\n/g, ' ')}
           </span>
         );
+      }
       case 'turn.completed':
         return (
           <span className="ok">{e.outcome || STATE.completed}</span>
@@ -652,13 +667,13 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             <tbody>
               {detail.events.map((e) => {
                 const isOpen = expandedEventId === e.id;
-                const isDenied = e.tool_error;
+                const isDenied = toolFailures.get(e) ?? e.tool_error;
                 const time = formatTime(e.time);
                 const label = e.tool_name ? `${e.kind} ${e.tool_name}` : e.kind;
                 return (
                   <React.Fragment key={e.id}>
                     <tr
-                      className={`ev ${isOpen ? 'sel' : ''} ${isDenied ? 'denied' : ''}`}
+                      className={`ev pick ${isOpen ? 'on' : ''} ${isDenied ? 'denied' : ''}`}
                       onClick={() => toggleEventDetail(e.id)}
                     >
                       <td className="c">
@@ -679,7 +694,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                       <td>
                         <code className="ty">{e.kind}</code>
                       </td>
-                      <td className="sm">{renderEventSummary(e)}</td>
+                      <td className="sm">{renderEventSummary(e, isDenied)}</td>
                       <td className="r">{renderEventDuration(e)}</td>
                     </tr>
                     {isOpen && (
@@ -722,7 +737,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                   return (
                     <React.Fragment key={req.id}>
                       <tr
-                        className={`ev ${isOpen ? 'sel' : ''}`}
+                        className={`ev pick ${isOpen ? 'on' : ''}`}
                         onClick={() => toggleEventDetail(req.id, isOpen)}
                       >
                         <td className="c">

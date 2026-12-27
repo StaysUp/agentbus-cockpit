@@ -31,10 +31,15 @@ const removed = (machine: string, r: Record<string, unknown>, o: Partial<Cockpit
 // A service with these archive events; mode copy unless told.
 async function open(opts: { events?: CockpitEvent[]; row?: Partial<SessionSummary>; extra?: Partial<DataSource> } = {}) {
   let events = opts.events ?? [];
-  const archiveSession = vi.fn(async (_id: string, _on: boolean) => 'ok' as const);
+  // The service's own word, which its list says.
+  let stored: boolean | undefined;
+  const archiveSession = vi.fn(async (_id: string, on: boolean) => {
+    stored = on || undefined;
+    return 'ok' as const;
+  });
   const getArchiveEvents = vi.fn(async (_id: string) => events);
   const base = liveReplay(finished);
-  const rows = async () => (await base.source.getSessions()).map((s) => ({ ...s, sandbox: true, mode: 'copy' as const, last: LAST, ...opts.row }));
+  const rows = async () => (await base.source.getSessions()).map((s) => ({ ...s, sandbox: true, mode: 'copy' as const, last: LAST, archived: stored, ...opts.row }));
   const lr = liveReplay(finished, {
     getSessions: rows,
     archiveSession,
@@ -59,6 +64,8 @@ async function open(opts: { events?: CockpitEvent[]; row?: Partial<SessionSummar
     c,
     archiveSession,
     getArchiveEvents,
+    // A message brought it back.
+    broughtBack: () => void (stored = undefined),
     // The stream starts over from a new snapshot of the rows.
     restart: () => act(() => restart()),
     set: (e: CockpitEvent[]) => void (events = e),
@@ -74,15 +81,13 @@ afterEach(() => {
 });
 
 describe('Archive, where it removes files', () => {
-  it('says what it does in one sentence, true when the copy is shared too, and asks once before it runs', async () => {
+  it('says what goes and how it comes back, and asks once before it runs', async () => {
     const s = await open();
     await click(s.btn());
     await flush();
     expect(s.archiveSession).not.toHaveBeenCalled();
     const line = s.ask()!.querySelector('.nd-note')!.textContent!;
-    expect(line).toBe("This removes the session's own home, and its copy unless another open session shares it, from every machine; its history stays.");
-    // Nothing about work that is not applied (the owner's ruling, 12-22).
-    expect(s.ask()!.textContent).not.toMatch(/appl/i);
+    expect(line).toBe('It leaves the list, and work in its copy that was not applied is lost, unless another open session shares the copy. To bring it back, unarchive it.');
     await click(s.ask()!.querySelector('.confirm-go'));
     await flush();
     expect(s.archiveSession.mock.calls).toEqual([['c1', true]]);
@@ -111,12 +116,12 @@ describe('Archive, where it removes files', () => {
     s.r.unmount();
   });
 
-  it('a Direct session has no copy but may have a home, and the sentence says so', async () => {
+  it('a Direct session has no copy, so nothing is said of one', async () => {
     const s = await open({ row: { sandbox: false, mode: 'direct' } });
     await click(s.btn());
     await flush();
-    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(archiveLine(true));
-    expect(archiveLine(true)).toBe("This removes the session's own home, if it has one, from every machine; its history stays.");
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(archiveLine('direct'));
+    expect(archiveLine('direct')).toBe('It leaves the list. To bring it back, unarchive it.');
     s.r.unmount();
   });
 
@@ -202,6 +207,7 @@ describe('An archived session', () => {
   it('a message that brings it back (session.archived, archived false) undoes the click', async () => {
     const s = await openArchived([archived()]);
     expect(s.btn().textContent).toBe('Unarchive');
+    s.broughtBack();
     await act(async () => s.push(ev({ seq: 20, session: 'c1', kind: 'session.archived', archive_why: 'message' })));
     await until(() => s.btn().textContent === 'Archive', 'the session back');
     expect(s.note()).toBeNull();
@@ -212,6 +218,7 @@ describe('An archived session', () => {
     const s = await openArchived([archived()]);
     expect(s.btn().textContent).toBe('Unarchive');
     // No session.archived is heard: the new snapshot alone says it is back.
+    s.broughtBack();
     await s.restart();
     await flush();
     expect(s.btn().textContent).toBe('Archive');
@@ -296,20 +303,17 @@ describe('what the service says', () => {
 
 describe('Remove an agent', () => {
   const agent = (home?: string) => ({ id: 'a_1', name: 'Ann', harness: 'claude', access: 'subscription', home }) as unknown as SavedAgent;
-  async function line(home: string | undefined, removesHome: boolean) {
-    const r = await render(
-      <AgentsColumn agents={[agent(home)]} selectedAgentId="a_1" onSelectAgent={() => {}} onRemoveAgent={async () => {}} removesHome={removesHome} />
-    );
-    await click(r.container.querySelector('.ag-remove'));
-    const said = r.container.querySelector('.ag-remove-ask .nd-note')!.textContent;
+  async function line(home?: string) {
+    const r = await render(<AgentsColumn foot={{ nav: {} }} agents={[agent(home)]} onRemoveAgent={async () => {}} />);
+    await click(r.container.querySelector('.act-remove'));
+    const said = [...r.container.querySelectorAll('.ag-remove-ask .nd-note p')].map((p) => p.textContent);
     r.unmount();
     return said;
   }
 
-  it('says that its own home goes too, only when it has one and the service removes it', async () => {
-    const plain = 'Its sessions stay. You can add the agent again.';
-    expect(await line('agent', true)).toBe('Its sessions stay. Its own home is removed from every machine. You can add the agent again.');
-    expect(await line('person', true)).toBe(plain);
-    expect(await line('agent', false)).toBe(plain);
+  it('says what goes and that it cannot be undone, and speaks of a home only when it has its own', async () => {
+    const undone = 'This cannot be undone.';
+    expect(await line('agent')).toEqual(['This removes its key and its own home, and its sessions take no more turns; their history stays.', undone]);
+    expect(await line('person')).toEqual(['This removes its key, and its sessions take no more turns; their history stays.', undone]);
   });
 });

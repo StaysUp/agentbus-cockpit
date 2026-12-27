@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { composing } from '../utils/composing';
 import { CANCEL } from '../words';
 import { Button } from './Controls';
 import { Notice } from './Notice';
@@ -60,7 +61,7 @@ export const Dialog: React.FC<DialogProps> = ({ title, label, onClose, busy = fa
     // its menu first and marks the key) and before the cockpit's handler on
     // window, which leaves a marked key alone.
     const onKey = (e: KeyboardEvent) => {
-      if (stack[stack.length - 1] !== id) return;
+      if (stack[stack.length - 1] !== id || composing(e)) return;
       if (e.key === 'Escape') {
         if (e.defaultPrevented) return;
         e.preventDefault();
@@ -138,6 +139,25 @@ export const Dialog: React.FC<DialogProps> = ({ title, label, onClose, busy = fa
         )}
       </div>
     </Ctx.Provider>
+  );
+};
+
+// The fields of a dialog that makes something: they scroll between its title and
+// its buttons, with a hairline above the buttons while there is more below.
+export const DialogBody: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const end = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    if (!end.current || typeof IntersectionObserver === 'undefined') return;
+    const o = new IntersectionObserver((seen) => setMore(!seen[seen.length - 1].isIntersecting), { root: end.current.parentElement });
+    o.observe(end.current);
+    return () => o.disconnect();
+  }, []);
+  return (
+    <div className={`nd-scroll${more ? ' more' : ''}`}>
+      {children}
+      <div ref={end} className="nd-end" aria-hidden="true" />
+    </div>
   );
 };
 

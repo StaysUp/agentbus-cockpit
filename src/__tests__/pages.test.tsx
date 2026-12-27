@@ -6,12 +6,12 @@ import { AgentsColumn } from '../components/AgentsColumn';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { useRunners } from '../components/RunnersList';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { pageOf, tabOf } from '../page';
+import { pageOf } from '../page';
 import { ApiTurn } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { versionLabel } from '../utils/format';
 import { RunnerInfo, SavedAgent } from '../types';
-import { ev, flush, jsonl, MachinesView, render } from './helpers';
+import { ev, factsOf, flush, jsonl, MachinesView, render, folderNames, openFolders } from './helpers';
 
 // The rows below are timed from now, and read as "3 min ago": the date stands
 // still from here on, so they read the same however slow the run.
@@ -54,37 +54,32 @@ afterEach(() => {
 
 describe('the pages', () => {
   it('names a page by its path, and any other path is the cockpit', () => {
-    // Machines is its own page; the old Runners address opens it.
+    // Machines is its own page; no old address is kept.
     expect(pageOf('/machines')).toBe('machines');
-    expect(pageOf('/runners')).toBe('machines');
-    expect(pageOf('/settings/')).toBe('settings');
-    // Machines is no Settings tab.
-    expect(tabOf('#machines')).toBe('agents');
-    expect(tabOf('')).toBe('agents');
-    expect(tabOf('#runners')).toBe('agents');
+    expect(pageOf('/runners')).toBe('cockpit');
+    // Settings is gone: a bookmark to it opens the cockpit.
+    expect(pageOf('/settings')).toBe('cockpit');
     expect(pageOf('/')).toBe('cockpit');
     expect(pageOf('/sessions/x')).toBe('cockpit');
   });
 });
 
 describe('the machines on the Machines tab', () => {
-  it('shows each machine with a dot, when it was last seen, and the CLIs logged in', async () => {
+  it('shows each machine with the CLIs logged in, and what is wrong with one only when something is', async () => {
     const list: RunnerInfo[] = [
       { ...runners[0], harnesses: [{ name: 'claude', found: true, version: '2.1.319', login: 'yes' }, { name: 'codex', found: true, login: 'no' }] },
       runners[1],
       runners[2],
     ];
     const r = await render(<MachinesView runners={list} error={null} />);
-    const rows = Array.from(r.container.querySelectorAll('[aria-label="Machines"] tbody tr'));
+    const rows = Array.from(r.container.querySelectorAll('[aria-label="Machines"] [data-runner]'));
     expect(rows.map((x) => x.getAttribute('data-runner'))).toEqual(['run_a', 'run_b', 'run_c']);
-    expect(rows[0].querySelector('.rn-dot.online')).not.toBeNull();
-    expect(rows[0].textContent).toContain('online');
+    expect(rows[0].querySelector('[data-state]')).toBeNull();
+    expect(rows[0].textContent).not.toContain('online');
     expect(rows[0].textContent).toContain('Claude Code');
     expect(rows[0].textContent).not.toContain('Codex');
     expect(rows[1].textContent).toContain('connector');
-    expect(rows[2].querySelector('.rn-dot.offline')).not.toBeNull();
-    expect(rows[2].textContent).toContain('3 min ago');
-    expect(rows[2].textContent).toContain('none');
+    expect(rows[2].querySelector('[data-state="offline"]')!.getAttribute('aria-label')).toBe('Offline, last seen 3 min ago');
     r.unmount();
   });
 
@@ -132,7 +127,7 @@ describe('turns at once on each machine row', () => {
     const row = r.container.querySelector('[data-runner="run_a"]')!;
     expect((row.querySelector('input[aria-label="Turns at once on mac"]') as HTMLInputElement).value).toBe('5');
     expect(row.textContent).not.toContain('(default)');
-    const cells = [...row.querySelectorAll('td')].map((x) => x.textContent);
+    const cells = [...row.querySelectorAll('.row-d')].map((x) => x.textContent);
     expect(cells.slice(-2)).toEqual(['2', '1']);
     // Nothing typed: no Save, and no Default (it is the default).
     expect([...row.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['mac']);
@@ -147,6 +142,9 @@ describe('turns at once on each machine row', () => {
     expect(r.container.querySelector('[data-runner="run_a"] .form-error')!.textContent).toBe('1 to 64.');
     expect((r.container.querySelector('.rn-atonce-save') as HTMLButtonElement).disabled).toBe(true);
     await type(input, '12');
+    // The Enter that ends an input method's text is not a save.
+    await act(async () => void input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true })));
+    expect(set).not.toHaveBeenCalled();
     await click(r.container.querySelector('.rn-atonce-save'));
     await flush();
     expect(set).toHaveBeenCalledWith('run_a', 12);
@@ -205,13 +203,12 @@ describe('the picked machine', () => {
   };
   const turn = (t: Partial<ApiTurn>): ApiTurn => ({ id: 't', session: 's', agent: 'claude', folder: '', prompt: '', state: 'submitted', ...t });
 
-  it('shows the first machine, and another on a click, with only what it reported', async () => {
+  it('shows the picked machine, and another on a click, with only what it reported', async () => {
     const r = await render(<MachinesView runners={[full, runners[1], runners[2]]} error={null} />);
     const side = () => r.container.querySelector('.pg-side')!;
-    expect(r.container.querySelector('[aria-label="Machines"] tr.sel')!.getAttribute('data-runner')).toBe('run_a');
+    expect(r.container.querySelector('[aria-label="Machines"] .row.on')!.getAttribute('data-runner')).toBe('run_a');
     expect(side().querySelector('.colhead')!.textContent).toBe('macmachine');
     const t = side().textContent!;
-    expect(t).toContain('online');
     // Each CLI by its product name, with its login and why it is unknown.
     const cli = (h: string) => side().querySelector(`.rn-harnesses [data-harness="${h}"]`)!.textContent!;
     expect(cli('claude')).toContain('Claude Code');
@@ -222,11 +219,11 @@ describe('the picked machine', () => {
     expect(side().querySelector('.rn-harnesses tr.off')!.textContent).toContain('Antigravity');
     expect(side().querySelector('.rn-harnesses tr.off')!.textContent).toContain('not installed');
     // The copy method, read only.
-    expect(side().querySelector('[data-key="copies.overlay"]')!.textContent).toBe('Overlay copiesno · no overlay support on this filesystem');
+    expect(factsOf(side()).get('Overlay copies')!.textContent).toBe('no · no overlay support on this filesystem');
     expect(t).toContain('darwin arm64');
     expect(t).toContain('gpu');
     // A connector has no CLIs; an offline machine says when it was last seen.
-    await click(r.container.querySelector('[data-runner="run_b"] .rn-name'));
+    await click(r.container.querySelector('[data-runner="run_b"] .row-name'));
     expect(side().querySelector('.colhead')!.textContent).toBe('macconnector');
     expect(side().querySelector('.rn-harnesses')).toBeNull();
     expect(side().textContent).toContain('takes no work.');
@@ -262,40 +259,30 @@ describe('the picked machine', () => {
       { ref: 'fld_0000000000000001', name: 'app', used: new Date().toISOString(), missing: false },
       { ref: 'fld_0000000000000004', name: 'gone', used: new Date().toISOString(), missing: true },
     ];
-    const paths = new Map([
-      ['fld_0000000000000001', '/w/app'],
-      ['fld_0000000000000004', '/w/gone'],
-    ]);
-    // Offered neither as a recent path nor, with no recent path, as a listed folder.
-    for (const recent of [['/w/gone', '/w/app'], []]) {
-      const r = await render(
-        <NewSessionDialog
-          loadAgents={async () => [{ id: 'claude', name: 'Claude Code', harness: 'claude' } as SavedAgent]}
-          folders={folders}
-          folderPaths={paths}
-          recentFolders={() => recent}
-          onStart={async () => {}}
-          onClose={() => {}}
-        />
-      );
-      await flush();
-      const picks = [...r.container.querySelectorAll('.nd-recent button')].map((b) => b.textContent);
-      expect(picks.some((t) => t?.includes('app'))).toBe(true);
-      expect(picks.some((t) => t?.includes('gone'))).toBe(false);
-      r.unmount();
-    }
+    const r = await render(
+      <NewSessionDialog
+        loadAgents={async () => [{ id: 'claude', name: 'Claude Code', harness: 'claude' } as SavedAgent]}
+        folders={folders}
+        onStart={async () => {}}
+        onClose={() => {}}
+      />
+    );
+    await flush();
+    await openFolders(r.container);
+    expect(folderNames()).toEqual(['app']);
+    r.unmount();
   });
 
   it('says a machine runs an older AgentBus', async () => {
     const r = await render(<MachinesView runners={[{ ...full, older_protocol: 10 }]} error={null} />);
-    expect(r.container.querySelector('[data-runner="run_a"]')!.textContent).toContain('runs an older AgentBus');
+    expect(r.container.querySelector('[data-runner="run_a"] [data-state]')!.getAttribute('aria-label')).toContain('runs an older AgentBus');
     expect(r.container.querySelector('.pg-side')!.textContent).toContain('This machine runs an older AgentBus. It takes no work until it is updated there.');
   });
 
   it('shows the machine a session names, with no boilerplate about what a runner is', async () => {
     const r = await render(<MachinesView runners={[{ ...full, machine: 'con_8a7b6c5d4e3f2a10' }]} error={null} />);
-    const machine = [...r.container.querySelectorAll('.pg-side .pg-kv tr')].find((x) => x.textContent!.startsWith('Machine'))!;
-    expect(machine.textContent).toBe('Machinecon_8a7b6c5d4e3f2a10');
+    const machine = factsOf(r.container.querySelector('.pg-side')!).get('Machine')!;
+    expect(machine.textContent).toBe('con_8a7b6c5d4e3f2a10');
     expect(r.container.textContent).not.toContain('One runner per machine.');
     expect(r.container.textContent).not.toContain("This machine's one program");
     expect(r.container.textContent).not.toContain('A connector owns');
@@ -377,29 +364,24 @@ describe('the AgentBus card', () => {
   });
 
   it('shows no version when the source has none', async () => {
-    const a = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
+    const a = await render(<AgentsColumn foot={{ nav: {} }} agents={[]} />);
     expect(a.container.querySelector('.bc-v')).toBeNull();
   });
 });
 
 describe('the links at the foot of the Agents column', () => {
-  it('shows Machines and Settings only when the source has them, and no Runners row', async () => {
-    const onSettings = vi.fn();
+  it('shows Machines only when the source has them, and no Runners row', async () => {
     const onMachines = vi.fn();
-    const a = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} onMachines={onMachines} onSettings={onSettings} />);
+    const a = await render(<AgentsColumn foot={{ nav: { machines: onMachines } }} agents={[]} />);
     expect(link(a.container, 'Runners')).toBeUndefined();
-    expect([...a.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Machines', 'Settings', 'Feedback']);
+    expect([...a.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Machines', 'Feedback']);
     const machinesLink = link(a.container, 'Machines')!;
     expect(machinesLink.getAttribute('href')).toBe('/machines');
     await click(machinesLink);
     expect(onMachines).toHaveBeenCalledTimes(1);
-    const settingsLink = link(a.container, 'Settings')!;
-    expect(settingsLink.getAttribute('href')).toBe('/settings');
-    await click(settingsLink);
-    expect(onSettings).toHaveBeenCalledTimes(1);
     a.unmount();
-    const b = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} />);
-    expect(link(b.container, 'Settings')).toBeUndefined();
+    const b = await render(<AgentsColumn foot={{ nav: {} }} agents={[]} />);
+    expect(link(b.container, 'Machines')).toBeUndefined();
     // The current page's row stays, marked; Feedback is the one link every cockpit has.
     expect([...b.container.querySelectorAll('.side-links .side-link')].map((x) => x.textContent)).toEqual(['Cockpit', 'Feedback']);
     const here = b.container.querySelector('.side-links [aria-current="page"]')!;
@@ -408,56 +390,32 @@ describe('the links at the foot of the Agents column', () => {
   });
 
   it('leaves a click with a modifier key to the browser', async () => {
-    const onSettings = vi.fn();
-    const a = await render(<AgentsColumn agents={[]} selectedAgentId={null} onSelectAgent={() => {}} onSettings={onSettings} />);
+    const onMachines = vi.fn();
+    const a = await render(<AgentsColumn foot={{ nav: { machines: onMachines } }} agents={[]} />);
     const ev = new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true });
     // The browser would open a new tab; jsdom cannot, so the test stops it here.
     const stop = (e: Event) => e.preventDefault();
     document.addEventListener('click', stop);
-    link(a.container, 'Settings')!.dispatchEvent(ev);
+    link(a.container, 'Machines')!.dispatchEvent(ev);
     document.removeEventListener('click', stop);
-    expect(onSettings).not.toHaveBeenCalled();
+    expect(onMachines).not.toHaveBeenCalled();
     expect(ev.defaultPrevented).toBe(true);
   });
 });
 
 describe('the Machines page in the app', () => {
-  // A source with runners and the settings routes, the policy in memory.
   const source = () => {
-    const tagged = <T,>(value: T) => ({ value, etag: '"1"' });
     return Object.assign(new ReplayDataSource(jsonl([ev({ seq: 1, session: 'st', kind: 'session.registered', agent: 'claude', folder: '/w' })])), {
       listRunners: vi.fn(async () => runners.map((r) => ({ ...r, capacity: 4, capacity_set: false }))),
       setTurnsAtOnce: vi.fn(async () => runners[0]),
-      getSettings: vi.fn(async () => tagged({ version: 1 })),
-      getPolicy: vi.fn(async () => tagged({ allow: [], ask: [], forbid: [], agent_api: { apply: false } })),
-      patchPolicy: vi.fn(async () => tagged({})),
-      getInstructions: vi.fn(async () => tagged('')),
-      putInstructions: vi.fn(async () => tagged('')),
     });
   };
   const onMachinesPage = (r: { container: HTMLElement }) => {
     expect(window.location.pathname + window.location.hash).toBe('/machines');
     expect(r.container.querySelector('#page[aria-label="Machines"]')).not.toBeNull();
     expect(r.container.querySelector('.side-links [aria-current="page"]')!.textContent).toBe('Machines');
-    expect(r.container.querySelectorAll('#page table[aria-label="Machines"] tbody tr')).toHaveLength(3);
+    expect(r.container.querySelectorAll('#page .rn-machines [data-runner]')).toHaveLength(3);
   };
-
-  it('opens /machines from an old /runners link', async () => {
-    window.history.replaceState(null, '', '/runners');
-    const r = await render(<App dataSource={source()} />);
-    await flush();
-    await flush();
-    onMachinesPage(r);
-  });
-
-  it('opens /machines from an old /settings#machines link', async () => {
-    window.history.replaceState(null, '', '/settings#machines');
-    const r = await render(<App dataSource={source()} />);
-    await flush();
-    await flush();
-    onMachinesPage(r);
-    expect(r.container.querySelector('#page[aria-label="Settings"]')).toBeNull();
-  });
 
   it('shows Turns at once on each machine row, and the queue at /machines#queue', async () => {
     window.history.replaceState(null, '', '/machines');
@@ -469,40 +427,15 @@ describe('the Machines page in the app', () => {
     expect(r.container.querySelector('[data-runner="run_a"] input[aria-label="Turns at once on mac"]')).not.toBeNull();
     expect(r.container.querySelector('[data-runner="run_c"] input[aria-label="Turns at once on box"]')).not.toBeNull();
     expect(r.container.querySelector('[data-runner="run_b"] input')).toBeNull();
-    // The picked machine beside the list.
+    // No machine is picked until a click on one; then it is beside the list.
+    expect(r.container.querySelector('.pg-side')).toBeNull();
+    await click(r.container.querySelector('[data-runner="run_a"]'));
     expect(r.container.querySelector('.pg-side .rn-detail')).not.toBeNull();
     // Queue is the other view, at its own address.
     await click(r.container.querySelector('.pg-list [data-part="queue"]'));
     expect(window.location.pathname + window.location.hash).toBe('/machines#queue');
     expect(r.container.querySelector('.pg-main .rn-queue-all')).not.toBeNull();
     expect(r.container.querySelector('.pg-side')).toBeNull();
-    // Settings is reached from the foot, and holds no machines.
-    await click(link(r.container, 'Settings'));
-    await flush();
-    expect(window.location.pathname).toBe('/settings');
-    expect(r.container.querySelector('.pg-list [data-part="machines"]')).toBeNull();
-    expect(r.container.querySelector('.rn-machines')).toBeNull();
-  });
-});
-
-describe('the Sandbox tab', () => {
-  it('names the rule that never runs Forbid, as the API does', async () => {
-    window.history.replaceState(null, '', '/settings#sandbox');
-    const tagged = <T,>(value: T) => ({ value, etag: '"1"' });
-    const src = Object.assign(new ReplayDataSource(jsonl([ev({ seq: 1, session: 'st', kind: 'session.registered', agent: 'claude', folder: '/w' })])), {
-      getSettings: vi.fn(async () => tagged({ version: 1 })),
-      getPolicy: vi.fn(async () => tagged({ allow: [], ask: [], forbid: [], agent_api: { apply: false } })),
-      patchPolicy: vi.fn(async () => tagged({})),
-      getInstructions: vi.fn(async () => tagged('')),
-      putInstructions: vi.fn(async () => tagged('')),
-    });
-    const r = await render(<App dataSource={src} />);
-    await flush();
-    await flush();
-    const page = r.container.querySelector('#page[aria-label="Settings"]')!;
-    expect(page.textContent).toContain('Forbid');
-    expect(page.textContent).toContain('Forbid wins, then Ask, then Allow.');
-    expect(page.textContent).not.toContain('Refuse');
   });
 });
 
@@ -573,35 +506,33 @@ describe('signing a machine in, and removing one', () => {
     const confirm = vi.spyOn(window, 'confirm');
     const list: RunnerInfo[] = [runners[0], runners[2]];
     const r = await render(<MachinesView runners={list} error={null} actions={a} />);
-    const main = () => r.container.querySelector('.pg-side')!;
-    expect([...main().querySelectorAll('button')].some((b) => b.textContent === 'Remove')).toBe(false);
-    await click(r.container.querySelector('[data-runner="run_c"]'));
-    expect(main().textContent).toContain('Offline. Remove takes it off this list.');
-    expect(main().textContent).not.toContain('credential');
-    await click([...main().querySelectorAll('button')].find((b) => b.textContent === 'Remove')!);
+    expect(r.container.querySelector('[data-runner="run_a"] .act-remove')).toBeNull();
+    await click(r.container.querySelector('[data-runner="run_c"] .act-remove'));
     // It asks first, in the cockpit's own dialog, never the browser's.
     expect(confirm).not.toHaveBeenCalled();
     expect(a.remove).not.toHaveBeenCalled();
     const ask = r.container.querySelector('.rn-remove-ask')!;
     expect(ask.getAttribute('role')).toBe('alertdialog');
     expect(ask.querySelector('.nd-title')!.textContent).toBe('Remove box?');
+    expect(ask.querySelector('.nd-note')!.textContent).toBe('It gets no work and its sessions stop. To bring it back, run agentbus join on it.');
     await click(ask.querySelector('.confirm-go'));
     await flush();
     expect(a.remove).toHaveBeenCalledWith('run_c');
     confirm.mockRestore();
   });
 
-  it('falls back to the first runner when the picked one leaves the list', async () => {
+  it('shows nothing once the picked one leaves the list', async () => {
     const r = await render(<MachinesView runners={runners} pending={pending} error={null} />);
     await click(r.container.querySelector('[data-pending]'));
     expect(r.container.querySelector('.pg-side .colhead')!.textContent).toBe('vmwaiting for approval');
     await act(async () => r.root.render(<MachinesView runners={runners} pending={[]} error={null} />));
-    expect(r.container.querySelector('.pg-side .colhead')!.textContent).toBe('macmachine');
+    expect(r.container.querySelector('.pg-side .colhead')).toBeNull();
   });
 
   it('shows no buttons for a source that cannot decide', async () => {
     const r = await render(<MachinesView runners={[runners[2]]} pending={pending} error={null} />);
-    expect(r.container.querySelectorAll('.pg-side button')).toHaveLength(0);
+    await click(r.container.querySelector('[data-pending]'));
+    expect([...r.container.querySelectorAll('.pg-side button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Close']);
   });
 
   it('calls the routes with the token', async () => {

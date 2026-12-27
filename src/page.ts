@@ -1,55 +1,71 @@
-// The cockpit's pages, each at its own address: the cockpit at /, the apps
-// at /apps, the machines at /machines, the map of every session and what it
-// asked at /map, the secrets at /secrets, and the settings at /settings, each
-// settings tab at its own hash (/settings#keys). A page is the path, so Back,
-// reload and a bookmark all work; vite serves index.html for each. The old
-// addresses /runners and /settings#machines open /machines.
+// The cockpit's pages, each at its own address: the cockpit at /, one page per
+// kind (/agents, /apps, /machines, /keys, /models, /tokens, /integrations, /packages),
+// and the map of every session and what it asked at /map. A key's own address is /keys#<its id>. A page is the
+// path, so Back, reload and a bookmark all work; vite serves index.html
+// for each.
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
 
-export type Page = 'cockpit' | 'apps' | 'machines' | 'secrets' | 'settings' | 'map';
-
-export const PAGE_PATHS: Record<Page, string> = {
+export const PAGE_PATHS = {
   cockpit: '/',
+  agents: '/agents',
   apps: '/apps',
   machines: '/machines',
-  secrets: '/secrets',
-  settings: '/settings',
+  keys: '/keys',
+  models: '/models',
+  integrations: '/integrations',
+  tokens: '/tokens',
+  packages: '/packages',
   map: '/map',
+} as const;
+
+export type Page = keyof typeof PAGE_PATHS;
+
+// A place in the menu: a page, or a sub-panel of one at its own hash.
+export type Place = Page | 'packages#integrations';
+export const hrefOf = (at: Place) => {
+  const [page, hash] = at.split('#') as [Page, string?];
+  return PAGE_PATHS[page] + (hash ? `#${hash}` : '');
 };
 
-// The Settings tabs, in order; each is its own address, /settings#<tab>.
-export const SETTINGS_TABS = ['agents', 'limits', 'context', 'sandbox', 'advanced'] as const;
-export type SettingsTab = (typeof SETTINGS_TABS)[number];
+// Where the foot nav and the sub-panels go: a place the source does not have
+// is left out.
+export type Nav = Partial<Record<Place, () => void>>;
 
-// tabOf is the Settings tab a hash names; none, or a name not known, is
-// the first tab, Agents.
-export function tabOf(hash: string): SettingsTab {
-  const t = hash.replace(/^#/, '');
-  return (SETTINGS_TABS as readonly string[]).includes(t) ? (t as SettingsTab) : SETTINGS_TABS[0];
+// The menu's panels, in order. One that holds related kinds has a sub-panel for
+// each, in the left column, and each keeps its own address. Machines
+// holds its own. Library is what is installed; Packages is what can be.
+export const PANELS: { label: string; subs: [Place, string][] }[] = [
+  { label: 'Cockpit', subs: [['cockpit', 'Cockpit']] },
+  { label: 'Library', subs: [['agents', 'Agents'], ['apps', 'Programs'], ['integrations', 'Integrations']] },
+  { label: 'Keys', subs: [['keys', 'API keys'], ['models', 'Models'], ['tokens', 'Tokens']] },
+  { label: 'Packages', subs: [['packages', 'Agents'], ['packages#integrations', 'Integrations']] },
+  { label: 'Machines', subs: [['machines', 'Machines']] },
+];
+export const panelOf = (at: Place) => PANELS.find((p) => p.subs.some(([s]) => s === at));
+
+// useHash is the address's hash, and a way to change it in place.
+export function useHash(): [string, (hash: string) => void] {
+  const [hash, setHash] = useState(() => window.location.hash);
+  useEffect(() => {
+    const onHash = () => setHash(window.location.hash);
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+    };
+  }, []);
+  const set = (to: string) => {
+    setHash(to);
+    if (window.location.hash !== to) window.history.replaceState(null, '', `${window.location.pathname}${to}`);
+  };
+  return [hash, set];
 }
 
-// pageOf is the page at path; any other path is the cockpit. /runners, the
-// Runners page before Machines, is Machines.
+// pageOf is the page at path; any other path is the cockpit.
 export function pageOf(path: string): Page {
   const p = path.replace(/\/+$/, '');
-  if (p === '/apps') return 'apps';
-  if (p === '/machines' || p === '/runners') return 'machines';
-  if (p === '/secrets') return 'secrets';
-  if (p === '/settings') return 'settings';
-  if (p === '/map') return 'map';
-  return 'cockpit';
-}
-
-// An old link, /runners or /settings#machines (Machines was a Settings tab):
-// its address becomes /machines, in place. /settings#keys (Keys was a
-// Settings tab) becomes /secrets.
-function movedMachines(): void {
-  const p = window.location.pathname.replace(/\/+$/, '');
-  if (p === '/runners' || (p === '/settings' && window.location.hash === '#machines')) {
-    window.history.replaceState(null, '', '/machines');
-  } else if (p === '/settings' && window.location.hash === '#keys') {
-    window.history.replaceState(null, '', '/secrets');
-  }
+  return (Object.keys(PAGE_PATHS) as Page[]).find((k) => PAGE_PATHS[k] === p) ?? 'cockpit';
 }
 
 // A page with work not yet saved holds a move away: while it has set a
@@ -66,10 +82,7 @@ export function setLeaveGuard(g: LeaveGuard | null): void {
 // entry to the browser's history. A move the leave guard holds does not
 // happen until the guard makes it; Back is undone until then.
 export function usePage(): [Page, (to: Page, hash?: string) => void] {
-  const [page, setPage] = useState<Page>(() => {
-    movedMachines();
-    return pageOf(window.location.pathname);
-  });
+  const [page, setPage] = useState<Page>(() => pageOf(window.location.pathname));
   const shown = useRef(page);
   shown.current = page;
   useEffect(() => {
@@ -77,7 +90,6 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
     // where Back went, and that move needs no asking.
     let leaving = false;
     const onPop = () => {
-      movedMachines();
       const to = pageOf(window.location.pathname);
       if (leaving) {
         leaving = false;
@@ -99,17 +111,9 @@ export function usePage(): [Page, (to: Page, hash?: string) => void] {
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
-  // hash, such as '#keys', opens a Settings tab; a page already on
+  // hash, such as '#key_…', names one thing on the page; a page already on
   // screen hears it as a hashchange.
   const go = useCallback((to: Page, hash?: string) => {
-    // The old Settings tab for the machines is the Machines page.
-    if (to === 'settings' && hash === '#machines') {
-      to = 'machines';
-      hash = undefined;
-    } else if (to === 'settings' && hash === '#keys') {
-      to = 'secrets';
-      hash = undefined;
-    }
     const move = () => {
       const path = PAGE_PATHS[to];
       const url = path + (hash ?? '');

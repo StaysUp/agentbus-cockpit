@@ -11,15 +11,16 @@
 // (tellsLists). Only a control that does not list every NEEDED kind is polled.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CockpitEvent, DataSource } from '../types';
+import { isUnauthorized } from './connection';
 import { steerNotes } from './steer';
 
-// turns: GET /turns. ons: GET /ons. approvals: GET /approvals. sent: where
+// turns: GET /turns. ons: GET /ons. sent: where
 // this browser's queued messages and offered notes stand, each read by id.
 // runners: GET /runners. busy: the turns each machine there runs and has
 // waiting, which only the Machines page shows. sessions: GET /sessions, read
 // by a timer alone, while the stream that keeps it current is down.
-export type ListName = 'turns' | 'ons' | 'approvals' | 'sent' | 'runners' | 'busy' | 'sessions';
-const ALL: readonly ListName[] = ['turns', 'ons', 'approvals', 'sent', 'runners', 'busy'];
+export type ListName = 'turns' | 'ons' | 'sent' | 'runners' | 'busy' | 'sessions';
+const ALL: readonly ListName[] = ['turns', 'ons', 'sent', 'runners', 'busy'];
 
 // What the Machines page needs besides (tellsMachines). Each is only a reason
 // to read the machines again: join.name on the first two is the asker's own
@@ -41,11 +42,7 @@ const LISTS: Readonly<Record<string, readonly ListName[]>> = {
   // is followed all the same (it is not in NEEDED).
   'turn.taken': ['turns', 'sent', 'busy'],
   'turn.started': ['turns', 'sent', 'busy'],
-  // A turn that ends takes the approvals it held with it.
-  'turn.ended': ['turns', 'approvals', 'sent', 'busy'],
-  // A held call is its turn's state too.
-  'approval.requested': ['approvals', 'turns'],
-  'approval.decided': ['approvals', 'turns'],
+  'turn.ended': ['turns', 'sent', 'busy'],
   'on.registered': ['ons'],
   'on.removed': ['ons'],
   'runner.enrolled': ['runners'],
@@ -194,9 +191,10 @@ export function useListFeed(source: DataSource, wish: StreamWish): ListFeed {
           setTold(said);
           if (on !== 0 && on === conn) setConfirmed(true);
         },
-        () => {
-          // Not known: the lists stay polled. Ask again.
-          if (mine !== asked) return;
+        (err) => {
+          // Not known: the lists stay polled. Ask again, unless the sign-in
+          // has ended.
+          if (mine !== asked || isUnauthorized(err)) return;
           retry = setTimeout(ask, ASK_AGAIN_MS);
         }
       );
@@ -257,7 +255,7 @@ export function useListFeed(source: DataSource, wish: StreamWish): ListFeed {
 // and every everyMs too while it is polled. One read runs at a time; a change
 // that comes meanwhile is followed by one more read, so the last state wins.
 // read gets a check that says whether its answer is still wanted, and throws
-// when it failed: it is then tried again. slowMs: how often it is read while it
+// when it failed: it is then tried again, unless the sign-in has ended. slowMs: how often it is read while it
 // is not polled, for what changes with no event; absent, only events read it.
 // Pass lists as a constant. Returns a function that reads now.
 export function useListRead(
@@ -284,17 +282,19 @@ export function useListRead(
     let again = false;
     let failed = 0;
     let begun = false;
+    let ended = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const next = () => {
       if (timer) clearTimeout(timer);
       timer = null;
-      if (!on || reading) return;
+      if (!on || reading || ended) return;
       if (polledRef.current) timer = setTimeout(go, everyMs);
       else if (!begun) void go();
       else if (failed > 0) timer = setTimeout(go, Math.min(everyMs * 2 ** (failed - 1), RETRY_MAX_MS));
       else if (slowRef.current) timer = setTimeout(go, slowRef.current);
     };
     const go = async () => {
+      if (ended) return;
       if (reading) {
         again = true;
         return;
@@ -304,8 +304,9 @@ export function useListRead(
       try {
         await read(() => on);
         failed = 0;
-      } catch {
+      } catch (err) {
         failed++;
+        ended = isUnauthorized(err);
       }
       reading = false;
       if (on && again) void go();

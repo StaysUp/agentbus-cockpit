@@ -53,7 +53,7 @@ describe('narrow screen: one column at a time', () => {
     const c = r.container;
     expect(column(c)).toBe('sessions');
     // Every card is a button, the one open before included.
-    const cards = c.querySelectorAll('#sessions button.sess');
+    const cards = c.querySelectorAll('#sessions [data-session]');
     expect(cards).toHaveLength(2);
 
     await click(cards[1]);
@@ -83,7 +83,7 @@ describe('narrow screen: one column at a time', () => {
     expect(column(c)).toBe('sessions');
 
     // The conversation's back button goes to Sessions.
-    await click(c.querySelectorAll('#sessions button.sess')[0]);
+    await click(c.querySelectorAll('#sessions [data-session]')[0]);
     await flush();
     expect(column(c)).toBe('convo');
     await untilPopstate(() => click(c.querySelector('#c-head .col-back')), 'the popstate of the back button');
@@ -96,7 +96,7 @@ describe('narrow screen: one column at a time', () => {
     await flush();
     await flush();
     const c = r.container;
-    await click(c.querySelectorAll('#sessions button.sess')[0]);
+    await click(c.querySelectorAll('#sessions [data-session]')[0]);
     await flush();
     await click(c.querySelector('#convo .tb.pick'));
     await flush();
@@ -138,7 +138,7 @@ describe('wide screen', () => {
     await flush();
     const c = r.container;
     const before = window.history.length;
-    await click(c.querySelector('#sessions button.sess'));
+    await click(c.querySelector('#sessions [data-session]'));
     await flush();
     await click(c.querySelector('#convo .tb.pick'));
     await flush();

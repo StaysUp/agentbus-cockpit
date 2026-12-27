@@ -18,7 +18,7 @@ import { runningAsks, workTree } from '../data/tree';
 import { ApiTurn } from '../data/jobs';
 import { createEmptyUsage } from '../data/turns';
 import { Harness, SavedAgent, SessionDetail, SessionSummary, Turn } from '../types';
-import { choose, click, ev, flush, liveReplay, render, rowSession, shownSession, unmountAll, until } from './helpers';
+import { choose, ev, flush, liveReplay, render, rowSession, shownSession, unmountAll, until } from './helpers';
 
 afterEach(() => {
   unmountAll();
@@ -53,20 +53,20 @@ function session(fields: Partial<SessionDetail> = {}): SessionDetail {
 
 // Every state word the cockpit has, and the session status words it had
 // before. None may show as text in a row or the header.
-const WORDS = ['submitted', 'working', 'waiting for approval', 'input required', 'completed', 'failed', 'canceled', 'answered', 'needs input', 'stopped without answering'];
+const WORDS = ['submitted', 'working', 'input required', 'completed', 'failed', 'canceled', 'answered', 'needs input', 'stopped without answering'];
 
 describe('1. the status is an icon, the word only in its tooltip', () => {
   it('in a session row: the latest turn’s state as an icon titled with its word, and no word in the text', async () => {
     const r = await render(
       <SessionsColumn
-        sessions={[row('a', { state: 'waiting-for-approval', first_agent_id: 'ag_builder' }), row('b', { state: 'canceled' }), row('c')]}
+        sessions={[row('a', { state: 'failed', first_agent_id: 'ag_builder' }), row('b', { state: 'canceled' }), row('c')]}
         selectedSessionId={null}
         onSelectSession={() => {}}
         agents={AGENTS}
       />
     );
     const icon = (id: string) => r.container.querySelector(`#sessions [data-session="${id}"] .s-icons .turn-state`);
-    expect(icon('a')!.getAttribute('title')).toBe('waiting for approval');
+    expect(icon('a')!.getAttribute('title')).toBe('failed');
     expect(icon('a')!.querySelector('svg')).not.toBeNull();
     expect(icon('a')!.textContent).toBe('');
     expect(icon('b')!.getAttribute('title')).toBe('canceled');
@@ -88,7 +88,7 @@ describe('1. the status is an icon, the word only in its tooltip', () => {
   });
 
   it('in Waiting on: one level, each row its state as a word in its colour, and no icon', async () => {
-    // Chief asked Builder, whose turn waits for approval; Builder asked
+    // Chief asked Builder, whose turn is working; Builder asked
     // Reviewer, whose turn is working.
     const sessions = [
       row('chief', { first_agent_id: 'ag_chief' }),
@@ -96,7 +96,7 @@ describe('1. the status is an icon, the word only in its tooltip', () => {
       row('r', { first_agent_id: 'ag_reviewer', first_agent: 'codex', origin: { kind: 'asked', session: 'b', turn: 'B1' } }),
     ];
     const turns = [
-      { id: 'B1', session: 'b', agent: 'claude', agent_id: 'ag_builder', folder: '/w', state: 'waiting-for-approval' },
+      { id: 'B1', session: 'b', agent: 'claude', agent_id: 'ag_builder', folder: '/w', state: 'working' },
       { id: 'R1', session: 'r', agent: 'codex', agent_id: 'ag_reviewer', folder: '/w', state: 'working' },
     ] as ApiTurn[];
     const waits = runningAsks(workTree(sessions, (s) => turns.filter((t) => t.session === s)), 'chief');
@@ -105,8 +105,7 @@ describe('1. the status is an icon, the word only in its tooltip', () => {
     );
     const rows = [...r.container.querySelectorAll('.waiting-on .wait-row')];
     // Builder's row only: Reviewer is in Builder's own Waiting on.
-    expect(rows.map((x) => x.querySelector('.wait-state')!.textContent)).toEqual(['waiting for approval']);
-    expect(rows.map((x) => x.querySelector('.wait-state')!.classList.contains('warn'))).toEqual([true]);
+    expect(rows.map((x) => x.querySelector('.wait-state')!.textContent)).toEqual(['working']);
     expect(r.container.querySelector('.waiting-on .turn-state')).toBeNull();
   });
 });
@@ -187,12 +186,10 @@ async function save(c: HTMLElement) {
 }
 
 describe('3. an agent has a Description', () => {
-  it('a new agent: the field sits under Name and is sent', async () => {
+  it('a new agent: the field is sent', async () => {
     const createAgent = vi.fn(async (f) => ({ id: 'ag_new', ...f }) as SavedAgent);
     const r = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => {}} />);
     await flush();
-    const fields = [...r.container.querySelectorAll('form.agent-form label > span:first-child')].map((x) => x.textContent);
-    expect(fields.indexOf('Description (optional)')).toBe(fields.indexOf('Name') + 1);
     await setValue(r.container.querySelector<HTMLTextAreaElement>('textarea[name="description"]')!, '  Reviews backend changes  ');
     await save(r.container);
     expect(createAgent).toHaveBeenCalledTimes(1);
@@ -234,7 +231,7 @@ describe('4. access labels are the same for every harness', () => {
     await flush();
     expect(labels(r.container)).toEqual(['Subscription', 'OpenRouter key', 'API key']);
     expect(r.container.textContent).not.toContain('own login');
-    await click(r.container.querySelector('[data-harness="codex"]'));
+    await choose(r.container, 'from', 'harness:codex');
     expect(labels(r.container)).toEqual(['Subscription', 'OpenRouter key']);
     expect(r.container.textContent).not.toContain('ChatGPT sign-in');
   });

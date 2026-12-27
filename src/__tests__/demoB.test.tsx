@@ -29,7 +29,7 @@ afterEach(() => {
 const AGENTS: SavedAgent[] = [
   { id: 'a_cto', name: 'CTO', harness: 'claude', access: 'subscription', mode: 'direct', description: 'Plans the work and asks the others' },
   { id: 'a_b', name: 'Builder', harness: 'claude', access: 'subscription', model: 'opus', mode: 'copy', description: 'Writes the code' },
-  { id: 'a_r', name: 'Reviewer', harness: 'codex', access: 'subscription', mode: 'sandbox' },
+  { id: 'a_r', name: 'Reviewer', harness: 'codex', access: 'subscription', mode: 'sandbox' as never },
   { id: 'a_old', name: 'Old', harness: 'claude', access: 'subscription' },
 ];
 
@@ -41,38 +41,17 @@ function row(id: string, fields: Partial<SessionSummary> & { agent_id?: string }
 }
 const asked = (by: string) => ({ origin: { kind: 'asked' as const, session: by, turn: `${by}-T` } });
 
-describe('1. the Agents column: mode as a shield icon, mode and role on hover', () => {
-  it('each card has one mode icon from one shield family, named by its mode, hover "mode · role", no text', async () => {
-    const r = await render(<AgentsColumn agents={AGENTS} selectedAgentId={null} onSelectAgent={() => {}} />);
-    const card = (id: string) => r.container.querySelector(`[data-agent="${id}"]`)!;
-    const icon = (id: string) => card(id).querySelector('.mode-ic');
-    expect(icon('a_cto')!.getAttribute('data-mode')).toBe('direct');
-    expect(icon('a_cto')!.getAttribute('aria-label')).toBe('Direct');
-    expect(icon('a_cto')!.getAttribute('title')).toBe('Direct · Plans the work and asks the others');
-    expect(icon('a_b')!.getAttribute('aria-label')).toBe('Copy');
-    expect(icon('a_b')!.getAttribute('title')).toBe('Copy · Writes the code');
-    // No role: the hover says the mode.
-    expect(icon('a_r')!.getAttribute('aria-label')).toBe('Sandbox');
-    expect(icon('a_r')!.getAttribute('title')).toBe('Sandbox');
-    // An image to a screen reader, named by its mode.
-    expect(icon('a_b')!.getAttribute('role')).toBe('img');
-    expect(icon('a_r')!.getAttribute('role')).toBe('img');
-    // One shield family: Direct struck through, Copy a shield, Sandbox a shield with a lock.
-    expect(icon('a_cto')!.querySelector('svg')!.getAttribute('class')).toContain('lucide-shield-off');
-    expect(icon('a_b')!.querySelector('svg')!.getAttribute('class')).toMatch(/lucide-shield(\s|$)/);
-    expect(icon('a_r')!.querySelector('svg')!.getAttribute('class')).toContain('lucide-shield-lock');
-    // A service that keeps no mode: no icon.
-    expect(icon('a_old')).toBeNull();
-    // No text on the card for the role or the mode.
-    expect(card('a_b').textContent).not.toContain('Writes the code');
-    expect(card('a_b').textContent).not.toMatch(/Copy|Direct|Sandbox/);
-  });
-
-  it('the name is its own item before the icon, so it can be cut alone', async () => {
-    const r = await render(<AgentsColumn agents={AGENTS} selectedAgentId="a_b" onSelectAgent={() => {}} />);
-    const b = r.container.querySelector('[data-agent="a_b"] .ag-t > b')!;
-    expect([...b.children].map((c) => c.className)).toEqual(['ag-name', 's-icons']);
-    expect(b.querySelector('.ag-name')!.textContent).toBe('Builder');
+describe('1. the Agents column: mode in words, role on hover', () => {
+  it('each row says its mode, access and model, and its role on hover', async () => {
+    const r = await render(<AgentsColumn foot={{ nav: {} }} agents={AGENTS} />);
+    const line = (id: string) => r.container.querySelector(`[data-agent="${id}"] .row-line > span`)!;
+    expect(line('a_cto').textContent).toMatch(/^Direct · /);
+    expect(line('a_cto').getAttribute('title')).toBe('Plans the work and asks the others');
+    expect(line('a_b').textContent).toMatch(/^Copy · /);
+    expect(line('a_r').textContent).toMatch(/^Copy · /);
+    // A service that keeps no mode: none is said.
+    expect(line('a_old').textContent).not.toMatch(/Copy|Direct/);
+    expect(line('a_b').textContent).not.toContain('Writes the code');
   });
 });
 
@@ -303,7 +282,6 @@ describe('Stop on the running turn, whatever its status line says', () => {
     },
     { name: 'waiting on a background command', events: background, live: 'finishing', reply: 'Started it.' },
     { name: 'waiting for the agent to exit', events: [...answered, e('turn.completed', 3, { exchange: 'x1' })], live: 'finishing', reply: 'Done.' },
-    { name: 'holding for approval', events: [...answered, tool({ command: 'rm x' })], live: 'tools', state: 'waiting-for-approval' },
   ];
   const turn = (n: number, fields: Partial<Turn> = {}) =>
     ({ id: `T${n}`, turnNumber: n, sessionId: 's', startedAt: at(0), prompt: `p ${n}`, state: 'completed', agent: 'claude', agentId: 'claude', usage: createEmptyUsage(), ...fields }) as Turn;

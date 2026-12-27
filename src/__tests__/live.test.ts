@@ -568,6 +568,23 @@ describe('LiveDataSource', () => {
     expect(streams.length).toBe(count);
   });
 
+  // The AgentBus card says nothing until the stream does, so a stream that
+  // fails to open the first time has to be said.
+  it('a stream that fails to open the first time is said to be down', async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (new URL(input).pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 20, sessions: [summary] });
+      tries++;
+      throw new TypeError('Failed to fetch');
+    }));
+    const states: boolean[] = [];
+    const stop = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5 }).subscribe(() => {}, undefined, (up) => states.push(up));
+    await untilAdvanced(() => tries > 1, 'the second try', 5);
+    stop();
+    expect(states[0]).toBe(false);
+  });
+
   it('R4#2 subscribe hands over the sessions of the snapshot it streams from', async () => {
     let seq = 10;
     const streams: string[] = [];
@@ -810,5 +827,95 @@ describe('a stream that goes silent', () => {
     expect(streams).toHaveLength(1);
     expect(states).toEqual([true]);
     stop();
+  });
+});
+
+describe('revoked key (401) in LiveDataSource.subscribe', () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  it('a 401 on /events ends the loop, reports unauthorized once, never sets down, and stops retrying', async () => {
+    let eventCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        if (url.pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 20, sessions: [summary] });
+        eventCalls++;
+        return json({ error: 'a valid bearer token is required' }, 401);
+      })
+    );
+    const states: boolean[] = [];
+    const onUnauthorized = vi.fn();
+    const src = new LiveDataSource({ baseUrl: BASE, token: 'revoked', retryBaseMs: 5, retryMaxMs: 20, onUnauthorized });
+    const stop = src.subscribe(() => {}, undefined, (up) => states.push(up));
+    try {
+      await until(() => onUnauthorized.mock.calls.length === 1, 'unauthorized callback');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(eventCalls).toBe(1);
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+      expect(states).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('a 401 on /sessions during snapshot ends the loop and reports unauthorized once', async () => {
+    let sessionCalls = 0;
+    let eventCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        if (url.pathname === '/api/v0/sessions') {
+          sessionCalls++;
+          return json({ error: 'a valid bearer token is required' }, 401);
+        }
+        eventCalls++;
+        return json({}, 200);
+      })
+    );
+    const states: boolean[] = [];
+    const onUnauthorized = vi.fn();
+    const src = new LiveDataSource({ baseUrl: BASE, token: 'revoked', retryBaseMs: 5, retryMaxMs: 20, onUnauthorized });
+    const stop = src.subscribe(() => {}, undefined, (up) => states.push(up));
+    try {
+      await until(() => onUnauthorized.mock.calls.length === 1, 'unauthorized callback');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sessionCalls).toBe(1);
+      expect(eventCalls).toBe(0);
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+      expect(states).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('a network error, a 403, and a 503 still retry and report down without triggering unauthorized', async () => {
+    let attempt = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = new URL(input);
+        if (url.pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 20, sessions: [summary] });
+        attempt++;
+        if (attempt === 1) throw new TypeError('Failed to fetch');
+        if (attempt === 2) return json({ error: 'service unavailable' }, 503);
+        if (attempt === 3) return json({ error: 'forbidden' }, 403);
+        return sse([ev({ seq: 21, session: 'abc', kind: 'turn.started', turn: 'T1' })], init?.signal);
+      })
+    );
+    const got: CockpitEvent[] = [];
+    const states: boolean[] = [];
+    const onUnauthorized = vi.fn();
+    const src = new LiveDataSource({ baseUrl: BASE, token: 'ok', retryBaseMs: 5, retryMaxMs: 20, onUnauthorized });
+    const stop = src.subscribe((e) => got.push(e), undefined, (up) => states.push(up));
+    try {
+      await untilAdvanced(() => got.length === 1, 'recovered after retries', 5);
+      expect(attempt).toBe(4);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(states).toEqual([false, false, false, true]);
+    } finally {
+      stop();
+    }
   });
 });

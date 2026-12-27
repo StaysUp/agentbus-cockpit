@@ -283,10 +283,13 @@ describe('steer', () => {
     const t = turn(2, { detail: turnDetail(events) });
     const r = await render(<ConvoColumn session={session([turn(1), t])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} />);
     const notes = Array.from(r.container.querySelectorAll('.m-steer'));
-    expect(notes.map((n) => n.getAttribute('data-message'))).toEqual(['m_abc', 'm_def']);
+    expect(notes.map((n) => n.getAttribute('data-message'))).toEqual(['m_abc', null, 'm_def']);
     expect(notes[0].querySelector('.m-origin')?.textContent).toBe('Steer from you · message m_abc');
     expect(notes[0].querySelector('.bubble')?.textContent).toBe('also check the tests');
-    expect(notes[1].querySelector('.m-origin')?.textContent).toBe('Steer from Reviewer · message m_def');
+    // One of AgentBus's own names no message.
+    expect(notes[1].querySelector('.m-origin')?.textContent).toBe('Note, sent by AgentBus');
+    expect(notes[1].querySelector('.bubble')?.textContent).toBe('your folder changed');
+    expect(notes[2].querySelector('.m-origin')?.textContent).toBe('Steer from Reviewer · message m_def');
     r.unmount();
   });
 });

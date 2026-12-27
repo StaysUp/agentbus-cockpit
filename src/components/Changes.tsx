@@ -335,14 +335,14 @@ interface ApplyPanelProps {
     // plain request that the agent combine them. The person presses Send.
     onMerge?: (agentId: string, files: string[]) => void;
   };
-  // On a sandbox session, drops the workspace's unapplied changes
+  // On a Copy session, drops the workspace's unapplied changes
   // (POST /api/v0/workspaces/{id}/discard). The button sits beside Apply and
   // asks once, in place, before it runs. onDiscarded carries the turns whose
   // changes were dropped, so the conversation can mark them. Absent: no
   // Discard (a direct session, or a source that cannot discard).
   discard?: () => Promise<DiscardState>;
   onDiscarded?: (droppedTurns: string[]) => void;
-  // On a sandbox session whose copy fell behind the folder (an apply was
+  // On a Copy session whose copy fell behind the folder (an apply was
   // refused because the folder changed), brings the folder into the copy by a
   // three-way merge (POST /api/v0/workspaces/{id}/update), so the next apply
   // writes only the session's work. The button sits beside Apply when there are

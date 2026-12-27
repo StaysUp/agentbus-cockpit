@@ -126,18 +126,25 @@ describe('selection levels', () => {
     r.unmount();
   });
 
-  it('picking an agent or a session leaves a closed panel closed', async () => {
+  it('a click on an agent does nothing, and a click on a session opens the session, not a detail', async () => {
     const both = [...events(), ...events().map((e) => ({ ...e, id: `o-${e.id}`, seq: (e.seq ?? 0) + 100, session: 'other' }))];
     const r = await render(<App dataSource={withSaved(new ReplayDataSource(jsonl(both)))} />);
     await flush();
     await flush();
-    expect(r.container.querySelector('#agents .agent')).not.toBeNull();
-    await click(r.container.querySelector('#agents .agent'));
+    const agent = () => r.container.querySelector('#agents .agent')!;
+    const row = agent().outerHTML;
+    // No pick: not a button, so the keyboard has none either.
+    expect(agent().querySelector('button.row-name')).toBeNull();
+    await click(agent());
     await flush();
     expect(panelOpen(r.container)).toBe(false);
-    await click(r.container.querySelector('#sessions button.sess'));
+    expect(agent().outerHTML).toBe(row);
+    const other = r.container.querySelector('#sessions [data-session]:not(.on)')!;
+    const id = other.getAttribute('data-session');
+    await click(other);
     await flush();
     await flush();
+    expect(r.container.querySelector('#sessions .sess.on')!.getAttribute('data-session')).toBe(id);
     expect(panelOpen(r.container)).toBe(false);
     expect(r.container.querySelectorAll('#convo .lvl-sel')).toHaveLength(0);
     r.unmount();
@@ -162,12 +169,12 @@ describe('selection levels', () => {
     a.r.unmount();
   });
 
-  it('picking an agent leaves the panel, the level and the session as they were', async () => {
+  it('a click on an agent leaves an open turn as it is', async () => {
     const a = await app(withSaved(new ReplayDataSource(jsonl(events()))));
-    expect(a.q('#agents .agent')).not.toBeNull();
-    const before = { open: a.open(), marks: a.marks().length, head: a.head(), on: a.q('#sessions .sess.on code')?.textContent };
+    await click(a.turnBlock(1));
     await click(a.q('#agents .agent'));
-    expect({ open: a.open(), marks: a.marks().length, head: a.head(), on: a.q('#sessions .sess.on code')?.textContent }).toEqual(before);
+    expect(a.open()).toBe(true);
+    expect(a.head()).toContain('Turn 1 of 2');
     a.r.unmount();
   });
 
@@ -601,7 +608,7 @@ describe('the turn panel keeps its open row across levels', () => {
     expect(a.head()).toContain('Call 2 of 2');
     await click(a.qa('#p-head .crumb').find((c) => c.textContent === 'Turn 1'));
     expect(a.q('#d-tabs .tab.on')!.textContent).toMatch(/^Model calls/);
-    const open = a.qa('#d-body tr.ev.sel');
+    const open = a.qa('#d-body tr.ev.on');
     expect(open).toHaveLength(1);
     expect(open[0].querySelectorAll('td')[1].textContent).toBe('2');
     a.r.unmount();
@@ -619,7 +626,7 @@ describe('the turn panel keeps its open row across levels', () => {
     expect(a.head()).toContain('Turn 1 of 2');
     expect(a.qa('#d-body tr.ev-open')).toHaveLength(1);
     // A collapsed row stays collapsed.
-    await click(a.q('#d-body tr.ev.sel'));
+    await click(a.q('#d-body tr.ev.on'));
     expect(a.qa('#d-body tr.ev-open')).toHaveLength(0);
     a.r.unmount();
   });
@@ -656,7 +663,7 @@ describe('failed calls and hidden details', () => {
     await click(qa('#d-tabs .tab').find((t) => t.textContent === 'Events'));
     const replyRow = qa('#d-body tr.ev').find((tr) => tr.textContent!.includes('model.responded'))!;
     // It is the turn's default open row; open it only if it is not.
-    if (!replyRow.classList.contains('sel')) await click(replyRow);
+    if (!replyRow.classList.contains('on')) await click(replyRow);
     expect(q('#d-body tr.ev-open')!.textContent).toContain('stream interrupted');
     await click(qa('#d-tabs .tab').find((t) => t.textContent!.startsWith('Model calls')));
     expect(q('#d-body tr.ev')!.textContent).toContain('failed');

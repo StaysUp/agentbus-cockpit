@@ -36,10 +36,16 @@ afterEach(() => {
 
 describe('Archive', () => {
   it('archives on one click, no confirm; the button becomes Unarchive and the box still takes input', async () => {
-    const archiveSession = vi.fn(async () => 'ok' as const);
+    let stored = false;
+    const archiveSession = vi.fn(async (_id: string, on: boolean) => {
+      stored = on;
+      return 'ok' as const;
+    });
     const confirm = vi.fn(() => true);
     vi.stubGlobal('confirm', confirm);
-    const { r } = await open({ archiveSession });
+    const base = liveReplay(finished);
+    const getSessions = async () => (await base.source.getSessions()).map((s) => ({ ...s, archived: stored || undefined }));
+    const { r } = await open({ archiveSession, getSessions });
     const btn = archiveBtn(r)!;
     expect(btn.textContent).toBe('Archive');
     // Archive is only a view, so it adds no lock: the input's state is whatever
@@ -199,7 +205,7 @@ describe('Export', () => {
         return new Promise<unknown[]>(() => undefined);
       });
       const { r } = await open({ getSessionEvents, archiveSession: vi.fn() });
-      await click(r.container.querySelector('#sessions button.sess'));
+      await click(r.container.querySelector('#sessions [data-session]'));
       await flush();
       await click(r.container.querySelector('#c-head .c-export'));
       expect(signal!.aborted).toBe(false);
@@ -229,7 +235,7 @@ describe('Export', () => {
         return new Promise<unknown[]>(() => undefined);
       });
       const { r } = await open({ getSessionEvents, archiveSession: vi.fn() });
-      await click(r.container.querySelector('#sessions button.sess'));
+      await click(r.container.querySelector('#sessions [data-session]'));
       await flush();
       await click(r.container.querySelector('#c-head .c-export'));
       expect(signal!.aborted).toBe(false);

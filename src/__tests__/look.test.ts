@@ -37,19 +37,56 @@ describe('one look', () => {
       .filter((sel) => !own.test(sel));
     expect(painted).toEqual([
       '.pick.on, .pick.sel, .pick.on:hover, .pick.sel:hover',
-      '.grid tr.sel td, .grid tr.sel:hover td',
     ]);
-    expect(css).not.toMatch(/--sel-row|--sel-bar/);
+    expect(css).not.toMatch(/--sel-row|--sel-bar|--grid-hover|--grid-sel/);
+    // Nor does a row have a hover, a corner or a padding of its own.
+    const rowOwn = all
+      .filter(([sel, body]) => /(^|[\s,.])(row|prow|side-link|ctx-row|tb|tr)(?![\w-])[^,\s]*(:hover)?$/m.test(sel) && !/\.pick/.test(sel) && /\b(border-radius\s*:|background\s*:)/.test(body))
+      .map(([sel]) => sel);
+    expect(rowOwn).toEqual([]);
+  });
+
+  it('a list keeps its rows in place as the pane opens: values hide only beside it, and stack only above it', () => {
+    // Else the rows under the pointer move, and a second click in the same
+    // spot picks another row. The pane is beside the list from 901px up.
+    const blocks = [...css.matchAll(/@media ([^{\n]*)\{\n([\s\S]*?)\n\}/g)].map((m) => [m[1].trim(), m[2]]);
+    const where = (s: string) => blocks.filter(([, b]) => b.includes(s)).map(([q]) => q);
+    expect(where('.pg-main:not(.wide) .rows.cols:not(.rn-machines) :is(.row-d')).toEqual(['(min-width: 901px)']);
+    expect(where('.rows.cols.many > .row {')).toEqual(['(max-width: 900px)']);
+    const outside = css.replace(/@media [^{\n]*\{\n[\s\S]*?\n\}/g, '');
+    expect(outside).not.toMatch(/:not\(\.wide\) \.rows|\.rows\.cols\.many|@container/);
+  });
+
+  it('an open machine hides none of the list, so turns at once stays where it is set', () => {
+    // Every rule that hides values beside the pane leaves the machines out.
+    const hides = css.split('\n').filter((l) => l.includes('.pg-main:not(.wide) .rows.cols'));
+    expect(hides.length).toBeGreaterThan(0);
+    for (const l of hides) expect(l).toContain('.rows.cols:not(.rn-machines)');
+  });
+
+  it("an agent's icon is as tall as its name and the line under it, and a number box has one width", () => {
+    expect(css).toMatch(/\.row\.agent \{ --ic: calc\(1\.25rem \+ 2px \+ 1\.3 \* var\(--fs-s\)\); \}/);
+    expect(css).toMatch(/\.row-ic \{[^}]*width: var\(--ic\); height: var\(--ic\);/);
+    const widths = [...css.matchAll(/^[^{\n]*(?:\.pg-num|\.rn-approve input)[^{\n]*\{[^}]*?\bwidth: ([^;]+);/gm)].map((m) => m[1]);
+    expect(widths).toEqual(['8rem', '8rem']);
   });
 
   it('every list row takes the shared class', () => {
     // A queued turn is not a row to pick: it opens nothing.
-    const rows = /className=\{?[`"]((?:prow|sess|side-chat|tb)(?=[\s`"$])[^`"]*)[`"]/g;
+    const rows = /className=\{?[`"]((?:prow|tb)(?=[\s`"$])[^`"]*)[`"]/g;
     const missing: string[] = [];
     for (const [f, src] of Object.entries(tsx)) {
       for (let m = rows.exec(src); m; m = rows.exec(src)) if (!/\bpick\b/.test(m[1]) && !m[1].startsWith('tb pending')) missing.push(`${f}: ${m[1]}`);
     }
     expect(missing).toEqual([]);
+  });
+
+  it('task marks leave room in empty items and sit at the logical start', () => {
+    const task = all.find(([sel]) => sel === '.md-reply li.md-task')?.[1] ?? '';
+    const mark = all.find(([sel]) => sel === '.md-reply .md-task-mark')?.[1] ?? '';
+    expect(task).toMatch(/min-height:\s*1\.25em/);
+    expect(mark).toMatch(/position:\s*absolute/);
+    expect(mark).toMatch(/inset-inline-start:\s*-1\.125rem/);
   });
 
   it('no button has a look of its own', () => {
@@ -104,15 +141,15 @@ describe('the rename pencil', () => {
     // His call, 2026-11-17: clicking the name renames, so the pencil stays out
     // of sight until its card or the header is hovered, or it has keyboard focus.
     const all = rules(css);
-    const base = all.filter(([sel]) => sel === '.s-rename, .c-rename').map(([, body]) => body).join(';');
+    const base = all.filter(([sel]) => sel === '.c-rename').map(([, body]) => body).join(';');
     expect(base).toMatch(/opacity:\s*0\b/);
     expect(base).toMatch(/color:\s*var\(--ink3\)/);
-    const shown = all.find(([sel, body]) => sel.includes('.sess-row:hover .s-rename') && /opacity:\s*1\b/.test(body))?.[0] ?? '';
-    for (const sel of ['.sess-row:hover .s-rename', '#c-head:hover .c-rename', '.s-rename:focus-visible', '.c-rename:focus-visible']) {
-      expect(shown).toContain(sel);
+    const opens = (sel: string) => all.some(([x, body]) => x.split(',').some((y) => y.trim() === sel) && /opacity:\s*1\b/.test(body));
+    for (const sel of ['#c-head:hover .c-rename', '.c-rename:focus-visible', '#agents .row:hover .row-acts', '#agents .row-acts:focus-within']) {
+      expect(opens(sel), sel).toBe(true);
     }
     // Still in the page, so it can be reached by keyboard: never removed.
-    const removed = all.filter(([sel, body]) => /\.(s|c)-rename\b/.test(sel) && /visibility:\s*hidden|display:\s*none/.test(body));
+    const removed = all.filter(([sel, body]) => /\.c-rename\b|\.row-acts\b/.test(sel) && /visibility:\s*hidden|display:\s*none/.test(body));
     expect(removed).toEqual([]);
   });
 });

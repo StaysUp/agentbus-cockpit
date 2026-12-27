@@ -71,7 +71,6 @@ async function open(opts: { machines?: RunnerInfo[]; refuseMake?: string; refuse
       loadAgents={async () => AGENTS}
       onStart={onStart}
       onClose={() => {}}
-      recentFolders={() => []}
       machines={opts.machines}
       browseFolder={browse}
       makeFolder={make}
@@ -402,7 +401,6 @@ describe('Choose a folder', () => {
         loadAgents={async () => AGENTS}
         onStart={async () => {}}
         onClose={() => {}}
-        recentFolders={() => []}
         browseFolder={(machine, path) => src.browseFolder({ machine, path })}
         makeFolder={(machine, path, name) => src.makeFolder({ machine, path, name })}
       />
@@ -433,7 +431,6 @@ describe('Choose a folder', () => {
         loadAgents={async () => AGENTS}
         onStart={async () => {}}
         onClose={() => {}}
-        recentFolders={() => []}
         machines={machines}
         browseFolder={browseFn}
       />
@@ -518,6 +515,9 @@ describe('Choose a folder: keyboard focus', () => {
     await browse();
     await click(picker()!.querySelector('.fd-new'));
     const box = picker()!.querySelector('input[name="new-folder"]');
+    expect(focused()).toBe(box);
+    // One that ends an input method's candidates is not the box's.
+    await act(async () => void box!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })));
     expect(focused()).toBe(box);
     await press(box, 'Escape');
     expect(picker()!.querySelector('input[name="new-folder"]')).toBeNull();

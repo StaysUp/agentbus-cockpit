@@ -6,21 +6,20 @@ import { STATE } from '../words';
 // them on each turn (GET /api/v0/turns, /sessions/{id}/turns, /turns/{id})
 // and, for display only, the latest turn's state on each session row.
 //
-//   submitted             asked, not started yet
-//   working               its agent is at work
-//   waiting-for-approval  a call is held by an Ask rule
-//   completed             ended well
-//   failed                ended with an error
-//   canceled              someone stopped it
+//   submitted  asked, not started yet
+//   working    its agent is at work
+//   completed  ended well
+//   failed     ended with an error
+//   canceled   someone stopped it
 //
 // An older service sends the earlier names (queued, running, finished,
-// stopped), and may send input-required, a state that no longer exists.
+// stopped), and may send input-required or waiting-for-approval, states that
+// no longer exist.
 // turnState maps them here, where every state enters the cockpit, so nothing
 // else knows which version it talks to.
 export const TURN_STATES = [
   'submitted',
   'working',
-  'waiting-for-approval',
   'completed',
   'failed',
   'canceled',
@@ -39,6 +38,8 @@ const EARLIER: Readonly<Record<string, TurnState>> = {
   // records as completed.
   'input-required': 'completed',
   'needs input': 'completed',
+  // A call held for a person, before 0.7.4: its agent had not ended.
+  'waiting-for-approval': 'working',
 };
 
 // The state a service sent, under its A2A name. Undefined when it sent none
@@ -63,9 +64,9 @@ export function turnOver(s: string | undefined): boolean {
   return !!s && OVER.has(s);
 }
 
-// The turn's agent is at work on it now, a held call included.
+// The turn's agent is at work on it now.
 export function turnAtWork(s: string | undefined): boolean {
-  return s === 'working' || s === 'waiting-for-approval';
+  return s === 'working';
 }
 
 // The word for each state, on screen (words.ts STATE): the tooltip of the
@@ -83,9 +84,8 @@ export function stateWordOf(s: string): string {
   return t ? WORDS[t] : s;
 }
 
-// Colour only for status: the cockpit's own ok, warn and bad classes.
+// Colour only for status: the cockpit's own ok and bad classes.
 const TONE: Partial<Record<TurnState, string>> = {
-  'waiting-for-approval': 'warn',
   completed: 'ok',
   failed: 'bad',
 };

@@ -13,14 +13,6 @@ const FAKE_ANTH = 'sk-ant-api03-fake0000111122223333';
 const NONE: SecretStatus[] = [];
 const ANTH_SET: SecretStatus[] = [{ name: 'model/anthropic', set: true, version: '3' }];
 
-// A link's click as a browser sends it: cancelable, so the cockpit's own
-// move replaces the browser's.
-async function follow(el: Element | null | undefined) {
-  await act(async () => {
-    el!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
-  });
-}
-
 describe('The API key agent form', () => {
   const harnesses: Harness[] = [
     {
@@ -35,9 +27,8 @@ describe('The API key agent form', () => {
     } as Harness,
   ];
 
-  it('shows whether the Anthropic key is set, points to Secrets, starts with no model, and saves access api', async () => {
+  it('asks for the Anthropic key when none is stored, starts with no model, and saves access api without it', async () => {
     const createAgent = vi.fn(async () => ({}) as never);
-    const onOpenSecrets = vi.fn();
     const { container } = await render(
       <AgentsDialog
         loadHarnesses={async () => harnesses}
@@ -45,23 +36,16 @@ describe('The API key agent form', () => {
         updateAgent={vi.fn()}
         onClose={() => undefined}
         secrets={NONE}
-        onOpenSecrets={onOpenSecrets}
+        saveSecret={{ put: vi.fn(), onSaved: vi.fn(), onStale: vi.fn() }}
       />,
     );
     await flush();
     await click(container.querySelector('[data-access="api"]'));
     await flush();
-    const card = container.querySelector('.key-row[data-harness="anthropic"]');
-    expect(card?.querySelector('.cs-status')?.textContent).toBe('not set');
-    // No field for the key here: it is set in Secrets.
-    expect(container.querySelector('input[type="password"]')).toBeNull();
-    expect(card?.querySelector('.key-open')?.getAttribute('href')).toBe('/secrets');
-    await follow(card?.querySelector('.key-open'));
-    expect(onOpenSecrets).toHaveBeenCalledTimes(1);
-    expect(createAgent).not.toHaveBeenCalled();
-    // The access choice reads only "API key"; the row and note say whose.
+    expect(container.querySelector('.ad-access input[type="password"]')).not.toBeNull();
+    // The access choice reads only "API key"; the key's field says whose.
     expect(container.querySelector('[data-access="api"]')?.textContent).toBe('API key');
-    expect(container.textContent).toContain('AgentBus adds your Anthropic API key');
+    expect(container.querySelector('.ad-key > span')?.textContent).toBe('Anthropic API key');
     expect((container.querySelector('input[name="model"]') as HTMLInputElement).value).toBe('');
     await act(async () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();
@@ -148,7 +132,7 @@ describe('The provider agent form', () => {
     } as Harness,
   ];
 
-  it('shows the xAI key card, starts with its first model, and saves access xai', async () => {
+  it('asks for no xAI key that is set, starts with its first model, and saves access xai', async () => {
     const createAgent = vi.fn(async () => ({}) as never);
     const { container } = await render(
       <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} secrets={[{ name: 'model/xai', set: true }]} />,
@@ -156,9 +140,7 @@ describe('The provider agent form', () => {
     await flush();
     await click(container.querySelector('[data-access="xai"]'));
     await flush();
-    expect(container.querySelector('.key-row[data-harness="xai"] .cs-status')?.textContent).toBe('set');
-    expect(container.textContent).toContain('xAI API key');
-    expect(container.textContent).toContain('AgentBus adds your xAI API key');
+    expect(container.querySelector('.ad-key')).toBeNull();
     expect((container.querySelector('input[name="model"]') as HTMLInputElement).value).toBe('grok-4.7');
     await act(async () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();

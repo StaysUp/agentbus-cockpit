@@ -1,5 +1,5 @@
 import React, { createContext, useContext } from 'react';
-import { CopyButton } from './Icons';
+import { CopyButton, TickIcon } from './Icons';
 
 // A small markdown renderer for an agent's reply in the chat. It reads the
 // common subset agents write: fenced code, inline code, GitHub tables, lists,
@@ -259,6 +259,13 @@ export function safeHref(url: string): string | undefined {
 const PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 const WORD = /[\p{L}\p{N}]/u;
 
+// The text with the backslash before any punctuation dropped.
+const unescapeAll = (s: string) => s.replace(new RegExp(`\\\\(${PUNCT.source})`, 'g'), '$1');
+
+// A local path keeps its backslashes, which may be Windows separators
+// ("src\.hidden\a.ts"); only an escaped pair of parentheses is read as plain.
+const unescapeParens = (s: string) => s.replace(/\\\(([^()\\]*)\\\)/g, '($1)');
+
 // The end of a backtick run of the same length starting after `from`, or -1.
 function closeTicks(s: string, from: number, n: number): number {
   let j = from;
@@ -319,7 +326,9 @@ function closeDelim(s: string, from: number, delim: string): number {
 }
 
 // The end of a link's destination "(url)" or "(url "title")" opening at `open`,
-// with its url; parentheses inside the url must balance.
+// with its url as written; parentheses inside the url must balance. In a web
+// address a parenthesis after a backslash is not counted. In a local path it
+// is, since the backslash may be a Windows separator ("src\(shop)\a.ts").
 function linkDest(s: string, open: number): { url: string; end: number } | undefined {
   let j = open + 1;
   while (s[j] === ' ') j++;
@@ -331,9 +340,11 @@ function linkDest(s: string, open: number): { url: string; end: number } | undef
     url = s.slice(j + 1, k);
     j = k + 1;
   } else {
+    const web = /^https?\\?:/i.test(s.slice(j, j + 8));
     while (j < s.length && !/\s/.test(s[j])) {
-      if (s[j] === '(') depth++;
-      if (s[j] === ')') {
+      if (web && s[j] === '\\' && PUNCT.test(s[j + 1] ?? '')) url += s[j++];
+      else if (s[j] === '(') depth++;
+      else if (s[j] === ')') {
         if (depth === 0) break;
         depth--;
       }
@@ -367,15 +378,22 @@ function closeBracket(s: string, open: number): number {
 
 const BARE_URL = /^https?:\/\/[^\s<>]+/i;
 
-// A bare url stops before trailing punctuation, an ellipsis, and a ")" or "]"
-// it did not open.
+// Punctuation a bare url does not end with: Latin, Ethiopic, Arabic and Urdu,
+// Devanagari, and Chinese and Japanese. Inside a url it stays, as in the
+// address of a page named "モーニング娘。の楽曲一覧".
+const URL_TAIL =
+  /[.,;:!?'"*_~\u2026\u1361-\u1368\u060c\u061b\u061f\u06d4\u0964\u0965\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+$/u;
+
+// A bare url stops before trailing punctuation, an ellipsis, and a ")", "）" or
+// "]" it did not open.
 function trimUrl(u: string): string {
   const count = (s: string, c: string) => s.split(c).length - 1;
   let url = u;
   for (;;) {
     const before = url;
-    url = url.replace(/[.,;:!?'"*_~\u2026]+$/u, '');
+    url = url.replace(URL_TAIL, '');
     if (url.endsWith(')') && count(url, '(') < count(url, ')')) url = url.slice(0, -1);
+    if (url.endsWith('）') && count(url, '（') < count(url, '）')) url = url.slice(0, -1);
     if (url.endsWith(']') && count(url, '[') < count(url, ']')) url = url.slice(0, -1);
     if (url === before) return url;
   }
@@ -432,7 +450,7 @@ export function fileRef(path: string, base: FileBase): { rel: string; full: stri
 // browser link; the full path shows on hover.
 function FileLink({ path, label, children }: { path: string; label: string; children: React.ReactNode }) {
   const { rel, full } = fileRef(path, useContext(FileBaseContext));
-  const said = label.trim();
+  const said = unescapeParens(label.trim());
   const noPath = said === rel || said === full || said === '';
   return (
     <span className="md-file" title={full}>
@@ -507,17 +525,21 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
       if (close > 0 && s[close + 1] === '(') {
         const dest = linkDest(s, close + 1);
         if (dest) {
-          const href = safeHref(dest.url);
+          // What the address is gets decided without its escapes, so
+          // "javascript\:" is not taken for a file.
+          const plain = unescapeAll(dest.url);
+          const href = safeHref(plain);
+          const path = localPath(plain) && localPath(unescapeParens(dest.url));
           if (href) {
             push(
               <Link key={k()} href={href}>
                 {inline(s.slice(i + 1, close), k(), false)}
               </Link>,
             );
-          } else if (localPath(dest.url)) {
+          } else if (path) {
             const label = s.slice(i + 1, close);
             push(
-              <FileLink key={k()} path={localPath(dest.url)!} label={label}>
+              <FileLink key={k()} path={path} label={label}>
                 {inline(label, k(), false)}
               </FileLink>,
             );
@@ -655,9 +677,22 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
       case 'quote':
         return <blockquote key={k} dir={dir}>{renderBlocks(b.blocks, k, false, end)}</blockquote>;
       case 'list': {
-        const items = b.items.map((item, j) => (
-          <li key={j}>{renderBlocks(item, `${k}.${j}`, b.tight, j === b.items.length - 1 ? end : undefined)}</li>
-        ));
+        const items = b.items.map((item, j) => {
+          const first = item[0];
+          const task = first?.t === 'p' ? first.text.match(/^\[([ xX])\](?:\s+|$)/) : null;
+          const body = task && first?.t === 'p' ? [{ ...first, text: first.text.slice(task[0].length) }, ...item.slice(1)] : item;
+          const checked = task?.[1].toLowerCase() === 'x';
+          return (
+            <li key={j} className={task ? 'md-task' : undefined}>
+              {task && (
+                <span className="md-task-mark" role="img" aria-label={checked ? 'Completed task' : 'Incomplete task'}>
+                  {checked && <TickIcon />}
+                </span>
+              )}
+              {renderBlocks(body, `${k}.${j}`, b.tight, j === b.items.length - 1 ? end : undefined)}
+            </li>
+          );
+        });
         return b.ordered ? (
           <ol key={k} dir={dir} start={b.start === 1 ? undefined : b.start}>
             {items}

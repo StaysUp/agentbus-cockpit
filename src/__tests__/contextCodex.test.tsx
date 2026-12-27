@@ -207,6 +207,72 @@ describe('Context tab, codex', () => {
     r.unmount();
   });
 
+  it('a replayed call keeps all history items while earlier turns are loading', async () => {
+    let finish!: () => void;
+    const pending = new Promise<null>((resolve) => {
+      finish = () => resolve(null);
+    });
+    const { load } = loader({ c2: replayedCall });
+    const r = await render(
+      <ContextTab
+        turn="T2"
+        exchange="c2"
+        load={load}
+        replayed={9}
+        continuity="replay"
+        replayFrom="T1"
+        turns={[{ id: 'T1', turnNumber: 1 }, { id: 'T2', turnNumber: 2 }]}
+        loadTurn={() => pending}
+      />
+    );
+    await flush();
+    await flush();
+    const body = r.container.querySelector('.ctx')!;
+    const hist = body.querySelector(':scope > .ctx-fold.replayed')!;
+    expect(hist).not.toBeNull();
+    expect(hist.querySelector('.ctx-title')!.textContent).toBe('Earlier history');
+    expect(hist.querySelector('.ctx-meta')!.textContent).toContain('7 messages');
+    await click(hist.querySelector('.ctx-row'));
+    expect(titles(hist.querySelector('.ctx-inner')!, '.ctx-inner > .ctx-fold')).toEqual([
+      '#2 developerCodex context',
+      '#3 userCodex context',
+      '#4 user',
+      '#5 reasoning',
+      '#6 custom_tool_call',
+      '#7 custom_tool_call_output',
+      '#8 assistant',
+    ]);
+    finish();
+    await flush();
+    r.unmount();
+  });
+
+  it('a short replayed call does not hide Earlier history while loading', async () => {
+    const shortCall = codexCtx([toolsItem, base, prompt('hi'), answer('ok'), prompt('next')]);
+    const { load } = loader({ c2: shortCall });
+    const r = await render(
+      <ContextTab
+        turn="T2"
+        exchange="c2"
+        load={load}
+        replayed={4}
+        continuity="replay"
+        replayFrom="T1"
+        turns={[{ id: 'T1', turnNumber: 1 }, { id: 'T2', turnNumber: 2 }]}
+        loadTurn={() => new Promise(() => {})}
+      />
+    );
+    await flush();
+    await flush();
+    const hist = r.container.querySelector('.ctx > .ctx-fold.replayed');
+    expect(hist).not.toBeNull();
+    expect(hist!.querySelector('.ctx-title')!.textContent).toBe('Earlier history');
+    expect(hist!.querySelector('.ctx-meta')!.textContent).toContain('2 messages');
+    await click(hist!.querySelector('.ctx-row'));
+    expect(titles(hist!.querySelector('.ctx-inner')!, '.ctx-inner > .ctx-fold')).toEqual(['#2 user', '#3 assistant']);
+    r.unmount();
+  });
+
   it('reads reasoning, calls and outputs as blocks', () => {
     expect(blocksOf(reasoning.json, 'reasoning')).toEqual([
       expect.objectContaining({ type: 'reasoning', text: `encrypted reasoning (${(1_234).toLocaleString()} bytes)`, note: `${(1_234).toLocaleString()} bytes` }),

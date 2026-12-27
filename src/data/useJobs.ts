@@ -1,4 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
+import { isUnauthorized } from './connection';
+import { compareApiTime } from './apiTime';
 import { ApiOn, ApiTurn, QueueSource } from './jobs';
 import { ListFeed, useListRead } from './listEvents';
 
@@ -25,13 +27,8 @@ export interface QueueView {
 }
 
 // Asked, else started: a queued turn has only asked.
-// AgentBus trims fractions (12:00:00Z, .1Z); pad them to nine digits so text order is time order.
-const when = (t: ApiTurn) => (t.asked || t.started || '').replace(/(?:\.(\d+))?Z$/, (_, f = '') => `.${f.padEnd(9, '0')}Z`);
-const byAsked = (a: ApiTurn, b: ApiTurn) => {
-  const x = when(a);
-  const y = when(b);
-  return x < y ? -1 : x > y ? 1 : a.id.localeCompare(b.id);
-};
+const when = (t: ApiTurn) => t.asked || t.started;
+const byAsked = (a: ApiTurn, b: ApiTurn) => compareApiTime(when(a), when(b)) || a.id.localeCompare(b.id);
 
 // Builds the view from one read of the list.
 export function queueView(turns: ApiTurn[], error: string | null, refresh: () => void, ons?: ApiOn[] | null): QueueView {
@@ -78,7 +75,8 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
           setTurns(list);
           setError(null);
         } catch (err) {
-          if (wanted()) setError((err as Error).message);
+          // A sign-in that has ended is the connect screen's to say.
+          if (wanted() && !isUnauthorized(err)) setError((err as Error).message);
           throw err;
         }
       }),
