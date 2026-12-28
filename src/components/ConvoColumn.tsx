@@ -38,6 +38,7 @@ import { earlierTurns, turnTotal } from '../data/turnRows';
 import { ListFeed, useListRead } from '../data/listEvents';
 import { fromPerson, givenNotes, MessageState, notSteeredLine, senderName, steerOf } from '../data/steer';
 import { breadcrumb, CrumbSession, shownAskers } from '../data/breadcrumb';
+import { mayCommand, turnMay } from '../data/turnMay';
 
 interface ConvoColumnProps {
   session: SessionDetail;
@@ -1534,6 +1535,12 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   });
   const sendLabel = busy && !steer.steer ? 'Queue' : 'Send';
   const noSteer = draft.trim() !== '' ? steer.why : undefined;
+  const may = turnMay({
+    place,
+    agent: ownSaved,
+    harness: ownSaved?.harness ?? sessionAgent(session, session.turnsList).harness,
+    command: mayCommand(draft),
+  });
 
   // Sends one message. A failed one stays on screen with the API's words
   // and Edit, which puts it back in the box to send anew, so no prompt is
@@ -2150,6 +2157,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         )}
         {offers}
         <form className="box" onSubmit={send}>
+          <div className="may-do" tabIndex={0} aria-label={`${may.text} ${may.hover}`} data-hover={may.hover}>
+            {may.text}
+          </div>
           <textarea
             id="input"
             dir="auto"

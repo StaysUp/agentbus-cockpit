@@ -7,6 +7,33 @@
 // screen: that is the framework's word for its own part.
 export const PRODUCT = 'AgentBus';
 
+// The line next to the message box, and the hover that holds the rest.
+// Issue #304: what the next message may do, in the approved words.
+export const MAY_FOLDER = 'Runs without asking, in a sandbox.';
+export const MAY_COPY = 'Runs without asking, on a sandboxed copy.';
+export const MAY_SCRATCH = 'Runs without asking, in a scratch sandbox.';
+export const MAY_CODEX = "Runs without asking, in Codex's sandbox.";
+export const MAY_NONE = 'Runs without asking, with no AgentBus sandbox.';
+
+const MAY_WRITES =
+  "the turn's private temp folder, the session cache, the session state folder, the session home when the turn runs in one, the agent's own home when it has one, and each agent tool's state. On macOS the turn may also write the Keychain lock file. Some files there stay unwritable, including .git/hooks, .git/config, shell rc files, .mcp.json, and .claude/commands.";
+
+export const MAY_HOVER_FOLDER = `The sandbox lets the turn write this folder, ${MAY_WRITES}`;
+export const MAY_HOVER_COPY = `The sandbox lets the turn write the copy, not your folder; your folder changes only when the copy is applied. It may also write ${MAY_WRITES}`;
+export const MAY_HOVER_SCRATCH = `The sandbox lets the turn write scratch, ${MAY_WRITES}`;
+export const MAY_HOVER_CODEX =
+  "AgentBus puts no sandbox around this turn. Codex's own sandbox stays on. When the turn may edit, Codex lets it write the turn's folder and its temporary folders, and nowhere else. When it may not edit, Codex's sandbox is read-only. This screen cannot see, before the turn, whether setup left edits out.";
+export const MAY_HOVER_CLAUDE =
+  'AgentBus puts no sandbox around this turn. Claude Code is not started in bypassPermissions. Bash commands run without asking. File edits run without asking only in the folders the turn may edit. This screen cannot see, before the turn, whether setup left edits out. The code does not show that a shell command cannot write outside the folder.';
+export const MAY_HOVER_OPENCODE =
+  'AgentBus puts no sandbox around this turn. Every bash command is allowed. Edit, write and apply_patch are allowed only when the turn may edit. A path outside the folder asks, and opencode run refuses that ask. The code does not show that a bash command cannot write outside the folder.';
+export const MAY_HOVER_AGY =
+  'AgentBus puts no sandbox around this turn. Every command is allowed. File writes are limited to the folders the turn may edit. The code does not show that a command cannot write outside the folder.';
+export const MAY_HOVER_SHELL =
+  "AgentBus puts no sandbox around this command. It runs as /bin/sh -c in the turn's folder. The code does not show that the command cannot write outside the folder.";
+export const MAY_HOVER_SHELL_SCRATCH =
+  'AgentBus puts no sandbox around this command. It runs as /bin/sh -c in scratch. The code does not show that the command cannot write outside scratch.';
+
 // What each field of the agent form is for, on hover over its label.
 export const AGENT_HELP = {
   from: 'A harness is the tool that runs the agent. A package is a ready agent: it fills the fields below, and you can still change them.',
