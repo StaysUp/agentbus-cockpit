@@ -186,20 +186,31 @@ export function wantsRecorded(loc: Location = window.location): boolean {
   return new URL(loc.href).searchParams.has('recorded');
 }
 
-// The one-time code of agentbus up's sign-in link, /?t=<code>. Read once and
-// removed from the address bar at once, so it is not kept in history or
-// bookmarks. Null when there is none.
+// Reload must not reopen the sample or use a sign-in code it skipped.
+export function clearRecorded(served: boolean): void {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has('recorded')) return;
+  url.searchParams.delete('recorded');
+  if (served) url.searchParams.delete('t');
+  replaceAddress(url, window.history);
+}
+
+// Remove the one-time code before it can end up in a bookmark.
 export function takeSignInCode(loc: Location = window.location, hist: History = window.history): string | null {
   const url = new URL(loc.href);
   const code = url.searchParams.get('t');
   if (code === null) return null;
   url.searchParams.delete('t');
+  replaceAddress(url, hist);
+  return code || null;
+}
+
+function replaceAddress(url: URL, hist: History): void {
   try {
     hist.replaceState(hist.state, '', url.pathname + url.search + url.hash);
   } catch {
-    // The code is used up below either way.
+    // The browser can block history updates.
   }
-  return code || null;
 }
 
 export const SIGN_IN_EXPIRED =

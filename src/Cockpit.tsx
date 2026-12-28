@@ -3,6 +3,7 @@ import { App } from './App';
 import { ConnectScreen } from './components/ConnectScreen';
 import {
   checkConnection,
+  clearRecorded,
   clearSaved,
   Connection,
   createAuthSession,
@@ -229,6 +230,7 @@ export const Cockpit: React.FC = () => {
   const disconnect = () => {
     liveRef.current = null;
     cancelChecks();
+    if (saved?.mode === 'replay') clearRecorded(served);
     clearSaved();
     setSaved(null);
     setError(null);
