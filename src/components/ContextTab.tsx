@@ -426,7 +426,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
       <div className="ctx-sum">
         <span title="The whole request body, with fields that are not pieces">{bytes(shown.size)} request</span>
         <span>
-          {all.count} pieces, {bytes(all.size)}
+          {all.count} {all.count === 1 ? 'piece' : 'pieces'}, {bytes(all.size)}
         </span>
         {model && <code>{model}</code>}
         <Tok n={all.approxTokens} est />
@@ -458,7 +458,7 @@ export const ContextTab: React.FC<ContextTabProps> = ({ turn, exchange, load, re
         </Fold>
       )}
       {layout.tools.length > 0 && (
-        <Fold title="Tools" meta={<SumMeta s={sum(layout.tools.map((r) => r.piece), shown.vendor)} noun={nTools === undefined ? undefined : 'tools'} count={nTools} />}>
+        <Fold title="Tools" meta={<SumMeta s={sum(layout.tools.map((r) => r.piece), shown.vendor)} noun={nTools === undefined ? undefined : nTools === 1 ? 'tool' : 'tools'} count={nTools} />}>
           {() => layout.tools.map(pieceRow)}
         </Fold>
       )}

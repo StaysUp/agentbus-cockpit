@@ -124,6 +124,24 @@ describe('Context tab', () => {
     expect(layoutContext(replayedCall, { continuity: 'resume' }).messages.some((m) => m.part === 'new')).toBe(false);
   });
 
+  it('says one piece and one tool in the singular, and two in the plural', async () => {
+    const tool = (name: string) => piece('tool', name, { name, description: name, input_schema: {} });
+    const read = async (pieces: ContextPiece[]) => {
+      const { load } = loader({ x: ctx([], { pieces }) });
+      const r = await render(<ContextTab turn="T1" exchange="x" load={load} />);
+      await flush();
+      await flush();
+      const said = [
+        r.container.querySelectorAll('.ctx-sum > span')[1].textContent!.split(',')[0],
+        r.container.querySelector('.ctx-fold .ctx-meta > span')!.textContent,
+      ];
+      r.unmount();
+      return said;
+    };
+    expect(await read([tool('Bash')])).toEqual(['1 piece', '1 tool']);
+    expect(await read([tool('Bash'), tool('Read')])).toEqual(['2 pieces', '2 tools']);
+  });
+
   it('a replayed call: the history is marked "Turn 1" and folded, the new message open', async () => {
     const { load, calls, turns } = loader({ x2: replayedCall, x1: firstCall });
     const base = new ReplayDataSource(jsonl(events()));

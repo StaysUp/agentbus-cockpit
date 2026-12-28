@@ -199,7 +199,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
             <span>{req.model ? <code>{req.model}</code> : <span className="dim">not reported</span>}</span>
             <span>Tools offered</span>
             <span>
-              {req.tools_offered ? `${req.tools_offered.length} tools offered` : <span className="dim">not reported</span>}
+              {req.tools_offered ? `${req.tools_offered.length} ${req.tools_offered.length === 1 ? 'tool' : 'tools'} offered` : <span className="dim">not reported</span>}
             </span>
             {req.tools_offered && req.tools_offered.length > 0 && (
               <>
