@@ -363,9 +363,10 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .nd-seg button:disabled { color: var(--ink3); opacity: 0.55; cursor: not-allowed; }
 /* A secret's field, and a new key's value to copy. */
 .cs-code { font-family: var(--mono); font-size: 0.875rem; letter-spacing: 0.04em; color: var(--ink); }
-.cs-input { display: flex; gap: 0.375rem; }
+.cs-input { display: flex; align-items: stretch; gap: 0.375rem; }
 .cs-input input { flex: 1; min-width: 0; }
 .cs-input input:disabled { opacity: 0.6; }
+.cs-input .btn { height: auto; min-height: 2.25rem; }
 .nd-link { padding: 0; font-size: inherit; }
 /* A new API key (ApiKeys.tsx): its value wraps inside the dialog; its rules are code. */
 .key-value { overflow-wrap: anywhere; }
@@ -907,7 +908,6 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .nd-field > .under { display: flex; flex-direction: column; gap: 0.1875rem; margin-top: 0.4375rem; }
 .nd-field > .under > span:first-child { font-size: var(--fs-m); font-weight: 600; color: var(--ink); }
 .agent-new .nd-field > :is(.form-warn, .form-error, .sign-in-fault) { margin-top: 0.3125rem; }
-.agent-new .cs-input .btn { min-height: 2.25rem; }
 .new-dialog .nd-field > .ad-fixed { font-size: var(--fs-s); font-weight: 400; color: var(--ink2); }
 .ctl-menu > .menu-none { display: block; padding: 0.375rem 0.625rem; font-size: var(--fs-m); color: var(--ink3); }
 /* What its key may: a line for each switch. The label's row keeps its height when

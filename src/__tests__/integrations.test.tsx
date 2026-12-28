@@ -422,9 +422,28 @@ describe('Integrations', () => {
     expect(token(c)!.querySelector('.row-name')?.textContent).toBe('GitHub token');
     expect(token(c)!.textContent).toContain('For the GitHub integration');
     expect(token(c)!.querySelector('.need a')?.getAttribute('href')).toBe(URL_);
+    // With no token set yet there is nothing to cancel, and never a Reset.
+    const buttons = () => [...token(c)!.querySelectorAll('.cs-input button')].map((b) => b.textContent);
+    expect(buttons()).toEqual(['Save']);
+    await act(async () => {
+      const input = token(c)!.querySelector('input') as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, BAD);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(buttons()).toEqual(['Save']);
     await setToken(c, BAD);
     expect(wrong(token(c))).toBe(REFUSED);
     expect(c.querySelector('.int-went')?.textContent).toBe('The GitHub token goes to api.githubcopilot.com, github.com.');
+    // Once a token is set, editing it offers Save and Cancel (no Reset), and Cancel closes the row.
+    await click(token(c)!.querySelector('.act-edit'));
+    await act(async () => {
+      const input = token(c)!.querySelector('input') as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, GOOD);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(buttons()).toEqual(['Save', 'Cancel']);
+    await click(token(c)!.querySelector('.key-cancel'));
+    expect(token(c)!.querySelector('input')).toBeNull();
     await setToken(c, GOOD);
     expect(wrong(token(c))).toBeUndefined();
     await press(nav(c, 'agents'));

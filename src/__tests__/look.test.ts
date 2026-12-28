@@ -263,6 +263,18 @@ describe('the apply panel', () => {
   it('a queued message’s Edit and Cancel are small and quiet like the foot’s other text', () => {
     expect(css).toMatch(/\.tb-foot \.link-btn \{[^}]*font-size: var\(--fs-s\)/);
   });
+
+  it('a secret edit row keeps its field and buttons the same height on one line everywhere', () => {
+    const body = (sel: string) => rules(css).filter(([s]) => s.split(',').map((x) => x.trim()).includes(sel)).map(([, b]) => b).join(';');
+    expect(body('.cs-input')).toMatch(/display:\s*flex/);
+    expect(body('.cs-input')).toMatch(/align-items:\s*stretch/);
+    expect(body('.cs-input')).not.toMatch(/flex-wrap:\s*wrap/);
+    expect(body('.cs-input input')).toMatch(/flex:\s*1/);
+    expect(body('.cs-input input')).toMatch(/min-width:\s*0/);
+    expect(body('.cs-input input')).toMatch(/min-height:\s*2\.25rem/);
+    expect(body('.cs-input .btn')).toMatch(/height:\s*auto/);
+    expect(body('.cs-input .btn')).toMatch(/min-height:\s*2\.25rem/);
+  });
 });
 
 describe('theme contrast', () => {

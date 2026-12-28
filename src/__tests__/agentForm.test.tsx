@@ -298,9 +298,10 @@ describe('a missing model key', () => {
     await form({ secrets: [], saveSecret: saver() });
     await click(q('[data-access="api"]'));
     await type(key()!, FAKE);
+    expect([...q('.ad-key .cs-input')!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Save']);
     await submit();
     expect(q('.key-first')).not.toBeNull();
-    await click(q('.key-reset'));
+    await type(key()!, '');
     await type(key()!, FAKE);
     expect(q('.key-first')).toBeNull();
   });

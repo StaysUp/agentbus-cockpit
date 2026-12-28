@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { SecretSetter, SecretStatus } from '../types';
 import { PRODUCT } from '../words';
-import { Button, SaveReset } from './Controls';
+import { Button } from './Controls';
 import { Notice } from './Notice';
 
 // A secret AgentBus keeps, such as a vendor's model key (model/<vendor>) or an
@@ -167,9 +167,20 @@ export const SecretField: React.FC<
           spellCheck={false}
           disabled={busy}
         />
-        <SaveReset dirty={typed} saving={busy} onSave={save} onReset={() => setValue('')} small saveClassName="key-save" resetClassName="key-reset" />
+        <Button kind="primary" small className="key-save" onClick={save} disabled={busy || !typed}>
+          {busy ? 'Saving…' : 'Save'}
+        </Button>
         {onCancel && (
-          <Button kind="secondary" small className="key-cancel" onClick={onCancel} disabled={busy}>
+          <Button
+            kind="secondary"
+            small
+            className="key-cancel"
+            onClick={() => {
+              setValue('');
+              onCancel();
+            }}
+            disabled={busy}
+          >
             Cancel
           </Button>
         )}
