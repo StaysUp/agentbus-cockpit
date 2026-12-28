@@ -70,6 +70,16 @@ export function useRead<T>(read: () => Promise<T>): { value: T | undefined; erro
 }
 
 // ReadError is a list that could not be read, in the API's words.
+// A read a page can do without: what it read, or `none` when it failed, with
+// the API's words of why added to `missed`, for the page to show. A failure is
+// never shown as an empty list.
+export function besides<T>(read: Promise<T> | undefined, none: T, missed: string[]): Promise<T> {
+  return (read ?? Promise.resolve(none)).catch((e: unknown) => {
+    missed.push(e instanceof Error ? e.message : String(e));
+    return none;
+  });
+}
+
 export const ReadError: React.FC<{ error: string | null; onAgain: () => void }> = ({ error, onAgain }) =>
   error === null ? null : (
     <Notice kind="error">

@@ -384,6 +384,17 @@ describe('Packages', () => {
     expect(pkg(c, 'agent/builder')).not.toBeNull();
     expect(c.querySelector('.pg-main .form-error')).toBeNull();
   });
+
+  it("the agents or integrations not read show the catalog, and say why in the API's words", async () => {
+    const s = service();
+    s.fail['GET /api/v0/agents'] = { status: 500, error: 'the agents could not be read' };
+    const c = await open('/packages');
+    expect(pkg(c, 'agent/builder')).not.toBeNull();
+    expect(c.querySelector('.pg-main .form-error')?.textContent).toContain('the agents could not be read');
+    s.fail = {};
+    await press(c.querySelector('.pg-main .form-error button'));
+    expect(c.querySelector('.pg-main .form-error')).toBeNull();
+  });
 });
 
 describe('Integrations', () => {
@@ -407,6 +418,12 @@ describe('Integrations', () => {
     c = await open('/integrations');
     expect(card(c)).not.toBeNull();
     expect(c.querySelector('.new-integration')).not.toBeNull();
+    // Why the packages are missing, in the API's words, beside the list.
+    expect(c.querySelector('.pg-main .form-error')?.textContent).toContain('not read');
+    unmountAll();
+    c = await open('/tokens');
+    expect(token(c)).not.toBeNull();
+    expect(c.querySelector('.pg-main .form-error')?.textContent).toContain('not read');
   });
 
   it("Library links to Keys, where the token is set on its own row: sent alone, it says where it goes, and what is wrong is the service's words", async () => {

@@ -14,7 +14,7 @@ import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { PackageText } from './PackagesPage';
 import { Row, RowAction, Rows } from './Row';
-import { ReadError, statusOf, useRead } from './SecretField';
+import { besides, ReadError, statusOf, useRead } from './SecretField';
 
 // The Integrations page (/integrations): the services agents reach through
 // AgentBus, one row each, with what is wrong in the service's words. Its token
@@ -34,12 +34,16 @@ export const IntegrationsPage: React.FC<
   FootProps & { source: Source; onNew?: () => void; onToken?: () => void }
 > = ({ source, onNew, onToken, ...foot }) => {
   const [api, setApi] = useState<IntegrationsApi | null>(null);
+  const [missed, setMissed] = useState<string | null>(null);
   const read = useCallback(async (): Promise<Read | null> => {
     const a = (await source.integrations?.()) ?? null;
     setApi(a);
     if (!a) return null;
-    // Without the packages a row has no short line: they do not hold back the list.
-    const [list, packages] = await Promise.all([a.list(), source.listPackages?.().catch(() => []) ?? []]);
+    // Without the packages a row has no short line: they do not hold back the
+    // list, and why they are missing shows above it.
+    const missed: string[] = [];
+    const [list, packages] = await Promise.all([a.list(), besides(source.listPackages?.(), [], missed)]);
+    setMissed(missed.length > 0 ? missed.join(' ') : null);
     return { list, packages };
   }, [source]);
   const { value, error, reload } = useRead(read);
@@ -64,6 +68,7 @@ export const IntegrationsPage: React.FC<
   const main = (
     <>
       <ReadError error={error} onAgain={reload} />
+      <ReadError error={error ? null : missed} onAgain={reload} />
       {value === undefined && !error && <Loading />}
       {value === null && <p className="empty">This service has no integrations.</p>}
       {value?.list.length === 0 && <p className="empty">No integrations.</p>}

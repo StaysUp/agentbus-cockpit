@@ -266,7 +266,7 @@ export class LiveDataSource implements DataSource {
           restart = true;
           break;
         }
-        if (!res.ok) throw statusError(`Failed to fetch sessions: ${res.status} ${res.statusText}`, res.status);
+        if (!res.ok) throw statusError(`Failed to fetch sessions: ${await apiError(res)}`, res.status);
         const data = await res.json();
         if (first === null) first = { store: data.store, seq: data.seq };
         else if (data.store !== first.store) {
@@ -1188,8 +1188,9 @@ export class LiveDataSource implements DataSource {
   }
 
   // GET /api/v0/workspaces/<id>/changes: the apply preview, on the session's
-  // workspace. The runner answers within 30 s. A machine that is offline or
-  // does not answer is said plainly; other refusals are in the API's words.
+  // workspace. The runner answers within 30 s. Every refusal is in the API's
+  // words; a machine that is offline (503) or did not answer (504) is said
+  // plainly only when the service gave none.
   // 409 while the workspace's turn job has not ended (the turn is not ready).
   async getWorkspaceChanges(workspace: string, fresh?: boolean): Promise<ApplyPreview> {
     const path = `${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/changes`;
@@ -1197,10 +1198,9 @@ export class LiveDataSource implements DataSource {
     if (fresh) q.set('fresh', 'true');
     const res = await this.request(`${path}?${q.toString()}`, { headers: this.headers() });
     if (!res.ok) {
-      if (res.status === 503) throw new Error('The machine with this folder is offline.');
-      if (res.status === 504) throw new Error('The machine with this folder did not answer in 30 seconds.');
+      const plain = { 503: 'The machine with this folder is offline.', 504: 'The machine with this folder did not answer in 30 seconds.' }[res.status];
       // A 409 keeps its status: the turn may not have ended yet (turnNotReady).
-      throw statusError(await apiError(res), res.status);
+      throw statusError(await apiError(res, plain), res.status);
     }
     const preview: ApplyPreview = await res.json();
     // Page the rest of the stored preview's files, pinned to its event so every
@@ -1532,7 +1532,8 @@ export class LiveDataSource implements DataSource {
                 if (resets === 1) continue;
                 throw new Error('store changed again');
               }
-              if (!res.ok || !res.body) throw new Error(`Event stream failed: ${res.status}`);
+              if (!res.ok) throw statusError(`Event stream failed: ${await apiError(res)}`, res.status);
+              if (!res.body) throw new Error('Event stream failed: the answer had no body.');
               heard();
               onState?.(true);
               const c: { store: string; after: number } = cursor;

@@ -1395,7 +1395,7 @@ describe('Update from my folder', () => {
 });
 
 describe('The live source', () => {
-  it('reads the diff and GET /workspaces/<id>/changes, says a machine offline plainly; an apply is a 202 refused on its outcome', async () => {
+  it('reads the diff and GET /workspaces/<id>/changes, says a machine offline in the API\'s words (plainly when it gives none); an apply is a 202 refused on its outcome', async () => {
     const calls: string[] = [];
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? 'GET'} ${url}`);
@@ -1408,6 +1408,8 @@ describe('The live source', () => {
       if (url.includes('/workspaces/c1/changes')) return new Response(JSON.stringify(preview), { status: 200 });
       if (url.includes('/workspaces/off/changes')) return new Response('{"error":"offline"}', { status: 503 });
       if (url.includes('/workspaces/slow/changes')) return new Response('{"error":"timeout"}', { status: 504 });
+      if (url.includes('/workspaces/off-quiet/changes')) return new Response('', { status: 503 });
+      if (url.includes('/workspaces/slow-quiet/changes')) return new Response('', { status: 504 });
       if (url.includes('/workspaces/busy/changes')) return new Response('{"error":"an apply is running"}', { status: 409 });
       return new Response(JSON.stringify({ error: 'no' }), { status: 404 });
     });
@@ -1428,8 +1430,11 @@ describe('The live source', () => {
       ]);
       // A 409 is no longer an answer: it is the API's words.
       await expect(src.applyWorkspace('busy')).rejects.toThrow('an apply is running');
-      await expect(src.getWorkspaceChanges('off')).rejects.toThrow('The machine with this folder is offline.');
-      await expect(src.getWorkspaceChanges('slow')).rejects.toThrow('The machine with this folder did not answer in 30 seconds.');
+      // The API's words; the plain ones only for an answer with none.
+      await expect(src.getWorkspaceChanges('off')).rejects.toThrow(/^offline$/);
+      await expect(src.getWorkspaceChanges('slow')).rejects.toThrow(/^timeout$/);
+      await expect(src.getWorkspaceChanges('off-quiet')).rejects.toThrow('The machine with this folder is offline.');
+      await expect(src.getWorkspaceChanges('slow-quiet')).rejects.toThrow('The machine with this folder did not answer in 30 seconds.');
       await expect(src.getWorkspaceChanges('busy')).rejects.toThrow('an apply is running');
     } finally {
       vi.unstubAllGlobals();

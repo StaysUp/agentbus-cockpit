@@ -11,7 +11,7 @@ import { Needs } from './Need';
 import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
-import { CHANGED_ELSEWHERE, ReadError, SecretField, SecretsApi, setterWords, statusOf, useRead } from './SecretField';
+import { besides, CHANGED_ELSEWHERE, ReadError, SecretField, SecretsApi, setterWords, statusOf, useRead } from './SecretField';
 
 // The Tokens page (/tokens): the token of each integration that takes one, one
 // row each, named after its integration. One not set yet has its field open.
@@ -26,11 +26,15 @@ interface TokenRow {
 }
 
 export const TokensPage: React.FC<FootProps & { source: Pick<DataSource, 'integrations' | 'listPackages'>; api: SecretsApi }> = ({ source, api, ...foot }) => {
+  const [missed, setMissed] = useState<string | null>(null);
   const read = useCallback(async (): Promise<TokenRow[] | string> => {
     const integrations = await source.integrations?.();
     if (!integrations) return 'This service has no integrations.';
-    // The packages only add how to make a token: without them the rows stay.
-    const [list, secrets, packages] = await Promise.all([integrations.list(), api.list(), source.listPackages?.().catch(() => []) ?? []]);
+    // The packages only add how to make a token: without them the rows stay,
+    // and why they are missing shows above them.
+    const missed: string[] = [];
+    const [list, secrets, packages] = await Promise.all([integrations.list(), api.list(), besides(source.listPackages?.(), [], missed)]);
+    setMissed(missed.length > 0 ? missed.join(' ') : null);
     if (!secrets) return 'This service keeps no tokens.';
     return list.flatMap((i) =>
       i.secret
@@ -79,6 +83,7 @@ export const TokensPage: React.FC<FootProps & { source: Pick<DataSource, 'integr
   const main = (
     <>
       <ReadError error={error} onAgain={reload} />
+      <ReadError error={error ? null : missed} onAgain={reload} />
       {stale && <Notice kind="error">{CHANGED_ELSEWHERE}</Notice>}
       {!!saved?.refused?.length && (
         <Notice kind="warn">

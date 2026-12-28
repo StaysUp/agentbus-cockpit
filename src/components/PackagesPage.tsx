@@ -12,7 +12,7 @@ import { Needs } from './Need';
 import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, Rows } from './Row';
-import { ReadError, useRead } from './SecretField';
+import { besides, ReadError, useRead } from './SecretField';
 
 // The Packages page: the ready-made agents (/packages) and integrations
 // (/packages#integrations), one row each, with what each still needs. Add makes
@@ -35,15 +35,19 @@ export const PackagesPage: React.FC<
   }
 > = ({ source, onAgent, ...foot }) => {
   const kind = useHash()[0] === '#integrations' ? 'integration' : 'agent';
+  const [missed, setMissed] = useState<string | null>(null);
   const read = useCallback(async () => {
     const api = await source.integrations?.();
     if (!api || !source.listPackages) return null;
-    // Without the other two lists every Add shows, and the service refuses.
+    // Without the other two lists every Add shows, and the service refuses:
+    // why they are missing shows above the list.
+    const missed: string[] = [];
     const [list, integrations, agents] = await Promise.all([
       source.listPackages(),
-      api.list().catch(() => []),
-      source.listAgents?.().catch(() => []) ?? [],
+      besides(api.list(), [], missed),
+      besides(source.listAgents?.(), [], missed),
     ]);
+    setMissed(missed.length > 0 ? missed.join(' ') : null);
     return { list, integrations, agents, api };
   }, [source]);
   const { value, error, reload } = useRead(read);
@@ -92,6 +96,7 @@ export const PackagesPage: React.FC<
   const main = (
     <>
       <ReadError error={error} onAgain={reload} />
+      <ReadError error={error ? null : missed} onAgain={reload} />
       {value === undefined && !error && <Loading />}
       {value === null && <p className="empty">This service has no packages.</p>}
       {rows?.length === 0 && <p className="empty">No packages.</p>}

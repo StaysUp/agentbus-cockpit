@@ -528,14 +528,14 @@ describe('a refusal', () => {
     expect(c.querySelector('.key-refused')?.textContent).toBe(`The key ci may not createKey: key_00000000000000bb forbids it. The line: ${refusal('createKey').rule}.`);
   });
 
-  it('a refusal with a rule at sign-in ends it with those words; any other 403 is left as before', async () => {
+  it('a refusal with a rule at sign-in ends it with those words; any other 403 is no key refusal, and says its own words', async () => {
     const c = { address: BASE, token: 't' };
     const words = `${refusal('listSessions').error} The line: ${refusal('listSessions').rule}.`;
     service(NEW, [], (_m, p) => (p === '/api/v0/sessions' ? json(refusal('listSessions'), 403) : undefined));
     expect(await checkConnection(c, BASE)).toBe(`AgentBus refused this key: ${words.replace(/\.$/, '')}. Run \`agentbus open\` for a new sign-in link.`);
     await expect(new LiveDataSource({ baseUrl: BASE, token: 't' }).getSessions()).rejects.toThrow(words);
     service(OLDER, [], (_m, p) => (p === '/api/v0/sessions' ? json({ error: 'forbidden origin' }, 403) : undefined));
-    expect(await checkConnection(c, BASE)).toBe(`AgentBus at ${BASE} answered 403.`);
+    expect(await checkConnection(c, BASE)).toBe(`AgentBus at ${BASE} answered 403: forbidden origin`);
   });
 });
 

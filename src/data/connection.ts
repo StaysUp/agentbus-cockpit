@@ -118,6 +118,23 @@ export function normalizeAddress(address: string): string {
 
 export const CHECK_TIMEOUT_MS = 10_000;
 
+// A refusal's body, read once: as JSON when it is, and as text.
+async function refusal(res: Response): Promise<{ body: unknown; text: string }> {
+  const text = (await res.text().catch(() => '')).trim();
+  try {
+    return { body: JSON.parse(text), text };
+  } catch {
+    return { body: null, text };
+  }
+}
+
+// A refusal from the service at address: its status, then its own words (as
+// apiError reads them) when it gave any.
+function answered(address: string, status: number, r: { body: unknown; text: string }, to = ''): string {
+  const words = refusalWords(r.body) ?? r.text;
+  return `AgentBus at ${address} answered ${status}${to}${words ? `: ${words}` : '.'}`;
+}
+
 // Checks the address and token with GET /api/v0/sessions. Returns null when
 // they work, or a plain sentence saying what went wrong. The fetch and the
 // body read share one 10-second limit: a service that answers and then keeps
@@ -153,13 +170,15 @@ async function check(c: Connection, pageOrigin: string, signal: AbortSignal): Pr
     return `Cannot reach AgentBus at ${c.address}. Start it with \`agentbus up\`. If it runs with \`-origin\`, that must be ${pageOrigin}.`;
   }
   if (res.status === 401) return 'The token was refused.';
-  if (res.status === 403) {
+  if (!res.ok) {
+    const r = await refusal(res);
     // A key's lines refuse it: the service names the line, beside its words.
-    const body: unknown = await res.json().catch(() => null);
-    const words = ruleOf(body) && refusalWords(body);
-    if (words) return keyRefused(words);
+    if (res.status === 403 && ruleOf(r.body)) {
+      const words = refusalWords(r.body);
+      if (words) return keyRefused(words);
+    }
+    return answered(c.address, res.status, r);
   }
-  if (!res.ok) return `AgentBus at ${c.address} answered ${res.status}.`;
   // A 200 from something else (a web page on that port) is not agentbus.
   const body: unknown = await res.json().catch(() => null);
   if (!isSnapshot(body)) return `${c.address} did not answer like AgentBus.`;
@@ -302,7 +321,7 @@ async function exchange(
     return { error: `Cannot reach AgentBus at ${address}. Is \`agentbus up\` still running?` };
   }
   if (res.status === 401) return { error: SIGN_IN_EXPIRED };
-  if (!res.ok) return { error: `AgentBus at ${address} answered ${res.status} to the sign-in link.` };
+  if (!res.ok) return { error: answered(address, res.status, await refusal(res), ' to the sign-in link') };
   const body: unknown = await res.json().catch(() => null);
   const token = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).token : undefined;
   if (typeof token !== 'string' || token === '') return { error: `${address} did not answer like AgentBus.` };

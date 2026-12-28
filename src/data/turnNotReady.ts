@@ -18,8 +18,9 @@ export function statusError(message: string, status: number): Error {
 }
 
 // The API's own words for a refusal, with the key's line that refused it; else
-// the body's text, else the status.
-export async function apiError(res: Response): Promise<string> {
+// the body's text, else `none` (the cockpit's plain words for an answer with no
+// body), else the status.
+export async function apiError(res: Response, none?: string): Promise<string> {
   const text = await res.text().catch(() => '');
   try {
     const words = refusalWords(JSON.parse(text));
@@ -27,5 +28,5 @@ export async function apiError(res: Response): Promise<string> {
   } catch {
     // Not JSON: use the text.
   }
-  return text.trim() || `agentbus answered ${res.status}`;
+  return text.trim() || none || `agentbus answered ${res.status}`;
 }
