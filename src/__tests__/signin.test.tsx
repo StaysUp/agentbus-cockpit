@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cockpit, resetSignInCode } from '../Cockpit';
 import { CHECK_TIMEOUT_MS, exchangeSignInCode, SIGN_IN_EXPIRED } from '../data/connection';
-import { ev, flush, render } from './helpers';
+import { click, ev, flush, render } from './helpers';
 
 // The cockpit served by agentbus up: index.html carries the marker, the API
 // is the page's own origin, and the sign-in link is /?t=<code>.
@@ -144,6 +144,15 @@ describe('Served by agentbus', () => {
     expect((r.container.querySelector('input[name="address"]') as HTMLInputElement).value).toBe(window.location.origin);
     expect(r.container.querySelector('.connect-hint')?.textContent).toContain('For a new sign-in link, run agentbus open.');
     expect(sessionStorage.getItem('agentbus.token')).toBeNull();
+    r.unmount();
+  });
+
+  it('discards a sign-in code skipped by recorded mode when leaving the sample', async () => {
+    served(true);
+    window.history.replaceState(null, '', `/?recorded&t=${CODE}`);
+    const r = await render(<Cockpit />);
+    await click(r.container.querySelector('button.disconnect'));
+    expect(window.location.search).toBe('');
     r.unmount();
   });
 

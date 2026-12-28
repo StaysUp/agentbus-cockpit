@@ -223,6 +223,18 @@ describe('Connect screen', () => {
     r.unmount();
   });
 
+  it('stays on the connect screen after leaving recorded data and reloading', async () => {
+    window.history.replaceState(null, '', '/?recorded&view=compact#session');
+    const r = await render(<Cockpit />);
+    await click(r.container.querySelector('button.disconnect'));
+    r.unmount();
+
+    const reloaded = await render(<Cockpit />);
+    expect(reloaded.container.querySelector('form.connect')).not.toBeNull();
+    expect(window.location.search + window.location.hash).toBe('?view=compact#session');
+    reloaded.unmount();
+  });
+
   it('?recorded wins over a saved connection: no check runs and the token is dropped', async () => {
     sessionStorage.setItem('agentbus.address', ADDR);
     sessionStorage.setItem('agentbus.token', TOKEN);
