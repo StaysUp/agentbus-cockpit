@@ -250,6 +250,31 @@ describe('The apply preview', () => {
     r.unmount();
   });
 
+  it('an apply of an older turn, with newer work still waiting, says what it wrote', async () => {
+    // The panel still showed T1 when Apply was pressed; T2 had ended meanwhile.
+    const newer: ApplyPreview = { ...preview, turn: 'T2', turns: ['T2'], count: 1, files: [preview.files[0]] };
+    let p = preview;
+    const getWorkspaceChanges = vi.fn(async () => p);
+    const applyWorkspace = vi.fn(async () => ({ state: 'queued', event: 'ev_apply' }) as ApplyState);
+    const getWorkspaceOutcome = vi.fn(async () => {
+      p = newer;
+      return { state: 'applied', files: ['a.txt', 'logo.png'] };
+    });
+    const { r } = await open({ getWorkspaceChanges, applyWorkspace, getWorkspaceOutcome });
+    await click(bar(r.container)!.querySelector('.ab-review'));
+    await flush();
+    await click(button(r.container.querySelector('#right')!, 'Apply'));
+    await flush();
+    expect(applyWorkspace).toHaveBeenCalledWith('ws_c1', 'T1');
+    const right = r.container.querySelector('#right')!;
+    expect(right.querySelector('.nd-note.ok[role="status"]')?.textContent).toBe(
+      'Applied 2 files. Newer changes are below, not applied yet.'
+    );
+    // The newer work is still there to apply.
+    expect(button(right, 'Apply')!.disabled).toBe(false);
+    r.unmount();
+  });
+
   it('the bar is the panel foot: the file list scrolls in its own area above it, never under it', async () => {
     const r = await render(<ApplyPanel preview={preview} apply={vi.fn()} discard={vi.fn()} />);
     const panel = r.container.querySelector('#right.apply-panel')!;
