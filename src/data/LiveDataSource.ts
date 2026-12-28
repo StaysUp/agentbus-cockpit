@@ -11,6 +11,8 @@ import {
   QueuedTurn,
   ConnectView,
   SecretStatus,
+  ProviderInfo,
+  ProviderPut,
   SubscriptionList,
   SubscriptionState,
   CallContext,
@@ -533,6 +535,23 @@ export class LiveDataSource implements DataSource {
     };
   }
 
+  // GET <provider url>/v1/models: the models a custom provider offers now,
+  // read straight from the provider's own base URL. key, when given, is sent
+  // as a bearer token. The cockpit's token is not sent to a provider's URL.
+  // Only ids are kept.
+  async getProviderModels(url: string, key?: string): Promise<string[]> {
+    const base = url.replace(/\/+$/, '');
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (key) headers['Authorization'] = `Bearer ${key}`;
+    const res = await fetch(`${base}/v1/models`, { headers });
+    if (!res.ok) throw new Error(`${res.status}: ${res.statusText}`);
+    const data = await res.json();
+    const list = Array.isArray(data?.data) ? data.data : [];
+    return list
+      .filter((m: unknown): m is { id?: unknown } => !!m && typeof m === 'object' && typeof (m as { id?: unknown }).id === 'string')
+      .map((m: { id: string }) => m.id);
+  }
+
   // GET /api/v0/turns/<id>?session=<id>: a queued message's turn. A turn
   // that ended without ever starting (stopped while queued, or refused) did
   // not run the message, and says why when it can. A turn that started is
@@ -809,6 +828,47 @@ export class LiveDataSource implements DataSource {
         q = new URLSearchParams({ by, from, limit: '1000', before: String(d.next_before), store: d.store, after: String(d.seq) });
       }
     }
+  }
+
+  // GET /api/v0/providers: the person's custom providers, each an access
+  // kind an agent names. null when the service keeps none (404), as a
+  // service predating the routes answers.
+  async listProviders(): Promise<ProviderInfo[] | null> {
+    const res = await this.request(`${this.baseUrl}/api/v0/providers`, { headers: this.headers() });
+    if (res.status === 404) return null;
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    const data = await res.json();
+    const list: unknown[] = Array.isArray(data?.providers) ? data.providers : [];
+    return list.filter((x): x is ProviderInfo => !!x && typeof (x as ProviderInfo).name === 'string');
+  }
+
+  // PUT /api/v0/providers/<name>: the label and base URL in the body, with
+  // the person's model list and the key when they are sent. The name is the
+  // path, so it never carries a value; the routes hold no ETag, and a
+  // replace needs no version. The key is write-only: an empty one leaves the
+  // key the provider has as it is, and its value never comes back. 200 with
+  // the provider as stored.
+  async putProvider(name: string, f: ProviderPut): Promise<ProviderInfo> {
+    const body: ProviderPut = { label: f.label, url: f.url };
+    if (f.models?.length) body.models = f.models;
+    if (f.secret) body.secret = f.secret;
+    const res = await this.request(`${this.baseUrl}/api/v0/providers/${encodeURIComponent(name)}`, {
+      method: 'PUT',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    return (await res.json()) as ProviderInfo;
+  }
+
+  // DELETE /api/v0/providers/<name>: 204, its key forgotten with it; 404
+  // when no such provider.
+  async removeProvider(name: string): Promise<void> {
+    const res = await this.request(`${this.baseUrl}/api/v0/providers/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+      headers: this.headers(),
+    });
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
   }
 
   // POST /api/v0/subscriptions/<harness>/connect: 202 with the login started

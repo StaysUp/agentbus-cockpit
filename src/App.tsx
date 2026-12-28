@@ -21,11 +21,12 @@ import { useColumns } from './columns';
 import { BackButton } from './components/BackButton';
 import { useTabShown } from './data/useTabShown';
 import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
-import { SecretsApi } from './components/SecretField';
+import { SecretsApi, useRead } from './components/SecretField';
 import { ApiKeysPage, LineDrafts } from './components/ApiKeys';
 import { IntegrationsPage } from './components/IntegrationsPage';
 import { TokensPage } from './components/TokensPage';
 import { ModelsPage } from './components/ModelsPage';
+import { providersApiOf, withProviders } from './data/providers';
 import { PackagesPage } from './components/PackagesPage';
 import { ApiKeysApi, listsEverySession } from './data/apiKeys';
 import { isUnauthorized } from './data/connection';
@@ -61,6 +62,7 @@ import {
   DataSource,
   EventSelection,
   Level,
+  ProviderInfo,
   RunRequest,
   SessionSetup,
   SavedAgent,
@@ -477,6 +479,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const openAgent = (a: SavedAgent) => setAgentsDialog({ edit: a });
   // Moves when the saved agents changed, by anyone: they are read again.
   const [agentsChanges, setAgentsChanges] = useState(0);
+  // Provider revision: incremented on each settings.changed for providers,
+  // passed to AgentsDialog so it re-reads harnesses and provider access
+  // options without replacing the form the person has open.
+  const [providerRevision, setProviderRevision] = useState(0);
   // The saved agents: the rows of the Agents column, the picker beside Send
   // and each turn's agent name. Read at the start, whenever the agents form
   // closes, after a remove (agentsKey), and on coming back to the cockpit.
@@ -956,6 +962,10 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
             setAgentsChanges((n) => n + 1);
             setAgentsDialog((d) => (d?.edit && !d.stale && agentNamed(event.keys, d.edit.id) ? { ...d, stale: true } : d));
           }
+          if (event.setting === 'providers') {
+            setProviderRevision((n) => n + 1);
+            setAgentsDialog((d) => (d?.edit && !d.stale ? { ...d, stale: true } : d));
+          }
           return;
         }
         // A machine changed: the feed reads the runners again (useRunners).
@@ -1298,8 +1308,19 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   );
   const loadTurn = useCallback((sessionId: string, turnId: string) => dataSource.getTurn(sessionId, turnId), [dataSource]);
   const canStart = !!(dataSource.createWorkspace && dataSource.startInWorkspace && dataSource.listAgents);
-  // The harnesses the service finds: the agent form reads them.
-  const loadHarnesses = useCallback(() => dataSource.getHarnesses!(), [dataSource]);
+  // The harnesses the service finds: the agent form reads them. Custom
+  // providers are added as access options; a refusal there leaves the
+  // harnesses readable rather than breaking the form.
+  const loadHarnesses = useCallback(async () => {
+    const hs = await dataSource.getHarnesses!();
+    if (!dataSource.listProviders) return hs;
+    try {
+      return withProviders(hs, await dataSource.listProviders());
+    } catch (err) {
+      console.warn('Reading custom providers failed:', err);
+      return hs;
+    }
+  }, [dataSource]);
   const loadModels = useCallback(
     (h: string, a: string, refresh?: boolean) => dataSource.getModels!(h, a, refresh),
     [dataSource],
@@ -1421,6 +1442,19 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       remove: (n, version) => d.removeSecret!(n, version),
     };
   }, [dataSource]);
+  const providersApi = useMemo(() => providersApiOf(dataSource), [dataSource]);
+  // The custom providers the service keeps, read once so the agent form can
+  // map an access kind to its base URL (to read <url>/v1/models).
+  const readProviders = useCallback(
+    () => providersApi ? providersApi.list() : Promise.resolve<ProviderInfo[] | null>(null),
+    [providersApi],
+  );
+  const { value: providers } = useRead(readProviders);
+  // Read a custom provider's models straight from its own base URL, when the
+  // source can. Undefined for a source that cannot.
+  const loadProviderModels = dataSource.getProviderModels
+    ? useCallback((url: string, key?: string) => dataSource.getProviderModels!(url, key), [dataSource])
+    : undefined;
   const keysApi = useMemo<ApiKeysApi | undefined>(() => {
     const d = dataSource;
     if (!d.takesKeyPolicy || !d.listApiKeys || !d.ownApiKey || !d.createApiKey || !d.updateApiKey || !d.apiKeyMade || !d.revokeApiKey) return undefined;
@@ -2206,6 +2240,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       }
       agents={savedAgents}
       loadModels={dataSource.getModels ? loadModels : undefined}
+      loadProviderModels={loadProviderModels}
+      providers={providers ?? undefined}
       loadPackages={dataSource.listAgentPackages ? loadPackages : undefined}
       readPackage={dataSource.getAgentPackage ? readPackage : undefined}
       edit={agentsDialog.edit}
@@ -2213,6 +2249,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       keys={keysApi}
       onChanged={noteSaved}
       stale={agentsDialog.stale}
+      providerRevision={providerRevision}
       machines={runners.runners ?? undefined}
       onClose={() => {
         agentDraft.current = null;
@@ -2268,7 +2305,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       />
     );
   }
-  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} agents={savedAgents} />;
+  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} agents={savedAgents} providersApi={providersApi} />;
   if (pageShown && page === 'integrations') return <IntegrationsPage {...foot} source={dataSource} onNew={nav['packages#integrations']} onToken={nav.tokens} />;
   if (pageShown && page === 'tokens') return <TokensPage {...foot} source={dataSource} api={secretsApi!} />;
   if (pageShown && page === 'packages') {
