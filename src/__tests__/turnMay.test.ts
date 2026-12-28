@@ -33,7 +33,7 @@ const may = (over: {
     agent: over.agent ?? writer(),
     harness: over.harness ?? over.agent?.harness ?? 'claude',
     command: !!over.command,
-  });
+  })!;
 
 const shown = [
   may(),
@@ -82,6 +82,14 @@ describe('the label next to the message box', () => {
 
   it('keeps Shell in the sandbox of a copy', () => {
     expect(may({ place: 'copy', command: true }).text).toBe(MAY_COPY);
+  });
+
+  it('shows no label when the saved agent is unknown, except a copy or a "!" command', () => {
+    expect(turnMay({ place: 'direct', harness: 'claude', command: false })).toBeNull();
+    expect(turnMay({ place: 'none', harness: 'claude', command: false })).toBeNull();
+    expect(turnMay({ place: 'copy', harness: 'claude', command: false })?.text).toBe(MAY_COPY);
+    expect(turnMay({ place: 'direct', harness: 'claude', command: true })?.text).toBe(MAY_NONE);
+    expect(turnMay({ place: 'none', harness: 'claude', command: true })?.text).toBe(MAY_NONE);
   });
 
   it('does not say a turn will be allowed, or mention a key', () => {

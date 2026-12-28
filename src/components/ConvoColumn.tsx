@@ -2157,9 +2157,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         )}
         {offers}
         <form className="box" onSubmit={send}>
-          <div className="may-do" tabIndex={0} aria-label={`${may.text} ${may.hover}`} data-hover={may.hover}>
-            {may.text}
-          </div>
+          {may && (
+            <div className="may-do" tabIndex={0} aria-label={`${may.text} ${may.hover}`} data-hover={may.hover}>
+              {may.text}
+            </div>
+          )}
           <textarea
             id="input"
             dir="auto"
