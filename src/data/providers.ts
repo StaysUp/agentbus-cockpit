@@ -50,12 +50,13 @@ export function providersApiOf(d: DataSource): ProvidersApi | undefined {
   };
 }
 
-// withProviders adds each custom provider as an access option on every
+// withProviders adds each custom provider as an access option on the OpenCode
 // harness that does not already offer that kind, so an agent can pick it and
 // may name any model id.
 export function withProviders(hs: Harness[], providers: ProviderInfo[] | null): Harness[] {
   if (!providers?.length) return hs;
   return hs.map((h) => {
+    if (h.name !== 'opencode') return h;
     const existing = h.access ?? [];
     const existingKinds = new Set(existing.map((a) => a.kind));
     const custom = providers
