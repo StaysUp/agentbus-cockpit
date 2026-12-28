@@ -226,6 +226,22 @@ describe('4b. one agent picked with no sessions', () => {
   });
 });
 
+describe('4b2. the app, with an agent picked that has no sessions', () => {
+  it('says there are none of that agent, not that there are none at all', async () => {
+    const lr = liveReplay(
+      [ev({ session: 'p', kind: 'turn.started', turn: 'T1', text: 'do p', agent: 'claude', agent_id: 'ag_builder', folder: '/w' })],
+      { listAgents: async () => AGENTS }
+    );
+    const r = await render(<App dataSource={lr.source} />);
+    const listed = () => Array.from(r.container.querySelectorAll('#sessions [data-session]')).map((x) => rowSession(x));
+    await until(() => listed().includes('p'), 'the builder’s session is listed');
+    await choose(r.container.querySelector('#sessions')!, 'list_agent', 'ag_reviewer');
+    await until(() => !!r.container.querySelector('#sessions .no-agent-sessions'), 'the line for an agent with none');
+    expect(r.container.querySelector('#sessions .no-agent-sessions')!.textContent).toBe('No sessions of Reviewer.');
+    expect(r.container.querySelector('#sessions')!.textContent).not.toContain('No sessions yet');
+  });
+});
+
 describe('4c. the agent filter when its agent is removed', () => {
   it('shows every agent again', async () => {
     let saved = AGENTS;
