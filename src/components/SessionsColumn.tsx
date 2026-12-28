@@ -12,6 +12,7 @@ import { oldWord } from '../data/oldSession';
 import { turnAtWork } from '../data/turnState';
 import { doingLook, endedState, TreeNode } from '../data/tree';
 import { TitleEdit } from './TitleEdit';
+import { Guard, guardNotice, Inside } from './Guard';
 
 interface SessionsColumnProps {
   // Only the sessions the person started (data/tree.ts startedByPerson).
@@ -162,7 +163,20 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         {!empty && listAgent !== null && sessions.length === 0 && (
           <p className="empty no-agent-sessions">No {SESSIONS} of {agents?.find((a) => a.id === listAgent)?.name ?? 'this agent'}.</p>
         )}
-        {sessions.length > 0 && <Rows label={Sessions}>{sessions.map((s) => {
+        {/* A record the row cannot draw, or whose facts cannot be worked out
+            (a cost that is not a number, say), fails that row alone. The row
+            is drawn again when the record is read again. */}
+        {sessions.length > 0 && <Rows label={Sessions}>{sessions.map((s) => (
+          <Guard
+            key={s.id}
+            resetKeys={[s]}
+            fallback={(error, retry) => (
+              <div className="row sess" role="listitem" data-session={String(s.id)}>
+                {guardNotice(error, retry)}
+              </div>
+            )}
+          >
+          <Inside>{() => {
           const isSelected = selectedSessionId === s.id;
           const ago = formatAgo(s.last, now);
           const atWork = statuses.get(s.id);
@@ -205,7 +219,6 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
           const pick = !isSelected && !isEditing;
           return (
             <Row
-              key={s.id}
               className="sess"
               data-session={s.id}
               on={isSelected}
@@ -234,7 +247,9 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
               }
             />
           );
-        })}</Rows>}
+          }}</Inside>
+          </Guard>
+        ))}</Rows>}
         {onToggleArchived && (
           <Button kind="quiet" small className="show-archived" onClick={onToggleArchived}>
             {showArchived ? 'Hide archived' : `Show archived${archivedCount ? ` (${archivedCount})` : ''}`}
