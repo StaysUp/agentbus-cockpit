@@ -573,6 +573,11 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
   // Refresh, whatever the last apply was.
   const applied =
     state?.state === 'applied' && !preview?.stale && (!preview || !preview.unapplied || preview.turn === asked!.turn);
+  // An apply of a turn that a newer one had already passed: its files are in
+  // the folder, and the preview shows the newer work. Say both, or the apply
+  // looks as if it did nothing.
+  const appliedOlder = state?.state === 'applied' && !applied && !preview?.stale && !!preview?.unapplied;
+  const appliedCount = state?.count ?? state?.files?.length ?? 0;
   // A refusal is of the workspace as it was, and is past as soon as the panel
   // holds a preview read after the refusal (the record's times) and either
   //  - that preview has nothing to apply (a Discard, or an apply elsewhere, left
@@ -666,6 +671,11 @@ export const ApplyPanel: React.FC<ApplyPanelProps> = ({ preview, error, apply, r
               preview &&
               (has || empty || pending) && (
                 <>
+                  {appliedOlder && (
+                    <p className="nd-note ok" role="status">
+                      Applied{appliedCount ? ` ${files(appliedCount)}` : ''}. Newer changes are below, not applied yet.
+                    </p>
+                  )}
                   <div className="tab-sum">
                     {/* From the click until the outcome is known the preview may
                         already read empty (the changes are being written):
