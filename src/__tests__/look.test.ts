@@ -272,13 +272,36 @@ describe('cursors', () => {
     expect(baseCss).toMatch(/\nbody \{ cursor: default; \}/);
   });
 
+  // The selector list of the rule whose declaration is `cursor: <value>` (the one in base.css, `!important` or not).
+  const selectorsOf = (value: string): string[] => {
+    const all = [...baseCss.matchAll(new RegExp(`\\n([^{\\n/]+) \\{ cursor: ${value}( !important)?; \\}`, 'g'))];
+    const m = all.at(-1);
+    if (!m) throw new Error(`no cursor: ${value} rule`);
+    return m[1].split(/,\s*(?![^()]*\))/);
+  };
+
   it('the text cursor is only for a place where you can type', () => {
-    expect(baseCss).toMatch(/textarea, \[contenteditable=true\] \{ cursor: text; \}/);
+    const text = selectorsOf('text');
+    for (const sel of ['input:not([type])', 'input[type=text]', 'input[type=email]', 'textarea', '[contenteditable=true]']) {
+      expect(text).toContain(sel);
+    }
+    expect(text).not.toContain('label');
   });
 
-  it('what is pressed shows the hand, and a disabled control does not', () => {
-    expect(baseCss).toMatch(/select, summary,[^{]*a\[href\] \{ cursor: pointer; \}/);
-    expect(baseCss).toMatch(/\n:disabled, \[aria-disabled=true\] \{ cursor: default; \}/);
+  it('what is pressed shows the hand, a role=button too', () => {
+    const hand = selectorsOf('pointer');
+    for (const sel of ['select', 'summary', '[role=button]', '[role=switch]', '[role=radio]', '[role=tab]', '[role=menuitem]', 'a[href]']) {
+      expect(hand).toContain(sel);
+    }
+  });
+
+  it('a disabled or read-only control shows the arrow, and the rule outranks the ones above it', () => {
+    const arrow = selectorsOf('default');
+    for (const sel of [':disabled', '[aria-disabled=true]', '[readonly]', 'label:has(:disabled)']) {
+      expect(arrow).toContain(sel);
+    }
+    expect(baseCss).toMatch(/\n:disabled, [^{]*\{ cursor: default !important; \}/);
+    expect(baseCss.indexOf(':disabled, [aria-disabled=true]')).toBeGreaterThan(baseCss.indexOf('a[href] { cursor: pointer; }'));
   });
 });
 

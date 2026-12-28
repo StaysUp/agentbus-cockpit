@@ -115,7 +115,8 @@ button:focus { outline: none; }
 body { cursor: default; }
 input:not([type]), input[type=text], input[type=search], input[type=password], input[type=email], input[type=url], input[type=number], textarea, [contenteditable=true] { cursor: text; }
 select, summary, label:has(input[type=checkbox], input[type=radio]), [role=button], [role=switch], [role=radio], [role=tab], [role=menuitem], a[href] { cursor: pointer; }
-:disabled, [aria-disabled=true] { cursor: default; }
+/* Last, and !important: a disabled or read-only control shows the arrow whatever its own rule or a component's says (the more specific input[type=email], a[href] and .nd-seg button:disabled would otherwise win). */
+:disabled, [aria-disabled=true], [readonly], label:has(:disabled) { cursor: default !important; }
 [hidden] { display: none !important; }
 
 #app { width: 100vw; height: 100vh; display: flex; transform-origin: 0 0; background: var(--bg); overflow: hidden; }
