@@ -481,6 +481,43 @@ describe('LiveDataSource', () => {
     expect(await src.getTurn('abc', 'none')).toBeNull();
   });
 
+  it('opens 1,001 sessions in two pages and keeps the usual page size on refresh', async () => {
+    const rows = Array.from({ length: 1001 }, (_, i) => ({ ...summary, id: String(i + 1) }));
+    const pages: URLSearchParams[] = [];
+    let stream: URLSearchParams | undefined;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const url = new URL(input);
+      const q = url.searchParams;
+      if (url.pathname === '/api/v0/events') {
+        stream = q;
+        return sse([], init?.signal);
+      }
+      pages.push(q);
+      const start = Number(q.get('before') ?? 1) - 1;
+      const end = start + Number(q.get('limit') ?? 100);
+      return json({ store: 'st_1', seq: 4200, sessions: rows.slice(start, end), next_before: end < rows.length ? end + 1 : null });
+    });
+    const src = new LiveDataSource({ baseUrl: BASE });
+    let seen: string[] = [];
+    const stop = src.subscribe(
+      () => {},
+      (list) => {
+        seen = list.map((s) => s.id);
+      }
+    );
+    await until(() => !!stream, 'the stream');
+    stop();
+    expect(seen).toEqual(rows.map((s) => s.id));
+    expect(pages).toHaveLength(2);
+    expect(Object.fromEntries(pages[1])).toEqual({ archived: 'true', limit: '1000', store: 'st_1', after: '4200', before: '1001' });
+    expect(stream?.get('store')).toBe('st_1');
+    expect(stream?.get('after')).toBe('4200');
+
+    pages.length = 0;
+    await src.getSessionList();
+    expect(pages[0].has('limit')).toBe(false);
+  });
+
   it('#9 subscribe takes a snapshot, streams from its store and seq, and starts over on 409', async () => {
     const calls: string[] = [];
     let snapshots = 0;
@@ -513,7 +550,7 @@ describe('LiveDataSource', () => {
     const streams = calls.filter((c) => c.startsWith('/api/v0/events'));
     // The snapshot fetches archived sessions too; the screen hides them by
     // default and a toggle reveals them.
-    expect(calls[0]).toBe('/api/v0/sessions?archived=true');
+    expect(calls[0]).toBe('/api/v0/sessions?archived=true&limit=1000');
     expect(streams[0]).toContain('store=st_old');
     expect(streams[0]).toContain('after=41');
     expect(streams[1]).toContain('store=st_new');
