@@ -125,12 +125,16 @@ export function useCommands(src: QueueSource | undefined, ons: ApiOn[] | null | 
   }, [can, byId, stop, src]);
 }
 
-// A command line on one line, cut to max characters, for a label; the whole
-// line goes on hover.
+// A command line on one line, cut to max characters, for a label: its first
+// line, and how many lines it leaves out, so a line that runs more than one
+// command never reads as one. The whole line goes on hover.
 export function shortLine(line: string, max = 72): string {
-  const first = line.split('\n')[0];
+  const lines = line.replace(/\n+$/, '').split('\n');
+  const first = lines[0];
   const cut = first.length > max ? `${clip(first, max - 1).trimEnd()}…` : first;
-  return cut !== line && !cut.endsWith('…') ? `${cut} …` : cut;
+  const more = lines.length - 1;
+  if (more === 0) return cut;
+  return `${cut.endsWith('…') ? cut : `${cut} …`} +${more} ${more === 1 ? 'line' : 'lines'}`;
 }
 
 // A turn of the shell agent (a person's "!" line, run as a turn of the

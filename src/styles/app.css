@@ -694,6 +694,9 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .shell.failed { border-left-color: var(--amber); }
 .sh-h { display: flex; align-items: baseline; gap: 0.625rem; flex-wrap: wrap; }
 .sh-line { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; }
+/* A hidden character in a command line, drawn as its code point (data/reveal.ts). */
+.hidden-char { color: var(--amber); background: var(--amber-bg); border-radius: 0.1875rem; padding: 0 0.125rem; margin: 0 1px; font-weight: 600; }
+.cmd-hidden { white-space: nowrap; }
 .sh-exit { font-size: var(--fs-s); font-weight: 650; white-space: nowrap; }
 .sh-exit.ok { color: var(--green); }
 .sh-exit.bad { color: var(--bad); }

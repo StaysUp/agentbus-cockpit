@@ -5,6 +5,8 @@ import { formatElapsed } from '../data/liveStatus';
 import { programOf } from '../data/program';
 import { Button } from './Controls';
 import { Notice } from './Notice';
+import { Reveal } from './Reveal';
+import { hiddenIn, revealText } from '../data/reveal';
 import { STATE } from '../words';
 
 // The most the API keeps of a command's output: its last 16 KiB. Output up to
@@ -26,6 +28,7 @@ export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Pro
   const ended = commandEnded(c);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
+  const [whole, setWhole] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -51,18 +54,30 @@ export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Pro
   const lines = out === '' ? 0 : out.split('\n').length;
   const ok = c.state === 'completed';
   const asked = Date.parse(c.created);
+  // What a person reads before letting it run must be what runs: every hidden
+  // character is marked and counted, and a line that is cut or runs on to
+  // more lines can be read whole.
+  const short = shortLine(c.line);
+  const hidden = hiddenIn(c.line).length;
+  const foldable = short !== c.line || hidden > 0;
+  const hover = revealText(c.line);
   return (
     <div className={`shell cmd${c.state === 'failed' ? ' failed' : ''}`} data-command={c.id} data-state={c.state}>
       <div className="sh-h">
         {/* The program, where an agent row has its agent; the whole line is on hover. */}
-        <span className="cmd-agent" title={c.line}>
+        <span className="cmd-agent" title={hover}>
           <span className="asked-agent">{programOf(c.line).name}</span>
           {c.state === 'working' && <> · <span className="cmd-verb">{programOf(c.line).verb}</span></>}
           {c.state === 'submitted' && <> · <span className="cmd-verb">{STATE.submitted}</span></>}
         </span>
-        <code className="sh-line" title={c.line}>
-          {c.state === 'working' && <i className="spin run-spin" aria-hidden />}$ {shortLine(c.line)}
+        <code className="sh-line" title={hover}>
+          {c.state === 'working' && <i className="spin run-spin" aria-hidden />}$ <Reveal text={short} />
         </code>
+        {hidden > 0 && (
+          <Notice kind="warn" inline className="cmd-hidden">
+            {`${hidden} hidden ${hidden === 1 ? 'character' : 'characters'}`}
+          </Notice>
+        )}
         {c.state === 'working' && (
           <span className="sh-exit run cmd-time" title={SINCE_ASKED}>
             {isNaN(asked) ? '' : formatElapsed(now - asked)}
@@ -84,6 +99,16 @@ export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Pro
           </Button>
         )}
       </div>
+      {foldable && (
+        <button type="button" className="sh-fold cmd-whole-fold" aria-expanded={whole} onClick={() => setWhole(!whole)}>
+          {whole ? 'Hide the whole line' : 'Show the whole line'}
+        </button>
+      )}
+      {whole && (
+        <pre className="sh-out cmd-whole">
+          <Reveal text={c.line} />
+        </pre>
+      )}
       {ended && lines > 0 && (
         <button type="button" className="sh-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? 'Hide output' : `Show the end of its output (${lines} ${lines === 1 ? 'line' : 'lines'})`}
@@ -162,8 +187,8 @@ export const CommandsTable: React.FC<{
             <React.Fragment key={c.id}>
               <tr data-command={c.id} data-state={c.state}>
                 <td className="cmd-n">
-                  <code className="cmd-line" title={c.line}>
-                    $ {shortLine(c.line, 56)}
+                  <code className="cmd-line" title={revealText(c.line)}>
+                    $ <Reveal text={shortLine(c.line, 56)} />
                   </code>
                 </td>
                 <td className={`cmd-task${taskOf?.(c.workspace) ? '' : ' dim'}`}>{taskOf?.(c.workspace) ?? c.session}</td>

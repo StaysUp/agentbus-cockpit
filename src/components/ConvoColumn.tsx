@@ -13,7 +13,9 @@ import { LiveLine } from './LiveLine';
 import { doingLook, kindOf, nodeTitle, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
 import { sessionAgent } from '../data/sessionAgent';
 import { MODE_WORD, modeRefused } from '../data/agentMode';
-import { bangLine, commandEnded, turnCommand } from '../data/commands';
+import { bangLine, commandEnded, shortLine, turnCommand } from '../data/commands';
+import { revealText } from '../data/reveal';
+import { Reveal } from './Reveal';
 import { TitleEdit } from './TitleEdit';
 import { ArrowDownIcon, COPY_TIP, CopyButton, PencilIcon, SessionStatus } from './Icons';
 import { CommandLine } from './CommandLine';
@@ -2117,8 +2119,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                   data={{ command: c.id, doing: st }}
                   kind="command"
                   tone={toneOf(st)}
-                  title={<code>{shortTitle(c.line)}</code>}
-                  titleText={c.line}
+                  // The line as it runs: its first line, how many more, and
+                  // every hidden character marked (data/reveal.ts).
+                  title={<code><Reveal text={shortLine(c.line, ASKED_TITLE_MAX)} /></code>}
+                  titleText={revealText(c.line)}
                   word={stateWord(st)}
                   time={turnAtWork(st) ? since(Date.parse(c.created)) : undefined}
                   onStop={onStopCommand ? () => onStopCommand(c.id) : undefined}
