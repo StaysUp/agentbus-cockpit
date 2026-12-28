@@ -165,6 +165,11 @@ export function bangLine(text: string): string | null {
   return line === '' ? null : line;
 }
 
+// The most the API keeps of a command's output: its last 16 KiB. Output up to
+// that is whole. Its own length does not say so: output_bytes counts bytes, and
+// the runner drops the ones that are not UTF-8.
+export const OUTPUT_MAX = 16 * 1024;
+
 // How a command ended, in a few words.
 export function commandEnd(c: ApiCommand): string {
   if (c.state === 'completed') return 'exit 0';
