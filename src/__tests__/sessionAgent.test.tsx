@@ -9,6 +9,7 @@ import { ConvoColumn } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { sessionAgent, takesSessionAgent } from '../data/sessionAgent';
+import { startedByYou } from '../data/tree';
 import { createEmptyUsage } from '../data/turns';
 import { CockpitEvent, DataSource, RunRequest, SavedAgent, SessionDetail, Turn } from '../types';
 import { ev, flush, jsonl, render } from './helpers';
@@ -190,6 +191,90 @@ describe('a recorded file, which has no service to name the agent', () => {
     const turns = [started('T1', 'claude', 'ag_builder'), started('T2', 'claude', 'ag_other')];
     expect((await row(turns)).id).toBe('ag_builder');
     expect((await row([ev({ session: 's1', kind: 'session.agent', agent: 'claude', agent_id: 'ag_own' }), ...turns])).id).toBe('ag_own');
+  });
+
+  it('keeps an unnamed first turn separate from the next agent', async () => {
+    const s = await row([
+      ev({ kind: 'turn.started', turn: 'T1', text: 'first' }),
+      started('T2', 'claude', 'ag_other'),
+    ]);
+    expect(s).toEqual({ id: '', harness: '' });
+  });
+
+  it('keeps a chat that starts with a command, with the recorded owner', async () => {
+    const src = new ReplayDataSource(jsonl([
+      started('T1', 'shell', 'shell'),
+      ev({ kind: 'session.agent', agent: 'claude', agent_id: 'ag_builder' }),
+      started('T2', 'claude', 'ag_builder'),
+      started('T3', 'shell', 'shell'),
+    ]));
+    const [s] = await src.getSessions();
+    expect(startedByYou(s)).toBe(true);
+    expect(sessionAgent(s)).toEqual({ id: 'ag_builder', harness: 'claude' });
+    const r = await render(<App dataSource={src} />);
+    await flush();
+    expect(r.container.querySelector('.c-agent-name')?.textContent).toBe('ag_builder');
+    expect(r.container.querySelectorAll('#convo .cmd-turn')).toHaveLength(2);
+    r.unmount();
+  });
+
+  it('keeps command sessions from 0.6.14 out of Sessions when only the owner id was stored', async () => {
+    const src = new ReplayDataSource(jsonl([
+      ev({ kind: 'session.agent', agent_id: 'shell' }),
+      started('T1', 'shell', 'shell'),
+    ]));
+    const [s] = await src.getSessions();
+    expect(sessionAgent(s)).toEqual({ id: 'shell', harness: 'shell' });
+    expect(startedByYou(s)).toBe(false);
+  });
+
+  it('only takes the owner and harness from the first session.agent', async () => {
+    const s = await row([
+      ev({ kind: 'session.agent', agent: 'claude', agent_id: 'ag_builder' }),
+      started('T1', 'shell', 'shell'),
+      ev({ kind: 'session.agent', agent: 'codex', agent_id: 'ag_other' }),
+    ]);
+    expect(s).toEqual({ id: 'ag_builder', harness: 'claude' });
+  });
+
+  it.each([true, false])('keeps a model turn without a start or agent next to a command (shell first: %s)', async (shellFirst) => {
+    const call = [ev({ kind: 'model.requested', turn: 'T', exchange: 'x' }), ev({ kind: 'model.responded', turn: 'T', exchange: 'x' })];
+    const command = started('C', 'shell', 'shell');
+    const src = new ReplayDataSource(jsonl(shellFirst ? [command, ...call] : [...call, command]));
+    const [s] = await src.getSessions();
+    expect(startedByYou(s)).toBe(true);
+    expect(sessionAgent(s)).toEqual({ id: '', harness: '' });
+    expect((await src.getTurns(s.id)).turns).toHaveLength(2);
+  });
+
+  it('keeps an older exchange when a later turn has an id, even with a late reply', async () => {
+    const src = new ReplayDataSource(jsonl([
+      ev({ kind: 'model.requested', exchange: 'x1' }),
+      started('x1', 'claude', 'ag_other'),
+      ev({ kind: 'model.responded', exchange: 'x1', text: 'first' }),
+      ev({ kind: 'turn.completed', exchange: 'x1' }),
+    ]));
+    const [s] = await src.getSessions();
+    expect(sessionAgent(s).id).toBe('');
+    const { turns } = await src.getTurns(s.id);
+    expect(turns).toHaveLength(2);
+    expect(turns[0]).toMatchObject({ reply: 'first', state: 'completed' });
+    expect(turns[0].id).not.toBe(turns[1].id);
+    expect(turns[1].id).toBe('x1');
+  });
+
+  it('recognises a command by the run for that turn, regardless of report order', async () => {
+    const run = ev({ kind: 'run.started', turn: 'C', agent: 'shell' });
+    const turn = ev({ kind: 'turn.started', turn: 'C', agent_id: 'shell', text: 'ls' });
+    for (const pair of [[run, turn], [turn, run]]) {
+      const [only] = await new ReplayDataSource(jsonl(pair)).getSessions();
+      expect(startedByYou(only)).toBe(false);
+      const src = new ReplayDataSource(jsonl([...pair, ev({ kind: 'turn.started', turn: 'T', text: 'hello' })]));
+      const [s] = await src.getSessions();
+      expect(startedByYou(s)).toBe(true);
+      expect(sessionAgent(s).id).toBe('');
+      expect((await src.getTurns(s.id)).turns[0].agent).toBe('shell');
+    }
   });
 
   it('the files in testdata name a harness and no saved agent', async () => {

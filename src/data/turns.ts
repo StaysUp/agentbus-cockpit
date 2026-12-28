@@ -54,6 +54,7 @@ export function turnOrigin(o: unknown): TurnOrigin | undefined {
 const SESSION_KINDS = new Set([
   'session.registered',
   'session.created',
+  'session.agent',
   'session.renamed',
   'run.started',
   'run.ended',
@@ -266,39 +267,62 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
   const events = bySeq(rawEvents);
   const groups: { key: string; events: CockpitEvent[] }[] = [];
 
-  if (events.some((e) => e.turn)) {
-    const byKey = new Map<string, CockpitEvent[]>();
-    for (const e of events) {
-      if (!e.turn || e.probe) continue;
+  // A recording may span the introduction of turn ids. Keep older turns
+  // separate, even when their exchange matches a later turn's id.
+  const keys = new Set(events.filter((e) => !e.probe && e.turn).map((e) => e.turn));
+  const byKey = new Map<string, CockpitEvent[]>();
+  const legacyCalls = new Map<string, CockpitEvent[]>();
+  const hasIds = keys.size > 0;
+  let current: CockpitEvent[] = [];
+  const flush = () => {
+    if (!current.length) return;
+    const start = current.find((e) => e.kind === 'turn.started') ?? current[0];
+    let key = start.exchange || `t-${sessionId}-${groups.length + 1}`;
+    while (keys.has(key)) key += '-legacy';
+    keys.add(key);
+    groups.push({ key, events: current });
+    current = [];
+  };
+  for (const e of events) {
+    if (e.probe) continue;
+    if (e.turn) {
       let list = byKey.get(e.turn);
       if (!list) {
+        flush();
         list = [];
         byKey.set(e.turn, list);
         groups.push({ key: e.turn, events: list });
       }
       list.push(e);
+      continue;
     }
+    if (SESSION_KINDS.has(e.kind)) continue;
+    // A reply without a turn id can arrive after a newer turn starts.
+    // Only the recorded exchange can tie it to the earlier request.
+    if (hasIds && e.exchange) {
+      if (e.kind === 'model.requested') legacyCalls.set(e.exchange, current);
+      if (e.kind === 'model.responded' || e.kind === 'turn.completed') {
+        const earlier = legacyCalls.get(e.exchange);
+        if (earlier && earlier !== current) {
+          earlier.push(e);
+          continue;
+        }
+      }
+    }
+    if (e.kind === 'turn.started') flush();
+    // A stray completion or tool result is not a new conversation turn.
+    if (hasIds && !current.length && e.kind !== 'turn.started' && e.kind !== 'model.requested') continue;
+    current.push(e);
+    if (e.kind === 'turn.completed') flush();
+  }
+  flush();
+  if (hasIds) {
     // A turn starts at its turn.started; order turns by that, else by first event.
     const startSeq = (g: { events: CockpitEvent[] }) => {
       const s = g.events.find((e) => e.kind === 'turn.started') ?? g.events[0];
       return events.indexOf(s);
     };
     groups.sort((a, b) => startSeq(a) - startSeq(b));
-  } else {
-    let current: CockpitEvent[] = [];
-    const flush = () => {
-      if (current.length === 0) return;
-      const start = current.find((e) => e.kind === 'turn.started') ?? current[0];
-      groups.push({ key: start.exchange || `t-${sessionId}-${groups.length + 1}`, events: current });
-      current = [];
-    };
-    for (const e of events) {
-      if (SESSION_KINDS.has(e.kind) || e.probe) continue;
-      if (e.kind === 'turn.started' && current.length > 0) flush();
-      current.push(e);
-      if (e.kind === 'turn.completed') flush();
-    }
-    flush();
   }
 
   return groups.map((g, i) => {
@@ -335,7 +359,7 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
       replyTruncated: reply.truncated,
       model: (lastCall?.requested.model as string) || undefined,
       modelCalls: detail.modelCalls.length,
-      agent: (named?.agent as string) || undefined,
+      agent: text(named?.agent) ?? text(turnEvents.find((e) => e.kind === 'run.started')?.agent),
       agentId: (named?.agent_id as string) || undefined,
       folder: (named?.folder as string) || undefined,
       folderRef: (named?.folder_ref as string) || undefined,
@@ -371,18 +395,28 @@ export function summarizeSession(
   const named = latestNamed(events);
   const client = (events.find((e) => typeof e.client === 'string' && e.client)?.client as string) || '';
 
-  // The latest turn or run that names them gives the agent and folder, as GET
-  // /api/v0/sessions reads them. Older files have none, so fall back to the
-  // client string and to paths seen in tool inputs.
-  let agent = (named?.agent as string) || '';
-  if (!agent) agent = client.toLowerCase().includes('claude') ? 'claude' : 'unknown';
-  // The first that names one gives first_agent, as the API reads it.
-  const firstNaming = events.find((e) => NAMING_KINDS.has(e.kind) && typeof e.agent === 'string' && e.agent);
-  const firstAgent = (firstNaming?.agent as string) || undefined;
-  const firstAgentId = (firstNaming?.agent_id as string) || undefined;
-  // A file has no service to name the session's own agent. Its session.agent
-  // does; one from before that event has the agent its first turn named.
-  const ownId = (events.find((e) => e.kind === 'session.agent')?.agent_id as string) || firstAgentId;
+  // session.agent names the owner even when a command came first. In
+  // older files, stop at the first turn even if it did not name an agent.
+  const owner = events.find((e) => !e.probe && e.kind === 'session.agent');
+  const firstTurn = turns[0];
+  const opening = firstTurn?.detail?.events[0];
+  const before = events.find((e) => e === opening || (!e.probe && !e.turn && NAMING_KINDS.has(e.kind) && e.agent));
+  const lead = before === opening ? undefined : before;
+  const initial = text(lead?.agent) ?? firstTurn?.agent;
+  const initialId = lead ? text(lead.agent_id) : firstTurn?.agentId;
+  // A person's ! command is not the agent of a conversation. Only a
+  // recording consisting entirely of commands belongs outside Sessions.
+  const commands = turns.length > 0 && turns.every((t) => t.agent === 'shell' && !t.modelCalls);
+  const firstAgent = initial === 'shell' && (owner || !commands) ? undefined : initial;
+  const firstAgentId = initial === 'shell' || initialId === 'shell' ? undefined : initialId;
+  const ownId = owner ? text(owner.agent_id) : firstAgentId;
+  // Keep the activity summary for old harness-only files. A later turn
+  // cannot identify an unnamed first turn or supply a saved agent's harness.
+  const legacy = !named && client.toLowerCase().includes('claude') ? 'claude' : '';
+  let agent = firstAgent ?? legacy;
+  // In 0.6.14 a command session stored only session.agent's id.
+  if (owner) agent = text(owner.agent) ?? (ownId === 'shell' ? 'shell' : '');
+  else if (!ownId && !named?.agent_id && firstAgent && named?.agent !== 'shell') agent = text(named?.agent) ?? firstAgent;
   let folder = (named?.folder as string) || '';
   if (!folder) folder = guessFolder(events);
 
@@ -409,16 +443,14 @@ export function summarizeSession(
       (e.all_sessions === true || (Array.isArray(e.sessions) && (e.sessions as unknown[]).includes(sessionId)))
   );
 
-  // The origin of the session's first turn.started, as GET /api/v0/sessions
-  // reads it: kind asked marks a session an agent asked for (ask_agent).
-  const origin = turnOrigin(events.find((e) => e.kind === 'turn.started')?.origin);
+  const origin = firstTurn?.origin;
 
   return {
     id: sessionId,
     agent,
     ...(ownId ? { agent_id: ownId } : {}),
-    first_agent: firstAgent,
-    ...(firstAgentId ? { first_agent_id: firstAgentId } : {}),
+    first_agent: owner ? agent || undefined : firstAgent,
+    ...(ownId ? { first_agent_id: ownId } : {}),
     ...(origin ? { origin } : {}),
     client,
     folder: folder || undefined,
@@ -450,7 +482,7 @@ const NAMING_KINDS = new Set(['turn.started', 'run.started', 'session.registered
 function latestNamed(events: CockpitEvent[]): CockpitEvent | undefined {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
-    if (NAMING_KINDS.has(e.kind) && typeof e.agent === 'string' && e.agent) return e;
+    if (!e.probe && NAMING_KINDS.has(e.kind) && typeof e.agent === 'string' && e.agent) return e;
   }
   return undefined;
 }
