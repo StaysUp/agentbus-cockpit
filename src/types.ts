@@ -1066,6 +1066,11 @@ export interface DataSource {
   // access can use now, from each source's own data. refresh fetches the
   // list again now.
   getModels?(harness: string, access: string, refresh?: boolean): Promise<ModelList>;
+  // GET <provider url>/v1/models: the models a custom provider offers now,
+  // read straight from the provider's own base URL. key, when given, is sent
+  // as a bearer token. The cockpit's token is not sent to a provider's URL.
+  // Absent when the source cannot read model lists straight from a provider.
+  getProviderModels?(url: string, key?: string): Promise<string[]>;
   // The folders the runners own (GET /api/v0/folders), each by its
   // reference and name.
   listFolders?(): Promise<FolderInfo[]>;

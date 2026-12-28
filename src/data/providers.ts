@@ -17,6 +17,10 @@ export interface ProvidersApi {
   // Model field. Absent when the source cannot read model lists. A refusal
   // leaves the field with no suggestions.
   models?: (name: string) => Promise<string[]>;
+  // Read a provider's models straight from its own base URL (<url>/v1/models),
+  // for a URL the person is typing. key, when given, is sent as a bearer token.
+  // Absent when the source cannot.
+  getProviderModels?: (url: string, key?: string) => Promise<string[]>;
 }
 
 // The name a provider takes, as the service checks it (credentials.NamePart):
@@ -47,6 +51,7 @@ export function providersApiOf(d: DataSource): ProvidersApi | undefined {
     put: (name, f) => d.putProvider!(name, f),
     remove: (name) => d.removeProvider!(name),
     ...(models ? { models } : {}),
+    ...(d.getProviderModels ? { getProviderModels: d.getProviderModels } : {}),
   };
 }
 

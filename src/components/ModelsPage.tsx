@@ -244,21 +244,29 @@ const NewModelKey: React.FC<{
   const urlBad = isCustom && !PROVIDER_URL.test(url);
   const canSave = !busy && (isCustom ? !!providersApi && !nameBad && !labelBad && !urlBad : !!vendor && !!key);
 
-  // The service's model list for a custom provider whose name it already
-  // knows, as suggestions for the Model field. A new provider has no list
-  // here yet; the model ids can still be typed.
+  // Model suggestions for a custom provider: read straight from the URL the
+  // person is typing (<url>/v1/models) as it changes, sending the typed key
+  // as a bearer token when one is given. Falls back to the service's list for
+  // a provider already registered by name.
   useEffect(() => {
     setModelSuggestions([]);
-    if (!isCustom || !PROVIDER_NAME.test(name) || !providersApi?.models) return;
+    if (!isCustom) return;
     let live = true;
-    providersApi.models(name).then(
-      (ids) => live && setModelSuggestions(ids),
-      () => undefined,
-    );
+    if (PROVIDER_URL.test(url) && providersApi?.getProviderModels) {
+      providersApi.getProviderModels(url, key || undefined).then(
+        (ids) => live && setModelSuggestions(ids),
+        () => undefined,
+      );
+    } else if (PROVIDER_NAME.test(name) && providersApi?.models) {
+      providersApi.models(name).then(
+        (ids) => live && setModelSuggestions(ids),
+        () => undefined,
+      );
+    }
     return () => {
       live = false;
     };
-  }, [isCustom, name, providersApi]);
+  }, [isCustom, url, key, name, providersApi]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

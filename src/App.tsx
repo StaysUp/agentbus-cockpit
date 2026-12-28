@@ -21,7 +21,7 @@ import { useColumns } from './columns';
 import { BackButton } from './components/BackButton';
 import { useTabShown } from './data/useTabShown';
 import { useHiddenTurnWatch } from './data/useHiddenTurnWatch';
-import { SecretsApi } from './components/SecretField';
+import { SecretsApi, useRead } from './components/SecretField';
 import { ApiKeysPage, LineDrafts } from './components/ApiKeys';
 import { IntegrationsPage } from './components/IntegrationsPage';
 import { TokensPage } from './components/TokensPage';
@@ -62,6 +62,7 @@ import {
   DataSource,
   EventSelection,
   Level,
+  ProviderInfo,
   RunRequest,
   SessionSetup,
   SavedAgent,
@@ -1442,6 +1443,18 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     };
   }, [dataSource]);
   const providersApi = useMemo(() => providersApiOf(dataSource), [dataSource]);
+  // The custom providers the service keeps, read once so the agent form can
+  // map an access kind to its base URL (to read <url>/v1/models).
+  const readProviders = useCallback(
+    () => providersApi ? providersApi.list() : Promise.resolve<ProviderInfo[] | null>(null),
+    [providersApi],
+  );
+  const { value: providers } = useRead(readProviders);
+  // Read a custom provider's models straight from its own base URL, when the
+  // source can. Undefined for a source that cannot.
+  const loadProviderModels = dataSource.getProviderModels
+    ? useCallback((url: string, key?: string) => dataSource.getProviderModels!(url, key), [dataSource])
+    : undefined;
   const keysApi = useMemo<ApiKeysApi | undefined>(() => {
     const d = dataSource;
     if (!d.takesKeyPolicy || !d.listApiKeys || !d.ownApiKey || !d.createApiKey || !d.updateApiKey || !d.apiKeyMade || !d.revokeApiKey) return undefined;
@@ -2227,6 +2240,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       }
       agents={savedAgents}
       loadModels={dataSource.getModels ? loadModels : undefined}
+      loadProviderModels={loadProviderModels}
+      providers={providers ?? undefined}
       loadPackages={dataSource.listAgentPackages ? loadPackages : undefined}
       readPackage={dataSource.getAgentPackage ? readPackage : undefined}
       edit={agentsDialog.edit}

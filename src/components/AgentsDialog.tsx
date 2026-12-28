@@ -7,7 +7,7 @@ import { KeyLinks, Loading, Notice, WithCode } from "./Notice";
 import { accessLabel, AGENT_HELP, harnessName, KEPT, PRODUCT } from "../words";
 import { agentMode, DEFAULT_AGENT_MODE, MODE_WORD } from "../data/agentMode";
 import { agentHome, DEFAULT_AGENT_HOME, HOME_WORD } from "../data/agentHome";
-import { AccessOption, AgentFields, AgentHome, Harness, ModelList, modeOf, RunnerInfo, SavedAgent, SecretStatus, WorkspaceMode } from "../types";
+import { AccessOption, AgentFields, AgentHome, Harness, ModelList, modeOf, ProviderInfo, RunnerInfo, SavedAgent, SecretStatus, WorkspaceMode } from "../types";
 import { Status } from "./Icons";
 import { MODEL_KEYS, modelKeyLabel, modelSecret } from "../data/modelKeys";
 import { CHANGED_ELSEWHERE, SecretField, SecretSave } from "./SecretField";
@@ -61,6 +61,12 @@ interface AgentsDialogProps {
   // AgentBus catalogue (control fetches OpenRouter server-side). Absent: only
   // the harness's own model ids; typing an id still works.
   loadModels?: (harness: string, access: string, refresh?: boolean) => Promise<ModelList>;
+  // The models a custom provider offers, read straight from its base URL
+  // (<url>/v1/models), used when the access lists none of its own.
+  loadProviderModels?: (url: string) => Promise<string[]>;
+  // The custom providers the service keeps, keyed here by name: each may be
+  // an access kind and carries a base URL.
+  providers?: ProviderInfo[] | null;
   // The agent packages a new agent can start from, and one read whole
   // (PackagePicker). Absent: From offers the harnesses alone.
   loadPackages?: () => Promise<PackageSummary[]>;
@@ -293,6 +299,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   stale,
   providerRevision,
   loadModels,
+  loadProviderModels,
+  providers,
   loadPackages,
   readPackage,
   keys,
@@ -371,6 +379,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const [models, setModels] = useState<ModelList | null>(null);
   const [modelsBusy, setModelsBusy] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  // The models a custom provider offers, read straight from its base URL when
+  // the access lists none of its own.
+  const [providerModels, setProviderModels] = useState<string[]>([]);
+  const [providerModelsBusy, setProviderModelsBusy] = useState(false);
   const modelsFor = form ? `${form.harness} ${form.access}` : "";
   // Ownership for every models request (effect load or Refresh). A later
   // harness/access change or a newer refresh takes the token so an outdated
@@ -419,6 +431,39 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const access = form
     ? accessesOf(harness).find((x) => x.kind === form.access)
     : undefined;
+  // The base URL of the custom provider behind this access, when it is one:
+  // its models are read straight from <url>/v1/models.
+  const provider = providers?.find((p) => p.name === form?.access);
+  const providerUrl = provider?.url;
+
+  // Read the provider's models straight from its base URL when the access
+  // lists none of its own: a typed id still works while (or if) it fails.
+  const providerSeq = useRef(0);
+  useEffect(() => {
+    if (!loadProviderModels || !providerUrl) return;
+    if ((access?.models ?? []).length > 0) return;
+    const mine = ++providerSeq.current;
+    setProviderModelsBusy(true);
+    loadProviderModels(providerUrl)
+      .then(
+        (ids) => {
+          if (mine !== providerSeq.current) return;
+          setProviderModels(ids);
+        },
+        () => {
+          if (mine !== providerSeq.current) return;
+          // The provider cannot be read: the field keeps no suggestions.
+        },
+      )
+      .finally(() => {
+        if (mine === providerSeq.current) setProviderModelsBusy(false);
+      });
+    return () => {
+      providerSeq.current++;
+    };
+    // The provider's list follows its URL and the access's own models.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [providerUrl, access?.models, loadProviderModels]);
 
   const update = (patch: Partial<FormState>) => setForm((cur) => cur && { ...cur, ...patch });
   // A field the person set, which a change of From keeps.
@@ -610,9 +655,11 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     }
   };
 
-  // What the Model field offers: the harness's own, then the list read now.
+  // What the Model field offers: the harness's own, then the list read now,
+  // then a custom provider's models read straight from its base URL when the
+  // access lists none of its own.
   const listed = models && models.harness === form?.harness && models.access === form?.access ? models : null;
-  const offered = [...(access?.models ?? [])];
+  const offered = [...(access?.models ?? []), ...providerModels];
   const modelLabels: Record<string, string> = {};
   for (const m of listed?.models ?? []) {
     if (!offered.includes(m.id)) offered.push(m.id);
@@ -640,7 +687,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const none = !!listed && listed.models.length === 0 && listed.source !== "fixed";
   const needsModel = !!access && !ownVendor(access.kind);
   const listFault = modelsError ?? (none ? (openRouter ? listed.error || OPENROUTER_EMPTY : undefined) : listed?.error);
-  const noList = modelsBusy ? <Loading /> : none && !openRouter ? <span className="menu-none">No list of {hName}'s models yet.{needsModel && " Type a model id."}</span> : undefined;
+  const noList = (modelsBusy || providerModelsBusy) ? <Loading /> : none && !openRouter ? <span className="menu-none">No list of {hName}'s models yet.{needsModel && " Type a model id."}</span> : undefined;
 
   // From: the harnesses, then the packages. A package that leaves its harness
   // open, or names one that does not work here, has the harness under it.
@@ -788,7 +835,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                         // Another vendor's key is another field: nothing typed goes over.
                         key={keyVendor}
                         vendor={keyVendor}
-                        label={access.label}
+                        label={access?.label}
                         status={stored}
                         save={
                           saveSecret && {

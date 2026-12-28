@@ -535,6 +535,23 @@ export class LiveDataSource implements DataSource {
     };
   }
 
+  // GET <provider url>/v1/models: the models a custom provider offers now,
+  // read straight from the provider's own base URL. key, when given, is sent
+  // as a bearer token. The cockpit's token is not sent to a provider's URL.
+  // Only ids are kept.
+  async getProviderModels(url: string, key?: string): Promise<string[]> {
+    const base = url.replace(/\/+$/, '');
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (key) headers['Authorization'] = `Bearer ${key}`;
+    const res = await fetch(`${base}/v1/models`, { headers });
+    if (!res.ok) throw new Error(`${res.status}: ${res.statusText}`);
+    const data = await res.json();
+    const list = Array.isArray(data?.data) ? data.data : [];
+    return list
+      .filter((m: unknown): m is { id?: unknown } => !!m && typeof m === 'object' && typeof (m as { id?: unknown }).id === 'string')
+      .map((m: { id: string }) => m.id);
+  }
+
   // GET /api/v0/turns/<id>?session=<id>: a queued message's turn. A turn
   // that ended without ever starting (stopped while queued, or refused) did
   // not run the message, and says why when it can. A turn that started is
