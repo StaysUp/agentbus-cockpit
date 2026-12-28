@@ -77,6 +77,7 @@ describe('1. a session has one agent', () => {
     );
     expect(r.container.querySelector('[name="next_agent"]')).toBeNull();
     expect(r.container.querySelector('#c-head .c-agent')!.textContent).toBe('Builder');
+    expect(r.container.querySelector('#c-head .c-agent-name')!.getAttribute('title')).toBe('Agent: Claude Code · model: default · access: Subscription');
     // A message names no agent: the service runs it on the session's own.
     await type(r.container.querySelector('#input') as HTMLTextAreaElement, 'go on');
     await submit(r.container);
@@ -97,6 +98,7 @@ describe('1. a session has one agent', () => {
       />
     );
     expect(r.container.querySelector('#c-head .c-agent')!.textContent).toBe('Reviewer');
+    expect(r.container.querySelector('#c-head .c-agent-name')!.getAttribute('title')).toBe('Agent: Codex · model: default · access: Subscription');
     await type(r.container.querySelector('#input') as HTMLTextAreaElement, 'review this');
     await submit(r.container);
     expect((onSend.mock.calls[0] as unknown as [string, string])[1]).toBe('ag_reviewer');

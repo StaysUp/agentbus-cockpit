@@ -409,6 +409,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .nd-note { font-size: var(--fs-xs); color: var(--ink3); margin-top: -0.375rem; }
 /* A quiet confirmation: the apply panel's "Applied." */
 .nd-note.ok { color: var(--green); }
+.nd-note.nd-agent-line { cursor: default; }
 .nd-actions { display: flex; align-items: center; gap: 0.75rem; margin-top: 0.1875rem; }
 /* Notice.tsx: an error is red, a warning amber, a hint (the next step) in the accent tints, in one box shape. */
 .form-error, .form-warn, .form-hint { font-size: var(--fs-xs); line-height: 1rem; border-radius: 0.375rem; padding: 0.375rem 0.5rem; }
@@ -1311,7 +1312,7 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 #c-head { min-width: 0; }
 #c-head .c-agent { flex: 0 1000 auto; min-width: 0; overflow: hidden; }
 #c-head .c-agent > * { flex: none; }
-#c-head .c-agent > .c-agent-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#c-head .c-agent > .c-agent-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; cursor: default; }
 #c-head .c-where { display: block; flex-shrink: 1; text-overflow: ellipsis; }
 #c-head .c-crumb { flex: 0 100000000 auto; min-width: 1.5rem; }
 #c-head > .origin-link { flex: 0 100000000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
