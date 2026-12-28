@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { FolderInfo, folderName, foldersToOffer, lastMachine, RECENT_KEEP } from '../data/folders';
 import { agentMode } from '../data/agentMode';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
-import { agentLine } from './AgentsDialog';
+import { agentLine, agentLineHelp } from './AgentsDialog';
 import { Button, Combo, ComboChoice, FieldLabel, Select } from './Controls';
 import { Dialog, DialogActions, DialogBody } from './Dialog';
 import { FolderListing } from '../data/folderBrowse';
@@ -315,7 +315,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             }))}
             onChange={setAgent}
           />
-          {chosen && <span className="nd-note">{agentLine(chosen, harnesses)}</span>}
+          {chosen && (
+            <span className="nd-note nd-agent-line" title={agentLineHelp(chosen)}>
+              {agentLine(chosen, harnesses)}
+            </span>
+          )}
           {agents && agents.length === 0 && (
             <span className="nd-note">
               No agents yet.{' '}

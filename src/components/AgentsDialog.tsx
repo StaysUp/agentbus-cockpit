@@ -75,17 +75,40 @@ export interface AgentDraft {
 // An access is named by accessLabel, the same for every harness; one the
 // cockpit does not name (a provider, such as xai) shows as the API gives it;
 // a missing one shows as nothing.
-export const accessText = (a: { access?: string; key_env?: string }): string =>
-  !a.access
-    ? ""
-    : a.access === "openrouter" && a.key_env && a.key_env !== "OPENROUTER_API_KEY"
-      ? `${accessLabel(a.access)} · ${a.key_env}`
-      : accessLabel(a.access);
+const customKeyEnv = (a: { access?: string; key_env?: string }): string | undefined =>
+  a.access === "openrouter" && a.key_env && a.key_env !== "OPENROUTER_API_KEY" ? a.key_env : undefined;
+
+export const accessText = (a: { access?: string; key_env?: string }): string => {
+  if (!a.access) return "";
+  const key = customKeyEnv(a);
+  return key ? `${accessLabel(a.access)} · ${key}` : accessLabel(a.access);
+};
 
 export function agentLine(a: SavedAgent, harnesses?: Harness[]): string {
   const h = harnesses?.find((x) => x.name === a.harness);
   // A part with no value is left out, never shown as "undefined".
   return [harnessName(a.harness, h?.label), a.model || "default model", accessText(a)].filter((x) => !!x).join(" · ");
+}
+
+// Hover explanation for the parts agentLine joins, matching the ones shown.
+export function agentLineHelp(a: SavedAgent): string {
+  const parts = ["Agent", "model"];
+  if (a.access) {
+    parts.push("how it gets access to the model");
+    if (customKeyEnv(a)) parts.push("key variable");
+  }
+  return parts.join(" · ");
+}
+
+// Hover summary for a session header where only the agent's name is shown.
+export function agentSummary(a: SavedAgent): string {
+  const parts = [`Agent: ${harnessName(a.harness)}`, `model: ${a.model || "default"}`];
+  if (a.access) {
+    const key = customKeyEnv(a);
+    parts.push(`access: ${accessLabel(a.access)}`);
+    if (key) parts.push(`key variable: ${key}`);
+  }
+  return parts.join(" · ");
 }
 
 interface FormState {

@@ -28,6 +28,7 @@ import { ArchiveRead } from '../data/lifecycle';
 import { ArchivedNote } from './ArchivedNote';
 import { ConfirmDialog } from './Dialog';
 import { KeyLinks, Notice } from './Notice';
+import { agentSummary } from './AgentsDialog';
 import { NO_FOLDER, PRODUCT, SESSION, SESSIONS, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
 import { commandsAfter } from '../data/shell';
@@ -1903,7 +1904,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             {ownAgent !== '' && (
               <span className="c-agent" data-agent={ownAgent}>
                 {agentStatus && ownSaved && agentStatus(ownSaved)}
-                <span className="c-agent-name">{agentNameOf(ownAgent, agents)}</span>
+                <span className="c-agent-name" title={ownSaved ? agentSummary(ownSaved) : undefined}>
+                  {agentNameOf(ownAgent, agents)}
+                </span>
               </span>
             )}
             {/* Where the session runs, as a fact: its folder, or the kind of

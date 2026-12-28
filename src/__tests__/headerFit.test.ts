@@ -40,6 +40,7 @@ describe('the conversation header', () => {
     expect(last('#c-head .c-agent', 'min-width')).toBe('0');
     expect(last('#c-head .c-agent', 'overflow')).toBe('hidden');
     expect(last('#c-head .c-agent > .c-agent-name', 'text-overflow')).toBe('ellipsis');
+    expect(last('#c-head .c-agent > .c-agent-name', 'cursor')).toBe('default');
     expect(last('#c-head .c-where', 'text-overflow')).toBe('ellipsis');
   });
 

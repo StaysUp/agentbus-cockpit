@@ -48,4 +48,8 @@ describe('both dialogs', () => {
   it('draw "(optional)" plain, not in the label’s bold', () => {
     expect(rules('.new-dialog .field-optional').at(-1)!).toMatch(/font-weight:\s*400/);
   });
+
+  it('keep an arrow cursor on the agent summary line', () => {
+    expect(rules('.nd-note.nd-agent-line').at(-1)!).toMatch(/cursor:\s*default/);
+  });
 });
