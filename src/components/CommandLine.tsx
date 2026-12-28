@@ -1,17 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { ApiCommand } from '../data/jobs';
-import { commandEnd, commandEnded, shortLine } from '../data/commands';
+import { commandEnd, commandEnded, OUTPUT_MAX, shortLine } from '../data/commands';
+import { keptOutput } from '../data/failureReport';
 import { formatElapsed } from '../data/liveStatus';
 import { programOf } from '../data/program';
 import { Button } from './Controls';
+import { FailureReportDialog } from './FailureReportDialog';
 import { Notice } from './Notice';
 import { STATE } from '../words';
 
-// The most the API keeps of a command's output: its last 16 KiB. Output up to
-// that is whole. Its own length does not say so: output_bytes counts bytes, and
-// the runner drops the ones that are not UTF-8.
-const OUTPUT_MAX = 16 * 1024;
-// The words under a command that wrote more than that.
+// The words under a command that wrote more than the API keeps.
 export const OUTPUT_KEPT = (bytes: number) => `The last 16 KiB of ${bytes.toLocaleString()} bytes.`;
 // A Stop that came after the command ended.
 export const COMMAND_ENDED = 'It had already ended.';
@@ -21,11 +19,12 @@ const SINCE_ASKED = 'Since it was asked. The API gives no start time, so a wait 
 // A command an agent handed to AgentBus (run_command), in the chat of the
 // session that asked: the line, shortened (whole on hover), then while it runs
 // how long, and Stop; once it ended, how it ended, and the end of its output,
-// folded.
+// folded. One that failed offers a report of it to copy, output or not.
 export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Promise<'stopping' | 'not-running'> }> = ({ c, onStop }) => {
   const ended = commandEnded(c);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
+  const [report, setReport] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -47,7 +46,7 @@ export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Pro
       setErr((e as Error).message);
     }
   };
-  const out = (c.output ?? '').replace(/\n$/, '');
+  const out = keptOutput(c);
   const lines = out === '' ? 0 : out.split('\n').length;
   const ok = c.state === 'completed';
   const asked = Date.parse(c.created);
@@ -84,11 +83,19 @@ export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Pro
           </Button>
         )}
       </div>
-      {ended && lines > 0 && (
-        <button type="button" className="sh-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? 'Hide output' : `Show the end of its output (${lines} ${lines === 1 ? 'line' : 'lines'})`}
-        </button>
-      )}
+      <div className="sh-acts">
+        {ended && lines > 0 && (
+          <button type="button" className="sh-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? 'Hide output' : `Show the end of its output (${lines} ${lines === 1 ? 'line' : 'lines'})`}
+          </button>
+        )}
+        {c.state === 'failed' && (
+          <Button kind="link" className="cmd-report" onClick={() => setReport(true)}>
+            Copy failure report
+          </Button>
+        )}
+      </div>
+      {report && <FailureReportDialog c={c} onClose={() => setReport(false)} />}
       {open && <pre className="sh-out">{out}</pre>}
       {open && c.output_bytes !== undefined && c.output_bytes > OUTPUT_MAX && <div className="sh-note dim">{OUTPUT_KEPT(c.output_bytes)}</div>}
       {c.error && (
