@@ -15,6 +15,8 @@ export const FailureReportDialog: React.FC<{ c: ApiCommand; onClose: () => void 
   const text = failureReport(c, withOutput);
   const done = last?.text === text ? last : null;
   const copy = async () => {
+    // What an earlier copy left is about to be replaced.
+    setLast(null);
     try {
       // Absent on a page that is not https or localhost: that throws too.
       await navigator.clipboard.writeText(text);

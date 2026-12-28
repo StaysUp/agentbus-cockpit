@@ -166,6 +166,23 @@ describe('Copy failure report', () => {
     expect(said()).toBe('');
   });
 
+  it('is not "Copied" while another copy is on its way, even back on the text copied before', async () => {
+    let finish!: () => void;
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockImplementationOnce(() => new Promise<void>((r) => { finish = r; }));
+    withClipboard({ writeText });
+    await open();
+    await click($('.report-copy'));
+    expect(said()).toBe('Copied');
+    await click($('[name="with_output"]'));
+    await click($('.report-copy'));
+    await click($('[name="with_output"]'));
+    expect(shown()).toBe(EXIT);
+    expect(said()).toBe('');
+    // The clipboard now holds the other text.
+    await act(async () => finish());
+    expect(said()).toBe('');
+  });
+
   it.each([
     ['refused', { writeText: () => Promise.reject(new DOMException('denied', 'NotAllowedError')) }],
     ['not there', undefined],
