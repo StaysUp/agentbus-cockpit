@@ -166,7 +166,7 @@ function freeName(name: string, agents: SavedAgent[]): string {
 // OpenRouter or a provider such as xAI, which need one.
 function startModel(acc: AccessOption | undefined): string {
   if (!acc || acc.kind === "subscription" || acc.kind === "api") return "";
-  return acc.models[0] ?? "";
+  return (acc.models ?? [])[0] ?? "";
 }
 
 function freshForm(harnesses: Harness[]): FormState {
@@ -235,7 +235,7 @@ function formFrom(p: AgentPackage | null, hs: Harness[], harness?: string): Form
   Object.assign(f, { harness: h?.name ?? "", access: acc?.kind ?? "", model: startModel(acc) });
   if (!p) return f;
   const model = given(p, "model");
-  if (model !== undefined && (h === first || !ownVendor(acc?.kind) || acc?.models.includes(model))) f.model = model;
+  if (model !== undefined && (h === first || !ownVendor(acc?.kind) || acc?.models?.includes(model))) f.model = model;
   f.description = given(p, "description") ?? "";
   const mode = given(p, "mode");
   if (mode) f.mode = modeOf({ mode });
@@ -263,7 +263,7 @@ function moved(cur: FormState, was: AgentPackage | null, p: AgentPackage | null,
   const same = cur.harness === own.harness && cur.access === access;
   const keepModel =
     set.model &&
-    (same || !!acc?.models.includes(cur.model) || (!!acc?.any_model && cur.access === access && cur.model !== "" && !ownVendor(access)));
+    (same || !!acc?.models?.includes(cur.model) || (!!acc?.any_model && cur.access === access && cur.model !== "" && !ownVendor(access)));
   return {
     ...cur,
     harness: own.harness,
@@ -763,6 +763,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                         // Another vendor's key is another field: nothing typed goes over.
                         key={keyVendor}
                         vendor={keyVendor}
+                        label={access.label}
                         status={stored}
                         save={
                           saveSecret && {
@@ -1018,18 +1019,19 @@ function signInFault(harness: string, name: string, machines?: RunnerInfo[]): { 
 // one stored cannot be used: the field that sets it on the Models page.
 const MissingKey: React.FC<{
   vendor: string;
+  label?: string;
   status?: SecretStatus;
   save?: AgentsDialogProps["saveSecret"];
   onPending: React.ComponentProps<typeof SecretField>["onPending"];
-}> = ({ vendor, status, save, onPending }) => {
-  const label = modelKeyLabel(vendor);
+}> = ({ vendor, label, status, save, onPending }) => {
+  const text = MODEL_KEYS[vendor]?.label ?? label ?? `${vendor} API key`;
   const help = `${status?.set ? "" : "None is stored yet. "}${KEPT} It is listed in Keys, where you can change it.`;
   const fault = status?.set ? "It cannot be used. Set it again." : !save && "Not set.";
   return (
     <div className="under ad-key" data-secret={modelSecret(vendor)}>
-      <FieldLabel name={label} help={help} />
+      <FieldLabel name={text} help={help} />
       {fault && <Notice kind="warn">{fault}</Notice>}
-      {save && <SecretField name={modelSecret(vendor)} label={label} help={help} placeholder={MODEL_KEYS[vendor]?.placeholder} status={status} {...save} onPending={onPending} />}
+      {save && <SecretField name={modelSecret(vendor)} label={text} help={help} placeholder={MODEL_KEYS[vendor]?.placeholder} status={status} {...save} onPending={onPending} />}
     </div>
   );
 };

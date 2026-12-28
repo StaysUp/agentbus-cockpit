@@ -331,6 +331,17 @@ export const Combo: React.FC<{
   // shown with the value beside it, and searched too.
   labels?: Record<string, string>;
   choices?: ComboChoice[];
+  // multi: the value is a list separated by commas or spaces. The suggestions
+  // filter by the last (unfinished) item and a pick fills only that item.
+  multi?: boolean;
+  // onKeyDown gets each key the combo leaves to the field, such as Enter when
+  // no suggestion is active.
+  onKeyDown?: (e: React.KeyboardEvent) => void;
+  // With onPick it is a picker of known things, such as folders: a pick hands
+  // over the choice's value, which is never shown or searched, and the caller
+  // says what the field then reads. It opens on a click, on typing and on an
+  // arrow key, not on focus alone. Enter takes the row it is on; with none, it is
+  // the form's.
   onPick?: (v: string) => void;
   // For a picker: the value picked now, how many choices show at most, and
   // whether Enter takes the best match of what is typed.
@@ -356,6 +367,8 @@ export const Combo: React.FC<{
   className,
   labels,
   choices,
+  multi,
+  onKeyDown,
   onPick,
   chosen,
   max,
@@ -377,7 +390,10 @@ export const Combo: React.FC<{
   const input = useRef<HTMLInputElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const q = typed ? value.trim().toLowerCase() : '';
+  const match = multi ? value.match(/^(.*[\s,]+)?([^\s,]*)$/) : null;
+  const prefix = match?.[1] ?? '';
+  const q = typed ? (multi ? (match?.[2] ?? value) : value).trim().toLowerCase() : '';
+  const taken = multi ? new Set(value.split(/[\s,]+/).filter(Boolean)) : null;
   const options: Option[] = onPick
     ? (choices ?? [])
         .map((c) => ({ c, rank: q ? matchRank(c, value.trim()) : 0 }))
@@ -388,13 +404,18 @@ export const Combo: React.FC<{
     : choices
     ? choices
         .filter((c) => {
+          if (taken?.has(c.value)) return false;
           if (!q) return true;
           if (c.value.toLowerCase() === q) return false;
           return [c.label, c.value, c.search ?? ''].join('\n').toLowerCase().includes(q);
         })
         .map((c) => ({ value: c.value, label: c.label, detail: c.detail || undefined, group: c.group }))
     : suggestions
-        .filter((s) => !q || ((s.toLowerCase().includes(q) || !!labels?.[s]?.toLowerCase().includes(q)) && s.toLowerCase() !== q))
+        .filter((s) => {
+          if (taken?.has(s)) return false;
+          if (!q) return true;
+          return (s.toLowerCase().includes(q) || !!labels?.[s]?.toLowerCase().includes(q)) && s.toLowerCase() !== q;
+        })
         .map((s) => (labels?.[s] ? { value: s, label: labels[s], hint: s } : { value: s, label: s }));
   const shown = open && (options.length > 0 || !!empty) && !disabled;
   // The row Enter takes: the one moved to, else a picker's best match. A row
@@ -407,8 +428,12 @@ export const Combo: React.FC<{
     setOpen(false);
     if (onPick) setTyped(false);
   };
+  // A pick fills the whole value, or only the item being typed in a multi
+  // picker, and hands a picker's value to its onPick.
+  const fill = (v: string) => onChange(multi ? `${prefix}${v}` : v);
   const take = (v: string) => {
-    (onPick ?? onChange)(v);
+    if (onPick) onPick(v);
+    else fill(v);
     close();
   };
   useEffect(() => {
@@ -477,7 +502,9 @@ export const Combo: React.FC<{
             e.preventDefault();
             e.stopPropagation();
             close();
-          } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            return;
+          }
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
             e.preventDefault();
             setOpen(true);
             // A closed picker opens on its first row.
@@ -491,12 +518,25 @@ export const Combo: React.FC<{
             if (!n) return;
             const next = at < 0 ? (down ? 0 : n - 1) : (at + (down ? 1 : -1) + n) % n;
             setActiveValue(options[next].value);
-          } else if (e.key === 'Tab') {
+            return;
+          }
+          if (e.key === 'Tab') {
             close();
-          } else if (e.key === 'Enter' && shown && at >= 0) {
+            return;
+          }
+          if (
+            // Enter that confirms an IME candidate (Safari reports it as keyCode 229) is the input method's.
+            e.key === 'Enter' &&
+            !e.nativeEvent.isComposing &&
+            e.nativeEvent.keyCode !== 229 &&
+            shown &&
+            at >= 0
+          ) {
             e.preventDefault();
             take(options[at].value);
+            return;
           }
+          onKeyDown?.(e);
         }}
       />
       {shown && input.current && (
