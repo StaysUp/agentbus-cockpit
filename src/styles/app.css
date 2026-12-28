@@ -482,6 +482,9 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 #app.nopanel #convo { width: auto; flex: 1; min-width: 0; }
 .c-in { max-width: 48rem; }
 #c-reply .box { max-width: 45.6rem; }
+#c-reply .may-do { position: relative; flex: 1 0 100%; font-size: var(--fs-s); color: var(--ink2); }
+.may-do:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.may-do:hover::after, .may-do:focus::after { content: attr(data-hover); position: absolute; bottom: 1.4rem; left: 0; z-index: 5; width: max-content; max-width: min(22rem, 100%); padding: 0.3rem 0.5rem; border: 1px solid var(--line2); border-radius: 0.375rem; background: var(--panel); color: var(--ink); font-size: var(--fs-s); white-space: normal; }
 #c-msgs { padding-top: 1.2rem; }
 #p-head .icon-btn { flex: none; width: 1.75rem; height: 1.75rem; margin-right: -0.25rem; }
 

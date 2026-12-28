@@ -7,6 +7,22 @@
 // screen: that is the framework's word for its own part.
 export const PRODUCT = 'AgentBus';
 
+// The line next to the message box, and the hover that holds the rest.
+// Issue #304: what the next message may do, in the approved words.
+export const MAY_FOLDER = 'Runs without asking, in a sandbox.';
+export const MAY_COPY = 'Runs without asking, on a sandboxed copy.';
+export const MAY_SCRATCH = 'Runs without asking, in a scratch sandbox.';
+export const MAY_CODEX = "Runs without asking, in Codex's sandbox.";
+export const MAY_NONE = 'Runs without asking, with no AgentBus sandbox.';
+
+export const MAY_HOVER_FOLDER = 'The turn can write this folder plus temporary and tool folders it needs.';
+export const MAY_HOVER_COPY =
+  'The turn can write the copy plus temporary and tool folders it needs, not your folder. Your folder changes only when the copy is applied.';
+export const MAY_HOVER_SCRATCH = 'The turn can write scratch plus temporary and tool folders it needs.';
+export const MAY_HOVER_CODEX =
+  "Codex's sandbox decides where this turn can write. When the turn may edit, it can write the turn's folder and Codex's temporary folders; otherwise it cannot write.";
+export const MAY_HOVER_NONE = 'AgentBus puts no sandbox around this turn, so it may be able to write outside the folder it runs in.';
+
 // What each field of the agent form is for, on hover over its label.
 export const AGENT_HELP = {
   from: 'A harness is the tool that runs the agent. A package is a ready agent: it fills the fields below, and you can still change them.',
