@@ -9,15 +9,11 @@ import {
   MAY_CODEX,
   MAY_COPY,
   MAY_FOLDER,
-  MAY_HOVER_AGY,
-  MAY_HOVER_CLAUDE,
   MAY_HOVER_CODEX,
   MAY_HOVER_COPY,
   MAY_HOVER_FOLDER,
-  MAY_HOVER_OPENCODE,
+  MAY_HOVER_NONE,
   MAY_HOVER_SCRATCH,
-  MAY_HOVER_SHELL,
-  MAY_HOVER_SHELL_SCRATCH,
   MAY_NONE,
   MAY_SCRATCH,
 } from '../words';
@@ -40,13 +36,7 @@ const sandboxed = (place: SessionPlace): MayShown => {
   return { text: MAY_FOLDER, hover: MAY_HOVER_FOLDER };
 };
 
-const noneHover = (harness: string, place: SessionPlace): string => {
-  if (harness === 'codex') return MAY_HOVER_CODEX;
-  if (harness === 'opencode') return MAY_HOVER_OPENCODE;
-  if (harness === 'agy') return MAY_HOVER_AGY;
-  if (harness === 'shell') return place === 'none' ? MAY_HOVER_SHELL_SCRATCH : MAY_HOVER_SHELL;
-  return MAY_HOVER_CLAUDE;
-};
+const noneHover = (harness: string): string => (harness === 'codex' ? MAY_HOVER_CODEX : MAY_HOVER_NONE);
 
 // Whether this message asks to run with no AgentBus sandbox.
 export const asksNoSandbox = (place: SessionPlace, command: boolean, agent?: SavedAgent): boolean =>
@@ -56,7 +46,7 @@ export function turnMay(ask: MayAsk): MayShown {
   const harness = ask.command ? 'shell' : ask.agent?.harness || ask.harness;
   if (!asksNoSandbox(ask.place, ask.command, ask.agent)) return sandboxed(ask.place);
   if (harness === 'codex') return { text: MAY_CODEX, hover: MAY_HOVER_CODEX };
-  return { text: MAY_NONE, hover: noneHover(harness, ask.place) };
+  return { text: MAY_NONE, hover: noneHover(harness) };
 }
 
 // Whether the draft is a "!" command.

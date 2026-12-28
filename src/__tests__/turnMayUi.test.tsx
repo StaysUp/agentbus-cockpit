@@ -58,9 +58,9 @@ describe('the message box label', () => {
     expect(el.textContent).not.toMatch(/allowed|key/i);
     expect(el.tabIndex).toBe(0);
     expect(el.getAttribute('title')).toBeNull();
-    expect(el.getAttribute('aria-label')).toMatch(/private temp/);
+    expect(el.getAttribute('aria-label')).toMatch(/temporary and tool folders/);
     expect(el.getAttribute('aria-label')).toContain(MAY_FOLDER);
-    expect(el.getAttribute('data-hover')).toMatch(/private temp/);
+    expect(el.getAttribute('data-hover')).toMatch(/temporary and tool folders/);
     r.unmount();
   });
 

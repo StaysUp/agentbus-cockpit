@@ -91,20 +91,37 @@ describe('the label next to the message box', () => {
     }
   });
 
-  it('does not claim writes stay only in the folder, or that a shell command cannot leave it', () => {
-    const sandboxed = may();
-    expect(sandboxed.hover).toMatch(/private temp/);
-    expect(sandboxed.hover).toMatch(/session cache/);
-    expect(sandboxed.hover).toMatch(/Keychain/);
-    expect(sandboxed.hover).not.toMatch(/only this folder|writes stay in the folder/i);
-    const open = may({ agent: writer({ harness: 'opencode', box: 'none' }) });
-    expect(open.hover).toMatch(/does not show that a bash command cannot write outside/);
-    const shell = may({ command: true });
-    expect(shell.hover).toMatch(/does not show that the command cannot write outside/);
+  it('says where a sandboxed turn can write, without claiming the folder is the only place', () => {
+    expect(may().hover).toBe('The turn can write this folder plus temporary and tool folders it needs.');
+    expect(may({ place: 'none' }).hover).toBe('The turn can write scratch plus temporary and tool folders it needs.');
+    expect(may().hover).not.toMatch(/only this folder|writes stay in the folder/i);
   });
 
-  it('puts the extra write places in the hover, and names the copy', () => {
-    expect(may({ place: 'copy' }).hover).toMatch(/the copy/);
-    expect(may({ place: 'copy' }).hover).toMatch(/applied/);
+  it('says a copy is written, and your folder changes only when the copy is applied', () => {
+    expect(may({ place: 'copy' }).hover).toBe(
+      'The turn can write the copy plus temporary and tool folders it needs, not your folder. Your folder changes only when the copy is applied.',
+    );
+  });
+
+  it('does not claim a turn with no AgentBus sandbox can write only the folder', () => {
+    expect(may({ agent: writer({ harness: 'codex', box: 'none' }) }).hover).toBe(
+      "Codex's sandbox decides where this turn can write. When the turn may edit, it can write the turn's folder and Codex's temporary folders; otherwise it cannot write.",
+    );
+    for (const one of [
+      may({ agent: writer({ box: 'none' }) }),
+      may({ agent: writer({ harness: 'opencode', box: 'none' }) }),
+      may({ agent: writer({ harness: 'agy', box: 'none' }) }),
+      may({ command: true }),
+      may({ place: 'none', command: true }),
+    ]) {
+      expect(one.hover).toBe('AgentBus puts no sandbox around this turn, so it may be able to write outside the folder it runs in.');
+    }
+  });
+
+  it('keeps the hover free of the old limits, flags and tool names', () => {
+    for (const one of shown) {
+      expect(one.hover).not.toMatch(/does not show|cannot see|private temp|session cache|Keychain|bypassPermissions|apply_patch|\/bin\/sh/i);
+      expect(one.hover.split(/(?<=\.)\s+/).filter(Boolean).length).toBeLessThanOrEqual(2);
+    }
   });
 });
