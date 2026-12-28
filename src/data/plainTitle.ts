@@ -48,13 +48,26 @@ export function plainSessionTitle(text: string): string {
 }
 
 // Strip inline markdown outside code spans while keeping code-span text verbatim.
+// Code spans are masked with placeholders first so emphasis and link pairs
+// wrapping a code span (e.g. **Run `cmd` now** or [`app.js`](url)) still match.
 function stripInline(line: string): string {
-  let out = '';
+  if (!line.includes('`')) {
+    return stripInlineMarks(line);
+  }
+
+  let sentinelCode = 0xe000;
+  while (sentinelCode <= 0xf8ff && line.includes(String.fromCharCode(sentinelCode))) {
+    sentinelCode++;
+  }
+  const sep = String.fromCharCode(sentinelCode);
+
+  const spans: string[] = [];
+  let masked = '';
   let i = 0;
   while (i < line.length) {
     const tick = line.indexOf('`', i);
     if (tick < 0) {
-      out += stripInlineMarks(line.slice(i));
+      masked += line.slice(i);
       break;
     }
     let ticks = 1;
@@ -62,12 +75,37 @@ function stripInline(line: string): string {
     const delim = '`'.repeat(ticks);
     const close = line.indexOf(delim, tick + ticks);
     if (close < 0) {
-      out += stripInlineMarks(line.slice(i));
+      masked += line.slice(i);
       break;
     }
-    out += stripInlineMarks(line.slice(i, tick));
-    out += line.slice(tick + ticks, close);
+    masked += line.slice(i, tick);
+    masked += `${sep}${spans.length}${sep}`;
+    spans.push(line.slice(tick + ticks, close));
     i = close + ticks;
+  }
+
+  if (spans.length === 0) {
+    return stripInlineMarks(line);
+  }
+
+  const stripped = stripInlineMarks(masked);
+  let out = '';
+  let pos = 0;
+  while (pos < stripped.length) {
+    const start = stripped.indexOf(sep, pos);
+    if (start < 0) {
+      out += stripped.slice(pos);
+      break;
+    }
+    const end = stripped.indexOf(sep, start + 1);
+    if (end < 0) {
+      out += stripped.slice(pos);
+      break;
+    }
+    out += stripped.slice(pos, start);
+    const idx = Number(stripped.slice(start + 1, end));
+    out += spans[idx] ?? '';
+    pos = end + 1;
   }
   return out;
 }
@@ -81,41 +119,85 @@ function stripInlineMarks(text: string): string {
   return out;
 }
 
-// Linear-time [label](url) and ![alt](src) replacement without backtracking.
-function stripLinks(text: string): string {
-  let out = '';
-  let i = 0;
-  while (i < text.length) {
-    const open = text.indexOf('[', i);
-    if (open < 0) {
-      out += text.slice(i);
-      break;
-    }
-    const close = text.indexOf(']', open + 1);
-    if (close < 0) {
-      out += text.slice(i);
-      break;
-    }
-    // Use the innermost '[' before ']' so unmatched leading '[' stay O(n).
-    const start = text.lastIndexOf('[', close - 1);
-    const isImage = start > i && text[start - 1] === '!';
-    const prefixEnd = isImage ? start - 1 : start;
+type Chunk = string | Chunk[];
 
-    if (close + 1 < text.length && text[close + 1] === '(') {
-      const parenClose = text.indexOf(')', close + 2);
-      if (parenClose < 0) {
-        out += text.slice(i);
-        break;
-      }
-      out += text.slice(i, prefixEnd);
-      out += text.slice(start + 1, close);
-      i = parenClose + 1;
-    } else {
-      out += text.slice(i, close + 1);
-      i = close + 1;
+// Linear-time [label](url) and ![alt](src) replacement without backtracking.
+// Handles balanced brackets in labels (including [![alt](img)](url)) and
+// balanced parentheses in destinations (e.g. [doc](https://x.test/a_(b))).
+function stripLinks(text: string): string {
+  if (!text.includes('](')) return text;
+
+  // Precompute matching ')' for every '(' in O(n) so unmatched '(' never rescans.
+  const parenMatch = new Map<number, number>();
+  const parenStack: number[] = [];
+  for (let idx = 0; idx < text.length; idx++) {
+    const ch = text[idx];
+    if (ch === '(') {
+      parenStack.push(idx);
+    } else if (ch === ')' && parenStack.length > 0) {
+      parenMatch.set(parenStack.pop()!, idx);
     }
   }
-  return out;
+
+  const frames: { isImage: boolean; parts: Chunk[] }[] = [{ isImage: false, parts: [] }];
+  let runStart = 0;
+  const flushRun = (end: number) => {
+    if (end > runStart) {
+      frames[frames.length - 1].parts.push(text.slice(runStart, end));
+    }
+  };
+
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '!' && i + 1 < text.length && text[i + 1] === '[') {
+      flushRun(i);
+      frames.push({ isImage: true, parts: [] });
+      i += 2;
+      runStart = i;
+    } else if (ch === '[') {
+      flushRun(i);
+      frames.push({ isImage: false, parts: [] });
+      i += 1;
+      runStart = i;
+    } else if (ch === ']' && frames.length > 1) {
+      flushRun(i);
+      const frame = frames.pop()!;
+      const parent = frames[frames.length - 1].parts;
+      const parenClose = i + 1 < text.length && text[i + 1] === '(' ? parenMatch.get(i + 1) : undefined;
+      if (parenClose !== undefined) {
+        parent.push(frame.parts);
+        i = parenClose + 1;
+      } else {
+        parent.push(frame.isImage ? '![' : '[', frame.parts, ']');
+        i += 1;
+      }
+      runStart = i;
+    } else {
+      i += 1;
+    }
+  }
+  flushRun(text.length);
+
+  // Unwind any unclosed '[' frames verbatim.
+  for (let k = 1; k < frames.length; k++) {
+    frames[0].parts.push(frames[k].isImage ? '![' : '[', frames[k].parts);
+  }
+
+  // Flatten iteratively to stay strictly O(n) with no call-stack growth.
+  const out: string[] = [];
+  const walk: Chunk[] = [frames[0].parts];
+  while (walk.length > 0) {
+    const cur = walk.pop()!;
+    if (typeof cur === 'string') {
+      out.push(cur);
+    } else {
+      for (let k = cur.length - 1; k >= 0; k--) {
+        walk.push(cur[k]);
+      }
+    }
+  }
+  return out.join('');
 }
 
 function isBoundaryBefore(text: string, idx: number): boolean {

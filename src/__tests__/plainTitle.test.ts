@@ -30,9 +30,21 @@ describe('plainSessionTitle', () => {
     expect(plainSessionTitle('---\n* * *')).toBe('');
   });
 
-  it('keeps code-span contents verbatim', () => {
+  it('keeps code-span contents verbatim, including inside emphasis and links', () => {
     expect(plainSessionTitle('Fix `__init__` and `**kwargs`')).toBe('Fix __init__ and **kwargs');
     expect(plainSessionTitle('```code``` inline')).toBe('code inline');
+    expect(plainSessionTitle('**Run `cmd` now**')).toBe('Run cmd now');
+    expect(plainSessionTitle('[`app.js`](https://x.test)')).toBe('app.js');
+    expect(plainSessionTitle('**Keep `$& $$ $1` intact**')).toBe('Keep $& $$ $1 intact');
+  });
+
+  it('handles balanced brackets in link labels and parentheses in destinations', () => {
+    expect(plainSessionTitle('[doc](https://x.test/a_(b))')).toBe('doc');
+    expect(plainSessionTitle('(see [doc](https://x.test/a_(b)))')).toBe('(see doc)');
+    expect(plainSessionTitle('[doc](https://x.test/a_(b)')).toBe('[doc](https://x.test/a_(b)');
+    expect(plainSessionTitle('[[a]](b)')).toBe('[a]');
+    expect(plainSessionTitle('[a [b] c](https://x.test)')).toBe('a [b] c');
+    expect(plainSessionTitle('[![alt](img.png)](https://x.test)')).toBe('alt');
   });
 
   it('keeps single * and _ and identifier underscores intact', () => {
@@ -43,9 +55,12 @@ describe('plainSessionTitle', () => {
     expect(plainSessionTitle('2 * 3 = 6 and 4 * 5 = 20')).toBe('2 * 3 = 6 and 4 * 5 = 20');
   });
 
-  it('handles long unmatched brackets linearly', () => {
+  it('handles long unmatched brackets and parens linearly', () => {
     const brackets = '['.repeat(32000);
     expect(plainSessionTitle(brackets)).toBe(brackets);
+    expect(plainSessionTitle(`${brackets}a](x)`)).toBe(`${'['.repeat(31999)}a`);
+    const unclosed = '[a](b '.repeat(5000).trim();
+    expect(plainSessionTitle(unclosed)).toBe(unclosed);
   });
 
   it('returns empty when there is no text', () => {
