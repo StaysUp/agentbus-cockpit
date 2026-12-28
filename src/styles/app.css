@@ -933,10 +933,10 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .feedback-dialog .fb-done { font-size: var(--fs-m); color: var(--ink); }
 .feedback-dialog .fb-failed a { color: inherit; text-decoration: underline; }
 
-/* A failed command's report: its text in full, scrolling in its own box, so the
-   switch and Copy stay in view. */
-.report-dialog { width: 34rem; max-height: calc(100dvh - 1.5rem); overflow-y: auto; }
-.report-dialog .sh-out { margin: 0; padding: 0.625rem 0.75rem; max-height: min(24rem, 45dvh); background: var(--code-bg); border-radius: 0.625rem; }
+/* A failed command's report: its text in full, scrolling in its own box. In a low
+   window that box shrinks, so the switch and Copy stay in view. */
+.report-dialog { width: 34rem; }
+.report-dialog .sh-out { margin: 0; padding: 0.625rem 0.75rem; max-height: clamp(4rem, 100vh - 22rem, 24rem); background: var(--code-bg); border-radius: 0.625rem; }
 .report-dialog .ctl-switch { align-self: flex-start; }
 .report-dialog .report-done { order: -1; margin-right: auto; font-size: var(--fs-m); color: var(--ink2); }
 
