@@ -862,26 +862,9 @@ export interface CallContext {
   pieces: ContextPiece[];
 }
 
-// The person's own subscription for a harness, kept on control: every turn
-// uses it, on one machine as on many (GET /api/v0/subscriptions). Never the
-// token.
-export interface ConnectView {
-  harness: string;
-  state: 'running' | 'connected' | 'failed';
-  // While it runs: the links the login printed. Empty once it ended.
-  output: string[];
-  // While it runs: a one-time code to enter at the link (codex's device
-  // login); nothing is typed back here.
-  code?: string;
-  // While it runs: the login waits for the code the sign-in page shows
-  // (claude, agy).
-  paste: boolean;
-  // Why a failed one ended: the login did not take the code sent, or it was
-  // cancelled. error says it in full.
-  rejected?: boolean;
-  cancelled?: boolean;
-  error?: string;
-}
+// The person's own subscription for a harness (GET /api/v0/subscriptions):
+// its plan usage. A plan turn uses the tool's own login on its machine, so
+// control holds no token and starts no login.
 export interface SubscriptionState {
   harness: string;
   // Absent since 0.6.11: a plan turn uses the tool's own login on its
@@ -894,7 +877,6 @@ export interface SubscriptionState {
   expired?: boolean;
   // Why it cannot be used, when it cannot.
   error?: string;
-  connect?: ConnectView;
   // How much of the plan is used, per window, shortest first, as the vendor
   // said on the latest model reply on this subscription. Absent until one.
   usage?: PlanReading[];
@@ -1092,16 +1074,9 @@ export interface DataSource {
   packageText?(kind: string, name: string): Promise<string>;
   updateAgent?(id: string, f: AgentFields): Promise<SavedAgent>;
   removeAgent?(id: string): Promise<void>;
-  // A control that adds the person's own subscription to their runners'
-  // calls has these: the subscriptions (null when the service keeps none),
-  // a connect started with the harness's own login, its output with the
-  // token taken out, and a line typed into it.
+  // The person's subscriptions and their plan usage (null when the service
+  // keeps none). A plan turn uses the tool's own login on its machine.
   listSubscriptions?(): Promise<SubscriptionList | null>;
-  connectSubscription?(harness: string): Promise<ConnectView>;
-  getConnect?(harness: string): Promise<ConnectView>;
-  connectInput?(harness: string, line: string): Promise<void>;
-  // DELETE /api/v0/subscriptions/<harness>/connect: stop a running login.
-  cancelConnect?(harness: string): Promise<void>;
   // The secrets control keeps (/api/v0/secrets): null when the service keeps
   // none (404). A value is sent once and never read back. putSecret sends
   // If-None-Match: * without a version, If-Match with one; removeSecret

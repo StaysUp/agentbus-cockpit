@@ -9,7 +9,6 @@ import { AgentCreate, AgentPackage, CatalogPackage, catalogOf, packageOf, packag
 import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
 import {
   QueuedTurn,
-  ConnectView,
   SecretStatus,
   SubscriptionList,
   SubscriptionState,
@@ -170,20 +169,6 @@ function turnRow(t: ApiTurn, n: number): Turn {
     costUsd: typeof t.cost_usd === 'number' ? t.cost_usd : null,
     costComplete: t.cost_complete !== false,
     startedSeq: t.started_seq,
-  };
-}
-
-// A connect as the API answers it, its output always a list.
-export function connectView(data: Partial<ConnectView>): ConnectView {
-  return {
-    harness: data.harness ?? '',
-    state: data.state ?? 'failed',
-    output: Array.isArray(data.output) ? data.output : [],
-    code: data.code,
-    paste: data.paste === true,
-    rejected: data.rejected === true,
-    cancelled: data.cancelled === true,
-    error: data.error,
   };
 }
 
@@ -662,8 +647,7 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
     const subs: SubscriptionState[] = Array.isArray(data.subscriptions) ? data.subscriptions : [];
-    const out: SubscriptionList = { subscriptions: subs.map((s) => (s.connect ? { ...s, connect: connectView(s.connect) } : s)) };
-    return out;
+    return { subscriptions: subs };
   }
 
   // GET /api/v0/secrets: what is set, never a value. null when the service
@@ -809,47 +793,6 @@ export class LiveDataSource implements DataSource {
         q = new URLSearchParams({ by, from, limit: '1000', before: String(d.next_before), store: d.store, after: String(d.seq) });
       }
     }
-  }
-
-  // POST /api/v0/subscriptions/<harness>/connect: 202 with the login started
-  // on control, or the one already running.
-  async connectSubscription(harness: string): Promise<ConnectView> {
-    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-    return connectView(await res.json());
-  }
-
-  // GET /api/v0/subscriptions/<harness>/connect: the login as it is now.
-  async getConnect(harness: string): Promise<ConnectView> {
-    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-    return connectView(await res.json());
-  }
-
-  // POST /api/v0/subscriptions/<harness>/connect/input: one line for the
-  // login, such as the code the browser showed. 204.
-  async connectInput(harness: string, line: string): Promise<void> {
-    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect/input`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ line }),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-  }
-
-  // DELETE /api/v0/subscriptions/<harness>/connect: stop the running login.
-  // 204; 409 when none runs.
-  async cancelConnect(harness: string): Promise<void> {
-    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
-      method: 'DELETE',
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
   }
 
   // GET /api/v0/settings: the one settings route left. It changes nothing.
