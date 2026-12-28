@@ -56,6 +56,10 @@ export interface WorkTree {
   node: (id: string) => TreeNode | undefined;
 }
 
+export function compareSiblingNodes(a: TreeNode, b: TreeNode): number {
+  return compareApiTime(a.row.started, b.row.started) || a.id.localeCompare(b.id);
+}
+
 // A session the person started: not asked for by another session, and not a
 // command. The Sessions list shows only these.
 export function startedByPerson(s: Pick<SessionSummary, 'origin' | 'agent' | 'first_agent'>): boolean {
@@ -123,7 +127,7 @@ export function workTree(sessions: SessionSummary[], turnsOf?: (session: string)
   }
   // live and running, from the leaves up.
   const settle = (n: TreeNode): boolean => {
-    n.children.sort((a, b) => compareApiTime(a.row.started, b.row.started) || a.id.localeCompare(b.id));
+    n.children.sort(compareSiblingNodes);
     let running = 0;
     for (const c of n.children) if (settle(c)) running++;
     n.running = running;
@@ -219,14 +223,17 @@ export interface TreeCost {
   complete: boolean;
 }
 
-export function treeCost(nodes: TreeNode | readonly TreeNode[]): TreeCost {
+// Skipping a node's cost still includes any of its descendants that pass the filter.
+export function treeCost(nodes: TreeNode | readonly TreeNode[], include?: (node: TreeNode) => boolean): TreeCost {
   let usd: number | undefined;
   let complete = true;
   const walk = (n: TreeNode) => {
-    const c = n.row.cost_usd;
-    if (typeof c === 'number' && !isNaN(c)) usd = (usd ?? 0) + c;
-    // A cost not known, or known only in part, makes the sum a lower bound.
-    if (typeof c !== 'number' || isNaN(c) || n.row.cost_complete === false) complete = false;
+    if (!include || include(n)) {
+      const c = n.row.cost_usd;
+      if (typeof c === 'number' && !isNaN(c)) usd = (usd ?? 0) + c;
+      // A cost not known, or known only in part, makes the sum a lower bound.
+      if (typeof c !== 'number' || isNaN(c) || n.row.cost_complete === false) complete = false;
+    }
     n.children.forEach(walk);
   };
   (Array.isArray(nodes) ? (nodes as readonly TreeNode[]) : [nodes as TreeNode]).forEach(walk);

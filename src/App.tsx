@@ -2229,6 +2229,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           tree={tree}
           agents={savedAgents}
           archived={showArchived}
+          archivedCount={sessions.filter((session) => session.archived).length}
+          onToggleArchived={() => setShowArchived((visible) => !visible)}
           // A node opens its session in the cockpit, as a card click does.
           onOpen={(id) => {
             setDraft(null);
