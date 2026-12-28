@@ -55,11 +55,7 @@ function stripInline(line: string): string {
     return stripInlineMarks(line);
   }
 
-  let sentinelCode = 0xe000;
-  while (sentinelCode <= 0xf8ff && line.includes(String.fromCharCode(sentinelCode))) {
-    sentinelCode++;
-  }
-  const sep = String.fromCharCode(sentinelCode);
+  const sep = freeSeparator(line);
 
   const spans: string[] = [];
   let masked = '';
@@ -72,8 +68,7 @@ function stripInline(line: string): string {
     }
     let ticks = 1;
     while (tick + ticks < line.length && line[tick + ticks] === '`') ticks++;
-    const delim = '`'.repeat(ticks);
-    const close = line.indexOf(delim, tick + ticks);
+    const close = findClosingRun(line, tick + ticks, ticks);
     if (close < 0) {
       masked += line.slice(i);
       break;
@@ -97,17 +92,46 @@ function stripInline(line: string): string {
       out += stripped.slice(pos);
       break;
     }
-    const end = stripped.indexOf(sep, start + 1);
+    const end = stripped.indexOf(sep, start + sep.length);
     if (end < 0) {
       out += stripped.slice(pos);
       break;
     }
     out += stripped.slice(pos, start);
-    const idx = Number(stripped.slice(start + 1, end));
+    const idx = Number(stripped.slice(start + sep.length, end));
     out += spans[idx] ?? '';
-    pos = end + 1;
+    pos = end + sep.length;
   }
   return out;
+}
+
+// A code point that is not in `line` and is not whitespace, so a placeholder
+// built from it cannot collide with the input. A line of n characters holds at
+// most n distinct ones, so the search ends within n + 1 candidates.
+function freeSeparator(line: string): string {
+  const used = new Set<string>(line);
+  for (let cp = 0xe000; cp <= 0x10ffff; cp++) {
+    const ch = String.fromCodePoint(cp);
+    if (!used.has(ch) && !/\s/.test(ch)) return ch;
+  }
+  // Unreachable: the input would need every code point above U+E000.
+  return '\u0000';
+}
+
+// Index of the first backtick run of exactly `ticks` characters at or after
+// `from`, or -1. A longer or shorter run is part of the span's text and is
+// skipped whole, so the scan stays linear.
+function findClosingRun(line: string, from: number, ticks: number): number {
+  let pos = from;
+  while (pos < line.length) {
+    const next = line.indexOf('`', pos);
+    if (next < 0) return -1;
+    let run = 1;
+    while (next + run < line.length && line[next + run] === '`') run++;
+    if (run === ticks) return next;
+    pos = next + run;
+  }
+  return -1;
 }
 
 function stripInlineMarks(text: string): string {
@@ -121,23 +145,71 @@ function stripInlineMarks(text: string): string {
 
 type Chunk = string | Chunk[];
 
-// Linear-time [label](url) and ![alt](src) replacement without backtracking.
-// Handles balanced brackets in labels (including [![alt](img)](url)) and
-// balanced parentheses in destinations (e.g. [doc](https://x.test/a_(b))).
-function stripLinks(text: string): string {
-  if (!text.includes('](')) return text;
+// A link's parenthesised part is read at most this far, so many unclosed
+// "](" in one line cannot make the scan quadratic.
+const LINK_SCAN_LIMIT = 2048;
 
-  // Precompute matching ')' for every '(' in O(n) so unmatched '(' never rescans.
-  const parenMatch = new Map<number, number>();
-  const parenStack: number[] = [];
-  for (let idx = 0; idx < text.length; idx++) {
-    const ch = text[idx];
-    if (ch === '(') {
-      parenStack.push(idx);
-    } else if (ch === ')' && parenStack.length > 0) {
-      parenMatch.set(parenStack.pop()!, idx);
+const isSpace = (c: string) => c === ' ' || c === '\t';
+
+// Index of the ')' that closes the link whose '(' is at `open`, or -1. Reads a
+// destination (<...>, or bare with balanced parentheses and no spaces; a
+// backslash escapes the next character) and an optional quoted or (bracketed)
+// title, as CommonMark does.
+function linkEnd(text: string, open: number): number {
+  const limit = Math.min(text.length, open + 1 + LINK_SCAN_LIMIT);
+  let i = open + 1;
+  while (i < limit && isSpace(text[i])) i++;
+
+  if (text[i] === '<') {
+    i++;
+    for (;;) {
+      if (i >= limit || text[i] === '<') return -1;
+      if (text[i] === '\\') i += 2;
+      else if (text[i] === '>') break;
+      else i++;
+    }
+    i++;
+  } else {
+    let depth = 0;
+    while (i < limit) {
+      const c = text[i];
+      if (c === '\\') {
+        i += 2;
+        continue;
+      }
+      if (isSpace(c)) break;
+      if (c === '(') depth++;
+      else if (c === ')') {
+        if (depth === 0) break;
+        depth--;
+      }
+      i++;
     }
   }
+
+  const gapStart = i;
+  while (i < limit && isSpace(text[i])) i++;
+  const opener = text[i];
+  if (i > gapStart && (opener === '"' || opener === "'" || opener === '(')) {
+    const closer = opener === '(' ? ')' : opener;
+    i++;
+    for (;;) {
+      if (i >= limit) return -1;
+      if (text[i] === '\\') i += 2;
+      else if (text[i] === closer) break;
+      else i++;
+    }
+    i++;
+    while (i < limit && isSpace(text[i])) i++;
+  }
+  return i < limit && text[i] === ')' ? i : -1;
+}
+
+// Linear-time [label](url) and ![alt](src) replacement without backtracking.
+// Handles balanced brackets in labels (including [![alt](img)](url)) and
+// destinations with parentheses, escapes, <...> and titles (see linkEnd).
+function stripLinks(text: string): string {
+  if (!text.includes('](')) return text;
 
   const frames: { isImage: boolean; parts: Chunk[] }[] = [{ isImage: false, parts: [] }];
   let runStart = 0;
@@ -164,8 +236,8 @@ function stripLinks(text: string): string {
       flushRun(i);
       const frame = frames.pop()!;
       const parent = frames[frames.length - 1].parts;
-      const parenClose = i + 1 < text.length && text[i + 1] === '(' ? parenMatch.get(i + 1) : undefined;
-      if (parenClose !== undefined) {
+      const parenClose = i + 1 < text.length && text[i + 1] === '(' ? linkEnd(text, i + 1) : -1;
+      if (parenClose >= 0) {
         parent.push(frame.parts);
         i = parenClose + 1;
       } else {

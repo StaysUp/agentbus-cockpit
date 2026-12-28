@@ -38,6 +38,28 @@ describe('plainSessionTitle', () => {
     expect(plainSessionTitle('**Keep `$& $$ $1` intact**')).toBe('Keep $& $$ $1 intact');
   });
 
+  it('closes a code span only at a backtick run of equal length', () => {
+    expect(plainSessionTitle('`a`` b`')).toBe('a`` b');
+    expect(plainSessionTitle('``a``` b``')).toBe('a``` b');
+    expect(plainSessionTitle('``a` b``')).toBe('a` b');
+  });
+
+  it('survives a line that holds the whole private-use range', () => {
+    let range = '';
+    for (let cp = 0xe000; cp <= 0xf8ff; cp++) range += String.fromCharCode(cp);
+    expect(plainSessionTitle(`\uF900 \`x\` ${range}`)).toBe(`\uF900 x ${range}`);
+    expect(plainSessionTitle(`**\uF900 \`x\`** ${range}`)).toBe(`\uF900 x ${range}`);
+  });
+
+  it('ignores escaped parentheses, <...> destinations and quoted titles in links', () => {
+    expect(plainSessionTitle('(Read [doc](url\\() then run tests)')).toBe('(Read doc then run tests)');
+    expect(plainSessionTitle('[doc](<https://x.test/a(b>)')).toBe('doc');
+    expect(plainSessionTitle('[doc](url "title (text")')).toBe('doc');
+    expect(plainSessionTitle("[doc](url 'a) b')")).toBe('doc');
+    expect(plainSessionTitle('[doc](url (a b))')).toBe('doc');
+    expect(plainSessionTitle('[doc](url "unclosed)')).toBe('[doc](url "unclosed)');
+  });
+
   it('handles balanced brackets in link labels and parentheses in destinations', () => {
     expect(plainSessionTitle('[doc](https://x.test/a_(b))')).toBe('doc');
     expect(plainSessionTitle('(see [doc](https://x.test/a_(b)))')).toBe('(see doc)');
