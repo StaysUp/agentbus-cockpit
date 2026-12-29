@@ -41,7 +41,7 @@ import {
 import { FolderInfo } from './folders';
 import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrowse';
 import { COMMAND_KINDS, shellRun } from './shell';
-import { ApiTurn } from './jobs';
+import { ApiTurn, takenNotStarted } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
 import { turnOver, turnState } from './turnState';
 import { AuthSession, createAuthSession, isUnauthorized, stopIfEnded } from './connection';
@@ -119,9 +119,11 @@ interface KeptTurns {
   next: number | null;
 }
 
-// A page's rows without the turns still submitted.
+// A page's rows without the turns that have not started (still submitted, or
+// taken by a runner that is getting them ready). A turn that ended without
+// starting stays: it shows where it was asked.
 function started(rows: ApiTurn[] | undefined): ApiTurn[] {
-  return (rows ?? []).filter((t) => t.state !== 'submitted');
+  return (rows ?? []).filter((t) => t.state !== 'submitted' && !takenNotStarted(t));
 }
 
 function turnRow(t: ApiTurn, n: number): Turn {
@@ -510,18 +512,22 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/turns/<id>?session=<id>: a queued message's turn. A turn
   // that ended without ever starting (stopped while queued, or refused) did
   // not run the message, and says why when it can. A turn that started is
-  // in the session's list, which shows it.
+  // in the session's list, which shows it. A turn the API reads working has
+  // a runner, whether or not its start is recorded yet: until the turn
+  // starts, the runner gets it ready (in Copy it makes the session's copy
+  // first).
   async queuedTurn(session: string, turn: string): Promise<QueuedTurn> {
     const params = new URLSearchParams({ session });
     const res = await this.request(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
     if (!res.ok) throw statusError(await apiError(res), res.status);
     const t = ((await res.json()) as { turn?: ApiTurn }).turn;
-    if (!t) return { ended: false, failed: false };
+    if (!t) return { ended: false, failed: false, working: false };
     const ended = turnOver(t.state);
     const started = !!t.started_seq;
     const failed = ended && !started && t.state !== 'completed';
+    const working = !ended && t.state === 'working';
     const why = t.error || (t.state === 'canceled' ? 'stopped before it started' : `the turn ${t.state}`);
-    return { ended, failed, why: failed ? why : undefined };
+    return { ended, failed, working, why: failed ? why : undefined };
   }
 
   // GET /api/v0/turns/<id>?session=<id>: the whole prompt and reply of one

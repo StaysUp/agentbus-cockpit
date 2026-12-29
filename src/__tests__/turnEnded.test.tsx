@@ -101,7 +101,7 @@ describe('the Context tab reads again', () => {
   it('when the end poll sees the turn settle (no event says so)', async () => {
     vi.useFakeTimers();
     const settledRef = { v: false };
-    const queuedTurn = vi.fn(async () => ({ ended: settledRef.v, failed: false }));
+    const queuedTurn = vi.fn(async () => ({ ended: settledRef.v, failed: false, working: false }));
     const { reads, settled } = await open(running, { queuedTurn });
     const before = reads();
     settled.v = settledRef.v = true;

@@ -628,6 +628,9 @@ describe('LiveDataSource', () => {
       refused: { state: 'failed', error: 'the session is closed' },
       ran: { state: 'canceled', stopped: true, started_seq: 12 },
       done: { state: 'completed', started_seq: 13 },
+      // A runner took it and gets it ready: working, its start not recorded.
+      taken: { state: 'working' },
+      started: { state: 'working', started_seq: 14 },
     };
     vi.stubGlobal('fetch', async (url: string) => {
       urls.push(url);
@@ -635,12 +638,16 @@ describe('LiveDataSource', () => {
       return json({ store: 'st', seq: 1, turn: { id, session: 's1', agent: '', folder: '', prompt: 'p', state: 'submitted', ...rows[id] } });
     });
     const src = new LiveDataSource({ baseUrl: BASE });
-    expect(await src.queuedTurn('s1', 'q')).toEqual({ ended: false, failed: false, why: undefined });
+    expect(await src.queuedTurn('s1', 'q')).toEqual({ ended: false, failed: false, working: false, why: undefined });
     expect(urls[0]).toBe(`${BASE}/api/v0/turns/q?session=s1`);
-    expect(await src.queuedTurn('s1', 'gone')).toEqual({ ended: true, failed: true, why: 'stopped before it started' });
-    expect(await src.queuedTurn('s1', 'refused')).toEqual({ ended: true, failed: true, why: 'the session is closed' });
-    expect(await src.queuedTurn('s1', 'ran')).toEqual({ ended: true, failed: false, why: undefined });
-    expect(await src.queuedTurn('s1', 'done')).toEqual({ ended: true, failed: false, why: undefined });
+    expect(await src.queuedTurn('s1', 'gone')).toEqual({ ended: true, failed: true, working: false, why: 'stopped before it started' });
+    expect(await src.queuedTurn('s1', 'refused')).toEqual({ ended: true, failed: true, working: false, why: 'the session is closed' });
+    expect(await src.queuedTurn('s1', 'ran')).toEqual({ ended: true, failed: false, working: false, why: undefined });
+    expect(await src.queuedTurn('s1', 'done')).toEqual({ ended: true, failed: false, working: false, why: undefined });
+    expect(await src.queuedTurn('s1', 'taken')).toEqual({ ended: false, failed: false, working: true, why: undefined });
+    // Its start is in the record too: still a runner's, whether or not the
+    // session's list shows it yet.
+    expect(await src.queuedTurn('s1', 'started')).toEqual({ ended: false, failed: false, working: true, why: undefined });
   });
 });
 

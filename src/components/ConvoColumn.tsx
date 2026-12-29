@@ -485,6 +485,9 @@ export interface Pending {
   retry?: boolean;
   // When the service answered queued, on the steady local clock (steadyNow).
   queuedAt?: number;
+  // A runner has taken the turn and is getting it ready (working in the API,
+  // before its turn starts): shows as starting, not waiting for a runner.
+  starting?: boolean;
   // The turn's id, once the service answered.
   turn?: string;
   // Why it failed, in the API's words.
@@ -572,6 +575,9 @@ export interface QueuedRow {
   byOthers?: boolean;
   // Who the record says sent it: a result is AgentBus's own, as a retry is.
   origin?: TurnOrigin;
+  // A runner has taken the turn and has not started it yet (working, no start
+  // recorded): shown as starting rather than waiting for a runner.
+  starting?: boolean;
 }
 
 // An update of a session's pending messages.
@@ -1286,11 +1292,22 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
       fromRecord: true,
       byOthers: q.byOthers,
       origin: q.origin,
+      starting: q.starting,
       cancelling: recordUi[q.id]?.cancelling,
       cancelError: recordUi[q.id]?.cancelError,
     });
   }
   const queuedById = new Map((queuedTurns ?? []).map((q) => [q.id, q]));
+  // Once the turn list shows a browser-sent message starting, keep that on the
+  // row so it does not fall back to "runs after…" if the list moves on before
+  // the session's turns catch up.
+  const startingIds = (queuedTurns ?? []).filter((q) => q.starting).map((q) => q.id).join(',');
+  useEffect(() => {
+    if (startingIds === '') return;
+    const ids = new Set(startingIds.split(','));
+    const marks = (x: Pending) => x.state === 'submitted' && !!x.turn && ids.has(x.turn) && !x.starting;
+    if (pending.some(marks)) setPending((list) => list.map((x) => (marks(x) ? { ...x, starting: true } : x)));
+  }, [startingIds, pending]);
   // A message the browser marked failed (the service took it but its answer
   // did not come back) that the record lists as queued by its key is that
   // queued turn: it shows as queued, with the turn's id and place in line,
@@ -1302,9 +1319,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // does not list yet (just sent, or failed) goes at the end.
   const asOwn = (p: Pending): Pending => {
     const q = p.state === 'failed' && !p.turn ? queuedByKey.get(p.key) : undefined;
-    if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'submitted', turn: q.id, ahead: q.ahead, notBefore: q.notBefore, waitWhy: q.waitWhy, retry: q.retry, error: undefined, queuedAt: undefined };
+    if (q && !session.turnsList.some((t) => t.id === q.id)) return { ...p, state: 'submitted', turn: q.id, ahead: q.ahead, notBefore: q.notBefore, waitWhy: q.waitWhy, retry: q.retry, starting: q.starting, error: undefined, queuedAt: undefined };
     const listed = p.state === 'submitted' && p.turn ? queuedById.get(p.turn) : undefined;
-    return listed ? { ...p, ahead: listed.ahead, notBefore: listed.notBefore, waitWhy: listed.waitWhy, retry: listed.retry } : p;
+    return listed ? { ...p, ahead: listed.ahead, notBefore: listed.notBefore, waitWhy: listed.waitWhy, retry: listed.retry, starting: p.starting || listed.starting || undefined } : p;
   };
   const ownByTurn = new Map<string, Pending>();
   for (const p of pending) {
@@ -1364,7 +1381,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const now = useNow(
     anyRunning ||
       (waits ?? []).length > 0 ||
-      shownPending.some((p) => p.state === 'submitted' && (!p.ahead || p.notBefore))
+      shownPending.some((p) => p.state === 'submitted' && !p.starting && (!p.ahead || p.notBefore))
   );
 
   const lastTurn = session.turnsList[session.turnsList.length - 1];
@@ -1579,7 +1596,11 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   };
 
   // A queued message whose turn ends without starting (refused, stopped)
-  // shows as failed, with why.
+  // shows as failed, with why. A message whose turn a runner has taken shows
+  // as starting until the session's turns list it: in Copy the runner makes
+  // the copy first, which can take over a minute on a large folder. Such a
+  // turn never goes back to the queue (a lost one fails with runner_lost), so
+  // the line never goes back to waiting.
   const sessionId = session.id;
   const waiting = pending.filter((p) => p.state === 'submitted' && p.turn).map((p) => p.turn!).join(',');
   const readWaiting = useMemo(
@@ -1589,8 +1610,15 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         : (wanted: () => boolean) =>
             eachOf(waiting.split(','), async (turn) => {
               const st = await queuedTurn(sessionId, turn);
-              if (wanted() && st.ended && st.failed)
+              if (!wanted()) return;
+              if (st.ended && st.failed)
                 setPendingRef.current((list) => list.map((x) => (x.turn === turn && x.state === 'submitted' ? { ...x, state: 'failed', error: st.why } : x)));
+              else if (st.working)
+                setPendingRef.current((list) =>
+                  list.some((x) => x.turn === turn && x.state === 'submitted' && !x.starting)
+                    ? list.map((x) => (x.turn === turn && x.state === 'submitted' ? { ...x, starting: true } : x))
+                    : list
+                );
             }),
     [waiting, queuedTurn, sessionId]
   );
@@ -1719,11 +1747,16 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         </div>
       ) : (
         <div className="tb-foot">
-          <span className={`tb-state${p.waitWhy ? ' whole' : ''}`}>
+          <span className={`tb-state${!p.starting && p.waitWhy ? ' whole' : ''}`}>
             {p.state === 'sending'
               ? STATE.sending
               : p.state === 'pending'
                 ? 'sent to the running turn'
+              : // Once a runner has taken the turn, it is starting rather than waiting.
+                p.state === 'submitted' && p.starting
+                ? place === 'copy'
+                  ? `${STATE.starting} · getting the copy ready`
+                  : STATE.starting
               : waitWord(p, now)
                 ? waitWord(p, now)
               : p.state === 'submitted' && notSteeredLine(p.steer, ownHarness)
