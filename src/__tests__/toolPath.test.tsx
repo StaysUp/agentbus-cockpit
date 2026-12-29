@@ -18,6 +18,12 @@ describe('toolInputSummary', () => {
   it('keeps a literal backslash in a Unix file name', () => {
     expect(toolInputSummary({ file_path: '/workbench/log\\2026.txt' }, 13)).toBe('…og\\2026.txt ');
   });
+  it('uses the turn folder when a Unix name looks like a Windows drive path', () => {
+    const input = { file_path: 'C:\\' + 'x'.repeat(90) + '\\report.txt' };
+    expect(toolInputSummary(input, 80, '/work')).toBe('…' + input.file_path.slice(-78) + ' ');
+    expect(toolInputSummary(input, 80, 'C:\\work')).toBe('…\\report.txt ');
+    expect(toolInputSummary(input, 80)).toBe('…\\report.txt ');
+  });
   it('a long path keeps its file name, cut from the front at a folder', () => {
     const s = toolInputSummary({ file_path: `${DIR}/calc_test.go`, content: 'package calc\n' }, 80);
     expect(s.length).toBeLessThanOrEqual(80);
