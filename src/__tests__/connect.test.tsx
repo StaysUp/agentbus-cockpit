@@ -109,6 +109,30 @@ describe('Connect screen', () => {
     r.unmount();
   });
 
+  it('warns about remote HTTP while editing the address, before connecting', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const r = await render(<Cockpit />);
+    const address = r.container.querySelector('input[name="address"]')!;
+    const warning = () => {
+      const id = address.getAttribute('aria-describedby');
+      return id ? document.getElementById(id)?.textContent : undefined;
+    };
+
+    expect(warning()).toBeUndefined();
+    for (const remote of ['http://agentbus.example.test:8787', 'agentbus.example.test:8787', 'http://127.example.test']) {
+      await type(address, remote);
+      expect(warning()).toBe('This address uses HTTP. For remote connections, use HTTPS or a trusted tunnel.');
+    }
+    for (const addressWithoutWarning of ['https://agentbus.example.test', 'localhost:8787', 'http://127.0.0.2:8787', 'http://[::1]:8787', '']) {
+      await type(address, addressWithoutWarning);
+      expect(warning()).toBeUndefined();
+    }
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    r.unmount();
+  });
+
   it('stores address and token in sessionStorage only, never localStorage or the URL', async () => {
     const svc = fakeService();
     vi.stubGlobal('fetch', svc.fn);

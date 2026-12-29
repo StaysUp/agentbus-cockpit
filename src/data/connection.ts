@@ -84,7 +84,7 @@ const KNOWN_SCHEME = /^(https?|wss?|ftp|file|javascript|data|blob|about|mailto):
 // The token goes to whatever this returns, so it is built from the parsed URL
 // and never from the typed text: fetch reads "http:/host" as a path on the
 // cockpit's own origin, where new URL reads it as a host.
-function readAddress(typed: string): { address: string } | { problem: string } {
+function readAddress(typed: string): { address: string; url: URL } | { problem: string } {
   const a = typed.trim();
   // A scheme is a known one, or a word and a colon not followed by a port number.
   const hasScheme = KNOWN_SCHEME.test(a) || /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(a);
@@ -106,7 +106,7 @@ function readAddress(typed: string): { address: string } | { problem: string } {
   }
   // "http//host" and "http://http://host" name a host called "http".
   if (/^https?$/.test(url.hostname)) return { problem: NEEDS_SCHEME };
-  return { address: (url.origin + url.pathname).replace(/\/+$/, '') };
+  return { address: (url.origin + url.pathname).replace(/\/+$/, ''), url };
 }
 
 // The address every request uses. One that cannot be read stays as typed, for
@@ -114,6 +114,13 @@ function readAddress(typed: string): { address: string } | { problem: string } {
 export function normalizeAddress(address: string): string {
   const read = readAddress(address);
   return 'address' in read ? read.address : address.trim();
+}
+
+export function usesRemoteHttp(address: string): boolean {
+  const read = readAddress(address);
+  if ('problem' in read || read.url.protocol !== 'http:') return false;
+  const host = read.url.hostname;
+  return host !== 'localhost' && host !== 'localhost.' && host !== '[::1]' && !/^127(?:\.\d{1,3}){3}$/.test(host);
 }
 
 export const CHECK_TIMEOUT_MS = 10_000;

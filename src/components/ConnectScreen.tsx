@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Button } from './Controls';
 import { UnsentCards } from './UnsentCards';
 import { Notice, WithCode } from './Notice';
+import { usesRemoteHttp } from '../data/connection';
 import { Unsent } from '../data/unsent';
 import { PRODUCT } from '../words';
 import { useMedia } from '../columns';
@@ -38,6 +39,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
   // The token lives only in this field until a check passes.
   const [token, setToken] = useState('');
   const dark = useMedia(DARK_QUERY);
+  const remoteHttp = usesRemoteHttp(address);
   return (
     <div id="connect-wrap">
       <form
@@ -70,8 +72,14 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
             onChange={(e) => onAddressChange(e.target.value)}
             spellCheck={false}
             autoComplete="off"
+            aria-describedby={remoteHttp ? 'connect-http-warning' : undefined}
           />
         </label>
+        {remoteHttp && (
+          <Notice kind="warn" id="connect-http-warning" role="status">
+            This address uses HTTP. For remote connections, use HTTPS or a trusted tunnel.
+          </Notice>
+        )}
         <label>
           <span>Token</span>
           <input
