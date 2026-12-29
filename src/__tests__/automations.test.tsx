@@ -544,6 +544,19 @@ describe('Run', () => {
     expect(run(c, R3).querySelector('[data-step="scan"]')!.textContent).toContain('working');
   });
 
+  it('lets the service refuse a numeric input without sending a rounded value', async () => {
+    const s = service();
+    const c = await open();
+    await press(row(c).querySelector('.act-run'));
+    const field = c.querySelector<HTMLInputElement>('[name="input-days"]')!;
+    s.fail['POST /automations/gap_scan/runs'] = [400, { error: 'inputs: days must be a integer' }];
+    await type(field, '1000000000000000128');
+    await submit(c);
+    expect(writes(s)[0].body!.inputs).toEqual({ days: '1000000000000000128' });
+    expect(alertIn(field.closest('.nd-field'))).toBe('inputs: days must be a integer');
+    expect(field.value).toBe('1000000000000000128');
+  });
+
   it('shows a refusal by its input, any other below, and sends the same press with the same key', async () => {
     const s = service();
     const c = await open();
@@ -577,6 +590,16 @@ describe('A number typed in an input', () => {
     expect(inputValues(inputs, { chat: '-9007199254740993' })).toEqual({ chat: '-9007199254740993' });
     // JSON would carry Infinity as null.
     expect(inputValues(inputs, { share: '1e400' })).toEqual({ share: '1e400' });
+  });
+  it('does not send a different decimal value through JSON serialization', () => {
+    expect(inputValues(inputs, { chat: '1000000000000000128' })).toEqual({ chat: '1000000000000000128' });
+    expect(inputValues(inputs, { chat: '9.007199254740993e15' })).toEqual({ chat: '9.007199254740993e15' });
+    expect(inputValues(inputs, { share: '1.00000000000000001' })).toEqual({ share: '1.00000000000000001' });
+    expect(inputValues(inputs, { share: '1e-400' })).toEqual({ share: '1e-400' });
+  });
+  it('accepts equivalent decimal spellings', () => {
+    expect(inputValues(inputs, { chat: '4.2e1', share: '0.1000' })).toEqual({ chat: 42, share: 0.1 });
+    expect(inputValues(inputs, { share: '-0.00' })).toEqual({ share: -0 });
   });
 });
 
