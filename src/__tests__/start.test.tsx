@@ -3293,6 +3293,31 @@ describe('The folder picker: the folders used last first, the rest by typing', (
     r.unmount();
   });
 
+  it.each([true, false])('marks a picked folder and its typed path as duplicates (typed first: %s)', async (typedFirst) => {
+    const path = '/Users/ana/Sites/r3';
+    const svc = fakeService({ sessions: [row('s1', { folder: path, folder_ref: R3A })], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: listed });
+    const r = await mount(svc);
+    await click(r.container.querySelector('#sessions button.new-session'));
+    await settle();
+    const dialog = r.container.querySelector('.new-dialog')!;
+    const pick = async (name: string) => {
+      await openFolders(dialog, name);
+      await click(folderRows().find((o) => o.title === path)!);
+    };
+    const type = (name: string, value = '/Users/ana/Sites/./r3/') => setValue(folderInput(dialog, name), value);
+    await (typedFirst ? type : pick)('folder');
+    await click(dialog.querySelector('button.nd-add-folder') as HTMLButtonElement);
+    await (typedFirst ? pick : type)('folder-2');
+
+    expect(dialog.querySelector('.nd-dup')?.textContent).toBe('This folder is already in the list.');
+    expect(folderInput(dialog, 'folder-2').getAttribute('aria-invalid')).toBe('true');
+    await click(dialog.querySelector('button[type="submit"]') as HTMLButtonElement);
+    expect(workspaceBody(svc)).toBeUndefined();
+    await type('folder-2', '/Users/ana/career/r3');
+    expect(dialog.querySelector('.nd-dup')).toBeNull();
+    r.unmount();
+  });
+
   it('picking a folder found by typing leaves the focus in the field', async () => {
     const { r, dialog } = await open();
     const input = dialog.querySelector('input[name="folder"]') as HTMLInputElement;
