@@ -138,7 +138,9 @@ export function toolInputSummary(input: unknown, max?: number): string {
 function pathEnd(path: string, room: number): string {
   if (path.length <= room) return path;
   const end = clipEnd(path, room - 1);
-  const slash = end.indexOf('/');
+  // Check the full path for a drive or UNC prefix: on Unix a backslash can be part of the name.
+  const windows = /^(?:[a-z]:[\\/]|\\\\)/i.test(path);
+  const slash = windows ? end.search(/[\\/]/) : end.indexOf('/');
   return `…${slash > 0 ? end.slice(slash) : end}`;
 }
 
