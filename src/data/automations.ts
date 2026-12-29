@@ -254,9 +254,21 @@ export function inputValues(inputs: AutomationInputs | undefined, typed: Record<
   return out;
 }
 
-// Whether n is the number typed: a long id is rounded to another one, and one too
-// large is Infinity, which JSON writes as null.
-const holds = (n: number, typed: string) => Number.isFinite(n) && (!/^-?\d+$/.test(typed) || BigInt(typed) === BigInt(n));
+// A JSON number as decimal digits and a power of ten, without rounding. The
+// scale is kept separately, so even a very large exponent need not expand.
+function decimal(text: string): string {
+  const [, sign, whole, fraction = '', exponent = '0'] = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text)!;
+  const significant = (whole + fraction).replace(/^0+/, '');
+  if (!significant) return '0';
+  const digits = significant.replace(/0+$/, '');
+  const scale = BigInt(exponent) - BigInt(fraction.length) + BigInt(significant.length - digits.length);
+  return sign + digits + 'e' + scale;
+}
+
+// Compare what is actually sent, not just the binary float. JSON can write an
+// exactly held integer with different decimal digits, round a fraction, or
+// write Infinity as null. Let the service refuse a value it cannot receive.
+const holds = (n: number, typed: string) => Number.isFinite(n) && decimal(typed) === decimal(JSON.stringify(n));
 
 export const valueText = (v: unknown): string => (typeof v === 'string' ? v : (JSON.stringify(v) ?? ''));
 
