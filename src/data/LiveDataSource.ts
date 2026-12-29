@@ -1303,11 +1303,11 @@ export class LiveDataSource implements DataSource {
     };
   }
 
-  async browseFolder(req: { machine?: string; path?: string }): Promise<FolderListing> {
+  async browseFolder(req: { machine?: string; path?: string; signal?: AbortSignal }): Promise<FolderListing> {
     return listFolder(this.browseHttp(), req);
   }
 
-  async makeFolder(req: { machine?: string; path: string; name: string }): Promise<string> {
+  async makeFolder(req: { machine?: string; path: string; name: string; signal?: AbortSignal }): Promise<string> {
     return makeFolder(this.browseHttp(), req);
   }
 

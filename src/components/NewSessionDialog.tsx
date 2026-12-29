@@ -44,10 +44,10 @@ interface NewSessionDialogProps {
   onRetryMachines?: () => void;
   // Browse: the machine's runner lists a folder's child folders (no path:
   // its home). Absent: no Browse button.
-  browseFolder?: (machine: string | undefined, path?: string) => Promise<FolderListing>;
+  browseFolder?: (machine: string | undefined, path?: string, signal?: AbortSignal) => Promise<FolderListing>;
   // New folder in Browse: the machine's runner makes name inside path, and
   // resolves to the new folder's path. Absent: no New folder.
-  makeFolder?: (machine: string | undefined, path: string, name: string) => Promise<string>;
+  makeFolder?: (machine: string | undefined, path: string, name: string, signal?: AbortSignal) => Promise<string>;
 }
 
 // A path as the service takes one; any other text is a name.
@@ -486,8 +486,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     {browseFolder && browsing !== null && (
       <FolderBrowser
         start={browseStart(wheres[browsing] ?? null)}
-        listFolder={(path) => browseFolder(browseMachine, path)}
-        makeFolder={makeFolder ? (path, n) => makeFolder(browseMachine, path, n) : undefined}
+        listFolder={(path, signal) => browseFolder(browseMachine, path, signal)}
+        makeFolder={makeFolder ? (path, n, signal) => makeFolder(browseMachine, path, n, signal) : undefined}
         onPick={(path) => {
           const i = browsing;
           setBrowsing(null);

@@ -11,10 +11,10 @@ export interface FolderBrowserProps {
   // Where it opens: a path, or none for the machine's home.
   start?: string;
   // The machine's runner lists a folder (no path: its home).
-  listFolder: (path?: string) => Promise<FolderListing>;
+  listFolder: (path?: string, signal?: AbortSignal) => Promise<FolderListing>;
   // The machine's runner makes name inside path; resolves to the new path.
   // Absent: no New folder.
-  makeFolder?: (path: string, name: string) => Promise<string>;
+  makeFolder?: (path: string, name: string, signal?: AbortSignal) => Promise<string>;
   // Use this folder: the folder shown.
   onPick: (path: string) => void;
   onCancel: () => void;
@@ -56,8 +56,11 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
   const [making, setMaking] = useState(false);
   const [makeError, setMakeError] = useState<string | null>(null);
   // Only the latest listing asked for is shown: a slow answer to an earlier
-  // click does not replace a later one.
+  // click does not replace a later one, and in-flight polls are aborted on a
+  // newer listing or when the picker closes.
   const asked = useRef(0);
+  const listAbort = useRef<AbortController | null>(null);
+  const makeAbort = useRef<AbortController | null>(null);
   // Where focus goes once the next render is on the page. Each control that
   // had it is replaced (a listing) or disabled (while busy), so it is put
   // back on purpose rather than left on the page body.
@@ -82,11 +85,15 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
   });
 
   const go = (path?: string) => {
+    listAbort.current?.abort();
+    const controller = new AbortController();
+    listAbort.current = controller;
     const n = ++asked.current;
     setLoading(true);
     setError(null);
-    listFolder(path).then(
+    listFolder(path, controller.signal).then(
       (l) => {
+        if (listAbort.current === controller) listAbort.current = null;
         if (n !== asked.current) return;
         setShown(l);
         setLoading(false);
@@ -96,6 +103,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
         focusNext.current = 'list';
       },
       (err: Error) => {
+        if (listAbort.current === controller) listAbort.current = null;
         if (n !== asked.current) return;
         setError(err.message);
         setLoading(false);
@@ -107,6 +115,10 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
     go(start || undefined);
     return () => {
       asked.current++;
+      listAbort.current?.abort();
+      listAbort.current = null;
+      makeAbort.current?.abort();
+      makeAbort.current = null;
     };
     // Opened once; it reopens to start again.
   }, []);
@@ -121,16 +133,24 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
       setMakeError(bad);
       return;
     }
+    const n = asked.current;
+    makeAbort.current?.abort();
+    const controller = new AbortController();
+    makeAbort.current = controller;
     setMaking(true);
     setMakeError(null);
     try {
-      const made = await makeFolder!(shown.path, newName.trim());
+      const made = await makeFolder!(shown.path, newName.trim(), controller.signal);
+      if (n !== asked.current) return;
       setMaking(false);
       go(made);
     } catch (err) {
+      if (n !== asked.current) return;
       setMakeError((err as Error).message);
       setMaking(false);
       focusNext.current = 'name';
+    } finally {
+      if (makeAbort.current === controller) makeAbort.current = null;
     }
   };
 

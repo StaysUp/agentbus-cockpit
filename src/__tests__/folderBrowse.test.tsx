@@ -189,7 +189,7 @@ describe('Choose a folder', () => {
   it("opens at the machine's home with an empty field: no path is sent", async () => {
     const { browse: b } = await open();
     await browse();
-    expect(b).toHaveBeenCalledWith(undefined, undefined);
+    expect(b).toHaveBeenCalledWith(undefined, undefined, expect.any(AbortSignal));
     expect(picker()!.getAttribute('aria-label')).toBe('Choose a folder');
     expect(crumbs().map((c) => c.textContent)).toEqual(['~']);
     expect(children()).toEqual(['Sites', 'notes']);
@@ -202,7 +202,7 @@ describe('Choose a folder', () => {
     await click(byText(picker()!, 'button', 'Cancel'));
     await type(field(), `${HOME}/.config`);
     await browse();
-    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/.config`);
+    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/.config`, expect.any(AbortSignal));
     expect(crumbs().map((c) => c.textContent)).toEqual(['~', '.config']);
     expect(children()).toEqual(['gh']);
   });
@@ -222,7 +222,7 @@ describe('Choose a folder', () => {
     const { browse: b } = await open({ machines });
     await type(field(), '/w/app');
     await browse();
-    expect(b).toHaveBeenCalledWith('con_1', '/w/app');
+    expect(b).toHaveBeenCalledWith('con_1', '/w/app', expect.any(AbortSignal));
     expect(crumbs().map((c) => c.textContent)).toEqual(['/', 'w', 'app']);
   });
 
@@ -241,16 +241,16 @@ describe('Choose a folder', () => {
     await browse();
     await click(childButton('Sites'));
     await until(() => children().includes('agentbus'), 'Sites to be listed');
-    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/Sites`);
+    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/Sites`, expect.any(AbortSignal));
     await click(childButton('agentbus'));
     await until(() => crumbs().length === 3, 'agentbus to be listed');
     expect(crumbs().map((c) => c.textContent)).toEqual(['~', 'Sites', 'agentbus']);
     await click(crumbs()[1]);
     await until(() => crumbs().length === 2, 'Sites again');
-    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/Sites`);
+    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/Sites`, expect.any(AbortSignal));
     await click(crumbs()[0]);
     await until(() => crumbs().length === 1, 'home again');
-    expect(b).toHaveBeenLastCalledWith(undefined, HOME);
+    expect(b).toHaveBeenLastCalledWith(undefined, HOME, expect.any(AbortSignal));
   });
 
   it('each row has the Folder icon and its name in the UI font; the path parts too, never monospace', async () => {
@@ -276,14 +276,14 @@ describe('Choose a folder', () => {
     expect(first.textContent).toBe('..');
     await click(first);
     await until(() => crumbs().length === 1, 'home to be listed');
-    expect(b).toHaveBeenLastCalledWith(undefined, HOME);
+    expect(b).toHaveBeenLastCalledWith(undefined, HOME, expect.any(AbortSignal));
     expect(children()).toEqual(['Sites', 'notes']);
     // From the home it goes on up, out of it, to the root, where it is gone.
     await click(picker()!.querySelector('.fd-up'));
     await until(() => crumbs().map((c) => c.textContent).join('/') === '//Users', '/Users to be listed');
     await click(picker()!.querySelector('.fd-up'));
     await until(() => crumbs().length === 1 && crumbs()[0].textContent === '/', 'the root to be listed');
-    expect(b).toHaveBeenLastCalledWith(undefined, '/');
+    expect(b).toHaveBeenLastCalledWith(undefined, '/', expect.any(AbortSignal));
     expect(picker()!.querySelector('.fd-up')).toBeNull();
   });
 
@@ -327,8 +327,8 @@ describe('Choose a folder', () => {
     await type(picker()!.querySelector('input[name="new-folder"]'), 'new');
     await click(picker()!.querySelector('.fd-make'));
     await until(() => crumbs().length === 4, 'the list to move into the new folder');
-    expect(make).toHaveBeenCalledWith(undefined, `${HOME}/Sites/agentbus`, 'new');
-    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/Sites/agentbus/new`);
+    expect(make).toHaveBeenCalledWith(undefined, `${HOME}/Sites/agentbus`, 'new', expect.any(AbortSignal));
+    expect(b).toHaveBeenLastCalledWith(undefined, `${HOME}/Sites/agentbus/new`, expect.any(AbortSignal));
     expect(crumbs().map((c) => c.textContent)).toEqual(['~', 'Sites', 'agentbus', 'new']);
     // Still in the picker: the field fills only on Use this folder.
     expect(picker()).not.toBeNull();
@@ -372,7 +372,7 @@ describe('Choose a folder', () => {
       box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
     });
     await flush();
-    expect(make).toHaveBeenCalledWith(undefined, HOME, '日本語');
+    expect(make).toHaveBeenCalledWith(undefined, HOME, '日本語', expect.any(AbortSignal));
   });
 
   it('makes nothing while a listing loads: Make and Enter do nothing, and the box and button are greyed out', async () => {
@@ -401,8 +401,8 @@ describe('Choose a folder', () => {
         loadAgents={async () => AGENTS}
         onStart={async () => {}}
         onClose={() => {}}
-        browseFolder={(machine, path) => src.browseFolder({ machine, path })}
-        makeFolder={(machine, path, name) => src.makeFolder({ machine, path, name })}
+        browseFolder={(machine, path, signal) => src.browseFolder({ machine, path, signal })}
+        makeFolder={(machine, path, name, signal) => src.makeFolder({ machine, path, name, signal })}
       />
     );
     await flush();
@@ -438,7 +438,7 @@ describe('Choose a folder', () => {
     const r = await render(dialog([]));
     await flush();
     await browse();
-    expect(browseFn).toHaveBeenCalledWith(undefined, undefined);
+    expect(browseFn).toHaveBeenCalledWith(undefined, undefined, expect.any(AbortSignal));
     // The machines load while the picker is open, and the dialog takes one.
     await act(async () => {
       r.root.render(dialog([{ id: 'run_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo]));
@@ -555,5 +555,243 @@ describe('Choose a folder: keyboard focus', () => {
     await click(row);
     await until(() => !!picker()!.querySelector('.fd-home'), 'the error');
     expect(focused()).toBe(picker()!.querySelector('.fd-home'));
+  });
+});
+
+describe('cancelling an in-flight folder action', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('listFolder stops polling when its AbortSignal aborts during the poll wait', async () => {
+    let reads = 0;
+    const signals: (AbortSignal | null | undefined)[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      signals.push(init?.signal);
+      if (url.endsWith(FOLDER_BROWSE_API.actions)) {
+        return json({ id: 'ma_cancel', kind: 'folder.list', state: 'queued' }, 202);
+      }
+      reads++;
+      return json({ id: 'ma_cancel', state: 'queued' });
+    });
+    const controller = new AbortController();
+    const http = { baseUrl: BASE, headers: { Authorization: 'Bearer t' }, pollMs: 500, timeoutMs: 10_000 };
+    const pending = listFolder(http, { machine: 'con_1', signal: controller.signal });
+    const caught = pending.catch((e: unknown) => e);
+
+    // Wait for POST + first queued GET to enter the poll sleep.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads).toBe(1);
+
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    const err = await Promise.race([caught, Promise.resolve('still-pending')]);
+    expect(err).toMatchObject({ name: 'AbortError' });
+    expect(signals.every((s) => s === controller.signal)).toBe(true);
+
+    // Advancing past several poll intervals must not issue another request.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reads).toBe(1);
+  });
+
+  it('listFolder sends no request when its AbortSignal is already aborted', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const controller = new AbortController();
+    controller.abort();
+    const http = { baseUrl: BASE, headers: { Authorization: 'Bearer t' }, pollMs: 500, timeoutMs: 10_000 };
+    await expect(listFolder(http, { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('closing the folder picker aborts an in-flight folder.list poll', async () => {
+    let reads = 0;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+      if (url.endsWith(FOLDER_BROWSE_API.actions)) {
+        return json({ id: 'ma_close', kind: 'folder.list', state: 'queued' }, 202);
+      }
+      reads++;
+      return json({ id: 'ma_close', state: 'queued' });
+    });
+    const src = new LiveDataSource({
+      baseUrl: BASE,
+      token: 't',
+      folderCheckPollMs: 500,
+      folderCheckTimeoutMs: 10_000,
+    });
+    await render(
+      <NewSessionDialog
+        loadAgents={async () => AGENTS}
+        onStart={async () => {}}
+        onClose={() => {}}
+        browseFolder={(machine, path, signal) => src.browseFolder({ machine, path, signal })}
+      />
+    );
+    await flush();
+    await click(document.querySelector('.session-dialog .nd-browse'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(picker()).not.toBeNull();
+    expect(reads).toBe(1);
+
+    // Close the picker while the runner has not answered yet.
+    await click(picker()!.querySelector('.dlg-cancel'));
+    expect(picker()).toBeNull();
+
+    // Advancing well past pollMs must not trigger further GET polls.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(reads).toBe(1);
+  });
+
+  it('listFolder aborts an in-flight poll fetch when its AbortSignal aborts', async () => {
+    let getCalls = 0;
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (url.endsWith(FOLDER_BROWSE_API.actions)) {
+        return Promise.resolve(json({ id: 'ma_inflight', kind: 'folder.list', state: 'queued' }, 202));
+      }
+      getCalls++;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')), { once: true });
+      });
+    });
+    const controller = new AbortController();
+    const http = { baseUrl: BASE, headers: { Authorization: 'Bearer t' }, pollMs: 500, timeoutMs: 10_000 };
+    const caught = listFolder(http, { machine: 'con_1', signal: controller.signal }).catch((e: unknown) => e);
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(getCalls).toBe(1);
+
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    const err = await Promise.race([caught, Promise.resolve('still-pending')]);
+    expect(err).toMatchObject({ name: 'AbortError' });
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getCalls).toBe(1);
+  });
+
+  it('closing the folder picker aborts an in-flight folder.make poll and starts no post-unmount listing', async () => {
+    let listPosts = 0;
+    let makeReads = 0;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+      if (url.endsWith(FOLDER_BROWSE_API.actions)) {
+        const sent = JSON.parse(String(init?.body ?? '{}')) as { kind?: string };
+        if (sent.kind === FOLDER_BROWSE_API.list) {
+          listPosts++;
+          return json({ id: 'ma_list_ok', kind: 'folder.list', state: 'queued' }, 202);
+        }
+        return json({ id: 'ma_make_hang', kind: 'folder.make', state: 'queued' }, 202);
+      }
+      if (url.endsWith('/ma_list_ok')) {
+        return json({ id: 'ma_list_ok', state: 'done', result: listing(HOME) });
+      }
+      makeReads++;
+      return json({ id: 'ma_make_hang', state: 'queued' });
+    });
+    const src = new LiveDataSource({
+      baseUrl: BASE,
+      token: 't',
+      folderCheckPollMs: 500,
+      folderCheckTimeoutMs: 10_000,
+    });
+    await render(
+      <NewSessionDialog
+        loadAgents={async () => AGENTS}
+        onStart={async () => {}}
+        onClose={() => {}}
+        browseFolder={(machine, path, signal) => src.browseFolder({ machine, path, signal })}
+        makeFolder={(machine, path, name, signal) => src.makeFolder({ machine, path, name, signal })}
+      />
+    );
+    await flush();
+    await click(document.querySelector('.session-dialog .nd-browse'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(listPosts).toBe(1);
+    expect(crumbs().map((c) => c.textContent)).toEqual(['~']);
+
+    await click(picker()!.querySelector('.fd-new'));
+    await type(picker()!.querySelector('input[name="new-folder"]'), 'fresh');
+    await click(picker()!.querySelector('.fd-make'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(makeReads).toBe(1);
+
+    // Close the picker while folder.make is still queued.
+    await click(picker()!.querySelector('.dlg-cancel'));
+    expect(picker()).toBeNull();
+
+    // Advancing past several poll intervals must not keep polling folder.make or start a new folder.list.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(makeReads).toBe(1);
+    expect(listPosts).toBe(1);
+  });
+
+  it('closing the folder picker while makeFolder is pending starts no post-unmount listing even if makeFolder settles', async () => {
+    const browseFn = vi.fn(async (_machine: string | undefined, path?: string) => listing(path ?? HOME));
+    let resolveMake!: (path: string) => void;
+    let makeSignal: AbortSignal | undefined;
+    const makeFn = vi.fn((_machine: string | undefined, _path: string, _name: string, signal?: AbortSignal) => {
+      makeSignal = signal;
+      return new Promise<string>((resolve) => {
+        resolveMake = resolve;
+      });
+    });
+    await render(
+      <NewSessionDialog
+        loadAgents={async () => AGENTS}
+        onStart={async () => {}}
+        onClose={() => {}}
+        browseFolder={browseFn}
+        makeFolder={makeFn}
+      />
+    );
+    await flush();
+    await click(document.querySelector('.session-dialog .nd-browse'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browseFn).toHaveBeenCalledTimes(1);
+
+    await click(picker()!.querySelector('.fd-new'));
+    await type(picker()!.querySelector('input[name="new-folder"]'), 'fresh');
+    await click(picker()!.querySelector('.fd-make'));
+    expect(makeFn).toHaveBeenCalledTimes(1);
+    expect(makeSignal?.aborted).toBe(false);
+
+    // Close the picker before makeFolder settles.
+    await click(picker()!.querySelector('.dlg-cancel'));
+    expect(picker()).toBeNull();
+    expect(makeSignal?.aborted).toBe(true);
+
+    // Even if makeFolder resolves after unmount, FolderBrowser must not call listFolder again.
+    await act(async () => {
+      resolveMake(`${HOME}/fresh`);
+      await Promise.resolve();
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browseFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('aborting during a non-ok response body read rejects with AbortError, not an HTTP status error', async () => {
+    vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (url.endsWith(FOLDER_BROWSE_API.actions)) {
+        return Promise.resolve(json({ id: 'ma_errbody', kind: 'folder.list', state: 'queued' }, 202));
+      }
+      const res = {
+        ok: false,
+        status: 500,
+        text: () =>
+          new Promise<string>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')), { once: true });
+          }),
+      } as unknown as Response;
+      return Promise.resolve(res);
+    });
+    const controller = new AbortController();
+    const http = { baseUrl: BASE, headers: { Authorization: 'Bearer t' }, pollMs: 500, timeoutMs: 10_000 };
+    const caught = listFolder(http, { machine: 'con_1', signal: controller.signal }).catch((e: unknown) => e);
+
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    const err = await Promise.race([caught, Promise.resolve('still-pending')]);
+    expect(err).toMatchObject({ name: 'AbortError' });
   });
 });

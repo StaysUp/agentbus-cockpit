@@ -52,13 +52,33 @@ interface Action {
   result?: Partial<FolderListing>;
 }
 
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(signal.reason ?? new DOMException('The operation was aborted.', 'AbortError'));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError'));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 // listFolder asks the machine's runner for a folder's child folders (no
 // path: its home) and waits for the answer. It rejects with the service's
-// reason when the runner or the service refuses.
-export async function listFolder(http: BrowseHttp, req: { machine?: string; path?: string }): Promise<FolderListing> {
+// reason when the runner or the service refuses, or AbortError if signal aborts.
+export async function listFolder(
+  http: BrowseHttp,
+  req: { machine?: string; path?: string; signal?: AbortSignal }
+): Promise<FolderListing> {
   const input: Record<string, string> = {};
   if (req.path) input.path = req.path;
-  const c = await acted(http, FOLDER_BROWSE_API.list, input, req.machine);
+  const c = await acted(http, FOLDER_BROWSE_API.list, input, req.machine, req.signal);
   return {
     path: c.path ?? '',
     ...(c.parent ? { parent: c.parent } : {}),
@@ -69,9 +89,13 @@ export async function listFolder(http: BrowseHttp, req: { machine?: string; path
 }
 
 // makeFolder asks the machine's runner to make the folder name inside path,
-// and returns the new folder's path. It rejects with the service's reason.
-export async function makeFolder(http: BrowseHttp, req: { machine?: string; path: string; name: string }): Promise<string> {
-  const c = await acted(http, FOLDER_BROWSE_API.make, { path: req.path, name: req.name }, req.machine);
+// and returns the new folder's path. It rejects with the service's reason,
+// or AbortError if signal aborts.
+export async function makeFolder(
+  http: BrowseHttp,
+  req: { machine?: string; path: string; name: string; signal?: AbortSignal }
+): Promise<string> {
+  const c = await acted(http, FOLDER_BROWSE_API.make, { path: req.path, name: req.name }, req.machine, req.signal);
   return c.path || childPath(req.path, req.name);
 }
 
@@ -82,8 +106,10 @@ async function acted(
   http: BrowseHttp,
   kind: string,
   input: Record<string, string>,
-  machine?: string
+  machine?: string,
+  signal?: AbortSignal
 ): Promise<Partial<FolderListing>> {
+  signal?.throwIfAborted();
   const doFetch = http.fetch ?? fetch;
   const body: Record<string, unknown> = { kind, input };
   if (machine) body.machine = machine;
@@ -91,21 +117,38 @@ async function acted(
     method: 'POST',
     headers: { ...http.headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    ...(signal ? { signal } : {}),
   });
-  if (!res.ok) throw new Error(await reasonOf(res));
+  signal?.throwIfAborted();
+  if (!res.ok) {
+    const msg = await reasonOf(res);
+    signal?.throwIfAborted();
+    throw new Error(msg);
+  }
   const { id } = (await res.json()) as { id?: string };
+  signal?.throwIfAborted();
   if (!id) throw new Error('the service named no machine action');
   const deadline = Date.now() + http.timeoutMs;
   for (;;) {
-    const r = await doFetch(`${http.baseUrl}${FOLDER_BROWSE_API.action(id)}`, { headers: http.headers });
-    if (!r.ok) throw new Error(await reasonOf(r));
+    signal?.throwIfAborted();
+    const r = await doFetch(`${http.baseUrl}${FOLDER_BROWSE_API.action(id)}`, {
+      headers: http.headers,
+      ...(signal ? { signal } : {}),
+    });
+    signal?.throwIfAborted();
+    if (!r.ok) {
+      const msg = await reasonOf(r);
+      signal?.throwIfAborted();
+      throw new Error(msg);
+    }
     const a = (await r.json()) as Action;
+    signal?.throwIfAborted();
     if (a.state !== FOLDER_BROWSE_API.queued) {
       if (a.state === FOLDER_BROWSE_API.refused || a.refused) throw new Error(a.refused || 'the machine refused; try again');
       return a.result ?? {};
     }
     if (Date.now() + http.pollMs > deadline) throw new Error('the machine did not answer in time; try again');
-    await new Promise((done) => setTimeout(done, http.pollMs));
+    await wait(http.pollMs, signal);
   }
 }
 

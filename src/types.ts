@@ -1042,10 +1042,10 @@ export interface DataSource {
   listFolders?(): Promise<FolderInfo[]>;
   // A folder's child folders, listed by its machine's runner (machine action
   // folder.list, data/folderBrowse.ts). No path: the machine's home.
-  browseFolder?(req: { machine?: string; path?: string }): Promise<FolderListing>;
+  browseFolder?(req: { machine?: string; path?: string; signal?: AbortSignal }): Promise<FolderListing>;
   // Makes the folder name inside path on its machine (machine action
   // folder.make); resolves to the new folder's path.
-  makeFolder?(req: { machine?: string; path: string; name: string }): Promise<string>;
+  makeFolder?(req: { machine?: string; path: string; name: string; signal?: AbortSignal }): Promise<string>;
   // The machines control knows, one runner each (GET /api/v0/runners). null
   // when the service has no such route.
   listRunners?(): Promise<RunnerInfo[] | null>;

@@ -2618,8 +2618,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           machines={runners.runners === undefined ? null : (runners.runners ?? [])}
           machinesError={runners.error}
           onRetryMachines={runners.reload}
-          browseFolder={dataSource.browseFolder ? (machine, path) => dataSource.browseFolder!({ machine, path }) : undefined}
-          makeFolder={dataSource.makeFolder ? (machine, path, name) => dataSource.makeFolder!({ machine, path, name }) : undefined}
+          browseFolder={dataSource.browseFolder ? (machine, path, signal) => dataSource.browseFolder!({ machine, path, signal }) : undefined}
+          makeFolder={dataSource.makeFolder ? (machine, path, name, signal) => dataSource.makeFolder!({ machine, path, name, signal }) : undefined}
           onClose={() => setNewSession(null)}
           initialAgent={newSession.agent}
           onAddAgent={
