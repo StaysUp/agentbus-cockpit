@@ -7,7 +7,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AgentsDialog } from '../components/AgentsDialog';
-import { signInOf } from '../components/SignInDot';
+import { loginOf, signInOf } from '../components/SignInDot';
 import { CockpitEvent, DataSource, Harness, RunnerInfo, SavedAgent, SecretStatus, SubscriptionList } from '../types';
 import { click, ev, flush, liveReplay, render, unmountAll, until } from './helpers';
 
@@ -69,11 +69,6 @@ function source(secrets: SecretStatus[] = NONE, agents: () => SavedAgent[] = () 
     putSecret: vi.fn(),
     removeSecret: vi.fn(),
     listRunners: async () => MACHINES,
-    getSettings: async () => ({ value: { version: 1 } as never, etag: '"1"' }),
-    getPolicy: async () => ({ value: {}, etag: '"1"' }),
-    patchPolicy: async (p) => ({ value: p, etag: '"1"' }),
-    getInstructions: async () => ({ value: '', etag: '"1"' }),
-    putInstructions: async (t) => ({ value: t, etag: '"1"' }),
   };
   return { src, listSubscriptions, listSecrets };
 }
@@ -225,18 +220,6 @@ describe('the sign-in dot in the cockpit', () => {
     await until(() => rowDot(r.container, 'or') !== null, 'the status coming back');
   });
 
-  it('opens Settings on its first part from the Settings link', async () => {
-    const { src } = source();
-    const r = await render(<App dataSource={src} />);
-    await until(() => rowDot(r.container, 'codex') !== null, 'the dots');
-    const link = [...r.container.querySelectorAll('a')].find((a) => a.textContent?.trim() === 'Settings')!;
-    await act(async () => {
-      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }));
-    });
-    await flush();
-    expect(r.container.querySelector('[data-part="apply"]')!.getAttribute('aria-current')).toBe('true');
-  });
-
   it('shows the session’s agent’s dot beside its name in the header', async () => {
     const { src } = source();
     // A plan agent's dot opens Machines, where each machine's login is.
@@ -251,7 +234,7 @@ describe('the sign-in dot in the cockpit', () => {
   });
 });
 
-describe('the sign-in card of a plan agent', () => {
+describe('the sign-in of a plan agent in its form', () => {
   // agy runs there, but nothing reads its sign-in yet: the runner has no
   // status command for it.
   const AGY: RunnerInfo[] = [
@@ -266,8 +249,43 @@ describe('the sign-in card of a plan agent', () => {
       <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={AGY} />,
     );
     await flush();
-    const card = container.querySelector('.sign-in-row [data-harness="agy"]');
-    expect(card?.querySelector('[data-state]')?.getAttribute('aria-label')).toMatch(/^Can't check/);
-    expect(card?.textContent).not.toContain('no report');
+    expect(container.querySelector('.sign-in-fault')?.textContent).toBe("Can't check Antigravity's sign-in on mac.");
   });
+});
+
+describe('a model key saved in the agent form', () => {
+  it('is followed by a fresh read, so an older one that lands late does not undo it', async () => {
+    const { src, listSecrets } = source();
+    const harness = { name: 'claude', label: 'Claude Code', found: true, access: [{ kind: 'subscription', label: 'Subscription', models: [], any_model: true }, { kind: 'api', label: 'API key', models: [], any_model: true, key_name: 'anthropic' }] };
+    const saved = { name: 'model/anthropic', set: true, version: '1' };
+    Object.assign(src, { getHarnesses: async () => [harness], createAgent: vi.fn(), updateAgent: vi.fn(), putSecret: vi.fn(async () => saved) });
+    window.history.replaceState(null, '', '/agents');
+    const r = await render(<App dataSource={src} />);
+    await until(() => !!r.container.querySelector('.new-agent, .pg-new, .colhead button'), 'the Agents page');
+    // The read the form starts is slow, and began before the key was saved.
+    let late!: (s: SecretStatus[]) => void;
+    listSecrets.mockImplementationOnce(() => new Promise((ok) => (late = ok)));
+    await click([...r.container.querySelectorAll('button')].find((b) => /New$/.test(b.textContent ?? ''))!);
+    await until(() => !!document.querySelector('.agent-form [data-access="api"]'), 'the form');
+    await click(document.querySelector('.agent-form [data-access="api"]'));
+    listSecrets.mockImplementation(async () => [saved]);
+    const box = document.querySelector<HTMLInputElement>('.agent-form input[type="password"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'fake-value-0000');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(document.querySelector('.agent-form .key-save'));
+    await flush();
+    await act(async () => late([]));
+    await flush();
+    expect(document.querySelector('.agent-form [data-access="api"]')!.getAttribute('aria-checked')).toBe('true');
+    expect(document.querySelector('.agent-form input[type="password"]')).toBeNull();
+  });
+});
+
+it('a login the service does not say is unknown, whatever signed_in says', () => {
+  const of = (signed_in: boolean) => ({ name: 'claude', found: true, signed_in });
+  expect([of(true), of(false)].map(loginOf)).toEqual(['unknown', 'unknown']);
+  expect(signInOf(SAVED[0], NONE, [{ ...MACHINES[0], harnesses: [of(false)] }])).toBeUndefined();
+  expect(loginOf({ ...of(false), login: 'yes' })).toBe('yes');
 });

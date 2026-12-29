@@ -1,12 +1,12 @@
 import React, { createContext, useContext } from 'react';
-import { InfoIcon, PencilIcon, PlusIcon, TrashIcon } from './Icons';
+import { InfoIcon, PencilIcon, RunIcon, SignOutIcon, StopIcon, TrashIcon } from './Icons';
 
 // The one list and the one row, for every kind: what it is, its name, one
 // status mark after the name (Icons.tsx Status, only when there is something
 // to say), one short line, the data, and the actions at the right.
 //
 // With columns it is a table: each value under its heading. Without, as in a
-// narrow column, the values go under the name. In a narrow window a table of
+// narrow column, the values go under the row's lines, across its whole width. In a narrow window a table of
 // many columns stacks too, each value after its heading (app.css).
 
 const isEmpty = (d: React.ReactNode) => d === undefined || d === null || d === '';
@@ -56,6 +56,9 @@ export interface RowProps {
   // row does its own thing.
   onSelect?: () => void;
   on?: boolean;
+  // What a click on the name does once the row is picked. The name stays the
+  // same button, so the keyboard's focus stays on it as the row is picked.
+  onName?: { label: string; run: () => void };
   className?: string;
   // What opens under the row, such as a field.
   children?: React.ReactNode;
@@ -71,7 +74,7 @@ function onRow(e: React.MouseEvent): boolean {
   return e.currentTarget.contains(at) && (!hit || hit.classList.contains('row-name') || !e.currentTarget.contains(hit));
 }
 
-export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], actions, depth = 0, onSelect, on, className, children, ...ids }) => {
+export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], actions, depth = 0, onSelect, on, onName, className, children, ...ids }) => {
   const columns = useContext(Columns);
   const cell = columns ? 'cell' : undefined;
   const values = data.map((d, i) => (
@@ -92,9 +95,15 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
         {icon && <span className="row-ic">{icon}</span>}
         <div className="row-tx">
           <div className="row-n">
-            {onSelect ? (
-              // Its click reaches the row's.
-              <button type="button" className="row-name" title={typeof name === 'string' ? name : undefined}>
+            {onSelect || onName ? (
+              // Without onSelect it does onName's; else its click reaches the row's.
+              <button
+                type="button"
+                className={`row-name${onSelect ? '' : ' s-tt-edit'}`}
+                title={typeof name === 'string' ? name : undefined}
+                aria-label={onSelect ? undefined : onName?.label}
+                onClick={onSelect ? undefined : onName?.run}
+              >
                 {name}
               </button>
             ) : (
@@ -107,10 +116,9 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
               {line}
             </div>
           )}
-          {!columns && values}
         </div>
       </div>
-      {columns && values}
+      {values}
       {(columns || actions) && (
         <div className="row-acts" role={cell}>
           {actions}
@@ -130,9 +138,12 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
 // detail opens with a click on the row.
 const ACTIONS = {
   info: { word: 'About', Icon: InfoIcon },
-  add: { word: 'Add', Icon: PlusIcon },
+  run: { word: 'Run', Icon: RunIcon },
+  stop: { word: 'Stop', Icon: StopIcon },
   edit: { word: 'Edit', Icon: PencilIcon },
   remove: { word: 'Remove', Icon: TrashIcon },
+  // Of a key's sign-in: a browser.
+  signout: { word: 'Sign out', Icon: SignOutIcon },
 } as const;
 
 export const RowAction: React.FC<{

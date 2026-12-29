@@ -27,7 +27,7 @@ describe('one look everywhere', () => {
   });
 
   it('labels every page save "Save" and its undo "Reset", from the one SaveReset', () => {
-    for (const f of ['SettingsPage.tsx', 'MachinesTab.tsx', 'SecretField.tsx']) {
+    for (const f of ['ApiKeys.tsx', 'MachinesTab.tsx', 'SecretField.tsx']) {
       expect(tsx[`../components/${f}`], f).toMatch(/<SaveReset\b/);
     }
     for (const [file, src] of Object.entries(tsx)) {

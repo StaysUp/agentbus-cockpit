@@ -378,29 +378,30 @@ function closeBracket(s: string, open: number): number {
 
 const BARE_URL = /^https?:\/\/[^\s<>]+/i;
 
-// A bare url stops before trailing punctuation, an ellipsis, and a ")" or "]"
-// it did not open.
+// Punctuation a bare url does not end with: Latin, Ethiopic, Arabic and Urdu,
+// Devanagari, and Chinese and Japanese. Inside a url it stays, as in the
+// address of a page named "モーニング娘。の楽曲一覧".
+const URL_TAIL =
+  /[.,;:!?'"*_~\u2026\u1361-\u1368\u060c\u061b\u061f\u06d4\u0964\u0965\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+$/u;
+
+// A bare url stops before trailing punctuation, an ellipsis, and a ")", "）" or
+// "]" it did not open.
 function trimUrl(u: string): string {
   const count = (s: string, c: string) => s.split(c).length - 1;
   let url = u;
   for (;;) {
     const before = url;
-    url = url.replace(/[.,;:!?'"*_~\u2026]+$/u, '');
+    url = url.replace(URL_TAIL, '');
     if (url.endsWith(')') && count(url, '(') < count(url, ')')) url = url.slice(0, -1);
+    if (url.endsWith('）') && count(url, '（') < count(url, '）')) url = url.slice(0, -1);
     if (url.endsWith(']') && count(url, '[') < count(url, ']')) url = url.slice(0, -1);
     if (url === before) return url;
   }
 }
 
-// Where a reply's local paths are read from: the session's copy and the
-// person's folder. A path inside either is shown relative to it. A copy is a
-// folder named by its workspace in the runner's copies folder
-// (agentbus-runner/work/copies/<workspace id>). Before 0.7.1 that folder was
-// the data folder's name and "-copies", such as agentbus-copies. An older one
-// is in sessions/ or worktrees/, named by its workspace or its session.
+// Where a reply's local paths are read from: the session's folder. A path
+// inside it is shown relative to it.
 export interface FileBase {
-  session?: string;
-  workspace?: string;
   folder?: string;
 }
 const FileBaseContext = createContext<FileBase>({});
@@ -424,18 +425,15 @@ export function localPath(url: string): string | undefined {
   return p || undefined;
 }
 
-// A local path as the chat shows it: relative to the session's copy or the
-// person's folder when inside one, with its line (":69", or "#L69" as
+// A local path as the chat shows it: relative to the session's
+// folder when inside it, with its line (":69", or "#L69" as
 // ":69"), and the full path for hover.
 export function fileRef(path: string, base: FileBase): { rel: string; full: string } {
   const m = path.match(/^(.*?)(?:#L(\d+)(?:-L?\d+)?)?$/);
   const full = m && m[2] ? `${m[1]}:${m[2]}` : path;
   let rel = full;
-  const ids = [base.workspace, base.session].map((id) => id?.replace(/[^\w-]/g, '')).filter(Boolean);
-  const copy = ids.length > 0 ? full.match(new RegExp(`/(?:sessions|worktrees|(?:[^/]*-)?copies)/(?:${ids.join('|')})/(.+)$`)) : null;
   const folder = base.folder?.replace(/\/+$/, '');
-  if (copy) rel = copy[1];
-  else if (folder && full.startsWith(`${folder}/`)) rel = full.slice(folder.length + 1);
+  if (folder && full.startsWith(`${folder}/`)) rel = full.slice(folder.length + 1);
   return { rel, full };
 }
 

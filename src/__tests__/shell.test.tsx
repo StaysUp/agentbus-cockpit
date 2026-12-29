@@ -365,17 +365,8 @@ describe('The event stream', () => {
     r.unmount();
   });
 
-  it('stays open on the Settings page, where a settings change reads the tab again', async () => {
+  it('closes on a page that needs no stream, and starts again on the cockpit', async () => {
     const svc = fakeService({ events: finishedTurn() });
-    // The settings routes, so the page shows.
-    const base = svc.fn.getMockImplementation()!;
-    svc.fn.mockImplementation(async (input: string, init?: RequestInit) => {
-      const p = new URL(input).pathname;
-      if (p === '/api/v0/settings') return tagged({ version: 1, created: '2026-11-01T00:00:00Z', imported_files: [] });
-      if (p === '/api/v0/settings/permissions') return tagged({ sandbox: { mode: 'off' }, home_files: [] });
-      if (p === '/api/v0/settings/instructions') return tagged({ text: '' });
-      return base(input, init);
-    });
     const r = await mount(svc);
     expect(svc.openStreams()).toBe(1);
     const follow = async (text: string) => {
@@ -385,10 +376,13 @@ describe('The event stream', () => {
       });
       await settle();
     };
-    await follow('Settings');
-    expect(r.container.querySelector('#page[aria-label="Settings"]')).not.toBeNull();
-    expect(r.container.querySelector('[data-part="apply"][aria-current="true"]')).not.toBeNull();
-    expect(svc.openStreams()).toBe(1);
+    await act(async () => {
+      window.history.replaceState(null, '', '/models');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await settle();
+    expect(r.container.querySelector('#page[aria-label="Models"]')).not.toBeNull();
+    expect(svc.openStreams()).toBe(0);
     await follow('Cockpit');
     expect(svc.openStreams()).toBe(1);
     r.unmount();

@@ -51,10 +51,9 @@ with no console errors. Open it in a browser and look before saying it works.
 - **The token stays in the browser session.** It is sent only to the service address the user
   entered.
 - **One API, one address, one token.** The turn queue comes from the same agentbus API
-  as sessions (`src/data/jobs.ts`). Every action is on a turn: start, stop, diff, apply. Its
-  contract is the same OpenAPI description. The cockpit probes `GET /api/v0/turns`; a 404 there
-  means no queue. Reviewing a turn is no longer a cockpit action: a person asks an agent in chat
-  to review instead.
+  as sessions (`src/data/jobs.ts`). Every action is on a turn: start and stop. Its
+  contract is the same OpenAPI description. Reviewing a turn is no longer a cockpit action: a
+  person asks an agent in chat to review instead.
 
 ## Conventions
 
@@ -66,22 +65,23 @@ enforces it.
   commit message.
 - **The look:** dense and plain. Show data rather than sentences. Use colour only for status.
 - **Error text comes from the API.** When a request fails, show the API's own words.
-- **Settings holds only what you set.** Nothing live and nothing read-only. What you watch, such
-  as machines and the queue, is its own page.
-- **One description per thing.** The Settings list shows only each tab's name. A tab has no lead
-  line. Each setting gets one plain line.
-- **Real headings.** Where a tab holds two or more groups, each group's title uses the column
-  title's type, so it reads louder than the rows under it. A tab with one group has no heading.
-- **Every Settings row has one shape.** Its name, its one line, the control, then its unit after
-  the box (never in the name). No default marker anywhere: an empty number box may show the
-  default as its placeholder, without the word. An empty list shows "none". A tab never names or
-  links to another tab.
+- **There is no Settings page.** What an agent may do is its key's lines. What you watch, such as
+  machines and the queue, is its own page.
+- **Forms have one shape.** New agent and New session share the dialog, the field labels and the
+  spacing (`Dialog`, `FieldLabel`, `.nd-field`). Every field is in sight, and its help follows
+  "Help in every dialog" in `PRINCIPLES.md`. A model key is saved through `useSecretSave`, and a key's
+  lines are typed in `LinesField`, on every page and form that has them: never a second copy.
+- **A refusal links to its key.** `Notice` and `KeyLinks` turn a key's id in the service's words
+  into a link to that key on the API keys page.
 - **One Save and Reset.** Every page that edits something uses the shared `SaveReset` from
   `Controls.tsx`. The labels are exactly "Save" and "Reset". Reset shows only while there are
   unsaved changes, and puts back what is stored.
-- **One place per kind.** Agents, API keys, models, integrations, packages, apps and machines each
-  have their own address (`PAGE_PATHS` in `src/page.ts`). Related kinds are tabs of one panel, and the
-  one nav lists the panels (`PANELS`, `FootNav.tsx`, `PageFrame.tsx`).
+- **One place per kind.** Agents, automations, API keys, models, tokens, integrations, packages, tools and
+  machines each
+  have their own address (`PAGE_PATHS` in `src/page.ts`; the code calls a tool an "app"). Related
+  kinds are sub-panels of one panel, in the left column (`SubPanels` in `PageFrame.tsx`), and the one
+  nav lists the panels (`PANELS`, `FootNav.tsx`). Library holds what is
+  installed, Packages what can be.
 - **One row.** Every kind is listed with `Rows` and `Row` from `Row.tsx`: what it is, its name, its
   status, one short line, the data in columns, then the actions (`RowAction`). No row of its own.
 - **One way to select.** `Row`'s `onSelect` picks it on a click, and its detail opens in the right pane
@@ -95,8 +95,8 @@ enforces it.
   `NewButton` sits beside its header and reads "+ New". No "+ App" or "+ Agent".
 - **One icon per action.** Every icon comes from `Icons.tsx`, one per action, used the same way
   on every page. No inline SVG and no direct icon-library import in a screen.
-- **Settings are live.** Whatever a `settings.changed` event names, the cockpit reads again from
-  the API. A page with unsaved edits keeps them and says the stored value changed.
+- **Agents are live.** When a `settings.changed` event names the agents, the cockpit reads them
+  again. A form with unsaved edits keeps them and says the agent changed elsewhere.
 - **Tests live in `src/__tests__/`** and run under Vitest with jsdom.
 
 ## Changes and review

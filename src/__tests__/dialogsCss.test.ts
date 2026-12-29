@@ -36,16 +36,37 @@ describe('both dialogs', () => {
     expect(last).toMatch(/color:\s*var\(--ink3\)/);
   });
 
-  it('draw the sign-in block as a row like the inputs: their border, radius and padding', () => {
-    // The value an input ends with: the last rule that sets it wins.
-    const final = (prop: string) =>
-      rules('.new-dialog input[type="text"]')
-        .map((r) => r.match(new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`))?.[1].trim())
-        .filter(Boolean)
-        .at(-1)!;
-    const block = rules('.sign-in-row').at(-1)!;
-    for (const prop of ['padding', 'border-radius']) expect(block).toContain(`${prop}: ${final(prop)}`);
-    expect(block).toMatch(/border:\s*1px solid var\(--line2\)/);
+  it('hang New agent alone from the top of the page, so a taller form grows down', () => {
+    const top = rules('.modal-back:has(> .agent-new)').at(-1)!;
+    expect(top).toMatch(/align-items:\s*flex-start/);
+    expect(top).toMatch(/padding-top:\s*max\(0\.75rem, 3vh\)/);
+    expect(rules('.modal-back').some((r) => /align-items:\s*center/.test(r))).toBe(true);
+    // It ends above the window's lower edge.
+    expect(rules('.agent-new').at(-1)!).toContain('max-height: calc(100dvh - 0.75rem - max(0.75rem, 3vh))');
+  });
+
+  it('show what a step will ask on as many lines as it takes, before it is added', () => {
+    const line = rules('.auto-steps .row-line').join(';');
+    expect(line).toMatch(/white-space:\s*normal/);
+    expect(line).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
+  it('fit the window by the one rule of every dialog, with the buttons in view', () => {
+    const all = rules('.new-dialog').join(';');
+    expect(all).toContain('max-height: calc(100dvh - 1.5rem)');
+    expect(all).toMatch(/overflow-y:\s*auto/);
+    expect(rules('.new-dialog > .nd-foot').join(';')).toMatch(/position:\s*sticky/);
+    expect(rules('.new-dialog > .nd-actions').join(';')).toMatch(/position:\s*sticky/);
+    // Its row holds the box's own space below, so it stays put as the box scrolls
+    // whether or not a browser counts the box's padding.
+    expect(rules('.new-dialog > .nd-foot').join(';')).toMatch(/bottom:\s*0;.*padding:\s*0\.5rem 1\.5rem 1\.5rem/);
+    expect(css).toMatch(/\.new-dialog:has\(> \.nd-foot, > \.nd-actions\) \{ padding-bottom: 0; \}/);
+    // A field that takes the focus stops above it, and its own buttons scroll nothing.
+    expect(all).toContain('scroll-padding-bottom: 5rem');
+    expect(rules('.new-dialog > .nd-actions *').join(';')).toContain('scroll-margin-bottom: -5rem');
+    // No dialog says its own, but New agent, which hangs lower.
+    const own = [...css.matchAll(/([^{}\n]*)\{([^}]*max-height:[^}]*100dvh[^}]*)\}/g)].map((m) => m[1].trim());
+    expect(own).toEqual(['.new-dialog', '.agent-new']);
   });
 
   it('draw "(optional)" plain, not in the label’s bold', () => {

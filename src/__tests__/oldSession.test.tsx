@@ -56,7 +56,7 @@ describe('an old session', () => {
     expect(m.tagName).toBe('SPAN');
   });
 
-  it.each(['working', 'submitted', 'waiting-for-approval'] as const)('is not one with a turn %s, by the turn list or by its row', async (state) => {
+  it.each(['working', 'submitted'] as const)('is not one with a turn %s, by the turn list or by its row', async (state) => {
     expect(mark(await list(row(12 * DAY), [{ id: 't1', number: 1, state }]))).toBeNull();
     expect(mark(await list(row(12 * DAY, { state })))).toBeNull();
   });

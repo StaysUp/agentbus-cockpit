@@ -29,7 +29,7 @@ afterEach(() => {
 const AGENTS: SavedAgent[] = [
   { id: 'a_cto', name: 'CTO', harness: 'claude', access: 'subscription', mode: 'direct', description: 'Plans the work and asks the others' },
   { id: 'a_b', name: 'Builder', harness: 'claude', access: 'subscription', model: 'opus', mode: 'copy', description: 'Writes the code' },
-  { id: 'a_r', name: 'Reviewer', harness: 'codex', access: 'subscription', mode: 'sandbox' },
+  { id: 'a_r', name: 'Reviewer', harness: 'codex', access: 'subscription', mode: 'copy' },
   { id: 'a_old', name: 'Old', harness: 'claude', access: 'subscription' },
 ];
 
@@ -41,16 +41,16 @@ function row(id: string, fields: Partial<SessionSummary> & { agent_id?: string }
 }
 const asked = (by: string) => ({ origin: { kind: 'asked' as const, session: by, turn: `${by}-T` } });
 
-describe('1. the Agents column: mode in words', () => {
-  it('each row says its mode, access and model on one line, whole on hover', async () => {
-    const r = await render(<AgentsColumn foot={{ nav: {} }} agents={AGENTS} selectedAgentId={null} onSelectAgent={() => {}} />);
-    const line = (id: string) => r.container.querySelector(`[data-agent="${id}"] .row-line`)!;
+describe('1. the Agents column: mode in words, role on hover', () => {
+  it('each row says its mode, access and model, and its role on hover', async () => {
+    const r = await render(<AgentsColumn foot={{ nav: {} }} agents={AGENTS} />);
+    const line = (id: string) => r.container.querySelector(`[data-agent="${id}"] .row-line > span`)!;
     expect(line('a_cto').textContent).toMatch(/^Direct · /);
-    expect(line('a_b').getAttribute('title')).toBe(line('a_b').textContent);
+    expect(line('a_cto').getAttribute('title')).toBe('Plans the work and asks the others');
     expect(line('a_b').textContent).toMatch(/^Copy · /);
-    expect(line('a_r').textContent).toMatch(/^Sandbox · /);
-    // A service that keeps no mode: none is said.
-    expect(line('a_old').textContent).not.toMatch(/Copy|Direct|Sandbox/);
+    expect(line('a_r').textContent).toMatch(/^Copy · /);
+    // An agent with no mode: none is said.
+    expect(line('a_old').textContent).not.toMatch(/Copy|Direct/);
     expect(line('a_b').textContent).not.toContain('Writes the code');
   });
 });
@@ -178,7 +178,7 @@ describe('4. the map’s costs', () => {
 describe('6. Stop and Send while a turn runs', () => {
   const turn = (n: number, fields: Partial<Turn> = {}) =>
     ({ id: `T${n}`, turnNumber: n, sessionId: 's', startedAt: '2026-12-10T10:00:00Z', prompt: `p ${n}`, state: 'completed', agent: 'claude', agentId: 'claude', usage: createEmptyUsage(), ...fields }) as Turn;
-  const session = { id: 's', title: 's', agent: 'claude', turns: 2, turnsList: [turn(1), turn(2, { state: 'working' })], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
+  const session = { id: 's', title: 's', agent: 'claude', agent_id: 'claude', turns: 2, turnsList: [turn(1), turn(2, { state: 'working' })], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
   const boxButtons = (c: HTMLElement) => [...c.querySelectorAll('#c-reply .box-row button')] as HTMLButtonElement[];
   const lineStop = (c: HTMLElement) => c.querySelector('#convo .tb .m-live .wait-stop-slot button.wait-stop') as HTMLButtonElement | null;
   const type = async (c: HTMLElement, text: string) => {
@@ -191,7 +191,7 @@ describe('6. Stop and Send while a turn runs', () => {
 
   it('the box holds only Send while a turn runs; Stop is at the right end of the turn\'s status line, the Waiting on row\'s control', async () => {
     const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={async () => {}} live={{ turn: 'T2', events: [] }} steers />
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={async () => {}} live={{ turn: 'T2', events: [] }} />
     );
     expect(boxButtons(r.container).map((x) => x.textContent)).toEqual(['Send']);
     await type(r.container, 'also check the tests');
@@ -209,7 +209,7 @@ describe('6. Stop and Send while a turn runs', () => {
     const onStop = vi.fn(async () => {});
     const onSelectTurn = vi.fn();
     const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={onSelectTurn} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: [] }} steers />
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={onSelectTurn} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: [] }} />
     );
     await click(lineStop(r.container));
     expect(onStop).toHaveBeenCalledTimes(1);
@@ -220,7 +220,7 @@ describe('6. Stop and Send while a turn runs', () => {
   it('with no live line yet, Stop sits by the turn\'s foot state, still never in the box', async () => {
     const onStop = vi.fn(async () => {});
     const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} steers />
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} />
     );
     expect(boxButtons(r.container).map((x) => x.textContent)).toEqual(['Send']);
     const stop = r.container.querySelector('#convo .tb .tb-foot .wait-stop-slot button.wait-stop')!;
@@ -233,7 +233,7 @@ describe('6. Stop and Send while a turn runs', () => {
     const onStop = vi.fn(async () => {});
     const onSend = vi.fn(async () => undefined);
     const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={onSend} onStop={onStop} live={{ turn: 'T2', events: [] }} steers />
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={onSend} onStop={onStop} live={{ turn: 'T2', events: [] }} />
     );
     await type(r.container, 'also check the tests');
     const send = boxButtons(r.container).at(-1)!;
@@ -282,7 +282,6 @@ describe('Stop on the running turn, whatever its status line says', () => {
     },
     { name: 'waiting on a background command', events: background, live: 'finishing', reply: 'Started it.' },
     { name: 'waiting for the agent to exit', events: [...answered, e('turn.completed', 3, { exchange: 'x1' })], live: 'finishing', reply: 'Done.' },
-    { name: 'holding for approval', events: [...answered, tool({ command: 'rm x' })], live: 'tools', state: 'waiting-for-approval' },
   ];
   const turn = (n: number, fields: Partial<Turn> = {}) =>
     ({ id: `T${n}`, turnNumber: n, sessionId: 's', startedAt: at(0), prompt: `p ${n}`, state: 'completed', agent: 'claude', agentId: 'claude', usage: createEmptyUsage(), ...fields }) as Turn;
@@ -292,11 +291,11 @@ describe('Stop on the running turn, whatever its status line says', () => {
       const running = turn(2, { state: c.state ?? 'working', ...(c.reply ? { reply: c.reply } : {}) });
       // A queued message's turn after it: Stop still goes on the running one.
       const queued = turn(3, { state: 'submitted' });
-      const session = { id: 's', title: 's', agent: 'claude', turns: 3, turnsList: [turn(1), running, queued], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
+      const session = { id: 's', title: 's', agent: 'claude', agent_id: 'claude', turns: 3, turnsList: [turn(1), running, queued], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
       if (c.live) expect(liveStatus(c.events, Date.parse(at(30)), 'claude').state).toBe(c.live);
       const onStop = vi.fn(async () => {});
       const r = await render(
-        <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: c.events }} steers />
+        <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: c.events }} />
       );
       const stops = [...r.container.querySelectorAll<HTMLButtonElement>('.wait-stop')];
       expect(stops.map((b) => b.textContent)).toEqual(['Stop']);

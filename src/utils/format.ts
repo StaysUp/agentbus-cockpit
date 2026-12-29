@@ -16,7 +16,7 @@ export function stateLabel(turn: TurnWait & { state: TurnState; outcome?: string
   const wait = waitWord(turn, Date.now());
   if (wait) return wait;
   if (turn.stopped) return STATE.canceled;
-  if (turn.state === 'completed') return turn.outcome ? stateWordOf(turn.outcome) : STATE.completed;
+  if (turn.state === 'completed') return turn.outcome && turn.outcome !== 'finished' ? turn.outcome : STATE.completed;
   return stateWordOf(turn.state);
 }
 

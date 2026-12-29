@@ -95,32 +95,29 @@ describe('a running shell turn is not "starting shell"', () => {
   });
 });
 
-describe('a command row has one shape, from an asked shell turn or a run_command row', () => {
+describe('a command row has one shape', () => {
   const session = { id: 'p', title: 'p', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
   const line = 'coderabbit review --agent --uncommitted';
-  it('in Waiting on, for a shell turn and for a run_command row', async () => {
-    // An asked session that runs a command, and a run_command row.
+  it('in Waiting on', async () => {
+    // An asked session that runs a command.
     const tree = workTree([
       { id: 'p', title: 'p' } as never,
       { id: 'sh1', title: line, agent: 'shell', state: 'working', origin: { kind: 'asked', session: 'p', turn: 'T1' } } as never,
     ]);
     const waits = tree.node('p')!.children;
-    const cmd = { id: 'c_1', line, state: 'working', session: 'p', turn: 'T1', workspace: 'w', timeout_minutes: 30, created: new Date(Date.now() - 5000).toISOString() } as never;
-    for (const props of [{ waits }, { agentCommands: [cmd] }]) {
-      const r = await render(<ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={[]} onSend={async () => undefined} pending={[]} onPending={() => {}} keyed {...props} />);
-      const row = r.container.querySelector('.waiting-on .wait-row')!;
-      // One line: the line (whole on hover), its state, Stop's place; no
-      // type badge and no harness.
-      expect(row.querySelector('.wait-title')!.getAttribute('title')).toBe(line);
-      expect(row.querySelector('.wait-state')!.textContent).toBe('working');
-      expect(row.querySelector('.wait-type, .row-who')).toBeNull();
-      expect(row.querySelector('.wait-stop-slot')).not.toBeNull();
-      r.unmount();
-    }
+    const r = await render(<ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={[]} onSend={async () => undefined} pending={[]} onPending={() => {}} keyed waits={waits} />);
+    const row = r.container.querySelector('.waiting-on .wait-row')!;
+    // One line: the line (whole on hover), its state, Stop's place; no
+    // type badge and no harness.
+    expect(row.querySelector('.wait-title')!.getAttribute('title')).toBe(line);
+    expect(row.querySelector('.wait-state')!.textContent).toBe('working');
+    expect(row.querySelector('.wait-type, .row-who')).toBeNull();
+    expect(row.querySelector('.wait-stop-slot')).not.toBeNull();
+    r.unmount();
   });
   it('in the conversation', async () => {
     const { CommandLine } = await import('../components/CommandLine');
-    const c = { id: 'c_1', line, state: 'working', session: 'p', turn: 'T1', workspace: 'w', timeout_minutes: 30, created: new Date(Date.now() - 5000).toISOString() } as never;
+    const c = { id: 'c_1', line, state: 'working', created: new Date(Date.now() - 5000).toISOString() } as never;
     const r = await render(<CommandLine c={c} />);
     expect(r.container.querySelector('.cmd-agent')!.textContent).toBe('coderabbit · reviewing');
     expect(r.container.querySelector('.cmd-agent')!.getAttribute('title')).toBe(line);

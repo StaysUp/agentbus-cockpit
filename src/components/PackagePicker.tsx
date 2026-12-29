@@ -1,35 +1,27 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { FieldLabel, Select } from './Controls';
 import { AgentPackage, madeFromOf, PackageSummary } from '../data/packages';
 import { SavedAgent } from '../types';
 
-// The New agent form's Package field (DESIGN_packages 6.3): "Blank" first,
-// then each agent package by name, version and the first line of its
-// description. Picking one reads the whole package and hands it to the form,
-// which fills itself from it; the person can still change every field.
-// Hidden when the service has no packages (404) or lists none.
-
-export const PackagePicker: React.FC<{
-  load: () => Promise<PackageSummary[]>;
-  read: (name: string) => Promise<AgentPackage>;
-  // The package the form was filled from; null for Blank.
-  picked: AgentPackage | null;
-  onPick: (p: AgentPackage | null) => void;
-  // Told when a package read starts or settles, so the form can hold Create.
-  onReading?: (reading: boolean) => void;
-  disabled?: boolean;
-}> = ({ load, read, picked, onPick, onReading, disabled }) => {
-  const [list, setList] = useState<PackageSummary[] | null>(null);
+// The agent packages the New agent form's From offers (DESIGN_packages 6.3),
+// after the harnesses. Picking one reads the whole package and hands it to the
+// form, which fills itself from it; the person can still change every field.
+// None when the service has no packages (404) or lists none.
+export function usePackages(
+  load: (() => Promise<PackageSummary[]>) | undefined,
+  read: ((name: string) => Promise<AgentPackage>) | undefined,
+  onPick: (p: AgentPackage) => void,
+) {
+  const [list, setList] = useState<PackageSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // The one being read: Create waits for it, so the form never sends what was
+  // picked before.
   const [reading, setReading] = useState<string | null>(null);
   // Only the newest pick may fill the form.
   const seq = useRef(0);
-  const onReadingRef = useRef(onReading);
-  onReadingRef.current = onReading;
 
   useEffect(() => {
     let active = true;
-    load().then(
+    load?.().then(
       (l) => active && setList(l),
       (err: Error) => active && setError(err.message),
     );
@@ -37,63 +29,30 @@ export const PackagePicker: React.FC<{
       active = false;
       seq.current++;
       setReading(null);
-      onReadingRef.current?.(false);
     };
   }, [load]);
 
-  if (!error && (!list || list.length === 0)) return null;
-
-  const choose = (name: string) => {
-    if (disabled) return;
+  // null drops a read on its way.
+  const pick = (name: string | null) => {
     const mine = ++seq.current;
     setError(null);
-    if (!name) {
-      setReading(null);
-      onReadingRef.current?.(false);
-      onPick(null);
-      return;
-    }
     setReading(name);
-    onReadingRef.current?.(true);
+    if (!name || !read) return;
     read(name).then(
       (p) => {
         if (mine !== seq.current) return;
         setReading(null);
         onPick(p);
-        onReadingRef.current?.(false);
       },
       (err: Error) => {
         if (mine !== seq.current) return;
         setReading(null);
-        onReadingRef.current?.(false);
         setError(err.message);
       },
     );
   };
-
-  return (
-    <div className="nd-field ad-package">
-      <FieldLabel name="Package" />
-      <Select
-        name="package"
-        label="Package"
-        value={reading ?? picked?.package ?? ''}
-        disabled={disabled}
-        onChange={choose}
-        options={[
-          { value: '', label: 'Blank' },
-          ...(list ?? []).map((p) => ({
-            value: p.package,
-            label: p.package,
-            hint: `v${p.version}`,
-            detail: p.summary || undefined,
-          })),
-        ]}
-      />
-      {(reading || error) && <span className="nd-note">{reading ? 'Loading…' : error}</span>}
-    </div>
-  );
-};
+  return { list, error, reading, pick };
+}
 
 // MadeFrom is an agent's origin, read-only: "Made from founder v1". Nothing
 // when the agent was made without a package.

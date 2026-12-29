@@ -4,7 +4,7 @@
 // one. Its token is set after, as the secret integration/<name>. The types
 // are the parts of the service's replies it shows.
 
-// tool:read, tool:send or tool:delete.
+// tool:read, tool:write, tool:send or tool:delete.
 export interface IntegrationTool {
   name: string;
   kind: string;
@@ -55,27 +55,6 @@ export interface IntegrationsApi {
 export type Ask = (method: string, path: string, body?: unknown) => Promise<unknown>;
 
 const LIST = '/api/v0/integrations';
-
-// Whether the service adds integrations from a package's name alone, says
-// whether each is ready, and lists what a package needs (0.7.3), by its
-// OpenAPI description.
-export function hasIntegrations(openapi: unknown): boolean {
-  const d = openapi as {
-    paths?: Record<string, Record<string, unknown>>;
-    components?: { schemas?: Record<string, { properties?: Record<string, unknown> }> };
-  } | null;
-  const props = (name: string) => d?.components?.schemas?.[name]?.properties;
-  const body = props('IntegrationRequest');
-  return !!(
-    d?.paths?.[LIST]?.get &&
-    d.paths[LIST].post &&
-    d.paths[`${LIST}/{id}`]?.delete &&
-    props('IntegrationView')?.ready &&
-    props('PackageFacts')?.needs &&
-    body?.from &&
-    !body.with
-  );
-}
 
 export function integrationsApi(ask: Ask): IntegrationsApi {
   return {

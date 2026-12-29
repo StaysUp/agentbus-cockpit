@@ -15,7 +15,6 @@ const rule = (sel: string) => {
 describe('the state dots', () => {
   it('take the theme colours, one meaning each, and blue is not one of them', () => {
     expect(rule('.live.run')).toMatch(/var\(--green-dot\)/);
-    expect(rule('.live.warn')).toMatch(/var\(--amber-dot\)/);
     expect(rule('.live.bad')).toMatch(/var\(--bad\)/);
     expect(rule('.live.dim')).toMatch(/var\(--ink3\)/);
     expect(css).not.toMatch(/\.live\.[a-z]+\s*\{[^}]*--blue/);

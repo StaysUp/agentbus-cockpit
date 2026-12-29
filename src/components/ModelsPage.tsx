@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { MODEL_KEYS, modelSecret } from '../data/modelKeys';
+import React, { useState } from 'react';
+import { MODEL_KEYS, modelKeyLabel as labelOf, modelSecret } from '../data/modelKeys';
 import { SavedAgent, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
-import { harnessName } from '../words';
+import { harnessName, KEPT } from '../words';
 import type { FootProps } from './ColumnFoot';
 import { Button, FieldLabel, NewButton, Select } from './Controls';
 import { ConfirmDialog, Dialog, DialogActions } from './Dialog';
@@ -12,7 +12,7 @@ import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
 import { keyVendorOf } from './SignInDot';
-import { CHANGED_ELSEWHERE, ReadError, SecretField, SecretsApi, setterWords, statusOf, useRead } from './SecretField';
+import { CHANGED_ELSEWHERE, ReadError, SecretField, SecretsApi, setterWords, statusOf, useRead, useSecretSave } from './SecretField';
 
 // The Models page (/models): the vendors' model keys AgentBus keeps, one row
 // each. A click shows who uses one. "+ New" sets one for a vendor that has
@@ -20,7 +20,6 @@ import { CHANGED_ELSEWHERE, ReadError, SecretField, SecretsApi, setterWords, sta
 
 const PREFIX = modelSecret('');
 const vendorOf = (s: SecretStatus) => s.name.slice(PREFIX.length);
-const labelOf = (vendor: string) => MODEL_KEYS[vendor]?.label ?? `${vendor} API key`;
 const usedBy = (vendor: string) => {
   const k = MODEL_KEYS[vendor];
   if (!k) return undefined;
@@ -31,13 +30,15 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi; agents?: SavedA
   const { value: list, error, reload } = useRead(api.list);
   const [info, setInfo] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const [removing, setRemoving] = useState<SecretStatus | null>(null);
+  // The key being removed, by name: its version is the one last read.
+  const [removingName, setRemoving] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   // A write was refused as changed elsewhere (412).
   const [stale, setStale] = useState(false);
-  const saved = () => {
+  const saved = (name?: string) => {
     setStale(false);
-    setEditing(null);
+    // Another row's field may be open by now.
+    setEditing((x) => (x === name ? null : x));
     setMaking(false);
     reload();
   };
@@ -46,6 +47,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi; agents?: SavedA
     reload();
   };
   const keys = list?.filter((s) => s.set && s.name.startsWith(PREFIX)) ?? [];
+  const removing = keys.find((s) => s.name === removingName);
   const free = Object.keys(MODEL_KEYS).filter((v) => !keys.some((s) => vendorOf(s) === v));
 
   const main = (
@@ -78,7 +80,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi; agents?: SavedA
                 actions={
                   <>
                     <RowAction act="edit" name={label} open={editing === s.name} onClick={() => setEditing((x) => (x === s.name ? null : s.name))} />
-                    <RowAction act="remove" name={label} onClick={() => setRemoving(s)} />
+                    <RowAction act="remove" name={label} onClick={() => setRemoving(s.name)} />
                   </>
                 }
               >
@@ -89,7 +91,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi; agents?: SavedA
                     placeholder={MODEL_KEYS[vendor]?.placeholder}
                     status={s}
                     put={api.put}
-                    onSaved={saved}
+                    onSaved={() => saved(s.name)}
                     onStale={onStale}
                     onCancel={() => setEditing(null)}
                   />
@@ -127,7 +129,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi; agents?: SavedA
           )
         }
       />
-      {making && <NewModelKey vendors={free} put={api.put} onSaved={saved} onStale={onStale} onClose={() => setMaking(false)} />}
+      {making && <NewModelKey vendors={free} put={api.put} onSaved={() => saved()} onStale={onStale} onClose={() => setMaking(false)} />}
       {removing && (
         <ConfirmDialog
           className="key-remove-ask"
@@ -142,7 +144,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi; agents?: SavedA
               if (statusOf(e) === 412) onStale();
               throw e;
             }
-            saved();
+            saved(removing.name);
           }}
           onClose={() => setRemoving(null)}
         />
@@ -161,45 +163,24 @@ const NewModelKey: React.FC<{
   onClose: () => void;
 }> = ({ vendors, put, onSaved, onStale, onClose }) => {
   const [vendor, setVendor] = useState(vendors[0]);
-  const [value, setValue] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
+  const { value, setValue, typed, busy, error, save } = useSecretSave({ name: modelSecret(vendor), put, onSaved, onStale });
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const v = value.trim();
-    if (!v || busy) return;
-    setBusy(true);
-    setError(null);
-    setValue('');
-    put(modelSecret(vendor), v).then(
-      () => alive.current && onSaved(),
-      (err: Error) => {
-        if (!alive.current) return;
-        setBusy(false);
-        setError(err.message);
-        if (statusOf(err) === 412) onStale();
-      },
-    );
+    save();
   };
   return (
     <Dialog title="New model key" onClose={onClose} busy={busy} onSubmit={submit} className="agent-form model-new">
       <div className="nd-field">
         <FieldLabel name="Vendor" />
-        <Select name="vendor" label="Vendor" value={vendor} disabled={busy} onChange={setVendor} options={vendors.map((v) => ({ value: v, label: labelOf(v) }))} />
+        <Select name="vendor" label="Vendor" title="Whose models the key pays for." value={vendor} disabled={busy} onChange={setVendor} options={vendors.map((v) => ({ value: v, label: labelOf(v) }))} />
       </div>
       <label>
-        <FieldLabel name="Key" />
+        <FieldLabel name="Key" help={KEPT} />
         <input
           type="password"
           name={modelSecret(vendor).replace('/', '-')}
           aria-label={labelOf(vendor)}
+          aria-description={KEPT}
           placeholder={MODEL_KEYS[vendor]?.placeholder}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -210,7 +191,7 @@ const NewModelKey: React.FC<{
       </label>
       {error && <Notice kind="error">{error}</Notice>}
       <DialogActions>
-        <Button kind="primary" type="submit" className="key-save" disabled={busy || !value.trim()}>
+        <Button kind="primary" type="submit" className="key-save" disabled={busy || !typed}>
           {busy ? 'Saving…' : 'Save'}
         </Button>
       </DialogActions>

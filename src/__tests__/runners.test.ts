@@ -46,10 +46,8 @@ describe('readRunners', () => {
     expect(got?.runners[0].folders).toEqual(folders);
   });
 
-  it('a record control cannot read is null; an older service sends none', async () => {
+  it('a record control cannot read is null', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => json({ runners: [], pending: [], record: null })));
     expect((await new LiveDataSource({ baseUrl: BASE, token: 't' }).readRunners())?.record).toBeNull();
-    vi.stubGlobal('fetch', vi.fn(async () => json({ runners: [], pending: [] })));
-    expect(await new LiveDataSource({ baseUrl: BASE, token: 't' }).readRunners()).toEqual({ runners: [], pending: [] });
   });
 });

@@ -5,22 +5,28 @@ import { PlanUsage, planLine, usageOf } from './PlanUsage';
 import { AgentStatus, signInOf } from './SignInDot';
 import { FoldButton, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
+import { EndKeyDialog } from './KeyEnds';
 import { CopyButton } from './Icons';
 import { Facts, InfoPanel, InfoPart, LongText } from './InfoPanel';
+import { HomeLogins } from './HomeLogins';
+import { Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
 import { agentHome, HOME_WORD } from '../data/agentHome';
-import { agentMode, MODE_WORD } from '../data/agentMode';
+import type { ApiKeysApi } from '../data/apiKeys';
+import type { ListFeed } from '../data/listEvents';
+import { AGENT_MODE_WORD, agentMode, BOX_WORD } from '../data/agentMode';
 import { formatWhen } from '../utils/format';
-import { harnessName } from '../words';
+import { AGENT_HELP, harnessName } from '../words';
 
-// The agents, in one list: the Agents column of the cockpit, where the one
-// picked is also the one "+ New" in Sessions starts on, and the Agents page
-// (/agents), with a column for each value. Both have the same rows, the same
-// detail in the right pane (AgentPane), "+ New", Edit and Remove.
+// The agents, in one list: the Agents column of the cockpit, and the Agents
+// page (/agents), with a column for each value. Both have the same rows, "+ New",
+// Edit and Remove. A click picks one on the page only, and shows its detail.
 
 interface AgentsListProps {
   agents: SavedAgent[];
+  // The first read of them has not answered.
+  reading?: boolean;
   // Picks one, or lets it go when it is the one picked.
   selectedAgentId?: string | null;
   onSelectAgent?: (agentId: string) => void;
@@ -28,6 +34,10 @@ interface AgentsListProps {
   // API's words when it is refused.
   onEditAgent?: (agent: SavedAgent) => void;
   onRemoveAgent?: (agentId: string) => Promise<void>;
+  // What ends with a key: an agent's ends with it.
+  keyMade?: ApiKeysApi['made'];
+  // Says when that changed.
+  feed?: ListFeed;
   // The subscriptions control keeps (GET /api/v0/subscriptions), for how
   // much of each agent's plan is left; undefined before
   // the first read, null when the service keeps none.
@@ -43,10 +53,13 @@ interface AgentsListProps {
 
 const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   agents,
+  reading,
   selectedAgentId,
   onSelectAgent,
   onEditAgent,
   onRemoveAgent,
+  keyMade,
+  feed,
   subscriptions,
   secrets,
   machines,
@@ -58,7 +71,7 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   const [removing, setRemoving] = useState<SavedAgent | null>(null);
   return (
     <>
-      {agents.length === 0 && <p className="empty agents-empty">No agents yet.</p>}
+      {agents.length === 0 && !reading && <p className="empty agents-empty">No agents yet.</p>}
       {agents.length > 0 && (
         <Rows label="Agents" columns={wide ? ['Mode', 'Access', 'Model', 'Plan'] : undefined}>
           {agents.map((a) => {
@@ -76,8 +89,8 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
                 icon={<span className={`mark ${a.harness}`}>{agentMark(a)}</span>}
                 name={a.name}
                 status={<AgentStatus agent={a} signIn={signInOf(a, secrets, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />}
-                line={wide ? roleLine(a) : savedLine(a)}
-                data={wide ? [modeWord(a), accessWord(a), a.model || undefined, plan] : plan ? [plan] : []}
+                line={wide ? roleLine(a) : <span title={roleLine(a) || undefined}>{savedLine(a)}</span>}
+                data={wide ? [modeCell(a), accessWord(a), a.model || undefined, plan] : plan ? [plan] : []}
                 on={selectedAgentId === a.id}
                 onSelect={onSelectAgent && (() => onSelectAgent(a.id))}
                 actions={
@@ -93,33 +106,44 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
           })}
         </Rows>
       )}
-      {removing && onRemoveAgent && (
-        <ConfirmDialog
-          className="ag-remove-ask"
-          title={`Remove ${removing.name}?`}
-          line={
-            <>
-              <p>
-                This removes its key{agentHome(removing) === 'agent' && ' and its own home'}, and its sessions take no more turns; their history stays.
-              </p>
-              <p>This cannot be undone.</p>
-            </>
-          }
-          action="Remove"
-          busyAction="Removing…"
-          onConfirm={() => onRemoveAgent(removing.id)}
-          onClose={() => setRemoving(null)}
-        />
-      )}
+      {removing && onRemoveAgent && <RemoveAgentDialog agent={removing} onRemove={onRemoveAgent} made={keyMade} feed={feed} onClose={() => setRemoving(null)} />}
     </>
   );
 };
 
-// AgentPane is an agent's detail in the right pane, the same in the cockpit
-// and on the Agents page.
-export const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<AgentsListProps, 'subscriptions' | 'secrets' | 'machines' | 'onOpenSignIn'>> = ({
+// Its key ends with it, so it says all that ends with that. An agent with no key
+// of its own is from a service without them.
+const RemoveAgentDialog: React.FC<{ agent: SavedAgent; onRemove: (id: string) => Promise<void>; made?: ApiKeysApi['made']; feed?: ListFeed; onClose: () => void }> = ({
+  agent: a,
+  onRemove,
+  made,
+  feed,
+  onClose,
+}) => {
+  const ask = {
+    className: 'ag-remove-ask',
+    title: `Remove ${a.name}?`,
+    line: (
+      <>
+        <p>
+          This removes its key{agentHome(a) === 'agent' && ' and its own home'}, and its sessions take no more turns; their history stays.
+        </p>
+        <p>This cannot be undone.</p>
+      </>
+    ),
+    action: 'Remove',
+    busyAction: 'Removing…',
+    onConfirm: () => onRemove(a.id),
+    onClose,
+  };
+  return made && a.key_id ? <EndKeyDialog {...ask} id={a.key_id} made={made} feed={feed} agent /> : <ConfirmDialog {...ask} />;
+};
+
+// AgentPane is an agent's detail in the right pane of the Agents page.
+const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void; unconfirmed?: boolean } & Pick<AgentsListProps, 'subscriptions' | 'secrets' | 'machines' | 'onOpenSignIn'>> = ({
   agent: a,
   onClose,
+  unconfirmed,
   subscriptions,
   secrets,
   machines,
@@ -136,11 +160,11 @@ export const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pi
       <Facts
         of={[
           ['Tool', harnessName(a.harness)],
-          ['Mode', modeWord(a)],
+          ['Mode', modeCell(a, false)],
           ['Access', accessWord(a)],
           ['Model', a.model],
           ['Plan', plan.map((p) => <div key={p.window}>{planLine(p, now)}</div>)],
-          ['Setup', HOME_WORD[agentHome(a)]],
+          ['Home', HOME_WORD[agentHome(a)]],
           ['Package', a.from && `${a.from.package} v${a.from.version}`],
           ['Its key', a.key_id && <code>{a.key_id}</code>],
           ['Made', formatWhen(a.created)],
@@ -153,6 +177,7 @@ export const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pi
           ],
         ]}
       />
+      {a.access === 'subscription' && agentHome(a) === 'agent' && <HomeLogins agent={a} machines={machines} unconfirmed={unconfirmed} />}
       {a.description?.trim() && (
         <InfoPart title="Instructions">
           <LongText text={a.description} />
@@ -162,7 +187,7 @@ export const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pi
   );
 };
 
-type AgentsProps = AgentsListProps & { foot: FootProps; onAddAgent?: () => void };
+type AgentsProps = Omit<AgentsListProps, 'selectedAgentId' | 'onSelectAgent'> & { foot: FootProps; onAddAgent?: () => void };
 
 // The Agents column of the cockpit and the map. The foot stays put while the
 // list above it scrolls: the one foot nav and the AgentBus card, the same here
@@ -187,7 +212,7 @@ export const AgentsColumn: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list 
 // The Agents page (/agents).
 const atHash = () => window.location.hash.slice(1) || null;
 
-export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list }) => {
+export const AgentsPage: React.FC<AgentsProps & { machinesError?: string | null }> = ({ foot, onAddAgent, machinesError, ...list }) => {
   // An agent may be opened by its address, /agents#<id>, as an agent's key does.
   // The address follows what is picked, and the page follows the address.
   const [picked, setPicked] = useState<string | null>(atHash);
@@ -211,8 +236,13 @@ export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list })
       title="Agents"
       current="agents"
       action={onAddAgent && <NewButton className="add-agent" label="New agent" onClick={onAddAgent} />}
-      main={<AgentsList {...list} wide selectedAgentId={picked} onSelectAgent={(id) => pick(picked === id ? null : id)} />}
-      side={shown && <AgentPane key={shown.id} {...list} agent={shown} onClose={() => pick(null)} />}
+      main={
+        <>
+          {machinesError && <Notice kind="error" role="alert">{machinesError}</Notice>}
+          <AgentsList {...list} wide selectedAgentId={picked} onSelectAgent={(id) => pick(picked === id ? null : id)} />
+        </>
+      }
+      side={shown && <AgentPane key={shown.id} {...list} agent={shown} onClose={() => pick(null)} unconfirmed={machinesError != null} />}
     />
   );
 };
@@ -230,9 +260,25 @@ const accessWord = (a: SavedAgent) => ACCESS_WORDS[a.access] ?? a.access;
 // A saved agent's mode, access and model, such as "Copy · subscription · haiku".
 const savedLine = (a: SavedAgent) => [modeWord(a), accessWord(a), a.model].filter(Boolean).join(' · ');
 
-const modeWord = (a: SavedAgent) => {
-  const m = agentMode(a);
-  return m && MODE_WORD[m];
+// Its mode, then its box where that says something: in a copy the box always stays.
+const modeParts = (a: SavedAgent): [string, string?] => {
+  const m = agentMode(a) ?? '';
+  const box = { '': undefined, none: 'no box', asker: `box ${BOX_WORD.asker.toLowerCase()}` }[a.box ?? ''];
+  return m === 'copy' || !box ? [AGENT_MODE_WORD[m]] : [AGENT_MODE_WORD[m], box];
+};
+const modeWord = (a: SavedAgent) => modeParts(a).join(', ');
+
+// The same with what its box means on hover. In a column, which would cut a long one
+// off, the box has its own line.
+const modeCell = (a: SavedAgent, column = true) => {
+  const [mode, box] = modeParts(a);
+  if (!box || (a.mode && a.box === 'none')) return modeWord(a);
+  return (
+    <span title={a.box && AGENT_HELP.boxes[a.box]}>
+      {mode},{column ? <br /> : ' '}
+      {box}
+    </span>
+  );
 };
 
 // A saved agent's role in one line: the first of its description, which holds

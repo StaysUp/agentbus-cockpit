@@ -1,15 +1,13 @@
-import { readOutcome, WorkspaceOutcome } from './outcome';
-import { messageOf, MessageState, sentOf, STEER_API, takesSteer } from './steer';
-import { tellsLists, tellsMachines, Told } from './listEvents';
-import { ARCHIVE_KINDS, archiveRemoves } from './lifecycle';
-import { sessionAgentBody, takesSessionAgent } from './sessionAgent';
-import { hasIntegrations, IntegrationsApi, integrationsApi } from './integrations';
-import { ApiKey, apiKeysOf, CostRow, KeyMade, KeyPolicy, KeyRequest, MadeKey, takesCosts, takesKeyPolicy } from './apiKeys';
+import { messageOf, MessageState, sentOf, STEER_API } from './steer';
+import { ARCHIVE_KINDS } from './lifecycle';
+import { sessionAgentBody } from './sessionAgent';
+import { type AutomationsApi, automationsApi } from './automations';
+import { type Ask, IntegrationsApi, integrationsApi } from './integrations';
+import { ApiKey, apiKeysOf, CostRow, KeyMade, KeyPolicy, KeyRequest, KeySignIn, MadeKey } from './apiKeys';
 import { AgentCreate, AgentPackage, CatalogPackage, catalogOf, packageOf, packagesOf, PackageSummary } from './packages';
-import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
+import { sessionStartBody } from './sessionStart';
 import {
   QueuedTurn,
-  ConnectView,
   SecretStatus,
   SubscriptionList,
   SubscriptionState,
@@ -27,23 +25,11 @@ import {
   RunnerInfo,
   RunnersRead,
   VersionInfo,
-  HeldApproval,
-  ApprovalGone,
-  ApprovalDecision,
   SessionList,
   SessionSummary,
   ShellRun,
   Started,
-  ApplyPreview,
-  ApplyState,
-  DiscardState,
-  UpdateState,
-  WorkspaceInfo,
-  WorkspaceRow,
-  CloseState,
   Turn,
-  TurnDiff,
-  TurnChangesPage,
   TurnContext,
   SessionContext,
   TurnDetail,
@@ -54,13 +40,12 @@ import {
 } from '../types';
 import { FolderInfo } from './folders';
 import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrowse';
-import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
-import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
+import { turnOver, turnState } from './turnState';
 import { AuthSession, createAuthSession, isUnauthorized, stopIfEnded } from './connection';
-import { statusError } from './turnNotReady';
+import { apiError, statusError } from './apiError';
 
 export interface LiveDataSourceConfig {
   baseUrl?: string; // defaults to http://127.0.0.1:8787
@@ -134,10 +119,9 @@ interface KeptTurns {
   next: number | null;
 }
 
-// A page's rows without the turns still submitted, each state under its A2A
-// name.
+// A page's rows without the turns still submitted.
 function started(rows: ApiTurn[] | undefined): ApiTurn[] {
-  return (rows ?? []).map(withTurnState).filter((t) => t.state !== 'submitted');
+  return (rows ?? []).filter((t) => t.state !== 'submitted');
 }
 
 function turnRow(t: ApiTurn, n: number): Turn {
@@ -161,6 +145,7 @@ function turnRow(t: ApiTurn, n: number): Turn {
     key: t.idempotency_key || undefined,
     folder: t.folder || undefined,
     folderRef: t.folder_ref || undefined,
+    machine: t.machine || undefined,
     origin: turnOrigin(t.origin),
     retry: t.origin?.kind === 'retry' || undefined,
     state: t.state,
@@ -168,26 +153,11 @@ function turnRow(t: ApiTurn, n: number): Turn {
     exitCode: typeof t.exit_code === 'number' ? t.exit_code : undefined,
     outputBytes: typeof t.output_bytes === 'number' ? t.output_bytes : undefined,
     stopped: t.stopped === true || t.state === 'canceled' || undefined,
-    discarded: t.discarded === true || undefined,
     outcome: t.outcome,
     usage: t.usage ?? null,
     costUsd: typeof t.cost_usd === 'number' ? t.cost_usd : null,
     costComplete: t.cost_complete !== false,
     startedSeq: t.started_seq,
-  };
-}
-
-// A connect as the API answers it, its output always a list.
-export function connectView(data: Partial<ConnectView>): ConnectView {
-  return {
-    harness: data.harness ?? '',
-    state: data.state ?? 'failed',
-    output: Array.isArray(data.output) ? data.output : [],
-    code: data.code,
-    paste: data.paste === true,
-    rejected: data.rejected === true,
-    cancelled: data.cancelled === true,
-    error: data.error,
   };
 }
 
@@ -280,9 +250,12 @@ export class LiveDataSource implements DataSource {
         for (const s of (data.sessions || []) as SessionSummary[]) {
           sessions.push({
             ...s,
+            // The service names a workspace and its mode on every session but
+            // one with no folder, whose folder is then its scratch (0.7.5).
+            ...(s.workspace || s.mode ? {} : { noFolder: true, folder: undefined }),
             title: s.title || s.id,
             archived: isArchived((s as { archived?: unknown }).archived) || undefined,
-            // The latest turn's state, for display only, under its A2A name.
+            // The latest turn's state, for display only.
             state: turnState(s.state),
           });
         }
@@ -349,7 +322,7 @@ export class LiveDataSource implements DataSource {
   //
   // The kept rows are dropped, and the list starts over from the newest page,
   // when that page does not reach them (more than a page of turns started
-  // since) or comes from another store. A service whose rows carry no number
+  // since) or comes from another store. A list with a row that carries no number
   // is read whole, every page, as before paging: the cockpit could not
   // number a part of the list.
   private turnRead = 0;
@@ -542,13 +515,12 @@ export class LiveDataSource implements DataSource {
     const params = new URLSearchParams({ session });
     const res = await this.request(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
     if (!res.ok) throw statusError(await apiError(res), res.status);
-    const raw = ((await res.json()) as { turn?: ApiTurn }).turn;
-    if (!raw) return { ended: false, failed: false };
-    const t = withTurnState(raw);
+    const t = ((await res.json()) as { turn?: ApiTurn }).turn;
+    if (!t) return { ended: false, failed: false };
     const ended = turnOver(t.state);
     const started = !!t.started_seq;
     const failed = ended && !started && t.state !== 'completed';
-    const why = t.error || (t.state === 'canceled' ? 'stopped before it started' : `the turn ${stateWordOf(t.state)}`);
+    const why = t.error || (t.state === 'canceled' ? 'stopped before it started' : `the turn ${t.state}`);
     return { ended, failed, why: failed ? why : undefined };
   }
 
@@ -578,6 +550,15 @@ export class LiveDataSource implements DataSource {
     return Array.isArray(data.agents) ? data.agents : [];
   }
 
+  // GET /api/v0/agents/{id}: 404 when there is no such agent, 403 when the key
+  // may not read it.
+  async agentMissing(id: string): Promise<boolean> {
+    const res = await this.request(`${this.baseUrl}/api/v0/agents/${encodeURIComponent(id)}`, { headers: this.headers() });
+    if (res.status === 404) return true;
+    if (!res.ok) throw new Error(await apiError(res));
+    return false;
+  }
+
   // POST /api/v0/agents: 201 with the new agent; 400 with why a field is refused.
   // With `from`, the agent starts from a package and the body's own fields
   // lie over the package's (DESIGN_packages 5.2).
@@ -585,11 +566,9 @@ export class LiveDataSource implements DataSource {
     return this.send('POST', '/api/v0/agents', f);
   }
 
-  // GET /api/v0/packages?kind=agent: the agent packages. A service without
-  // packages answers 404: no packages, and the New agent form shows no picker.
+  // GET /api/v0/packages?kind=agent: the agent packages.
   async listAgentPackages(): Promise<PackageSummary[]> {
     const res = await this.request(`${this.baseUrl}/api/v0/packages?kind=agent`, { headers: this.headers() });
-    if (res.status === 404) return [];
     if (!res.ok) throw new Error(await apiError(res));
     return packagesOf(await res.json());
   }
@@ -646,7 +625,7 @@ export class LiveDataSource implements DataSource {
     return (await res.json()) as AppDef;
   }
 
-  async addApp(def: AppDef): Promise<AppDef> {
+  async addApp(def: AppDef | { from: { package: string } }): Promise<AppDef> {
     const res = await this.request(`${this.baseUrl}/api/v0/tools`, {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
@@ -663,8 +642,7 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
     const subs: SubscriptionState[] = Array.isArray(data.subscriptions) ? data.subscriptions : [];
-    const out: SubscriptionList = { subscriptions: subs.map((s) => (s.connect ? { ...s, connect: connectView(s.connect) } : s)) };
-    return out;
+    return { subscriptions: subs };
   }
 
   // GET /api/v0/secrets: what is set, never a value. null when the service
@@ -705,31 +683,25 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
   }
 
-  // The integrations (data/integrations.ts); null when the service does not
-  // have the routes in this form, by its OpenAPI description.
-  async integrations(): Promise<IntegrationsApi | null> {
-    const { openapi } = await this.describe();
-    if (!hasIntegrations(openapi)) return null;
-    return integrationsApi(async (method, path, body) => {
-      const res = await this.request(`${this.baseUrl}${path}`, {
-        method,
-        headers: body === undefined ? this.headers() : { ...this.headers(), 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-      return res.status === 204 ? undefined : res.json();
+  // The integrations (data/integrations.ts).
+  integrations(): IntegrationsApi {
+    return integrationsApi(this.ask);
+  }
+
+  // The automations (data/automations.ts).
+  automations(): AutomationsApi {
+    return automationsApi(this.ask);
+  }
+
+  private ask: Ask = async (method, path, body) => {
+    const res = await this.request(`${this.baseUrl}${path}`, {
+      method,
+      headers: body === undefined ? this.headers() : { ...this.headers(), 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
-  }
-
-  // Whether keys hold lines that change, and whether costs are summed
-  // (data/apiKeys.ts), by the description.
-  async takesKeyPolicy(): Promise<boolean> {
-    return takesKeyPolicy((await this.describe()).openapi);
-  }
-
-  async takesCosts(): Promise<boolean> {
-    return takesCosts((await this.describe()).openapi);
-  }
+    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
+    return res.status === 204 ? undefined : res.json();
+  };
 
   // GET /api/v0/keys: the keys not revoked, never a value.
   async listApiKeys(): Promise<ApiKey[]> {
@@ -782,7 +754,7 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw statusError(await apiError(res), res.status);
     const d = (await res.json()) as Partial<KeyMade>;
     return {
-      ends: { keys: apiKeysOf(d.ends), agents: d.ends?.agents ?? [], ons: d.ends?.ons ?? [] },
+      ends: { keys: apiKeysOf(d.ends), agents: d.ends?.agents ?? [], automations: d.ends?.automations ?? [], ons: d.ends?.ons ?? [], signins: d.ends?.signins ?? 0 },
       goes_on: { turns: d.goes_on?.turns ?? [], ons: d.goes_on?.ons ?? [] },
     };
   }
@@ -791,6 +763,20 @@ export class LiveDataSource implements DataSource {
   // the next use; running turns finish.
   async revokeApiKey(id: string): Promise<void> {
     const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}`, { method: 'DELETE', headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+  }
+
+  // GET /api/v0/keys/<id>/signins: its cockpit sign-ins not ended, never a token.
+  async listKeySignIns(id: string): Promise<KeySignIn[]> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}/signins`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    return ((await res.json()) as { signins?: KeySignIn[] }).signins ?? [];
+  }
+
+  // DELETE /api/v0/keys/<id>/signins/<signin>: 204. That browser is signed out;
+  // the key and all it made go on.
+  async endKeySignIn(id: string, signIn: string): Promise<void> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}/signins/${encodeURIComponent(signIn)}`, { method: 'DELETE', headers: this.headers() });
     if (!res.ok) throw statusError(await apiError(res), res.status);
   }
 
@@ -812,104 +798,12 @@ export class LiveDataSource implements DataSource {
     }
   }
 
-  // POST /api/v0/subscriptions/<harness>/connect: 202 with the login started
-  // on control, or the one already running.
-  async connectSubscription(harness: string): Promise<ConnectView> {
-    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
+  // GET /api/v0/settings: the one settings route left. It changes nothing.
+  async getSettings(): Promise<{ created?: string }> {
+    const res = await this.request(`${this.baseUrl}/api/v0/settings`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
-    return connectView(await res.json());
+    return res.json();
   }
-
-  // GET /api/v0/subscriptions/<harness>/connect: the login as it is now.
-  async getConnect(harness: string): Promise<ConnectView> {
-    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-    return connectView(await res.json());
-  }
-
-  // POST /api/v0/subscriptions/<harness>/connect/input: one line for the
-  // login, such as the code the browser showed. 204.
-  async connectInput(harness: string, line: string): Promise<void> {
-    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect/input`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ line }),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-  }
-
-  // DELETE /api/v0/subscriptions/<harness>/connect: stop the running login.
-  // 204; 409 when none runs.
-  async cancelConnect(harness: string): Promise<void> {
-    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
-      method: 'DELETE',
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-  }
-
-  // The settings routes, each with the ETag its answer carried. A write
-  // sends it back in If-Match: a change made elsewhere since is a 412.
-  private async versioned<T>(method: string, path: string, etag?: string, body?: unknown): Promise<Versioned<T>> {
-    const headers: Record<string, string> = { ...this.headers() };
-    if (etag !== undefined) headers['If-Match'] = etag;
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await this.request(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-    if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-    // Never '*' in its place: that would overwrite a change made elsewhere.
-    const tag = res.headers.get('ETag');
-    if (!tag) throw new Error('agentbus sent no ETag (an older AgentBus, or a proxy that drops it)');
-    const v = Number(res.headers.get('Settings-Version') ?? '');
-    const version = res.headers.has('Settings-Version') && Number.isSafeInteger(v) ? v : undefined;
-    return { value: await res.json(), etag: tag, ...(version === undefined ? {} : { version }) };
-  }
-
-  async getSettings(): Promise<Versioned<SettingsInfo>> {
-    return this.versioned('GET', '/api/v0/settings');
-  }
-
-  async getPolicy(): Promise<Versioned<Policy>> {
-    return this.versioned('GET', '/api/v0/settings/permissions');
-  }
-
-  async putPolicy(p: Policy, etag: string): Promise<Versioned<Policy>> {
-    return this.versioned('PUT', '/api/v0/settings/permissions', etag, p);
-  }
-
-  async patchPolicy(change: Policy, etag: string): Promise<Versioned<Policy>> {
-    return this.versioned('PATCH', '/api/v0/settings/permissions', etag, change);
-  }
-
-  async getInstructions(): Promise<Versioned<string>> {
-    const r = await this.versioned<{ text: string }>('GET', '/api/v0/settings/instructions');
-    return { ...r, value: r.value.text ?? '' };
-  }
-
-  // GET and PUT /api/v0/settings/compaction: the compaction points and the
-  // history budget. A PUT sends every field as read with the one changed: a
-  // field left out goes back to its default.
-  async getCompaction(): Promise<Versioned<Compaction>> {
-    return this.versioned<Compaction>('GET', '/api/v0/settings/compaction');
-  }
-
-  async putCompaction(c: Compaction, etag: string): Promise<Versioned<Compaction>> {
-    return this.versioned<Compaction>('PUT', '/api/v0/settings/compaction', etag, c);
-  }
-
-  async putInstructions(text: string, etag: string): Promise<Versioned<string>> {
-    const r = await this.versioned<{ text: string }>('PUT', '/api/v0/settings/instructions', etag, { text });
-    return { ...r, value: r.value.text ?? text };
-  }
-
 
   // PATCH /api/v0/sessions/<id>: a new name for the session. It answers with
   // the session.renamed it stored; the list names the session by it.
@@ -917,17 +811,10 @@ export class LiveDataSource implements DataSource {
     await this.send('PATCH', `/api/v0/sessions/${encodeURIComponent(sessionId)}`, { title });
   }
 
-  // PATCH /api/v0/sessions/<id> archived: true|false. 'running' when an older
-  // service has no finished turn of the session yet (409), so there is no
-  // record to carry the flag. Any other refusal rejects with the API's words.
-  async archiveSession(sessionId: string, archived: boolean): Promise<'ok' | 'running'> {
-    try {
-      await this.send('PATCH', `/api/v0/sessions/${encodeURIComponent(sessionId)}`, { archived });
-      return 'ok';
-    } catch (err) {
-      if ((err as { status?: number }).status === 409) return 'running';
-      throw err;
-    }
+  // PATCH /api/v0/sessions/<id> archived: true|false. A refusal rejects with
+  // the API's words.
+  async archiveSession(sessionId: string, archived: boolean): Promise<void> {
+    await this.send('PATCH', `/api/v0/sessions/${encodeURIComponent(sessionId)}`, { archived });
   }
 
   // GET /api/v0/sessions/<id>/events?kind=session.archived,files.removed:
@@ -998,7 +885,8 @@ export class LiveDataSource implements DataSource {
     }
   }
 
-  // POST /api/v0/workspaces: the folder (or folder_ref) and the mode. Returns
+  // POST /api/v0/workspaces: the folder (or folder_ref), as it is: mode direct,
+  // the only one the service makes. Returns
   // the workspace's id, once it exists.
   //
   // A typed path is checked by its machine's runner first. The service then
@@ -1009,14 +897,11 @@ export class LiveDataSource implements DataSource {
   // answers 201 at once, as before.
   async createWorkspace(req: SessionSetup): Promise<string> {
     const wsBody: Record<string, unknown> = {};
-    if (req.folders && req.folders.length > 1) wsBody.folders = req.folders;
-    else if (req.folder_ref) wsBody.folder_ref = req.folder_ref;
+    if (req.folder_ref) wsBody.folder_ref = req.folder_ref;
     else if (req.folder) wsBody.folder = req.folder;
     if (req.machine) wsBody.machine = req.machine;
-    // The mode is sent explicitly, so the record carries the person's choice:
-    // direct, copy or sandbox (the older sandbox true/false is not sent).
-    wsBody.mode = req.mode ?? 'copy';
-    const typed = 'folder' in wsBody || 'folders' in wsBody;
+    wsBody.mode = 'direct';
+    const typed = 'folder' in wsBody;
     const key = req.idempotency_key || (typed ? newKey() : undefined);
     if (key) wsBody.idempotency_key = key;
     const ws = await this.postChecked<{ workspace?: string }>('/api/v0/workspaces', wsBody, req.onChecking);
@@ -1101,8 +986,8 @@ export class LiveDataSource implements DataSource {
     return this.post('/api/v0/turns', tBody);
   }
 
-  // A new session on a service that picks its workspace from the agent's
-  // mode (data/sessionStart.ts): POST /api/v0/sessions with the agent and the
+  // A new session of a Direct agent, in the folder itself
+  // (data/sessionStart.ts): POST /api/v0/sessions with the agent and the
   // folder, no workspace, then its first turn. A typed folder is checked by
   // its machine there (202 until done), so it always carries a key. One
   // idempotency_key covers the session and the turn, so a retry reuses them.
@@ -1116,11 +1001,6 @@ export class LiveDataSource implements DataSource {
     if (req.model) tBody.model = req.model;
     if (key) tBody.idempotency_key = key;
     return this.post('/api/v0/turns', tBody);
-  }
-
-  // Whether POST /api/v0/sessions picks the workspace (data/sessionStart.ts).
-  async opensOwnWorkspace(): Promise<boolean> {
-    return opensOwnWorkspace((await this.describe()).openapi);
   }
 
   // POST /api/v0/turns with session: the next turn of a session, in its own
@@ -1160,29 +1040,6 @@ export class LiveDataSource implements DataSource {
     return 'stopping';
   }
 
-  // GET /api/v0/turns/<id>/diff: the turn's summary (counts, cost, apply).
-  async getTurnDiff(sessionId: string, turnId: string): Promise<TurnDiff> {
-    const res = await this.request(
-      `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/diff?session=${encodeURIComponent(sessionId)}`,
-      { headers: this.headers() }
-    );
-    if (!res.ok) throw new Error(await apiError(res));
-    return res.json();
-  }
-
-  // GET /api/v0/turns/<id>/changes: a page of the turn's changed files. before
-  // is the previous page's next_before; absent for the newest page.
-  async getTurnChanges(sessionId: string, turnId: string, before?: number): Promise<TurnChangesPage> {
-    const q = new URLSearchParams({ session: sessionId });
-    if (before != null) q.set('before', String(before));
-    const res = await this.request(
-      `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/changes?${q.toString()}`,
-      { headers: this.headers() }
-    );
-    if (!res.ok) throw new Error(await apiError(res));
-    return res.json();
-  }
-
   // GET /api/v0/turns/<id>/context: the turn's context size, cache split and
   // what its largest prompt was made of. Read from the record, nothing stored.
   async getTurnContext(sessionId: string, turnId: string): Promise<TurnContext> {
@@ -1207,133 +1064,6 @@ export class LiveDataSource implements DataSource {
     );
     if (!res.ok) throw new Error(await apiError(res));
     return res.json();
-  }
-
-  // GET /api/v0/workspaces/<id>: the workspace's record, its folders.
-  async getWorkspace(workspace: string): Promise<WorkspaceInfo> {
-    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}`, { headers: this.headers() });
-    if (!res.ok) throw new Error(await apiError(res));
-    return res.json();
-  }
-
-  // GET /api/v0/workspaces: every workspace, newest first. null on a service
-  // without the route (404).
-  async listWorkspaces(): Promise<WorkspaceRow[] | null> {
-    const res = await this.request(`${this.baseUrl}/api/v0/workspaces`, { headers: this.headers() });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(await apiError(res));
-    const body = await res.json();
-    return Array.isArray(body?.workspaces) ? body.workspaces : [];
-  }
-
-  // POST /api/v0/workspaces/<id>/close: removes the workspace's copy. 202
-  // queued with the event to follow (workspace.closed says it ran); 200 closed
-  // with already. A 409 (another apply, discard, update or close in flight)
-  // and every other refusal reject with the API's words.
-  async closeWorkspace(workspace: string): Promise<CloseState> {
-    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/close`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
-    if (res.ok) return res.json().catch(() => ({}));
-    throw new Error(await apiError(res));
-  }
-
-  // GET /api/v0/workspaces/<id>/changes: the apply preview, on the session's
-  // workspace. The runner answers within 30 s. A machine that is offline or
-  // does not answer is said plainly; other refusals are in the API's words.
-  // 409 while the workspace's turn job has not ended (the turn is not ready).
-  async getWorkspaceChanges(workspace: string, fresh?: boolean): Promise<ApplyPreview> {
-    const path = `${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/changes`;
-    const q = new URLSearchParams({ limit: '1000' });
-    if (fresh) q.set('fresh', 'true');
-    const res = await this.request(`${path}?${q.toString()}`, { headers: this.headers() });
-    if (!res.ok) {
-      if (res.status === 503) throw new Error('The machine with this folder is offline.');
-      if (res.status === 504) throw new Error('The machine with this folder did not answer in 30 seconds.');
-      // A 409 keeps its status: the turn may not have ended yet (turnNotReady).
-      throw statusError(await apiError(res), res.status);
-    }
-    const preview: ApplyPreview = await res.json();
-    // Page the rest of the stored preview's files, pinned to its event so every
-    // page is of the same snapshot, until next_before is null. Without this the
-    // files after the first page -- which the record kept -- never reach the
-    // panel. A page that fails leaves what was read; the panel's "more not
-    // listed" line still names the remainder.
-    const files = [...(preview.files || [])];
-    let before = preview.next_before;
-    // A later page can report the preview stale (the session changed since it
-    // was taken, runner offline) even when the first did not: carry that status
-    // out, so the panel still shows the out-of-date warning.
-    let stale = preview.stale;
-    let why = preview.why;
-    while (before !== null && before !== undefined && preview.event) {
-      const pq = new URLSearchParams({ limit: '1000', event: preview.event, before: String(before) });
-      const pr = await this.request(`${path}?${pq.toString()}`, { headers: this.headers() });
-      if (!pr.ok) break;
-      const page: ApplyPreview = await pr.json();
-      files.push(...(page.files || []));
-      if (page.stale) {
-        stale = true;
-        why = page.why ?? why;
-      }
-      before = page.next_before;
-    }
-    return { ...preview, files, next_before: null, stale, why };
-  }
-
-  // POST /api/v0/workspaces/<id>/apply: writes the workspace's unapplied
-  // changes to the person's folder, up to `turn` when given. 202 queued with
-  // the event to follow on the outcome route, which says applied, refused (each
-  // file and why) or failed. Any other status is an error in the API's words;
-  // 409 while the workspace's turn job has not ended (the turn is not ready).
-  async applyWorkspace(workspace: string, turn?: string): Promise<ApplyState> {
-    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/apply`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify(turn ? { turn } : {}),
-    });
-    if (res.ok) return res.json();
-    // A 409 keeps its status: the turn may not have ended yet (turnNotReady).
-    throw statusError(await apiError(res), res.status);
-  }
-
-  // GET /api/v0/workspaces/<id>/outcome?event=<id>: how one action stands,
-  // the action whose 202 named the event. Waiting reads queued or running.
-  async getWorkspaceOutcome(workspace: string, event: string): Promise<WorkspaceOutcome> {
-    const q = new URLSearchParams({ event });
-    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/outcome?${q}`, { headers: this.headers() });
-    if (!res.ok) throw new Error(await apiError(res));
-    return readOutcome(await res.json());
-  }
-
-  // POST /api/v0/workspaces/<id>/discard: drops the workspace's unapplied
-  // changes. 202 queued with the event to follow; the outcome names the turns
-  // whose file changes went (dropped_turns). 409 when another action is in
-  // flight. The conversation stays.
-  async discardWorkspace(workspace: string): Promise<DiscardState> {
-    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/discard`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
-    if (res.ok) return res.json().catch(() => ({}));
-    throw new Error(await apiError(res));
-  }
-
-  // POST /api/v0/workspaces/<id>/update: merges the person's folder as it is
-  // now into the copy. 202 queued with the event to follow; the outcome says
-  // updated, conflict (the files changed on both sides; nothing changed),
-  // merged, or failed. 409 when another action is in flight.
-  // mode merge leaves both sides in conflicting files for the agent (merged).
-  async updateWorkspace(workspace: string, mode?: 'merge'): Promise<UpdateState> {
-    const res = await this.request(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/update`, {
-      method: 'POST',
-      ...(mode
-        ? { headers: { ...this.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) }
-        : { headers: this.headers() }),
-    });
-    if (res.ok) return res.json().catch(() => ({}));
-    throw new Error(await apiError(res));
   }
 
   // GET /api/v0/folders: the folders the runners own, by reference.
@@ -1363,27 +1093,24 @@ export class LiveDataSource implements DataSource {
     return makeFolder(this.browseHttp(), req);
   }
 
-  // GET /api/v0/runners: the machines control knows, one runner each. null
-  // on a service that has no such route (404).
-  async listRunners(): Promise<RunnerInfo[] | null> {
+  // GET /api/v0/runners: the machines control knows, one runner each.
+  async listRunners(): Promise<RunnerInfo[]> {
     const res = await this.request(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
-    if (res.status === 404) return null;
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
     return Array.isArray(body?.runners) ? body.runners : [];
   }
 
   // GET /api/v0/runners whole: the runners and the machines waiting for
-  // approval. null on a service that has no such route (404).
-  async readRunners(): Promise<RunnersRead | null> {
+  // approval.
+  async readRunners(): Promise<RunnersRead> {
     const res = await this.request(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
-    if (res.status === 404) return null;
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
     return {
       runners: Array.isArray(body?.runners) ? body.runners : [],
       pending: Array.isArray(body?.pending) ? body.pending : [],
-      ...(body && 'record' in body ? { record: body.record ?? null } : {}),
+      record: body?.record ?? null,
     };
   }
 
@@ -1423,91 +1150,6 @@ export class LiveDataSource implements DataSource {
     return this.send<RunnerInfo>('PUT', `/api/v0/runners/${encodeURIComponent(id)}/turns-at-once`, { turns_at_once: n });
   }
 
-  // GET /api/v0/approvals: the commands waiting for a person.
-  async listApprovals(): Promise<HeldApproval[] | null> {
-    const res = await this.request(`${this.baseUrl}/api/v0/approvals`, { headers: this.headers() });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(await apiError(res));
-    const data = await res.json();
-    return Array.isArray(data.approvals) ? (data.approvals as HeldApproval[]) : [];
-  }
-
-  // POST /api/v0/approvals/{id}: once, always or refuse. 409 or 404 means
-  // another answer already took it.
-  async decideApproval(id: string, decision: ApprovalDecision): Promise<void> {
-    const res = await this.request(`${this.baseUrl}/api/v0/approvals/${encodeURIComponent(id)}`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision }),
-    });
-    if (res.status === 409 || res.status === 404) throw new Error(ApprovalGone);
-    if (!res.ok) throw new Error(await apiError(res));
-  }
-
-  // GET /api/v0/openapi.json, read once for every question asked of it, with
-  // the build it was read under: undefined when the version could not be read.
-  private described?: Promise<{ build?: string; openapi: unknown }>;
-  private describe(known?: string): Promise<{ build?: string; openapi: unknown }> {
-    if (!this.described) {
-      const read = (async () => {
-        const build = known ?? (await this.build().catch(() => undefined));
-        const res = await this.request(`${this.baseUrl}/api/v0/openapi.json`, { headers: this.headers() });
-        if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-        return { build, openapi: (await res.json()) as unknown };
-      })();
-      this.described = read;
-      // A failed read is tried again next time.
-      read.catch(() => {
-        if (this.described === read) this.described = undefined;
-      });
-    }
-    return this.described;
-  }
-
-  // Which build answers now, as one string to compare.
-  private async build(): Promise<string> {
-    return JSON.stringify(await this.getVersion());
-  }
-
-  // Whether the service steers (data/steer.ts).
-  async steers(): Promise<boolean> {
-    return takesSteer((await this.describe()).openapi);
-  }
-
-  // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts).
-  async takesSessionAgent(): Promise<boolean> {
-    return takesSessionAgent((await this.describe()).openapi);
-  }
-
-  // Whether the stream says every change of the turn list, the ons and the runners
-  // (data/listEvents.ts). The service may have been replaced by another build
-  // since its description was read: one not read under the build that answers
-  // now is dropped and read again.
-  async tellsLists(): Promise<Told> {
-    const openapi = await this.describeNow(await this.build());
-    return { lists: tellsLists(openapi), machines: tellsMachines(openapi) };
-  }
-
-  // Whether an archive removes files (data/lifecycle.ts), checked against the
-  // build that answers now as tellsLists is. A service with no description is
-  // an older one: it only hides the session.
-  async archiveRemoves(): Promise<boolean> {
-    try {
-      return archiveRemoves(await this.describeNow(await this.build().catch(() => undefined)));
-    } catch (err) {
-      if ((err as { status?: number }).status === 404) return false;
-      throw err;
-    }
-  }
-
-  // The description of the build given, the one that answers now.
-  private async describeNow(build: string | undefined): Promise<unknown> {
-    const held = this.described;
-    const was = await held?.catch(() => undefined);
-    if (held && this.described === held && was?.build !== build) this.described = undefined;
-    return (await this.describe(build)).openapi;
-  }
-
   async getVersion(): Promise<VersionInfo> {
     const res = await this.request(`${this.baseUrl}/api/v0/version`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
@@ -1515,7 +1157,7 @@ export class LiveDataSource implements DataSource {
   }
 
   private async post(path: string, body: unknown): Promise<Started> {
-    return withTurnState(await this.send<Started>('POST', path, body));
+    return this.send<Started>('POST', path, body);
   }
 
   private async send<T>(method: string, path: string, body: unknown): Promise<T> {
@@ -1664,18 +1306,6 @@ function secretPath(name: string): string {
 // A version as If-Match takes it: in double quotes, once.
 function quoted(v: string): string {
   return v.startsWith('"') || v.startsWith('W/') ? v : `"${v}"`;
-}
-
-async function apiError(res: Response): Promise<string> {
-  const text = await res.text().catch(() => '');
-  try {
-    const body = JSON.parse(text);
-    const msg = body?.error ?? body?.message;
-    if (typeof msg === 'string' && msg) return msg;
-  } catch {
-    // Not JSON: use the text.
-  }
-  return text.trim() || `agentbus answered ${res.status}`;
 }
 
 // Reads a text/event-stream body and calls onEvent for each `data:` message.

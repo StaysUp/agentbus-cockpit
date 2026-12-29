@@ -21,6 +21,13 @@ describe('breadcrumb', () => {
     expect(breadcrumb({ id: 's1', origin: { kind: 'result', session: 's0' } }, lookup([{ id: 's0' }]))).toEqual([]);
   });
 
+  it('a step of an automation sits below the session its origin names, and is named by its step', () => {
+    const origin = { kind: 'automation' as const, automation: 'gap_scan', run: 'ar_1', step: 'scan' };
+    const list: CrumbSession[] = [{ id: 's1', title: 'Coordinator 2' }, { id: 's2', title: 'The Scout says', origin: { ...origin, session: 's1' } }, asked('s3', 's2', 'reviewer')];
+    expect(breadcrumb(list[2], lookup(list)).map((c) => c.label)).toEqual(['Coordinator 2', 'Step scan of Gap scan', 'reviewer']);
+    expect(breadcrumb({ id: 's4', origin }, lookup(list))).toEqual([]);
+  });
+
   it('a loop stops at the session already seen, with what was found', () => {
     const list = [asked('a', 'c', 'A'), asked('b', 'a', 'B'), asked('c', 'b', 'C')];
     expect(breadcrumb(list[2], lookup(list)).map((c) => c.id)).toEqual(['a', 'b', 'c']);

@@ -1,47 +1,131 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { policyParts } from '../data/apiKeys';
-import { CatalogPackage, Need, needsOf } from '../data/packages';
-import { DataSource, SavedAgent } from '../types';
+import { AutomationFacts, AutomationsApi, nameWords } from '../data/automations';
+import type { Integration, IntegrationsApi } from '../data/integrations';
+import { CatalogPackage, Need, needsOf, PACKAGE_KINDS, PackageKind } from '../data/packages';
+import { type Place, useHash } from '../page';
+import { AppSummary, DataSource, SavedAgent } from '../types';
 import { formatWhen } from '../utils/format';
+import { NewAutomationDialog } from './AutomationForms';
 import type { FootProps } from './ColumnFoot';
-import { AgentIcon, IntegrationIcon } from './Icons';
+import { Button } from './Controls';
+import { AgentIcon, AppIcon, AutomationIcon, IntegrationIcon } from './Icons';
 import { Facts, InfoPanel, InfoPart, LongText } from './InfoPanel';
 import { Needs } from './Need';
 import { Loading, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
-import { Row, RowAction, Rows } from './Row';
+import { Row, Rows } from './Row';
 import { ReadError, useRead } from './SecretField';
 
-// The Packages page (/packages): the ready-made agents and integrations, one
-// row each, with what each still needs. Add makes the agent or the
-// integration and asks for nothing: it is changed on its own kind's page, so
-// the person is taken there. A person makes no package here, so the page has
-// no "+ New".
+// The Packages page: what can be added, one kind at a time (/packages is the
+// agents, /packages#tools the tools), one row each, with what each still needs.
+// Add makes it and stays here: the row then says it is added. Only an automation
+// asks for something first, in the Automations page's own form. What was made is
+// changed on its own kind's page. A person makes no package here, so the page
+// has no "+ New".
 
-type Source = Pick<DataSource, 'integrations' | 'listPackages' | 'packageText' | 'createAgent'>;
+type Source = Pick<DataSource, 'integrations' | 'automations' | 'listPackages' | 'packageText' | 'listAgents' | 'createAgent' | 'listApps' | 'addApp'>;
 
-const KINDS: { kind: CatalogPackage['kind']; heading: string; columns: string[] }[] = [
-  { kind: 'agent', heading: 'Agents', columns: ['Version', 'Its key may', 'Its key may not'] },
-  { kind: 'integration', heading: 'Integrations', columns: ['Version', 'Added'] },
-];
+// What the page read: the catalog, what is made of each kind, and the two APIs
+// that have their own.
+interface Read {
+  list: CatalogPackage[];
+  agents: SavedAgent[];
+  automations: AutomationFacts[];
+  tools: AppSummary[];
+  integrations: Integration[];
+  integrationsApi: IntegrationsApi;
+  automationsApi: AutomationsApi | undefined;
+}
+
+interface KindFacts {
+  at: Place;
+  label: string;
+  icon: React.ReactNode;
+  // The columns after the version, and a package's values in them.
+  columns?: string[];
+  data?: (p: CatalogPackage) => (string | undefined)[];
+  // What was made from the package and is still there, and when it was made,
+  // where the service says.
+  added: (r: Read, name: string) => { when?: string } | undefined;
+  // How it is added. undefined: this source cannot. 'form': the form asks first.
+  add: (r: Read, source: Source, onAgent: (a: SavedAgent) => void) => ((name: string) => Promise<unknown>) | 'form' | undefined;
+}
+
+const KINDS: Record<PackageKind, KindFacts> = {
+  agent: {
+    at: 'packages',
+    label: 'Agents',
+    icon: <AgentIcon />,
+    columns: ['Its key may', 'Its key may not'],
+    data: (p) => {
+      const lines = policyParts(p.needs.policy);
+      return [lines.allow, lines.forbid];
+    },
+    added: (r, name) => {
+      const a = r.agents.find((x) => x.from?.package === name);
+      return a && { when: a.created };
+    },
+    add: (_r, source, onAgent) => source.createAgent && (async (name) => onAgent(await source.createAgent!({ from: { package: name } }))),
+  },
+  automation: {
+    at: 'packages#automations',
+    label: 'Automations',
+    icon: <AutomationIcon />,
+    added: (r, name) => {
+      const a = r.automations.find((x) => x.name === name);
+      return a && { when: a.added };
+    },
+    add: (r) => (r.automationsApi ? 'form' : undefined),
+  },
+  tool: {
+    at: 'packages#tools',
+    label: 'Tools',
+    icon: <AppIcon />,
+    added: (r, name) => (r.tools.some((x) => x.name === name) ? {} : undefined),
+    add: (_r, source) => source.addApp && ((name) => source.addApp!({ from: { package: name } })),
+  },
+  integration: {
+    at: 'packages#integrations',
+    label: 'Integrations',
+    icon: <IntegrationIcon />,
+    added: (r, name) => {
+      const i = r.integrations.find((x) => x.name === name);
+      return i && { when: i.added };
+    },
+    add: (r) => (name) => r.integrationsApi.add(name),
+  },
+};
 const keyOf = (p: CatalogPackage) => `${p.kind}/${p.package}`;
 
 export const PackagesPage: React.FC<
   FootProps & {
     source: Source;
-    // Take the person to what Add made.
+    // The agent Add made: what the person should know of it, such as what its
+    // key may do, is told on any page.
     onAgent: (a: SavedAgent) => void;
-    onIntegration: () => void;
   }
-> = ({ source, onAgent, onIntegration, ...foot }) => {
-  const read = useCallback(async () => {
-    const api = await source.integrations?.();
-    if (!api || !source.listPackages) return null;
-    // Without the second list every Add shows, and the service refuses.
-    const [list, added] = await Promise.all([source.listPackages(), api.list().catch(() => [])]);
-    return { list, added, api };
+> = ({ source, onAgent, ...foot }) => {
+  const [hash] = useHash();
+  const kind = PACKAGE_KINDS.find((k) => KINDS[k].at === `packages${hash}`) ?? 'agent';
+  const { at, label, icon, columns = [], data = () => [], ...of } = KINDS[kind];
+  const read = useCallback(async (): Promise<Read> => {
+    const integrationsApi = source.integrations!();
+    const automationsApi = source.automations?.();
+    // Without the lists of what is made every Add shows, and the service refuses.
+    const [list, agents, automations, tools, integrations] = await Promise.all([
+      source.listPackages!(),
+      source.listAgents?.().catch(() => []) ?? [],
+      automationsApi?.list().catch(() => []) ?? [],
+      source.listApps?.().catch(() => []) ?? [],
+      integrationsApi.list().catch(() => []),
+    ]);
+    return { list, agents, automations, tools, integrations, integrationsApi, automationsApi };
   }, [source]);
   const { value, error, reload } = useRead(read);
+  const way = value ? of.add(value, source, onAgent) : undefined;
+  // The automation package the form is open on.
+  const [form, setForm] = useState<string | null>(null);
   // The add under way, and the last refusal, each by its package.
   const [adding, setAdding] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ key: string; why: string } | null>(null);
@@ -59,18 +143,18 @@ export const PackagesPage: React.FC<
     };
   }, []);
   const add = async (p: CatalogPackage) => {
-    if (busy.current || !value) return;
+    if (busy.current || !way) return;
+    if (way === 'form') {
+      setForm(p.package);
+      return;
+    }
     busy.current = true;
     setAdding(keyOf(p));
     setRefused(null);
     try {
-      if (p.kind === 'integration') {
-        await value.api.add(p.package);
-        if (alive.current) onIntegration();
-      } else {
-        const a = await source.createAgent!({ from: { package: p.package } });
-        if (alive.current) onAgent(a);
-      }
+      await way(p.package);
+      // Held until the list says so: a second press would add another.
+      if (alive.current) await reload();
     } catch (e) {
       if (alive.current) setRefused({ key: keyOf(p), why: (e as Error).message });
     } finally {
@@ -79,81 +163,86 @@ export const PackagesPage: React.FC<
     }
   };
 
+  const rows = value?.list.filter((p) => p.kind === kind);
   const main = (
     <>
       <ReadError error={error} onAgain={reload} />
       {value === undefined && !error && <Loading />}
-      {value === null && <p className="empty">This service has no packages.</p>}
-      {value?.list.length === 0 && <p className="empty">No packages.</p>}
-      {value &&
-        KINDS.map(({ kind, heading, columns }) => {
-          const rows = value.list.filter((p) => p.kind === kind);
-          return (
-            rows.length > 0 && (
-              <React.Fragment key={kind}>
-                <h2 className="pg-ctl-h">{heading}</h2>
-                <Rows label={heading} columns={columns}>
-                  {rows.map((p) => {
-                    const key = keyOf(p);
-                    // An integration can be added once; its row then says when.
-                    const has = kind === 'integration' ? value.added.find((i) => i.name === p.package) : undefined;
-                    const lines = policyParts(p.needs.policy);
-                    return (
-                      <Row
-                        key={key}
-                        data-package={key}
-                        icon={kind === 'agent' ? <AgentIcon /> : <IntegrationIcon />}
-                        name={p.title}
-                        on={!!info && !info.need && keyOf(info.p) === key}
-                        onSelect={source.packageText && (() => toggle(p))}
-                        status={
-                          needsOf(p.needs).some((n) => n.met !== true) && (
-                            <Needs of={needsOf(p.needs)} open={info && keyOf(info.p) === key ? info.need?.title : undefined} onInfo={(n) => toggle(p, n)} />
-                          )
-                        }
-                        line={p.summary}
-                        data={[`v${p.version}`, ...(kind === 'agent' ? [lines.allow, lines.forbid] : [formatWhen(has?.added)])]}
-                        actions={
-                          !has &&
-                          (kind === 'integration' || source.createAgent) && <RowAction act="add" name={p.title} disabled={adding !== null} onClick={() => void add(p)} />
-                        }
-                      >
-                        {refused?.key === key && (
-                          <Notice kind="error" role="alert">
-                            {refused.why}
-                          </Notice>
-                        )}
-                      </Row>
-                    );
-                  })}
-                </Rows>
-              </React.Fragment>
-            )
-          );
-        })}
+      {rows?.length === 0 && <p className="empty">No packages.</p>}
+      {!!rows?.length && (
+        <Rows label={label} columns={['Version', ...columns]}>
+          {rows.map((p) => {
+            const key = keyOf(p);
+            const added = of.added(value!, p.package);
+            return (
+              <Row
+                key={key}
+                data-package={key}
+                icon={icon}
+                name={p.title}
+                on={!!info && !info.need && keyOf(info.p) === key}
+                onSelect={source.packageText && (() => toggle(p))}
+                status={
+                  needsOf(p.needs).some((n) => n.met !== true) && (
+                    <Needs of={needsOf(p.needs)} open={info && keyOf(info.p) === key ? info.need?.title : undefined} onInfo={(n) => toggle(p, n)} />
+                  )
+                }
+                line={p.summary}
+                data={[`v${p.version}`, ...data(p)]}
+                actions={
+                  added ? (
+                    <span className="row-added">{['Added', formatWhen(added.when)].filter(Boolean).join(' ')}</span>
+                  ) : (
+                    way && (
+                      <Button kind="secondary" small className="pkg-add" aria-label={`Add ${p.title}`} disabled={adding !== null} onClick={() => void add(p)}>
+                        {adding === key ? 'Adding…' : 'Add'}
+                      </Button>
+                    )
+                  )
+                }
+              >
+                {refused?.key === key && (
+                  <Notice kind="error" role="alert">
+                    {refused.why}
+                  </Notice>
+                )}
+              </Row>
+            );
+          })}
+        </Rows>
+      )}
     </>
   );
 
   const close = () => setInfo(null);
-  const side = info ? (
+  const side = info?.p.kind === kind ? (
     info.need ? (
       <InfoPanel key={`${keyOf(info.p)}/${info.need.title}`} title={`${info.p.title}: ${info.need.title}`} text={info.need.how} onClose={close} />
     ) : (
       <InfoPanel key={keyOf(info.p)} title={info.p.title} onClose={close}>
-        <Facts
-          of={[
-            ['Version', `v${info.p.version}`],
-            ['Its key may', info.p.kind === 'agent' && policyParts(info.p.needs.policy).allow],
-            ['Its key may not', info.p.kind === 'agent' && policyParts(info.p.needs.policy).forbid],
-            ['Added', info.p.kind === 'integration' && formatWhen(value?.added.find((i) => i.name === info.p.package)?.added)],
-          ]}
-        />
+        <Facts of={[['Version', `v${info.p.version}`], ...data(info.p).map((d, i): [string, string | undefined] => [columns[i], d])]} />
         <PackageText kind={info.p.kind} name={info.p.package} needs={needsOf(info.p.needs)} read={source.packageText!.bind(source)} />
       </InfoPanel>
     )
   ) : undefined;
 
-  return <PageFrame {...foot} title="Packages" current="packages" main={main} side={side} />;
+  return (
+    <>
+      <PageFrame {...foot} title={label} current="packages" at={at} main={main} side={side} />
+      {form && value?.automationsApi && (
+        <NewAutomationDialog
+          api={value.automationsApi}
+          pkg={form}
+          titleOf={(name) => value.automations.find((a) => a.name === name)?.title || nameWords(name)}
+          onAdded={() => {
+            setForm(null);
+            void reload();
+          }}
+          onClose={() => setForm(null)}
+        />
+      )}
+    </>
+  );
 };
 
 // PackageText is a package's own long text, read when it is opened, then how

@@ -1,12 +1,16 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { isUnauthorized } from './connection';
 import { compareApiTime } from './apiTime';
-import { ApiOn, ApiTurn, QueueSource } from './jobs';
+import { ApiTurn, QueueSource } from './jobs';
 import { ListFeed, useListRead } from './listEvents';
 
-// How often the turns and the ons are read again from a service whose stream
-// does not say when they change (data/listEvents.ts).
+// How often the turns are read again while no stream says when they change
+// (data/listEvents.ts).
 export const POLL_MS = 2000;
+// How often they are read while events say the rest and a turn waits. The
+// service writes no event when what it waits for changes, such as a runner that
+// starts to finish its turns first, or stops.
+export const QUEUE_SLOW_MS = 60_000;
 
 // The turns of the queue, tied together.
 export interface QueueView {
@@ -17,9 +21,8 @@ export interface QueueView {
   ofSession(session: string): ApiTurn[];
   // A listed turn by its id alone (turn ids are unique).
   turnById(turn: string): ApiTurn | undefined;
-  // The ons still waiting; null when the service has no list of them, and
-  // undefined before the first read.
-  ons?: ApiOn[] | null;
+  // The turns have been read once, or failed to be.
+  read?: boolean;
   // The last read's failure, in the API's words; null after a good read.
   error: string | null;
   // Read again now (after a click asked for a turn).
@@ -31,7 +34,7 @@ const when = (t: ApiTurn) => t.asked || t.started;
 const byAsked = (a: ApiTurn, b: ApiTurn) => compareApiTime(when(a), when(b)) || a.id.localeCompare(b.id);
 
 // Builds the view from one read of the list.
-export function queueView(turns: ApiTurn[], error: string | null, refresh: () => void, ons?: ApiOn[] | null): QueueView {
+export function queueView(turns: ApiTurn[], error: string | null, refresh: () => void): QueueView {
   const rows = new Map<string, ApiTurn>();
   const byId = new Map<string, ApiTurn>();
   const sessions = new Map<string, ApiTurn[]>();
@@ -51,19 +54,18 @@ export function queueView(turns: ApiTurn[], error: string | null, refresh: () =>
     turnOf: (session, turn) => rows.get(`${session}/${turn}`),
     ofSession: (s) => sessions.get(s) ?? [],
     turnById: (id) => byId.get(id),
-    ons,
     error,
     refresh,
   };
 }
 
-// The turns and the ons, each read again when the feed says it changed
-// (data/listEvents.ts), and every POLL_MS from a service that does not say.
+// The turns, read again when the feed says they changed (data/listEvents.ts),
+// every POLL_MS while it is polled, and every QUEUE_SLOW_MS while one waits.
 export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueView | undefined {
   const pollMs = src?.pollMs ?? POLL_MS;
   const [turns, setTurns] = useState<ApiTurn[]>([]);
-  const [ons, setOns] = useState<ApiOn[] | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [turnsRead, setTurnsRead] = useState(false);
 
   const readTurns = useMemo(
     () =>
@@ -74,7 +76,9 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
           if (!wanted()) return;
           setTurns(list);
           setError(null);
+          setTurnsRead(true);
         } catch (err) {
+          if (wanted()) setTurnsRead(true);
           // A sign-in that has ended is the connect screen's to say.
           if (wanted() && !isUnauthorized(err)) setError((err as Error).message);
           throw err;
@@ -82,22 +86,8 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
       }),
     [src]
   );
-  // A failed read of the ons keeps the last ones and shows no error.
-  const readOns = useMemo(
-    () =>
-      src &&
-      (async (wanted: () => boolean) => {
-        const list = src.listOns ? await src.listOns() : null;
-        if (wanted()) setOns(list);
-      }),
-    [src]
-  );
-  const turnsNow = useListRead(feed, 'turns', readTurns, pollMs);
-  const onsNow = useListRead(feed, 'ons', readOns, pollMs);
-  const refresh = useCallback(() => {
-    turnsNow();
-    onsNow();
-  }, [turnsNow, onsNow]);
+  const slow = !!feed?.stream && turns.some((t) => t.state === 'submitted');
+  const refresh = useListRead(feed, 'turns', readTurns, pollMs, true, slow ? QUEUE_SLOW_MS : undefined);
 
   // A message given to a running turn as a note never runs: its queued turn is
   // over, even where the read came before control marked it so.
@@ -106,5 +96,5 @@ export function useQueue(src: QueueSource | undefined, feed?: ListFeed): QueueVi
     () => (given?.size ? turns.filter((t) => t.state !== 'submitted' || !t.message || !given.has(t.message)) : turns),
     [turns, given]
   );
-  return useMemo(() => (src ? queueView(queued, error, refresh, ons) : undefined), [src, queued, error, refresh, ons]);
+  return useMemo(() => (src ? { ...queueView(queued, error, refresh), read: turnsRead } : undefined), [src, queued, error, refresh, turnsRead]);
 }

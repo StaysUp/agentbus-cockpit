@@ -26,13 +26,19 @@ export interface ApiOrigin {
   agent?: string;
   // result: the message the delivered work answers (0.6.14).
   reply_to?: string;
+  // automation: the step that asked. result: the run it is of (0.7.6).
+  automation?: string;
+  run?: string;
+  step?: string;
+  // The automation's title, on turns and sessions, never in an event.
+  title?: string;
 }
 
 // A turn's origin as the screens read it; a kind this cockpit does not know is
 // left out.
 export function turnOrigin(o: unknown): TurnOrigin | undefined {
   const a = o as ApiOrigin | undefined;
-  if (!a || typeof a !== 'object' || (a.kind !== 'asked' && a.kind !== 'result')) return undefined;
+  if (!a || typeof a !== 'object' || (a.kind !== 'asked' && a.kind !== 'result' && a.kind !== 'automation')) return undefined;
   return {
     kind: a.kind,
     session: a.session,
@@ -40,12 +46,15 @@ export function turnOrigin(o: unknown): TurnOrigin | undefined {
     turnKind: a.turn_kind ?? a.job_kind,
     agent: a.agent,
     ...(a.reply_to ? { replyTo: a.reply_to } : {}),
+    ...(a.automation ? { automation: a.automation, run: a.run, step: a.step, ...(a.title ? { title: a.title } : {}) } : {}),
   };
 }
 
 // Kinds that belong to the session, not to any turn.
 const SESSION_KINDS = new Set([
   'session.registered',
+  'session.created',
+  'session.renamed',
   'run.started',
   'run.ended',
   'events.dropped',
@@ -162,6 +171,23 @@ export function pairToolCalls(calls: CockpitEvent[], sessionEvents: CockpitEvent
     pairs.push({ requested: call, completed });
   }
   return pairs;
+}
+
+// What was refused of one tool call in the box, from the turn's wall.refused
+// events that name it by tool_id. possible: only the system's words were seen.
+// paths: each refused path once, none when none is known.
+export interface CallRefusal {
+  possible: boolean;
+  paths: string[];
+}
+
+// A refusal with no tool_id, or one that is expected, is no call's: it shows
+// only as its own row in the Events tab.
+export function callRefusal(call: CockpitEvent, events: CockpitEvent[]): CallRefusal | undefined {
+  if (!call.tool_id) return undefined;
+  const of = events.flatMap((e) => (e.kind === 'wall.refused' && e.tool_id === call.tool_id && e.refused && !e.refused.expected ? [e.refused] : []));
+  if (of.length === 0) return undefined;
+  return { possible: of.every((r) => r.unconfirmed), paths: [...new Set(of.flatMap((r) => (r.path ? [r.path] : [])))] };
 }
 
 // One turn's events, oldest first, with its calls paired and its prompt and
@@ -331,6 +357,7 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
       folder: (named?.folder as string) || undefined,
       folderRef: (named?.folder_ref as string) || undefined,
       origin: turnOrigin(named?.origin),
+      retry: (named?.origin as ApiOrigin | undefined)?.kind === 'retry' || undefined,
       state,
       stopped,
       outcome: completed ? (completed.outcome as string) || 'completed' : undefined,
@@ -370,6 +397,9 @@ export function summarizeSession(
   const firstNaming = events.find((e) => NAMING_KINDS.has(e.kind) && typeof e.agent === 'string' && e.agent);
   const firstAgent = (firstNaming?.agent as string) || undefined;
   const firstAgentId = (firstNaming?.agent_id as string) || undefined;
+  // A file has no service to name the session's own agent. Its session.agent
+  // does; one from before that event has the agent its first turn named.
+  const ownId = (events.find((e) => e.kind === 'session.agent')?.agent_id as string) || firstAgentId;
   let folder = (named?.folder as string) || '';
   if (!folder) folder = guessFolder(events);
 
@@ -403,13 +433,14 @@ export function summarizeSession(
   return {
     id: sessionId,
     agent,
+    ...(ownId ? { agent_id: ownId } : {}),
     first_agent: firstAgent,
     ...(firstAgentId ? { first_agent_id: firstAgentId } : {}),
     ...(origin ? { origin } : {}),
     client,
     folder: folder || undefined,
     ...(named?.folder_ref ? { folder_ref: named.folder_ref as string } : {}),
-    title: turns[0]?.prompt || sessionId,
+    title: latestTitle(events, 'session.renamed') || latestTitle(events, 'session.created') || turns[0]?.prompt || sessionId,
     started: first?.time ?? '',
     last: last?.time ?? '',
     open: holds.size > 0,
@@ -418,6 +449,14 @@ export function summarizeSession(
     cost_usd: cost.usd,
     cost_complete: cost.complete && !dropped,
   };
+}
+
+function latestTitle(events: CockpitEvent[], kind: string): string | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.kind === kind && typeof e.title === 'string' && e.title.trim()) return e.title.trim();
+  }
+  return undefined;
 }
 
 // The events that can name a session's agent and folder: a run's turn.started,
@@ -510,7 +549,7 @@ export function callFailed(reply?: CockpitEvent): boolean {
 }
 
 // What a loaded turn says about how it continued, and what went wrong in it.
-// Every field is read defensively: an older service leaves them out, and
+// Every field is read defensively: an older record leaves them out, and
 // `recovered_from` is a failed turn's id and `recovered_reason` its reason.
 export interface TurnNotes {
   // From turn.started: how the session's earlier turns reached this one.

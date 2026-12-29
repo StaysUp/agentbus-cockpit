@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useId, useRef, useState } from 'react';
+import { composing } from '../utils/composing';
 import { CANCEL } from '../words';
 import { Button } from './Controls';
 import { Notice } from './Notice';
@@ -51,16 +52,17 @@ export const Dialog: React.FC<DialogProps> = ({ title, label, onClose, busy = fa
 
   useEffect(() => {
     stack.push(id);
-    // Focus moves in: to a field marked autoFocus, else the first control.
+    // Focus moves in: to a field marked autoFocus, else the first control, else
+    // (still loading) the box itself.
     const el = box.current;
     if (el && !el.contains(document.activeElement)) {
-      (el.querySelector<HTMLElement>('[autofocus], [data-autofocus]') ?? el.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+      (el.querySelector<HTMLElement>('[autofocus], [data-autofocus]') ?? el.querySelector<HTMLElement>(FOCUSABLE) ?? el).focus();
     }
     // On document, so it runs after the dialog's own fields (a Select closes
     // its menu first and marks the key) and before the cockpit's handler on
     // window, which leaves a marked key alone.
     const onKey = (e: KeyboardEvent) => {
-      if (stack[stack.length - 1] !== id) return;
+      if (stack[stack.length - 1] !== id || composing(e)) return;
       if (e.key === 'Escape') {
         if (e.defaultPrevented) return;
         e.preventDefault();
@@ -141,6 +143,25 @@ export const Dialog: React.FC<DialogProps> = ({ title, label, onClose, busy = fa
   );
 };
 
+// The fields of a dialog that makes something: they scroll between its title and
+// its buttons, with a hairline above the buttons while there is more below.
+export const DialogBody: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const end = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    if (!end.current || typeof IntersectionObserver === 'undefined') return;
+    const o = new IntersectionObserver((seen) => setMore(!seen[seen.length - 1].isIntersecting), { root: end.current.parentElement });
+    o.observe(end.current);
+    return () => o.disconnect();
+  }, []);
+  return (
+    <div className={`nd-scroll${more ? ' more' : ''}`}>
+      {children}
+      <div ref={end} className="nd-end" aria-hidden="true" />
+    </div>
+  );
+};
+
 // The dialog's row of actions, at the right: Cancel first, then the dialog's
 // own buttons, so the main action is always the last one on the right.
 // cancel={false} leaves Cancel out; a string names it (only for a dialog whose
@@ -171,17 +192,20 @@ export const DialogActions: React.FC<{ children?: React.ReactNode; cancel?: stri
 // focus, so Enter never removes by accident. onConfirm resolves to nothing
 // when it worked (the dialog closes), or to a refusal to show; a rejection
 // shows its words.
-export const ConfirmDialog: React.FC<{
+export interface ConfirmProps {
   title: string;
   line: React.ReactNode;
-  // A warning above the buttons, such as files not applied yet.
+  // A warning above the buttons, such as an agent with no box.
   warn?: React.ReactNode;
   action: string;
   busyAction: string;
   onConfirm: () => Promise<string | void>;
   onClose: () => void;
   className?: string;
-}> = ({ title, line, warn, action, busyAction, onConfirm, onClose, className }) => {
+  // What the person must know first is still being read: the action waits.
+  wait?: boolean;
+}
+export const ConfirmDialog: React.FC<ConfirmProps> = ({ title, line, warn, action, busyAction, onConfirm, onClose, className, wait }) => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
@@ -209,21 +233,24 @@ export const ConfirmDialog: React.FC<{
   return (
     <Dialog title={title} onClose={onClose} busy={busy} alert className={`confirm${className ? ` ${className}` : ''}`}>
       <div className="nd-note">{line}</div>
-      {warn && (
-        <Notice kind="warn" className="confirm-warn">
-          {warn}
-        </Notice>
-      )}
-      {error && (
-        <Notice kind="error" className="confirm-refused">
-          {error}
-        </Notice>
-      )}
-      <DialogActions cancelFocus>
-        <Button kind="primary" className="confirm-go" onClick={go} disabled={busy}>
-          {busy ? busyAction : action}
-        </Button>
-      </DialogActions>
+      {/* Beside the buttons, which stay in view however long the line is. */}
+      <div className="nd-foot">
+        {warn && (
+          <Notice kind="warn" className="confirm-warn">
+            {warn}
+          </Notice>
+        )}
+        {error && (
+          <Notice kind="error" className="confirm-refused">
+            {error}
+          </Notice>
+        )}
+        <DialogActions cancelFocus>
+          <Button kind="primary" className="confirm-go" onClick={go} disabled={busy || wait}>
+            {busy ? busyAction : action}
+          </Button>
+        </DialogActions>
+      </div>
     </Dialog>
   );
 };

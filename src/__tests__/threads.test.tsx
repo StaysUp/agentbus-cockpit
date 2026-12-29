@@ -28,7 +28,7 @@ function turn(fields: Partial<Turn> = {}): Turn {
     prompt: 'fix the test',
     agent: 'claude',
     agentId: 'ag_builder',
-    state: 'finished',
+    state: 'completed',
     usage: null,
     costUsd: null,
     costComplete: true,
@@ -41,6 +41,7 @@ function session(turns: Turn[], fields: Partial<SessionDetail> = {}): SessionDet
     id: 'p',
     title: 'p',
     agent: 'claude',
+    agent_id: 'ag_builder',
     first_agent_id: 'ag_builder',
     turns: turns.length,
     turnsList: turns,
@@ -87,7 +88,7 @@ describe('1. a session has one agent', () => {
     const onSend = vi.fn(async () => ({ session: 'p', turn: 't_1', state: 'submitted' as const }));
     const r = await render(
       <ConvoColumn
-        session={session([], { first_agent_id: undefined })}
+        session={session([], { agent_id: undefined, first_agent_id: undefined })}
         resumable
         selectedTurn={null}
         onSelectTurn={() => {}}
@@ -140,8 +141,8 @@ describe('3. a delivered answer is a reply card', () => {
     const card = r.container.querySelector('.tb .reply-card')!;
     expect(card).not.toBeNull();
     expect(card.querySelector('.reply-h .t')!.textContent).toBe('from Reviewer · answers review the export button');
-    // The result says "finished": an older service's word, read as A2A's.
-    expect(card.querySelector('.reply-h .d')!.textContent).toBe('completed');
+    // An old result's own word, as it is.
+    expect(card.querySelector('.reply-h .d')!.textContent).toBe('finished');
     expect(card.querySelector('.md-reply')!.textContent).toBe('No findings. Ship it.');
     // Never the person's bubble, and none of AgentBus's prose.
     expect(r.container.querySelectorAll('.bubble.delivered').length).toBe(0);
@@ -170,11 +171,12 @@ describe('3. a delivered answer is a reply card', () => {
     expect(whole.container.querySelector('.reply-card .reply-more')).toBeNull();
   });
 
-  it('an older record, with no reply_to, keeps today’s look', async () => {
+  it('an older record, with no reply_to, keeps the dashed box, with what the result says', async () => {
     const t = turn({ id: 'T2', turnNumber: 2, prompt, origin: { kind: 'result', session: 'c', turn: 't_c1', agent: 'ag_reviewer' } });
     const r = await render(<ConvoColumn session={session([turn(), t])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} />);
     expect(r.container.querySelector('.reply-card')).toBeNull();
-    expect(r.container.querySelector('.bubble.delivered')!.textContent).toContain('This message is from AgentBus');
+    expect(r.container.querySelector('.m-origin')!.textContent).toBe('Result from Reviewer, sent by AgentBus');
+    expect(r.container.querySelector('.bubble.delivered')!.textContent).toMatch(/^the turn you asked for has ended, and this is its result\./);
   });
 });
 
