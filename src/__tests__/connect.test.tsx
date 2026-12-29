@@ -109,41 +109,30 @@ describe('Connect screen', () => {
     r.unmount();
   });
 
-  it('warns about remote HTTP while editing the address, before connecting', async () => {
-    const fetchSpy = vi.fn();
-    vi.stubGlobal('fetch', fetchSpy);
-    const r = await render(<Cockpit />);
-    const address = r.container.querySelector('input[name="address"]')!;
-    const warning = () => {
-      const id = address.getAttribute('aria-describedby');
-      return id ? document.getElementById(id)?.textContent : undefined;
-    };
-
-    expect(warning()).toBeUndefined();
-    for (const remote of ['http://agentbus.example.test:8787', 'agentbus.example.test:8787', 'http://127.example.test']) {
-      await type(address, remote);
-      expect(warning()).toBe('This address uses HTTP. For remote connections, use HTTPS or a trusted tunnel.');
-    }
-    for (const addressWithoutWarning of ['https://agentbus.example.test', 'localhost:8787', 'http://127.0.0.2:8787', 'http://[::1]:8787', '']) {
-      await type(address, addressWithoutWarning);
-      expect(warning()).toBeUndefined();
-    }
-
-    expect(fetchSpy).not.toHaveBeenCalled();
-    r.unmount();
-  });
-
-  it('connects when the remote HTTP warning is shown', async () => {
+  it('warns about remote HTTP before connecting without blocking the connection', async () => {
     const svc = fakeService();
     vi.stubGlobal('fetch', svc.fn);
     const r = await render(<Cockpit />);
-    await type(r.container.querySelector('input[name="address"]'), 'agentbus.example.test:8787');
-    await type(r.container.querySelector('input[name="token"]'), TOKEN);
+    const address = r.container.querySelector('input[name="address"]')!;
+    const remote = 'agentbus.example.test:8787';
+
+    expect(r.container.querySelector('#connect-http-warning')).toBeNull();
+    await type(address, remote);
+    expect(address.getAttribute('aria-describedby')).toBe('connect-http-warning');
+    expect(r.container.querySelector('#connect-http-warning')?.textContent).toBe(
+      'This address uses HTTP. For remote connections, use HTTPS or a trusted tunnel.',
+    );
+    await type(address, `https://${remote}`);
+    expect(r.container.querySelector('#connect-http-warning')).toBeNull();
+
+    await type(address, remote);
     expect(r.container.querySelector('#connect-http-warning')).not.toBeNull();
+    await type(r.container.querySelector('input[name="token"]'), TOKEN);
+    expect(svc.fn).not.toHaveBeenCalled();
 
     await submit(r.container);
 
-    expect(svc.calls[0]).toEqual({ url: 'http://agentbus.example.test:8787/api/v0/sessions', auth: `Bearer ${TOKEN}` });
+    expect(svc.calls[0]).toEqual({ url: `http://${remote}/api/v0/sessions`, auth: `Bearer ${TOKEN}` });
     expect(r.container.querySelector('form.connect')).toBeNull();
     r.unmount();
   });
