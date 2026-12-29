@@ -2290,6 +2290,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       }}
     />
   );
+  // Opens a session in the cockpit from another page: drops any open draft and
+  // moves a narrow screen to its conversation, as a card click does.
+  const openFromPage = (id: string) => {
+    setDraft(null);
+    goPage('cockpit');
+    openSession(id);
+    columns.forward('convo');
+  };
   // The map: the cockpit's frame, the Agents column as always, then the map.
   if (pageShown && page === 'map') {
     return (
@@ -2301,12 +2309,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           archived={showArchived}
           machineName={severalMachines ? nameOfMachine : undefined}
           // A node opens its session in the cockpit, as a card click does.
-          onOpen={(id) => {
-            setDraft(null);
-            goPage('cockpit');
-            openSession(id);
-            columns.forward('convo');
-          }}
+          onOpen={openFromPage}
           // Back to the cockpit, with the session he came from still open
           // (or none).
           onClose={() => goPage('cockpit')}
@@ -2332,10 +2335,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         offered={kinds.keys}
         drafts={lineDrafts.current}
         agents={(id) => savedAgents?.find((a) => a.id === id)?.name}
-        onOpenTurn={(id) => {
-          goPage('cockpit');
-          openSession(id);
-        }}
+        onOpenTurn={openFromPage}
         onOpenAgent={nav.agents && ((id) => goPage('agents', `#${id}`))}
       />
     );
@@ -2350,11 +2350,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         keys={kinds.keys}
         feed={feed}
         titleOf={titleOf}
-        onOpenSession={(id) => {
-          goPage('cockpit');
-          openSession(id);
-          columns.forward('convo');
-        }}
+        onOpenSession={openFromPage}
       />
     );
   }
