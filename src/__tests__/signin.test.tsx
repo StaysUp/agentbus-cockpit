@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @vitest-environment-options {"url":"http://agentbus.example.test:8787"}
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cockpit, resetSignInCode } from '../Cockpit';
 import { CHECK_TIMEOUT_MS, exchangeSignInCode, SIGN_IN_EXPIRED } from '../data/connection';
@@ -142,6 +143,7 @@ describe('Served by agentbus', () => {
     expect(r.container.querySelector('.connect-error')?.textContent).toBe(SIGN_IN_EXPIRED.replace(/`/g, ''));
     expect(r.container.querySelector('.connect-error code')?.textContent).toBe('agentbus open');
     expect((r.container.querySelector('input[name="address"]') as HTMLInputElement).value).toBe(window.location.origin);
+    expect(r.container.querySelector('#connect-http-warning')?.textContent).toContain('This address uses HTTP.');
     expect(r.container.querySelector('.connect-hint')?.textContent).toContain('For a new sign-in link, run agentbus open.');
     expect(sessionStorage.getItem('agentbus.token')).toBeNull();
     r.unmount();

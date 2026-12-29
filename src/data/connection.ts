@@ -120,7 +120,8 @@ export function usesRemoteHttp(address: string): boolean {
   const read = readAddress(address);
   if ('problem' in read || read.url.protocol !== 'http:') return false;
   const host = read.url.hostname;
-  return host !== 'localhost' && host !== 'localhost.' && host !== '[::1]' && !/^127(?:\.\d{1,3}){3}$/.test(host);
+  const localhostName = /(^|\.)localhost\.?$/.test(host);
+  return !localhostName && host !== '[::1]' && !/^127(?:\.\d{1,3}){3}$/.test(host);
 }
 
 export const CHECK_TIMEOUT_MS = 10_000;

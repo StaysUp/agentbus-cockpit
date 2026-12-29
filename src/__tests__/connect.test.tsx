@@ -133,6 +133,21 @@ describe('Connect screen', () => {
     r.unmount();
   });
 
+  it('connects when the remote HTTP warning is shown', async () => {
+    const svc = fakeService();
+    vi.stubGlobal('fetch', svc.fn);
+    const r = await render(<Cockpit />);
+    await type(r.container.querySelector('input[name="address"]'), 'agentbus.example.test:8787');
+    await type(r.container.querySelector('input[name="token"]'), TOKEN);
+    expect(r.container.querySelector('#connect-http-warning')).not.toBeNull();
+
+    await submit(r.container);
+
+    expect(svc.calls[0]).toEqual({ url: 'http://agentbus.example.test:8787/api/v0/sessions', auth: `Bearer ${TOKEN}` });
+    expect(r.container.querySelector('form.connect')).toBeNull();
+    r.unmount();
+  });
+
   it('stores address and token in sessionStorage only, never localStorage or the URL', async () => {
     const svc = fakeService();
     vi.stubGlobal('fetch', svc.fn);

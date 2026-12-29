@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { checkConnection, loadSaved, normalizeAddress, saveConnection } from '../data/connection';
+import { checkConnection, loadSaved, normalizeAddress, saveConnection, usesRemoteHttp } from '../data/connection';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -25,6 +25,23 @@ describe('normalizeAddress', () => {
   it('leaves an empty address empty', () => {
     expect(normalizeAddress('')).toBe('');
     expect(normalizeAddress('  ')).toBe('');
+  });
+});
+
+describe('usesRemoteHttp', () => {
+  it.each([
+    'HTTP://EXAMPLE.COM', 'example.test:8787/agentbus', 'http://127.example.test',
+    'http://agentbus.localhost.example.test', '0.0.0.0:8787', 'http://[::]:8787',
+  ])('warns for %j', (address) => {
+    expect(usesRemoteHttp(address)).toBe(true);
+  });
+
+  it.each([
+    'https://example.test', 'localhost:8787', 'localhost.:8787', 'agentbus.localhost:8787',
+    'http://dev.agentbus.localhost.:8787', 'http://127.1:8787', 'http://[0:0:0:0:0:0:0:1]:8787',
+    '', 'http://', 'http://127.0.0.256:8787', 'ftp://example.test',
+  ])('does not warn for %j', (address) => {
+    expect(usesRemoteHttp(address)).toBe(false);
   });
 });
 
