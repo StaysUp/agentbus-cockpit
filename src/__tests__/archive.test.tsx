@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
-// Archiving a conversation on a service from before 0.7.2 (PATCH archived:
-// true|false, a direct toggle, no confirm: archive is only a view there and
-// removes nothing; lifecycle.test.tsx has the later one) and Export (every
-// event, saved as one .jsonl).
+// Archiving a conversation (PATCH archived: true|false; lifecycle.test.tsx has
+// what it says and removes) and Export (every event, saved as one .jsonl).
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { ARCHIVE_RUNNING } from '../components/ConvoColumn';
+import { ConvoColumn } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
+import { createEmptyUsage } from '../data/turns';
+import { SessionDetail } from '../types';
 import { recordFileName, recordText } from '../data/exportRecord';
 import { click, ev, flush, liveReplay, render, untilPopstate } from './helpers';
 
@@ -35,32 +35,29 @@ afterEach(() => {
 });
 
 describe('Archive', () => {
-  it('archives on one click, no confirm; the button becomes Unarchive and the box still takes input', async () => {
+  it('asks once, then the button becomes Unarchive and the box still takes input', async () => {
     let stored = false;
     const archiveSession = vi.fn(async (_id: string, on: boolean) => {
       stored = on;
-      return 'ok' as const;
     });
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal('confirm', confirm);
     const base = liveReplay(finished);
     const getSessions = async () => (await base.source.getSessions()).map((s) => ({ ...s, archived: stored || undefined }));
     const { r } = await open({ archiveSession, getSessions });
     const btn = archiveBtn(r)!;
     expect(btn.textContent).toBe('Archive');
-    // Archive is only a view, so it adds no lock: the input's state is whatever
+    // Archive adds no lock: the input's state is whatever
     // it was before (here, governed by resumable), unchanged by archiving.
     const inputDisabledBefore = (r.container.querySelector('#input') as HTMLTextAreaElement).disabled;
     await click(btn);
     await flush();
-    // No dialog of either kind: archive is a direct, reversible toggle.
-    expect(confirm).not.toHaveBeenCalled();
-    expect(document.querySelector('.close-ask')).toBeNull();
+    expect(archiveSession).not.toHaveBeenCalled();
+    await click(r.container.querySelector('.archive-ask .confirm-go'));
+    await flush();
     expect(archiveSession).toHaveBeenCalledWith('c1', true);
-    // The convo stays usable (archive is only a view): the button now unarchives.
+    // The convo stays usable: the button now unarchives.
     expect(archiveBtn(r)!.textContent).toBe('Unarchive');
     expect((r.container.querySelector('#input') as HTMLTextAreaElement).disabled).toBe(inputDisabledBefore);
-    // Unarchive sends archived:false.
+    // Unarchive sends archived:false, and asks nothing.
     await click(archiveBtn(r)!);
     await flush();
     expect(archiveSession).toHaveBeenCalledWith('c1', false);
@@ -68,23 +65,13 @@ describe('Archive', () => {
     r.unmount();
   });
 
-  it('a session with no turn finished yet (409) says so inline, and stays as it was', async () => {
-    const archiveSession = vi.fn(async () => 'running' as const);
-    const { r } = await open({ archiveSession });
+  it('a refused Unarchive shows the API words inline', async () => {
+    const session = { id: 'c1', title: 'c1', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage() } as unknown as SessionDetail;
+    const refuse = async () => Promise.reject(new Error('this key may not archive'));
+    const r = await render(<ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} archived onArchiveSession={refuse} />);
     await click(archiveBtn(r)!);
     await flush();
-    expect(r.container.querySelector('#c-head .c-act-error')!.textContent).toBe(ARCHIVE_RUNNING);
-    // Not archived: still offers Archive.
-    expect(archiveBtn(r)!.textContent).toBe('Archive');
-    r.unmount();
-  });
-
-  it('a refusal shows the API words inline', async () => {
-    const archiveSession = vi.fn(async () => Promise.reject(new Error('only the main token archives a session')));
-    const { r } = await open({ archiveSession });
-    await click(archiveBtn(r)!);
-    await flush();
-    expect(r.container.querySelector('#c-head .c-act-error')!.textContent).toBe('only the main token archives a session');
+    expect(r.container.querySelector('#c-head .c-act-error')!.textContent).toBe('this key may not archive');
     r.unmount();
   });
 
@@ -258,23 +245,21 @@ describe('Export', () => {
 });
 
 describe('The live source', () => {
-  it('archives with PATCH archived: true, un-archives with false, and takes a 409 as not-yet-finished', async () => {
+  it('archives with PATCH archived: true and un-archives with false', async () => {
     const calls: string[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
         calls.push(`${init?.method ?? 'GET'} ${url} ${init?.body ?? ''}`);
-        if (url.endsWith('/busy')) return new Response('{"error":"this session has not finished a turn"}', { status: 409 });
         if (url.endsWith('/no')) return new Response('{"error":"only the main token archives a session"}', { status: 403 });
         return new Response('{"id":"c1"}', { status: 200 });
       })
     );
     const src = new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 'tok' });
-    expect(await src.archiveSession('c1', true)).toBe('ok');
-    expect(await src.archiveSession('busy', true)).toBe('running');
+    await src.archiveSession('c1', true);
     await expect(src.archiveSession('no', false)).rejects.toThrow('only the main token archives a session');
     expect(calls[0]).toBe('PATCH http://cockpit.test/api/v0/sessions/c1 {"archived":true}');
-    expect(calls[2]).toBe('PATCH http://cockpit.test/api/v0/sessions/no {"archived":false}');
+    expect(calls[1]).toBe('PATCH http://cockpit.test/api/v0/sessions/no {"archived":false}');
   });
 
   it('pages the events 1000 at a time by store and next_after, and starts over once on 409', async () => {

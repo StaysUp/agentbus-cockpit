@@ -32,7 +32,7 @@ const DIRECT_REVIEWER: AgentPackage = { ...REVIEWER, spec: { ...REVIEWER.spec, m
 const PACKAGES = [REVIEWER, NOTES];
 
 const ROOT: ApiKey = { id: 'key_00000000000000aa', name: 'first key', policy: {}, version: 1, inherits: [] };
-const KEYS = { offered: async () => true, list: async () => [ROOT], me: async () => ROOT, create: vi.fn(), update: vi.fn(), made: vi.fn(), revoke: vi.fn() } as unknown as ApiKeysApi;
+const KEYS = { list: async () => [ROOT], me: async () => ROOT, create: vi.fn(), update: vi.fn(), made: vi.fn(), revoke: vi.fn() } as unknown as ApiKeysApi;
 
 afterEach(() => {
   unmountAll();
@@ -147,7 +147,7 @@ describe('the help', () => {
     const said = [...document.querySelectorAll('.agent-form [title]')].map((x) => title(x)!);
     expect(new Set(said).size).toBe(said.length);
     for (const t of said) expect(document.querySelector('.agent-form')!.textContent).not.toContain(t);
-    expect(q('.act-info, .ad-set .nd-note, .ad-set .form-warn, .ad-set .form-error')).toBeNull();
+    expect([...document.querySelectorAll('.act-info, .ad-set .nd-note, .ad-set .form-warn, .ad-set .form-error')]).toEqual([]);
   });
 
   it('is all in the description of its control, for a screen reader', async () => {
@@ -172,14 +172,14 @@ describe('the help', () => {
 
 describe('Setup', () => {
   it.each([undefined, { id: 'a_1', name: 'Rex', harness: 'claude', access: 'subscription', mode: 'direct' } as SavedAgent])(
-    'holds the box and the home, in that order, between Description and the key: %#',
+    'holds where it works, the box and the home, in that order, between Description and the key: %#',
     async (edit) => {
       await form(edit && { edit: { ...edit, key_id: ROOT.id } });
       const setup = q('[role="group"][aria-label="Setup"]')!;
       expect(setup.previousElementSibling!.querySelector('[name="description"]')).not.toBeNull();
       expect(setup.nextElementSibling!.classList).toContain('agent-key');
       expect([...setup.children].map((x) => x.querySelector('[role="radiogroup"], [role="switch"], .ad-fixed')?.textContent ?? x.textContent)).toEqual([
-        'Setup', 'Runs in a box', edit ? 'Mine' : "MineThe agent's own",
+        'Setup', 'It works in the folder itself, so its edits land there at once.', 'Runs in a box', edit ? 'Mine' : "MineThe agent's own",
       ]);
     },
   );
@@ -415,7 +415,7 @@ describe("the key's lines", () => {
         at = '.agent-key';
       } else {
         window.history.replaceState(null, '', '/keys');
-        await render(<ApiKeysPage api={KEYS} offered nav={{}} />);
+        await render(<ApiKeysPage api={KEYS} nav={{}} />);
         await flushTurns(3);
         await click(document.querySelector('[data-key] .act-edit'));
         at = '.key-edit';

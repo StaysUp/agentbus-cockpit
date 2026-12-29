@@ -335,17 +335,4 @@ describe('The turn queue on the one API', () => {
     expect(sessionStorage.getItem('agentbus.jobs.address')).toBeNull();
     r.unmount();
   });
-
-  it('a service with no turn queue still connects, without the queue', async () => {
-    const svc = fakeService();
-    vi.stubGlobal('fetch', svc.fn);
-    const r = await render(<Cockpit />);
-    await type(r.container.querySelector('input[name="token"]'), TOKEN);
-    await submit(r.container);
-    expect(r.container.querySelector('form.connect')).toBeNull();
-    // One probe of GET /api/v0/turns, answered 404, and no more reads of it.
-    expect(svc.calls.filter((c) => c.url.endsWith('/api/v0/turns?limit=1')).length).toBe(1);
-    expect(svc.calls.filter((c) => c.url.includes('/api/v0/turns?limit=200')).length).toBe(0);
-    r.unmount();
-  });
 });

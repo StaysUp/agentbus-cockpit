@@ -67,13 +67,12 @@ describe('whether the key lists every session', () => {
 
   it('asks of the keys above too, and an unread one is a no', async () => {
     const key = (id: string, policy: KeyPolicy, inherits?: string[]) => ({ id, name: id, policy, inherits }) as ApiKey;
-    const api = (me: ApiKey, list: () => Promise<ApiKey[]>, offered = true) => ({ offered: async () => offered, me: async () => me, list });
+    const api = (me: ApiKey, list: () => Promise<ApiKey[]>) => ({ me: async () => me, list });
     const me = key('me', {}, ['up']);
     expect(await listsEverySession(api(me, async () => [key('up', {})]))).toBe(true);
     expect(await listsEverySession(api(me, async () => [key('up', { forbid: [{ action: 'read' }] })]))).toBe(false);
     expect(await listsEverySession(api(me, async () => []))).toBe(false);
     expect(await listsEverySession(api(me, async () => Promise.reject(new Error('no'))))).toBe(false);
-    expect(await listsEverySession(api(me, async () => [], false))).toBe(true);
   });
 });
 
@@ -122,19 +121,17 @@ describe('the archive on screen', () => {
   ];
 
   const OPENER: Record<string, string> = { a: 'p', b: 'a' };
-  const ok = async () => 'ok' as const;
+  const ok = async () => {};
   // stored: the archived sessions, as the service's list says them.
   async function open(archiveSession: DataSource['archiveSession'], extra: Partial<DataSource> = {}) {
     const stored = new Set<string>();
     const getSessions = vi.fn(async () => (await lr.replay().getSessions()).map((s) => ({ ...s, opened_by: OPENER[s.id], archived: stored.has(s.id) || undefined })));
     const lr: ReturnType<typeof liveReplay> = liveReplay(events, {
       getSessions,
-      archiveRemoves: async () => true,
       ...extra,
       archiveSession: async (id, on) => {
-        const r = await archiveSession!(id, on);
-        if (r === 'ok') for (const x of on && id === 'p' ? ['p', 'a', 'b'] : [id]) on ? stored.add(x) : stored.delete(x);
-        return r;
+        await archiveSession!(id, on);
+        for (const x of on && id === 'p' ? ['p', 'a', 'b'] : [id]) on ? stored.add(x) : stored.delete(x);
       },
     });
     const subscribe = lr.source.subscribe!;
@@ -155,8 +152,8 @@ describe('the archive on screen', () => {
   };
 
   it('says how many go, and hides their rows at once, before the save answers', async () => {
-    let answer!: (r: 'ok') => void;
-    const s = await open(vi.fn(() => new Promise<'ok'>((ok) => (answer = ok))));
+    let answer!: () => void;
+    const s = await open(vi.fn(() => new Promise<void>((ok) => (answer = ok))));
     await click(s.btn());
     await flush();
     expect(s.ask()!.querySelector('.goes-with')!.textContent).toBe('2 sessions it opened go with it.');
@@ -165,7 +162,7 @@ describe('the archive on screen', () => {
     expect(s.card('q')).not.toBeNull();
     // The confirm still says what it asked.
     expect(s.ask()!.querySelector('.goes-with')!.textContent).toBe('2 sessions it opened go with it.');
-    await act(async () => answer('ok'));
+    await act(async () => answer());
     await flush();
     expect(s.ask()).toBeNull();
     expect(s.card('p')).toBeNull();
@@ -174,7 +171,7 @@ describe('the archive on screen', () => {
 
   it('a refused archive brings every row back, with the API’s words', async () => {
     let refuse!: (e: Error) => void;
-    const s = await open(vi.fn(() => new Promise<'ok'>((_, no) => (refuse = no))));
+    const s = await open(vi.fn(() => new Promise<void>((_, no) => (refuse = no))));
     await click(s.btn());
     await flush();
     await click(s.ask()!.querySelector('.confirm-go'));
@@ -188,7 +185,7 @@ describe('the archive on screen', () => {
   });
 
   it('bringing it back brings back that one: the next archive takes none', async () => {
-    const archiveSession = vi.fn(async () => 'ok' as const);
+    const archiveSession = vi.fn(async (_id: string, _on: boolean) => {});
     const s = await open(archiveSession);
     await click(s.btn());
     await flush();
@@ -212,8 +209,8 @@ describe('the archive on screen', () => {
   });
 
   it('a session brought back while the save is slow is not hidden by the late answer', async () => {
-    let answer!: (r: 'ok') => void;
-    const s = await open(() => new Promise<'ok'>((done) => (answer = done)));
+    let answer!: () => void;
+    const s = await open(() => new Promise<void>((done) => (answer = done)));
     await click(s.btn());
     await flush();
     await click(s.ask()!.querySelector('.confirm-go'));
@@ -222,7 +219,7 @@ describe('the archive on screen', () => {
     expect(s.card('p')).not.toBeNull();
     const reads = s.getSessions.mock.calls.length;
     s.getSessions.mockImplementation(async () => (await s.replay().getSessions()).map((x) => ({ ...x, opened_by: OPENER[x.id], archived: x.id === 'a' || undefined })));
-    await act(async () => answer('ok'));
+    await act(async () => answer());
     await until(() => s.getSessions.mock.calls.length > reads, 'the list read after the save');
     await flush();
     expect(s.card('p')).not.toBeNull();
@@ -237,7 +234,7 @@ describe('the archive on screen', () => {
   it('names no number when the key may not list every session', async () => {
     const key = { id: 'me', name: 'me', policy: { forbid: [{ action: 'read', on: 'Session::x' }] } } as ApiKey;
     const no = async () => Promise.reject(new Error('no'));
-    const s = await open(vi.fn(), { takesKeyPolicy: async () => true, listApiKeys: async () => [], ownApiKey: async () => key, createApiKey: no, updateApiKey: no, apiKeyMade: no, revokeApiKey: no, listKeySignIns: no, endKeySignIn: no } as Partial<DataSource>);
+    const s = await open(vi.fn(), { listApiKeys: async () => [], ownApiKey: async () => key, createApiKey: no, updateApiKey: no, apiKeyMade: no, revokeApiKey: no, listKeySignIns: no, endKeySignIn: no } as Partial<DataSource>);
     await click(s.btn());
     await flush();
     expect(s.ask()!.querySelector('.goes-with')!.textContent).toBe('Any open session it opened goes with it.');

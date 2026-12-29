@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConvoColumn, Pending, QUEUED_POLL_MS } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { createEmptyUsage, turnDetail } from '../data/turns';
-import { MessageState, noteBytes, STEER_API, steerOf, takesSteer } from '../data/steer';
+import { MessageState, noteBytes, steerOf } from '../data/steer';
 import { SavedAgent, SessionDetail, Started, Turn } from '../types';
 import { click, ev, render } from './helpers';
 
@@ -62,7 +62,6 @@ function column(turns: Turn[], send: () => Promise<Started>, getMessage?: (s: st
       onSelectTurn={onSelect}
       agents={AGENTS}
       onSend={send}
-      steers
       getMessage={getMessage}
       pending={pending}
       onPending={(u) => {
@@ -92,25 +91,24 @@ describe('steer', () => {
 
   it('the button says Send where the message goes to the working turn, Queue where it waits', async () => {
     const working = [turn(1), turn(2, { state: 'working' })];
-    const at = async (turns: Turn[], steers: boolean, text: string) => {
-      const r = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers={steers} />);
+    const at = async (turns: Turn[], text: string) => {
+      const r = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} />);
       await type(r.container, text);
       const label = goLabel(r.container);
       r.unmount();
       return label;
     };
-    expect(await at(working, true, 'also check the tests')).toBe('Send');
-    expect(await at(working, true, '!ls')).toBe('Queue');
-    expect(await at(working, false, 'also check the tests')).toBe('Queue');
-    expect(await at([turn(1), turn(2, { state: 'working', agent: 'shell', agentId: undefined })], true, 'next')).toBe('Queue');
-    expect(await at([turn(1)], true, 'next')).toBe('Send');
+    expect(await at(working, 'also check the tests')).toBe('Send');
+    expect(await at(working, '!ls')).toBe('Queue');
+    expect(await at([turn(1), turn(2, { state: 'working', agent: 'shell', agentId: undefined })], 'next')).toBe('Queue');
+    expect(await at([turn(1)], 'next')).toBe('Send');
   });
 
   it('a message too long for a note, or for another agent, queues', () => {
     const running = { agent: 'claude', agentId: 'claude' };
-    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: 'x'.repeat(2048) }).steer).toBe(true);
-    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: 'x'.repeat(2049) }).steer).toBe(false);
-    expect(steerOf({ steers: true, running, agent: 'a_rev', command: false, text: 'hi' }).steer).toBe(false);
+    expect(steerOf({ running, agent: 'claude', command: false, text: 'x'.repeat(2048) }).steer).toBe(true);
+    expect(steerOf({ running, agent: 'claude', command: false, text: 'x'.repeat(2049) }).steer).toBe(false);
+    expect(steerOf({ running, agent: 'a_rev', command: false, text: 'hi' }).steer).toBe(false);
   });
 
   it('the space around a message does not count toward a note, as the service trims it first', async () => {
@@ -118,10 +116,10 @@ describe('steer', () => {
     // so 2048 bytes and the newline a paste leaves after them make a note.
     const running = { agent: 'claude', agentId: 'claude' };
     const text = `${'x'.repeat(2048)}\n`;
-    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text }).steer).toBe(true);
-    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `  ${'x'.repeat(2048)}  \n\n` }).steer).toBe(true);
-    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `${'x'.repeat(2049)}\n` }).steer).toBe(false);
-    const r = await render(<ConvoColumn session={session([turn(1), turn(2, { state: 'working' })])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers />);
+    expect(steerOf({ running, agent: 'claude', command: false, text }).steer).toBe(true);
+    expect(steerOf({ running, agent: 'claude', command: false, text: `  ${'x'.repeat(2048)}  \n\n` }).steer).toBe(true);
+    expect(steerOf({ running, agent: 'claude', command: false, text: `${'x'.repeat(2049)}\n` }).steer).toBe(false);
+    const r = await render(<ConvoColumn session={session([turn(1), turn(2, { state: 'working' })])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} />);
     await type(r.container, text);
     expect(goLabel(r.container)).toBe('Send');
     expect(whyLine(r.container)).toBeNull();
@@ -135,25 +133,21 @@ describe('steer', () => {
     const running = { agent: 'claude', agentId: 'claude' };
     const x = 'x'.repeat(2048);
     expect(noteBytes(`\uFEFF${x}`)).toBe(2051);
-    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `\uFEFF${x}` }).steer).toBe(false);
+    expect(steerOf({ running, agent: 'claude', command: false, text: `\uFEFF${x}` }).steer).toBe(false);
     expect(noteBytes(`\u0085${x}\u0085`)).toBe(2048);
-    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: `\u0085${x}\u0085` }).steer).toBe(true);
+    expect(steerOf({ running, agent: 'claude', command: false, text: `\u0085${x}\u0085` }).steer).toBe(true);
     expect(noteBytes(`\u00a0\u3000\t${x}\u2028\r\n`)).toBe(2048);
     expect(noteBytes(`a \u00a0b`)).toBe(5);
   });
 
-  it('a busy agy turn takes no note: the box queues and says why in one line, only on a service that steers', async () => {
+  it('a busy agy turn takes no note: the box queues and says why in one line', async () => {
     const turns = [turn(1, { agent: 'agy', agentId: 'agy' }), turn(2, { state: 'working', agent: 'agy', agentId: 'agy' })];
-    const r = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers />);
+    const r = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} />);
     expect(whyLine(r.container)).toBeNull();
     await type(r.container, 'also check the tests');
     expect(goLabel(r.container)).toBe('Queue');
     expect(whyLine(r.container)).toBe('Antigravity takes no message mid-turn, so this one runs after the turn.');
     r.unmount();
-    const old = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers={false} />);
-    await type(old.container, 'also check the tests');
-    expect(whyLine(old.container)).toBeNull();
-    old.unmount();
   });
 
   it('a message offered to the working turn shows as the person’s message, marked sent to the running turn', async () => {
@@ -201,8 +195,7 @@ describe('steer', () => {
         selectedTurn={null}
         onSelectTurn={vi.fn()}
         agents={AGENTS}
-        steers
-        pending={pending}
+          pending={pending}
         onPending={(u) => {
           pending = u(pending);
         }}
@@ -245,13 +238,12 @@ describe('steer', () => {
     r2.unmount();
   });
 
-  it('the live source reads the send answer, the message route, and whether the service steers', async () => {
+  it('the live source reads the send answer and the message route', async () => {
     const urls: string[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
         urls.push(url);
-        if (url.includes('/openapi.json')) return new Response(JSON.stringify({ paths: { '/api/v0/turns': {}, '/api/v0/sessions/{id}/messages/{message}': {} } }));
         if (url.includes('/messages/')) return new Response(JSON.stringify({ id: 'm_abc', session: 's', state: 'delivered', delivered_to: 'T2', steer: 'offered' }));
         return new Response(JSON.stringify({ session: 's', turn: 'T3', state: 'pending', message: 'm_abc', steer: 'offered' }), { status: 202 });
       })
@@ -260,9 +252,6 @@ describe('steer', () => {
     expect((await src.sendMessage('s', { prompt: 'hi' })).sent).toEqual({ message: 'm_abc', steer: 'offered', pending: true });
     expect(await src.getMessage('s', 'm_abc')).toEqual({ state: 'delivered', deliveredTo: 'T2' });
     expect(urls[1]).toBe('http://x/api/v0/sessions/s/messages/m_abc');
-    expect(await src.steers()).toBe(true);
-    expect(takesSteer({ paths: { '/api/v0/turns/{id}': {} } })).toBe(false);
-    expect(STEER_API.messageRoute.test('/api/v0/sessions/{id}/messages/{message}')).toBe(true);
   });
 
   it('a steer note in a turn shows with its sender and message id', async () => {

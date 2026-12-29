@@ -316,7 +316,7 @@ describe('LiveDataSource.stopTurn', () => {
   it('reads stopped from the turn list', async () => {
     const turn = {
       id: 'T1', session: 's1', agent: 'codex', folder: '/w', prompt: 'p', started_seq: 1,
-      started: '2026-11-07T09:00:00Z', ended: '2026-11-07T09:00:05Z', state: 'stopped', stopped: true,
+      started: '2026-11-07T09:00:00Z', ended: '2026-11-07T09:00:05Z', state: 'canceled', stopped: true,
       exit_code: 143, usage: null, cost_usd: 0, cost_complete: true,
     };
     vi.stubGlobal('fetch', vi.fn(async () => json({ store: 'st', seq: 2, turns: [turn], next_before: null })));

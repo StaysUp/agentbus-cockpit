@@ -1,6 +1,6 @@
 :root, .modal-back, .bus-card {
   /* Calm navy, one warm orange (agentbus-notes/plans/DESIGN_cockpit_theme.md).
-     Navy is the structure; orange is the moment: Apply, a running agent, a
+     Navy is the structure; orange is the moment: a running agent, a
      selected choice. Dark values are in the block after this one. */
   color-scheme: light;
   /* Surfaces: three colours. Navy (--side) for the sidebar, one page grey

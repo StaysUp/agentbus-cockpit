@@ -18,7 +18,6 @@ import {
   Copy,
   Cpu,
   ExternalLink,
-  FileDiff,
   Folder,
   Info,
   LayoutGrid,
@@ -39,7 +38,6 @@ import {
   Plug,
   Plus,
   Server,
-  ShieldCheck,
   Trash2,
   Unplug,
   Workflow,
@@ -104,17 +102,12 @@ export const TickIcon: React.FC = () => <Check size={13} strokeWidth={2.5} aria-
 
 export const CloseIcon: React.FC = () => <X size={16} strokeWidth={2.2} aria-hidden="true" />;
 
-// ShieldIcon marks a session that runs in a copy of the folder.
-export const ShieldIcon: React.FC = () => <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />;
-
 // LockIcon marks an archived session, hidden from the list.
 export const LockIcon: React.FC = () => <Lock size={14} strokeWidth={1.8} aria-hidden="true" />;
 
 // OldIcon marks a session with no activity for a long time (data/oldSession.ts).
 export const OldIcon: React.FC = () => <Clock size={13} strokeWidth={1.8} aria-hidden="true" />;
 
-// UnappliedIcon marks a workspace with changes not applied to the folder yet.
-export const UnappliedIcon: React.FC = () => <FileDiff size={13} strokeWidth={1.8} aria-hidden="true" />;
 
 // MapIcon opens the map: the whole tree of asks, on its own page.
 export const MapIcon: React.FC = () => <Network size={14} strokeWidth={1.8} aria-hidden="true" />;
@@ -127,7 +120,7 @@ export const KeysNavIcon = KeyRound;
 export const PackagesNavIcon = Package;
 export const FeedbackNavIcon = MessageSquare;
 
-export const CopyButton: React.FC<{ text: string; copiedLabel?: string }> = ({ text, copiedLabel }) => {
+export const CopyButton: React.FC<{ text: string; label?: string; copiedLabel?: string }> = ({ text, label, copiedLabel }) => {
   const [copied, setCopied] = React.useState(false);
 
   const handleCopy = (e: React.MouseEvent) => {
@@ -142,16 +135,13 @@ export const CopyButton: React.FC<{ text: string; copiedLabel?: string }> = ({ t
       type="button"
       className="copy"
       onClick={handleCopy}
-      title={copied ? (copiedLabel ?? 'Copied!') : 'Copy to clipboard'}
-      aria-label={copied ? (copiedLabel ?? 'Copied') : 'Copy'}
+      title={copied ? (copiedLabel ?? 'Copied!') : (label ?? 'Copy to clipboard')}
+      aria-label={copied ? (copiedLabel ?? 'Copied') : (label ?? 'Copy')}
     >
       {copied ? (copiedLabel ? <span className="copy-ok">{copiedLabel}</span> : <TickIcon />) : <CopyIcon />}
     </button>
   );
 };
-
-// What a copy session's shield says on hover.
-export const COPY_TIP = 'Copy: its edits land in a copy of the folder; apply them when ready';
 
 type Glyph = React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: 'true' }>;
 

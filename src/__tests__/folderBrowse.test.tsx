@@ -218,7 +218,7 @@ describe('Choose a folder', () => {
   });
 
   it('opens at the folder already in the field, on the machine the dialog targets', async () => {
-    const machines = [{ id: 'run_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo];
+    const machines = [{ id: 'con_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo];
     const { browse: b } = await open({ machines });
     await type(field(), '/w/app');
     await browse();
@@ -441,7 +441,7 @@ describe('Choose a folder', () => {
     expect(browseFn).toHaveBeenCalledWith(undefined, undefined);
     // The machines load while the picker is open, and the dialog takes one.
     await act(async () => {
-      r.root.render(dialog([{ id: 'run_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo]));
+      r.root.render(dialog([{ id: 'con_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo]));
     });
     await flush();
     expect(picker()).toBeNull();

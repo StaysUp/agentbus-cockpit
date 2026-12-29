@@ -7,7 +7,7 @@ import { MapPage } from '../components/MapPage';
 import { RightPanel } from '../components/RightPanel';
 import { ApiTurn, TurnsClient } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
-import { machineName, manyMachines, saysMachine } from '../data/machines';
+import { machineName, manyMachines } from '../data/machines';
 import { workTree } from '../data/tree';
 import { createEmptyUsage } from '../data/turns';
 import { RunnerInfo, SessionSummary, Turn } from '../types';
@@ -70,15 +70,9 @@ describe('a machine’s name', () => {
     expect(manyMachines([TWO[0]], new Set([MAC]))).toBe(false);
     expect(manyMachines([TWO[0]], new Set([MAC, GONE]))).toBe(true);
     expect(manyMachines([], new Set([MAC, BOX]))).toBe(true);
-    expect(manyMachines([TWO[0], machine('run_c', 'old', { role: 'connector' })], none)).toBe(false);
     expect(manyMachines(undefined, new Set([MAC, BOX]))).toBe(true);
     expect(manyMachines(undefined, new Set([MAC]))).toBe(false);
   });
-});
-
-it('whether turns name their machine is in the service’s description', () => {
-  const says = (properties: object) => saysMachine({ components: { schemas: { Turn: { properties } } } });
-  expect([says({ id: {}, machine: {} }), says({ id: {} }), saysMachine(undefined)]).toEqual([true, false, false]);
 });
 
 describe('the turn’s details', () => {
@@ -105,8 +99,8 @@ describe('the turn’s details', () => {
 });
 
 describe('Machines, Turns', () => {
-  const cells = async (turns: ApiTurn[], saysMachine = true) => {
-    const r = await render(<MachinesView runners={TWO} error={null} queue={{ turns, error: null, saysMachine }} />);
+  const cells = async (turns: ApiTurn[]) => {
+    const r = await render(<MachinesView runners={TWO} error={null} queue={{ turns, error: null }} />);
     const heads = [...r.container.querySelectorAll('table.rn-queue')].map((t) => [...t.querySelectorAll('th')].map((h) => h.textContent));
     return { heads, at: (id: string) => r.container.querySelector(`[data-turn="${id}"] .rn-where`)!.textContent };
   };
@@ -128,10 +122,6 @@ describe('Machines, Turns', () => {
 
   it('the first turn ever, waiting, says so too', async () => {
     expect((await cells([turn('q1', 'a', { state: 'submitted' })])).at('q1')).toBe('not decided yet');
-  });
-
-  it('claims nothing for a service that never says the machine', async () => {
-    expect((await cells([turn('q1', 'a', { state: 'submitted' })], false)).at('q1')).toBe('—');
   });
 });
 

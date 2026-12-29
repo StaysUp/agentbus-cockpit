@@ -29,7 +29,7 @@ afterEach(() => {
 const AGENTS: SavedAgent[] = [
   { id: 'a_cto', name: 'CTO', harness: 'claude', access: 'subscription', mode: 'direct', description: 'Plans the work and asks the others' },
   { id: 'a_b', name: 'Builder', harness: 'claude', access: 'subscription', model: 'opus', mode: 'copy', description: 'Writes the code' },
-  { id: 'a_r', name: 'Reviewer', harness: 'codex', access: 'subscription', mode: 'sandbox' as never },
+  { id: 'a_r', name: 'Reviewer', harness: 'codex', access: 'subscription', mode: 'copy' },
   { id: 'a_old', name: 'Old', harness: 'claude', access: 'subscription' },
 ];
 
@@ -49,7 +49,7 @@ describe('1. the Agents column: mode in words, role on hover', () => {
     expect(line('a_cto').getAttribute('title')).toBe('Plans the work and asks the others');
     expect(line('a_b').textContent).toMatch(/^Copy · /);
     expect(line('a_r').textContent).toMatch(/^Copy · /);
-    // A service that keeps no mode: none is said.
+    // An agent with no mode: none is said.
     expect(line('a_old').textContent).not.toMatch(/Copy|Direct/);
     expect(line('a_b').textContent).not.toContain('Writes the code');
   });
@@ -191,7 +191,7 @@ describe('6. Stop and Send while a turn runs', () => {
 
   it('the box holds only Send while a turn runs; Stop is at the right end of the turn\'s status line, the Waiting on row\'s control', async () => {
     const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={async () => {}} live={{ turn: 'T2', events: [] }} steers />
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={async () => {}} live={{ turn: 'T2', events: [] }} />
     );
     expect(boxButtons(r.container).map((x) => x.textContent)).toEqual(['Send']);
     await type(r.container, 'also check the tests');
@@ -209,7 +209,7 @@ describe('6. Stop and Send while a turn runs', () => {
     const onStop = vi.fn(async () => {});
     const onSelectTurn = vi.fn();
     const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={onSelectTurn} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: [] }} steers />
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={onSelectTurn} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: [] }} />
     );
     await click(lineStop(r.container));
     expect(onStop).toHaveBeenCalledTimes(1);
@@ -220,7 +220,7 @@ describe('6. Stop and Send while a turn runs', () => {
   it('with no live line yet, Stop sits by the turn\'s foot state, still never in the box', async () => {
     const onStop = vi.fn(async () => {});
     const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} steers />
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} />
     );
     expect(boxButtons(r.container).map((x) => x.textContent)).toEqual(['Send']);
     const stop = r.container.querySelector('#convo .tb .tb-foot .wait-stop-slot button.wait-stop')!;
@@ -233,7 +233,7 @@ describe('6. Stop and Send while a turn runs', () => {
     const onStop = vi.fn(async () => {});
     const onSend = vi.fn(async () => undefined);
     const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={onSend} onStop={onStop} live={{ turn: 'T2', events: [] }} steers />
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={onSend} onStop={onStop} live={{ turn: 'T2', events: [] }} />
     );
     await type(r.container, 'also check the tests');
     const send = boxButtons(r.container).at(-1)!;
@@ -295,7 +295,7 @@ describe('Stop on the running turn, whatever its status line says', () => {
       if (c.live) expect(liveStatus(c.events, Date.parse(at(30)), 'claude').state).toBe(c.live);
       const onStop = vi.fn(async () => {});
       const r = await render(
-        <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: c.events }} steers />
+        <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} onStop={onStop} live={{ turn: 'T2', events: c.events }} />
       );
       const stops = [...r.container.querySelectorAll<HTMLButtonElement>('.wait-stop')];
       expect(stops.map((b) => b.textContent)).toEqual(['Stop']);

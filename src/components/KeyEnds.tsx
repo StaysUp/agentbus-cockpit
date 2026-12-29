@@ -48,10 +48,9 @@ export const EndKeyDialog: React.FC<
 
 const count = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`;
 
-// What ends with key id, each thing once, and the turns that go on. A service
-// before 0.7.6 does not name the automations: then nothing is said of them.
+// What ends with key id, each thing once, and the turns that go on.
 const KeyEnds: React.FC<{ id: string; of: KeyMade; agent?: boolean; onOpenTurn?: (session: string) => void }> = ({ id, of: { ends, goes_on }, agent, onOpenTurn }) => {
-  const names = ends.automations ?? [];
+  const names = ends.automations;
   // What starts an automation named here goes with it.
   const ons = ends.ons.filter((on) => !on.automation || !names.includes(on.automation));
   const others = [

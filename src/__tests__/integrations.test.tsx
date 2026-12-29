@@ -4,26 +4,12 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cockpit } from '../Cockpit';
-import { hasIntegrations } from '../data/integrations';
 import { click, flushTurns, render, unmountAll } from './helpers';
 
 // Fake values: no one's credential.
 const GOOD = 'github_pat_FAKEgood00000000000000';
 const BAD = 'github_pat_FAKEbad000000000000000';
 
-const OPENAPI = {
-  paths: {
-    '/api/v0/integrations': { get: {}, post: {} },
-    '/api/v0/integrations/{id}': { get: {}, delete: {} },
-  },
-  components: {
-    schemas: {
-      IntegrationView: { properties: { name: {}, ready: {}, why: {} } },
-      IntegrationRequest: { properties: { from: {} } },
-      PackageFacts: { properties: { package: {}, needs: {} } },
-    },
-  },
-};
 const HOW = 'Make a fine-grained personal access token on GitHub. <b>Bold</b> stays text.';
 const URL_ = 'https://github.com/settings/personal-access-tokens/new';
 const NOT_SET = `no secret integration/github is set; the person sets it with PUT /api/v0/secrets/integration/github. ${HOW}`;
@@ -41,7 +27,6 @@ const TOOLS = [
 
 function service() {
   const s = {
-    openapi: OPENAPI as unknown,
     kept: false,
     secret: null as null | { version: string; value: string },
     agents: [] as Record<string, unknown>[],
@@ -89,8 +74,6 @@ function service() {
     const f = s.fail[`${method} ${path}`];
     if (f) return json(f.status, { error: f.error });
     switch (`${method} ${path}`) {
-      case 'GET /api/v0/openapi.json':
-        return json(200, s.openapi);
       case 'GET /api/v0/version':
         return json(200, { version: 'dev' });
       case 'GET /api/v0/sessions':
@@ -232,6 +215,7 @@ describe('Packages', () => {
     expect([...c.querySelectorAll('[data-package]')].map((x) => x.getAttribute('data-package'))).toEqual(['agent/builder', 'agent/browser']);
     expect([...c.querySelectorAll('.pg-list .colbody .prow')].map((x) => [x.textContent, x.getAttribute('href')])).toEqual([
       ['Agents', '/packages'],
+      ['Automations', '/packages#automations'],
       ['Tools', '/packages#tools'],
       ['Integrations', INTEGRATIONS],
     ]);
@@ -287,7 +271,7 @@ describe('Packages', () => {
     ['http', { short: 'Get a token', url: 'http://github.com/x' }, 'Token needed: Get a token'],
     ['javascript', { short: 'Get a token', url: 'javascript:alert(1)' }, 'Token needed: Get a token'],
     ['no address', { short: 'Get a token' }, 'Token needed: Get a token'],
-    ['no short line, as on an older service', {}, 'Token needed'],
+    ['no short line', {}, 'Token needed'],
   ])('a need with %s is text, never a link', async (_what, need, text) => {
     service().need = need as Record<string, string>;
     const c = await open(INTEGRATIONS);
@@ -368,11 +352,11 @@ describe('Packages', () => {
       b.click();
     });
     expect(b.disabled).toBe(true);
-    await press(nav(c, 'models') ?? nav(c, 'keys'));
+    await press(nav(c, 'keys'));
     await act(async () => go());
     await settle();
     expect(writes(s)).toHaveLength(1);
-    expect(window.location.pathname).toBe('/models');
+    expect(window.location.pathname).toBe('/keys');
   });
 
   it('a catalog that cannot be read says why, and reads again', async () => {
@@ -535,24 +519,12 @@ describe('Integrations', () => {
     expect(card(c)).toBeNull();
   });
 
-  it('a service without this form of them has neither page, and is asked for neither', async () => {
-    const s = service();
-    s.openapi = { ...OPENAPI, components: { schemas: { ...OPENAPI.components.schemas, IntegrationRequest: { properties: { from: {}, with: {} } } } } };
-    expect(hasIntegrations(s.openapi)).toBe(false);
-    expect(hasIntegrations(OPENAPI)).toBe(true);
-    const c = await open('/packages');
-    expect(nav(c, 'packages')).toBeNull();
-    expect(nav(c, 'integrations')).toBeNull();
-    await press(nav(c, 'models') ?? nav(c, 'keys'));
-    expect(sub(c, '/tokens')).toBeNull();
-    expect(s.log.some((r) => /integrations|packages/.test(r.path))).toBe(false);
-  });
 });
 
 describe("an agent's status", () => {
   it("says why it cannot run in the service's words, and nothing when it can or the service does not say", async () => {
     const s = service();
-    const a = { harness: 'claude', access: 'subscription', mode: 'copy' };
+    const a = { harness: 'claude', access: 'subscription', mode: 'direct' };
     s.agents.push({ ...a, id: 'a_1', name: 'One', ready: true }, { ...a, id: 'a_2', name: 'Two', ready: false, why: RUNNER_WHY }, { ...a, id: 'a_3', name: 'Three' });
     const c = await open('/');
     expect(['a_1', 'a_2', 'a_3'].map((id) => wrong(c.querySelector(`[data-agent="${id}"]`)))).toEqual([undefined, RUNNER_WHY, undefined]);

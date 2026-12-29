@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AutomationFacts,
   AutomationsApi,
@@ -108,33 +108,25 @@ function useSlow(wait: boolean): boolean {
 
 const runStatus = (r: RunFacts) => <Status state={turnState(r.state)} reason={r.error} />;
 
-export const AutomationsPage: React.FC<FootProps & Sessions & { source: Source; feed?: ListFeed; agents?: SavedAgent[]; keys?: boolean }> = ({ source, feed, agents, keys, titleOf, onOpenSession, ...foot }) => {
+export const AutomationsPage: React.FC<FootProps & Sessions & { source: Source; feed?: ListFeed; agents?: SavedAgent[] }> = ({ source, feed, agents, titleOf, onOpenSession, ...foot }) => {
   const [hash, setHash] = useHash();
   const at = hash.slice(1);
-  const [api, setApi] = useState<AutomationsApi | null>(null);
-  const read = useCallback(async () => {
-    const a = (await source.automations?.()) ?? null;
-    setApi(a);
-    return a && a.list();
-  }, [source]);
+  const api = useMemo(() => source.automations!(), [source]);
+  const read = useCallback(() => api.list(), [api]);
   const { value, error, reload } = useFollowedRead(feed, 'automations', read);
 
   // How many runs are shown of the one picked.
   const [shownRuns, setShownRuns] = useState({ at, n: RUNS });
   const runs = shownRuns.at === at ? shownRuns.n : RUNS;
-  const readPick = useCallback(async () => {
-    const a = at ? await source.automations?.() : null;
-    if (a) setApi(a);
-    return a ? readPicked(a, at, runs) : null;
-  }, [source, at, runs]);
+  const readPick = useCallback(async () => (at ? readPicked(api, at, runs) : null), [api, at, runs]);
   const pick = useFollowedRead(feed, 'automations', readPick);
   // The one before stays until the one picked is read.
   const drawn = at ? pick.value : null;
-  const waits = !!at && value !== null && drawn?.at !== at;
+  const waits = !!at && drawn?.at !== at;
   const slow = useSlow(waits);
   // The page opens with the detail its address names, not before it.
   const opened = useRef(false);
-  const ready = value !== undefined && (opened.current || !waits || slow || !!pick.error);
+  const ready = value !== undefined && (opened.current || !waits || slow);
   if (ready) opened.current = true;
 
   const [adding, setAdding] = useState(false);
@@ -154,7 +146,6 @@ export const AutomationsPage: React.FC<FootProps & Sessions & { source: Source; 
     <>
       <ReadError error={error} onAgain={reload} />
       {!ready && !error && <Loading />}
-      {ready && value === null && <p className="empty">This service has no automations.</p>}
       {ready && value && list.length === 0 && <p className="empty">No automations.</p>}
       {ready && list.length > 0 && (
         <Rows label="Automations" className="many" columns={['Next start', 'Last run']}>
@@ -202,18 +193,17 @@ export const AutomationsPage: React.FC<FootProps & Sessions & { source: Source; 
   const close = () => setHash('');
   let side: React.ReactNode;
   if (at && value !== null) {
-    if ((slow || pick.error) && waits) {
+    if (slow && waits) {
       side = (
         <InfoPanel key="reading" title={RUN_ID.test(at) ? 'Run' : titleOfName(at)} onClose={close}>
-          {pick.error ? <ReadError error={pick.error} onAgain={pick.reload} /> : <Loading />}
+          <Loading />
         </InfoPanel>
       );
     } else if (drawn) {
       side = (
         <InfoPanel key={drawn.at} title={drawn.name ? drawn.view?.package.title ?? titleOfName(drawn.name) : 'Run'} onClose={close}>
-          <ReadError error={pick.error} onAgain={pick.reload} />
           {!drawn.view && !drawn.error && <Notice kind="warn">It is not here now: it was removed, or your key may not read it.</Notice>}
-          {drawn.view && <About of={drawn.view} startsOf={startsOf} agent={agents?.find((a) => a.key_id && a.key_id === drawn.view!.key)?.name} keys={keys} />}
+          {drawn.view && <About of={drawn.view} startsOf={startsOf} agent={agents?.find((a) => a.key_id && a.key_id === drawn.view!.key)?.name} />}
           {(drawn.runs || drawn.run) && api && (
             <InfoPart title="Runs">
               <Runs
@@ -330,9 +320,7 @@ const About: React.FC<{
   of: AutomationView;
   startsOf: (on: AutomationFacts['on'], given: Record<string, unknown>) => string | undefined;
   agent?: string;
-  // The service has keys.
-  keys?: boolean;
-}> = ({ of: v, startsOf, agent, keys }) => {
+}> = ({ of: v, startsOf, agent }) => {
   const say = (of: AutomationFacts['on']) => startsOf(of, givenInputs(v));
   const ended = v.ended_starts ?? [];
   const on = liveStarts(v.package.on, ended);
@@ -366,10 +354,10 @@ const About: React.FC<{
                 </code>
               </>
             ) : (
-              keys && 'A key your key may not read'
+              'A key your key may not read'
             ),
           ],
-          ['Acts with', (v.key || keys) && [own && 'That key', on.call && (own ? 'when called, the key of who calls it' : 'The key of who calls it')].filter(Boolean).join('; ')],
+          ['Acts with', [own && 'That key', on.call && (own ? 'when called, the key of who calls it' : 'The key of who calls it')].filter(Boolean).join('; ')],
           ['Version', `v${v.package.version}`],
           ['Added', formatWhen(v.added)],
         ]}

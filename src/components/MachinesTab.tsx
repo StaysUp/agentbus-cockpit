@@ -1,15 +1,13 @@
-import { CommandsTable } from './CommandLine';
 import { composing } from '../utils/composing';
-import { commandEnded } from '../data/commands';
-import { ApiCommand, ApiTurn } from '../data/jobs';
+import { ApiTurn } from '../data/jobs';
 import { turnAtWork } from '../data/turnState';
 import { waitOf, waitWord } from '../data/waitWord';
 import { useNow } from '../utils/useNow';
-import type { WorkspaceOutcome } from '../data/outcome';
 import React, { useEffect, useState } from 'react';
-import { CloseState, PendingMachine, RunnerInfo, WorkspaceRow } from '../types';
+import { PendingMachine, RunnerInfo, SavedAgent } from '../types';
 import { formatAgo } from '../utils/format';
 import { Facts, InfoPanel, InfoPart } from './InfoPanel';
+import { HomeLogins } from './HomeLogins';
 import { RunnersState } from './RunnersList';
 import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
@@ -17,9 +15,8 @@ import { MachineIcon, Status } from './Icons';
 import { Notice, WithCode } from './Notice';
 import { Row, RowAction, Rows } from './Row';
 import { cantCheck, ineligibleWords, loginOf } from './SignInDot';
-import { useWorkspaces, WorkspacesApi, WorkspacesTable } from './Workspaces';
 import { FolderInfo } from '../data/folders';
-import { machineName } from '../data/machines';
+import { machineName, reasonWords } from '../data/machines';
 import { harnessName, LOADING, STATE } from '../words';
 
 // The parts of the Machines page (/machines), which was the Runners page: every machine, one runner each, with the machines
@@ -36,40 +33,22 @@ export interface RunnerActions {
 }
 
 export interface MachinesProps extends RunnersState {
+  // Names for the agent homes reported by each machine.
+  agents?: SavedAgent[];
   // The turn list, when the service keeps a queue: its queued and running
   // turns. Undefined when it keeps none.
-  queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined; saysMachine?: boolean };
+  queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined };
   // Undefined: a source that cannot decide, and no buttons show.
   actions?: RunnerActions;
   // PUT /api/v0/runners/{id}/turns-at-once. Undefined: the number is shown,
   // not edited.
   setTurnsAtOnce?: (id: string, n: number | null) => Promise<unknown>;
-  // The workspaces, under the machine that holds each, with Close.
-  workspaces?: WorkspacesApi;
-  // The folders the service lists: a workspace's folder by its ref, and each
-  // folder's copy method on its machine.
+  // The folders each machine holds, as the service lists them.
   folders?: FolderInfo[];
-  // The title of the session whose turns run in a workspace: its task.
-  taskOf?: (workspace: string) => string | undefined;
-  // The commands agents handed to AgentBus; each machine lists its queued and
-  // running ones. onStopCommand: absent, no Stop.
-  commands?: ApiCommand[];
-  onStopCommand?: (id: string) => Promise<'stopping' | 'not-running'>;
 }
 
 const Sep = () => <span className="sep">·</span>;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-// The words for why a login, or a folder's report, is unknown.
-const REASON: Record<string, string> = {
-  not_reported: 'not reported yet',
-  stale: 'stale',
-  older_agentbus: 'older AgentBus',
-  not_installed: 'not installed',
-  no_status_command: 'no status command',
-  no_answer: 'no clear answer',
-};
-const reasonWords = (r?: string) => (r ? (REASON[r] ?? r.replace(/_/g, ' ')) : '');
 
 // useMachines is the Machines page's parts: list is the machines (waiting
 // machines, then the machines with their turns at once), detail the picked
@@ -77,27 +56,16 @@ const reasonWords = (r?: string) => (r ? (REASON[r] ?? r.replace(/_/g, ' ')) : '
 // page, so the pick lives while the queue is shown.
 export function useMachines(m: MachinesProps | undefined): { list: React.ReactNode; detail: React.ReactNode; queue: React.ReactNode } {
   const [picked, setPicked] = useState<string | null>(null);
-  const ws = useWorkspaces(m?.workspaces);
   if (!m) return { list: null, detail: null, queue: null };
-  const { runners, error, pending, reload, actions, workspaces, folders, taskOf, commands, onStopCommand, queue, setTurnsAtOnce } = m;
+  const { runners, error, pending, reload, actions, folders, queue, setTurnsAtOnce } = m;
   const waiting = pending ?? [];
   // Nothing is shown until one is picked, and nothing once it left the list.
   const shownPending = waiting.find((p) => p.id === picked);
   const shown = runners?.find((r) => r.id === picked);
   const pick = (id: string) => setPicked((x) => (x === id ? null : id));
   const close = () => setPicked(null);
-  // A workspace with no machine id is on the service's own machine. The API
-  // does not say which runner that is, so the first runner listed takes them:
-  // the only one, in agentbus up.
-  const home = runners?.find((r) => r.role !== 'connector' && r.machine);
-  const onMachine = (r: RunnerInfo) => (w: WorkspaceRow) => (w.machine ? w.machine === r.machine : r.id === home?.id);
-  const wsOf = (r: RunnerInfo): WorkspaceRow[] => (ws.rows ?? []).filter(onMachine(r));
-  const cmdsOf = (r: RunnerInfo): ApiCommand[] => {
-    const here = new Set((ws.rows ?? []).filter(onMachine(r)).map((w) => w.workspace));
-    return (commands ?? []).filter((c) => !commandEnded(c) && here.has(c.workspace));
-  };
   const foldersOf = (r: RunnerInfo): FolderInfo[] =>
-    (folders ?? []).filter((f) => (f.machine && r.machine ? f.machine === r.machine : f.runner === r.id));
+    (folders ?? []).filter((f) => f.machine === r.id);
   const after = () => {
     setPicked(null);
     reload?.();
@@ -121,12 +89,10 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
     <RunnerDetail
       key={shown.id}
       r={shown}
+      agents={m.agents}
+      loginsUnconfirmed={error !== null}
       onClose={close}
       folders={foldersOf(shown)}
-      commands={commands && { list: cmdsOf(shown), taskOf, stop: onStopCommand }}
-      workspaces={
-        workspaces && { rows: wsOf(shown), taskOf, error: ws.error, folders, close: workspaces.close, closing: ws.closing, stalled: ws.stalled, onClosing: ws.onClosing, outcome: workspaces.outcome, onClosed: ws.onClosed }
-      }
     />
   ) : null;
   return { list, detail, queue: <Queue queue={queue} runners={runners} /> };
@@ -152,7 +118,6 @@ const MachinesTable: React.FC<{
       <Rows label="Machines" className="rn-machines" columns={['Logged in', 'Turns at once', 'Busy', 'Waiting']}>
         {runners.map((r) => {
           const inCLIs = r.harnesses.filter((h) => h.found && loginOf(h) === 'yes').map((h) => harnessName(h.name));
-          const connector = r.role === 'connector';
           return (
             <Row
               key={r.id}
@@ -160,14 +125,11 @@ const MachinesTable: React.FC<{
               icon={<MachineIcon />}
               name={r.name}
               status={<MachineStatus r={r} />}
-              line={connector ? 'connector' : undefined}
               on={selected === r.id}
               onSelect={() => onSelect(r.id)}
               data={[
                 inCLIs.join(', ') || undefined,
-                connector ? undefined : (
-                  <TurnsAtOnce r={r} set={setTurnsAtOnce} onSet={onSet} />
-                ),
+                <TurnsAtOnce r={r} set={setTurnsAtOnce} onSet={onSet} />,
                 r.delegated?.busy,
                 r.delegated?.waiting,
               ]}
@@ -311,7 +273,7 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
 // The listed machine a waiting sign-in names, if any: approving it moves
 // that machine to the new sign-in.
 export function movedBy(p: PendingMachine, runners: RunnerInfo[]): RunnerInfo | undefined {
-  return p.machine ? runners.find((r) => r.id === p.machine || r.machine === p.machine) : undefined;
+  return p.machine ? runners.find((r) => r.id === p.machine) : undefined;
 }
 
 // The machines waiting for approval, as rows above the runners.
@@ -428,38 +390,15 @@ const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?:
   );
 };
 
-// What RunnerDetail shows of the runner's workspaces, from the tab's one read.
-interface RunnerWorkspaces {
-  rows: WorkspaceRow[];
-  error: string | null;
-  folders?: FolderInfo[];
-  close: (workspace: string) => Promise<CloseState>;
-  closing: ReadonlySet<string>;
-  taskOf?: (workspace: string) => string | undefined;
-  stalled?: ReadonlyMap<string, number>;
-  onClosing: (workspace: string) => void;
-  outcome?: (workspace: string, event: string) => Promise<WorkspaceOutcome>;
-  onClosed?: (workspace: string, ok: boolean) => void;
-}
-
-// overlayWords is the machine's answer on overlay copies, read only.
-function overlayWords(o: boolean | string | undefined): string | undefined {
-  if (o === true) return 'yes';
-  if (o === false) return 'no';
-  return o || undefined;
-}
-
 const RunnerDetail: React.FC<{
   r: RunnerInfo;
+  agents?: SavedAgent[];
+  loginsUnconfirmed: boolean;
   onClose: () => void;
   folders: FolderInfo[];
-  workspaces?: RunnerWorkspaces;
-  commands?: { list: ApiCommand[]; taskOf?: (workspace: string) => string | undefined; stop?: (id: string) => Promise<'stopping' | 'not-running'> };
-}> = ({ r, onClose, folders, workspaces, commands }) => {
-  const connector = r.role === 'connector';
-  const overlay = overlayWords(r.copies?.overlay);
+}> = ({ r, agents, loginsUnconfirmed, onClose, folders }) => {
   return (
-    <InfoPanel title={r.name} status={<MachineStatus r={r} />} sub={connector ? 'connector' : 'machine'} onClose={onClose}>
+    <InfoPanel title={r.name} status={<MachineStatus r={r} />} sub="machine" onClose={onClose}>
     <div className="rn-detail" data-runner={r.id}>
       <div className="tab-sum">
         {!r.online && (
@@ -473,27 +412,15 @@ const RunnerDetail: React.FC<{
       {r.older_protocol ? (
         <Notice kind="error">This machine runs an older AgentBus. It takes no work until it is updated there.</Notice>
       ) : null}
-      {connector && (
-        <p className="pg-note">
-          A connector from before 0.5. It takes no work. Run <code>agentbus runner</code> on this machine instead.
-        </p>
-      )}
-      {/* What a person acts on is first; what the machine reported is below. */}
-      {workspaces && (
-        <>
-          {workspaces.error && <Notice kind="error">{workspaces.error}</Notice>}
-          {commands && <CommandsTable commands={commands.list} taskOf={commands.taskOf} onStop={commands.stop} />}
-          <WorkspacesTable rows={workspaces.rows} taskOf={workspaces.taskOf} folders={workspaces.folders} close={workspaces.close} closing={workspaces.closing} stalled={workspaces.stalled} onClosing={workspaces.onClosing} outcome={workspaces.outcome} onClosed={workspaces.onClosed} />
-        </>
-      )}
-      {!connector && r.harnesses.length > 0 && (
+      <HomeLogins machine={r} agents={agents} unconfirmed={loginsUnconfirmed} />
+      {r.harnesses.length > 0 && (
         <InfoPart title="CLIs">
         <table className="grid rn-harnesses" aria-label="CLIs">
           <thead>
             <tr>
               <th>CLI</th>
               <th>Version</th>
-              <th title="The CLI's own login on this machine, which a plan turn uses">Login</th>
+              <th title="Your CLI sign-in on this machine">Sign-in</th>
               <th>Since</th>
             </tr>
           </thead>
@@ -519,48 +446,29 @@ const RunnerDetail: React.FC<{
       <InfoPart title="About">
         <Facts
           of={[
-            [
-              'Overlay copies',
-              !connector && (overlay || r.copies?.overlay_why) && (
-                <>
-                  {overlay ?? <span className="dim">not reported</span>}
-                  {r.copies?.overlay_why && <span className="dim"> · {r.copies.overlay_why}</span>}
-                </>
-              ),
-            ],
             ['OS', osOf(r) || <span className="dim">not reported yet</span>],
             ['CPUs', r.inventory?.cpus],
             ['Labels', labelsOf(r)],
             ['Enrolled', r.enrolled && new Date(r.enrolled).toLocaleString()],
-            ['Machine', r.machine && <code>{r.machine}</code>],
-            ['Id', r.id !== r.machine && <code>{r.id}</code>],
+            ['Machine', <code>{r.id}</code>],
           ]}
         />
       </InfoPart>
-      {!connector && folders.length > 0 && (
-        <InfoPart title="How each folder is copied">
+      {folders.length > 0 && (
+        <InfoPart title="Folders">
           <table className="grid rn-folders" aria-label="Folders">
             <thead>
               <tr>
                 <th>Folder</th>
-                <th>Method</th>
                 <th>Last used</th>
               </tr>
             </thead>
             <tbody>
               {folders.map((f) => (
                 <tr key={f.ref} data-folder={f.ref}>
-                  <td title={f.ref}>{f.name}</td>
-                  <td>
-                    {f.missing ? (
-                      <span className="dim">folder missing</span>
-                    ) : (
-                      <>
-                        {f.method || <span className="dim">not reported</span>}
-                        {f.fallback && <span className="dim"> · else {f.fallback}</span>}
-                        {f.reason && <span className="dim"> · {reasonWords(f.reason)}</span>}
-                      </>
-                    )}
+                  <td title={f.ref}>
+                    {f.name}
+                    {f.missing && <span className="dim"> · folder missing</span>}
                   </td>
                   <td className="t">{f.used ? formatAgo(f.used) || 'now' : '—'}</td>
                 </tr>
@@ -576,7 +484,7 @@ const RunnerDetail: React.FC<{
 
 // Queue is the turns still waiting for a runner, and those running now: two
 // groups, each under its heading.
-const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined; saysMachine?: boolean }; runners: RunnersState['runners'] }> = ({ queue, runners }) => {
+const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined }; runners: RunnersState['runners'] }> = ({ queue, runners }) => {
   const now = useNow(!!queue?.turns.some((t) => t.state === 'submitted' && t.not_before));
   if (!queue) return <p className="empty rn-queue-all">This service keeps no turns.</p>;
   const waiting = queue.turns.filter((t) => t.state === 'submitted');
@@ -597,7 +505,7 @@ const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleO
   );
   const where = (t: ApiTurn) => (
     <td className="rn-where" data-col="Machine">
-      {t.machine ? machineName(t.machine, runners) : queue.saysMachine && t.state === 'submitted' ? <span className="dim">not decided yet</span> : '—'}
+      {t.machine ? machineName(t.machine, runners) : t.state === 'submitted' ? <span className="dim">not decided yet</span> : '—'}
     </td>
   );
   return (

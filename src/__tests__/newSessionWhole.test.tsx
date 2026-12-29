@@ -63,7 +63,6 @@ describe('New session opens whole', () => {
     const first = dialog().innerHTML;
     expect(selectIn(dialog(), 'agent')!.textContent).toContain('Lead');
     expect(dialog().querySelector('.nd-note')!.textContent).toContain('Claude Code');
-    expect(dialog().querySelector('.nd-add')).toBeNull(); // a Direct agent has one folder
     expect(dialog().querySelector('.loading')).toBeNull();
     expect(dialog().contains(document.activeElement)).toBe(true);
     await again.letGo();

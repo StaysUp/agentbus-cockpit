@@ -1,7 +1,5 @@
-// What an archive does (0.7.2). On such a service it removes the session's own
-// home and its workspace's copy from every machine, and each machine records
-// what it removed in a files.removed. On an older one it only hides the
-// session. The service's OpenAPI description says which it is.
+// What an archive does. It removes the session's own files from every machine,
+// and each machine records what it removed in a files.removed.
 //
 // Every API name this uses is here, so a rename is one edit.
 import { useEffect, useState } from 'react';
@@ -41,14 +39,6 @@ export function withSaid<T extends { id: string; archived?: boolean }>(rows: T[]
     const last = said.filter((s) => s.sessions.includes(row.id)).at(-1);
     return last && last.archived !== !!row.archived ? { ...row, archived: last.archived || undefined } : row;
   });
-}
-
-// Whether an archive removes files: the description lists files.removed among
-// the kinds of event the service writes.
-export function archiveRemoves(openapi: unknown): boolean {
-  const kind = (openapi as { components?: { schemas?: { EventFields?: { properties?: { kind?: { anyOf?: { enum?: unknown }[] } } } } } })
-    ?.components?.schemas?.EventFields?.properties?.kind;
-  return (Array.isArray(kind?.anyOf) ? kind.anyOf : []).some((k) => Array.isArray(k?.enum) && k.enum.includes(REMOVED));
 }
 
 // What one machine did for an archive (files.removed, its removed field).

@@ -8,6 +8,8 @@ import { ConfirmDialog } from './Dialog';
 import { EndKeyDialog } from './KeyEnds';
 import { CopyButton } from './Icons';
 import { Facts, InfoPanel, InfoPart, LongText } from './InfoPanel';
+import { HomeLogins } from './HomeLogins';
+import { Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
 import { agentHome, HOME_WORD } from '../data/agentHome';
@@ -138,9 +140,10 @@ const RemoveAgentDialog: React.FC<{ agent: SavedAgent; onRemove: (id: string) =>
 };
 
 // AgentPane is an agent's detail in the right pane of the Agents page.
-const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<AgentsListProps, 'subscriptions' | 'secrets' | 'machines' | 'onOpenSignIn'>> = ({
+const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void; unconfirmed?: boolean } & Pick<AgentsListProps, 'subscriptions' | 'secrets' | 'machines' | 'onOpenSignIn'>> = ({
   agent: a,
   onClose,
+  unconfirmed,
   subscriptions,
   secrets,
   machines,
@@ -174,6 +177,7 @@ const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<Agen
           ],
         ]}
       />
+      {a.access === 'subscription' && agentHome(a) === 'agent' && <HomeLogins agent={a} machines={machines} unconfirmed={unconfirmed} />}
       {a.description?.trim() && (
         <InfoPart title="Instructions">
           <LongText text={a.description} />
@@ -208,7 +212,7 @@ export const AgentsColumn: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list 
 // The Agents page (/agents).
 const atHash = () => window.location.hash.slice(1) || null;
 
-export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list }) => {
+export const AgentsPage: React.FC<AgentsProps & { machinesError?: string | null }> = ({ foot, onAddAgent, machinesError, ...list }) => {
   // An agent may be opened by its address, /agents#<id>, as an agent's key does.
   // The address follows what is picked, and the page follows the address.
   const [picked, setPicked] = useState<string | null>(atHash);
@@ -232,8 +236,13 @@ export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list })
       title="Agents"
       current="agents"
       action={onAddAgent && <NewButton className="add-agent" label="New agent" onClick={onAddAgent} />}
-      main={<AgentsList {...list} wide selectedAgentId={picked} onSelectAgent={(id) => pick(picked === id ? null : id)} />}
-      side={shown && <AgentPane key={shown.id} {...list} agent={shown} onClose={() => pick(null)} />}
+      main={
+        <>
+          {machinesError && <Notice kind="error" role="alert">{machinesError}</Notice>}
+          <AgentsList {...list} wide selectedAgentId={picked} onSelectAgent={(id) => pick(picked === id ? null : id)} />
+        </>
+      }
+      side={shown && <AgentPane key={shown.id} {...list} agent={shown} onClose={() => pick(null)} unconfirmed={machinesError != null} />}
     />
   );
 };

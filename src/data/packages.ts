@@ -10,8 +10,7 @@ import { AgentFields } from '../types';
 
 // How to meet a need, and whether it is met now, in the service's words. how
 // is the long text agents read; short is one line for a person, and url where
-// the step happens, when that is outside AgentBus. Both are absent on an
-// older service.
+// the step happens, when that is outside AgentBus. A package may have neither.
 interface HowTo {
   how: string;
   short?: string;
@@ -120,7 +119,7 @@ export type AgentFromPackage = Partial<AgentFields> & {
 };
 
 // policy is the whole of its key's lines. Absent, the service gives the
-// package's, or a Copy agent's two.
+// package's.
 export type AgentCreate = (AgentFields | AgentFromPackage) & { policy?: KeyPolicy };
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);

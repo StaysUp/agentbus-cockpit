@@ -18,9 +18,7 @@ export function usageOf(
   now: Date = new Date()
 ): PlanReading[] | undefined {
   if (agent.access !== 'subscription' || !subs) return undefined;
-  // Since 0.6.11 a plan turn uses the tool's own login and connected is
-  // absent; a service before it says false for a subscription not connected.
-  return planOf(subs.subscriptions.find((s) => s.harness === agent.harness && s.connected !== false), runners, now);
+  return planOf(subs.subscriptions.find((s) => s.harness === agent.harness), runners, now);
 }
 
 // planOf is one tool's plan, one reading per window length, shortest first

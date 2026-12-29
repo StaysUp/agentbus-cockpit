@@ -8,7 +8,7 @@ import { App } from '../App';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { sessionAgent, takesSessionAgent } from '../data/sessionAgent';
+import { sessionAgent } from '../data/sessionAgent';
 import { startedByYou } from '../data/tree';
 import { createEmptyUsage } from '../data/turns';
 import { CockpitEvent, DataSource, RunRequest, SavedAgent, SessionDetail, Turn } from '../types';
@@ -18,13 +18,11 @@ import live from '../../testdata/live-turns-2026-11-07.jsonl?raw';
 
 const BASE = 'http://cockpit.test';
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-const DESCRIBED = { paths: {}, components: { schemas: { SessionRequest: { properties: { workspace: {}, title: {}, agent: {} } } } } };
-const OLDER = { paths: {}, components: { schemas: { SessionRequest: { properties: { workspace: {}, title: {} } } } } };
 
 afterEach(() => vi.unstubAllGlobals());
 
-// A fake service: the description, then sessions and turns as made.
-function service(openapi: unknown) {
+// A fake service: sessions and turns as made.
+function service() {
   const calls: Array<{ method: string; path: string; body: Record<string, unknown> }> = [];
   vi.stubGlobal(
     'fetch',
@@ -32,7 +30,6 @@ function service(openapi: unknown) {
       const path = new URL(input).pathname;
       const method = init?.method ?? 'GET';
       calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : {} });
-      if (path === '/api/v0/openapi.json') return json(openapi);
       if (path === '/api/v0/sessions') return json({ session: 's_new', workspace: 'ws_1' }, 201);
       if (path === '/api/v0/turns') return json({ session: 's_new', turn: 'T1', state: 'working' }, 202);
       return json({ error: 'not here' }, 404);
@@ -45,23 +42,14 @@ const post = (calls: ReturnType<typeof service>, path: string) => calls.filter((
 
 describe('a new chat sends its agent', () => {
   it('POST /api/v0/sessions names the chat’s agent, and the turn its own', async () => {
-    const calls = service(DESCRIBED);
+    const calls = service();
     await src().startInWorkspace('ws_1', { agent: 'shell', sessionAgent: 'ag_builder', prompt: 'ls' });
     expect(post(calls, '/api/v0/sessions')[0].body).toEqual({ workspace: 'ws_1', agent: 'ag_builder' });
     expect(post(calls, '/api/v0/turns')[0].body).toMatchObject({ agent: 'shell', prompt: 'ls' });
   });
 
-  it('the service says whether it takes the agent, from one read of its description', async () => {
-    const calls = service(DESCRIBED);
-    const s = src();
-    expect(await s.takesSessionAgent()).toBe(true);
-    expect(await s.steers()).toBe(false);
-    expect(calls.filter((c) => c.path === '/api/v0/openapi.json')).toHaveLength(1);
-    expect(takesSessionAgent(OLDER)).toBe(false);
-  });
-
   // The whole path: the New session dialog, then a "!" first message.
-  const startChat = async (takes: boolean) => {
+  const startChat = async () => {
     const sent: RunRequest[] = [];
     const replay = new ReplayDataSource(jsonl([]));
     const source: DataSource = {
@@ -71,7 +59,6 @@ describe('a new chat sends its agent', () => {
       getHarnesses: async () => [{ name: 'claude', found: true }],
       listAgents: async () => [{ id: 'ag_builder', name: 'Builder', harness: 'claude', access: 'subscription' }],
       createWorkspace: async () => 'ws_fresh',
-      takesSessionAgent: async () => takes,
       startInWorkspace: async (_w, req) => {
         sent.push(req);
         return { session: 'fresh', turn: 'Tfresh', state: 'working' as const };
@@ -107,17 +94,8 @@ describe('a new chat sends its agent', () => {
   };
 
   it('a chat whose first message is a "!" line gives its session the chat’s agent', async () => {
-    const [req] = await startChat(true);
+    const [req] = await startChat();
     expect(req).toMatchObject({ agent: 'shell', sessionAgent: 'ag_builder', prompt: 'ls' });
-  });
-
-  it('an older service gets no agent on POST /api/v0/sessions, which it would refuse', async () => {
-    const [req] = await startChat(false);
-    expect(req.agent).toBe('shell');
-    expect(req.sessionAgent).toBeUndefined();
-    const calls = service(OLDER);
-    await src().startInWorkspace('ws_1', { agent: 'ag_builder', prompt: 'hi' });
-    expect(post(calls, '/api/v0/sessions')[0].body).toEqual({ workspace: 'ws_1' });
   });
 });
 

@@ -5,8 +5,7 @@ import { LOADING } from '../words';
 
 // One look for every message that is not data: an error is red, a warning
 // amber. An error is something that did not happen (a refusal, a failed
-// read); a warning is something to know before acting (files not applied, a
-// folder too big to track). A hint is neither: it names the next step to take
+// read); a warning is something to know before acting. A hint is neither: it names the next step to take
 // (the accent tints). inline sits inside a line of text.
 export type NoticeKind = 'error' | 'warn' | 'hint';
 

@@ -73,10 +73,7 @@ button for it, so people using the cockpit never land there.
   to make one, from a harness or a package. Or press **Add** in **Packages**, which has general
   agents and ones with a role.
 - **+ New beside Sessions** starts a session: pick the agent and a folder on one of your machines.
-- **The agent's mode says where its edits land.** A Direct agent works in your folder itself. A Copy
-  agent works in its own copy, and **Apply** brings its changes in. The agent form does not ask for
-  the mode. A new agent has its package's, or is Direct, and an edit keeps the one it has. Copy and
-  Apply are planned to leave in 0.7.7.
+- **An agent works in your folder itself.** Its edits land there at once.
 - **Sessions lists the sessions you started, newest first.** The map also shows the ones your agents
   opened.
 - **Each session has one agent.** While it works, a message reaches it at its next step. A long
@@ -113,9 +110,8 @@ and links to that key.
 key is sent once and never shown again. An agent on a subscription uses its harness's own login on
 the machine that runs it.
 
-An agent's **Setup** holds two choices. **Runs in a box** is on. A Direct agent's can be turned off,
-which takes the wall away. If its key forbids that, its turns fail. A Copy agent runs in a box in its
-copy, so its switch is hidden, unless the agent asks for no box.
+An agent's **Setup** holds two choices. **Runs in a box** is on. It can be turned off, which takes the
+wall away. If the agent's key forbids that, its turns fail.
 **Home** says whose setup its turns use: yours, or the agent's own.
 
 The agent form is one flat list. **From** (a harness or a package) fills in the name. A missing model

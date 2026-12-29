@@ -1,18 +1,16 @@
 // @vitest-environment jsdom
 // An agent's mode. The agent form does not ask for it: a new agent is sent with its
-// package's, else Direct, and an edit sends none. A turn its session gives
-// more room than the agent's mode is refused with 409, shown in the API's
-// words with a link to the agent.
+// package's, else Direct, and an edit sends none. The form says where the agent
+// works. What the service refuses is shown in its words.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
-import { modeRefused } from '../data/agentMode';
 import { AgentCreate, AgentPackage } from '../data/packages';
 import { createEmptyUsage } from '../data/turns';
 import { AgentFields, Harness, SavedAgent, SessionDetail } from '../types';
-import { choose, click, flush, render, unmountAll } from './helpers';
+import { choose, flush, render, unmountAll } from './helpers';
 
 const HARNESSES: Harness[] = [
   { name: 'claude', label: 'Claude Code', found: true, runners: [], access: [{ kind: 'subscription', label: 'Claude subscription', models: ['opus'], any_model: true }] } as Harness,
@@ -60,15 +58,15 @@ describe('the agent form asks for no mode', () => {
     expect(createAgent.mock.calls[0][0].mode).toBe('direct');
   });
 
-  // Sandbox is a mode before 0.7.4: a copy.
-  it.each([['copy', 'copy'], ['direct', 'direct'], ['sandbox', 'copy'], [undefined, 'direct']])("one from a package is sent with the package's own: %s", async (mode, want) => {
+  // A word that is no mode goes as it is, and the service refuses it.
+  it.each([['copy', 'copy'], ['direct', 'direct'], ['sandbox', 'sandbox'], [undefined, 'direct']])("one from a package is sent with the package's own: %s", async (mode, want) => {
     const createAgent = vi.fn(async (f: AgentCreate) => ({ ...f, id: 'ag_new' }) as SavedAgent);
     await dialog({ createAgent, pkg: PACKAGE(mode) });
     await flush();
     await choose(document, 'from', 'package:worker');
     await flush();
     noMode();
-    expect(!!document.querySelector('.agent-form [name="box"]')).toBe(want === 'direct');
+    expect(!!document.querySelector('.agent-form [name="box"]')).toBe(want !== 'copy');
     await submit();
     expect(createAgent.mock.calls[0][0]).toMatchObject({ from: { package: 'worker' }, mode: want });
   });
@@ -92,6 +90,36 @@ describe('the agent form asks for no mode', () => {
     await submit();
     expect(updateAgent).toHaveBeenCalledTimes(1);
     expect(updateAgent.mock.calls[0][1]).not.toHaveProperty('mode');
+  });
+});
+
+describe('the form says where the agent works', () => {
+  const said = () => document.querySelector('.ad-setup .ad-mode')?.textContent;
+  const HERE = 'It works in the folder itself, so its edits land there at once.';
+
+  it('a new agent, and a saved Direct one: in the folder itself', async () => {
+    await dialog({});
+    await flush();
+    expect(said()).toBe(HERE);
+    unmountAll();
+    await dialog({ edit: { ...AGENT, mode: 'direct' } });
+    await flush();
+    expect(said()).toBe(HERE);
+  });
+
+  it('one that is not Direct: nothing, and a refusal of its package is the service’s own', async () => {
+    await dialog({ edit: AGENT });
+    await flush();
+    expect(said()).toBeUndefined();
+    unmountAll();
+    const words = 'Copy is retired, so no agent is made or changed to mode copy, and nothing was saved.';
+    await dialog({ pkg: PACKAGE('copy'), createAgent: async () => Promise.reject(Object.assign(new Error(words), { status: 400 })) });
+    await flush();
+    await choose(document, 'from', 'package:worker');
+    await flush();
+    expect(document.querySelector('.ad-setup .notice, .ad-setup .form-warn')).toBeNull();
+    await submit();
+    expect(document.querySelector('.agent-form .form-error')?.textContent).toContain(words);
   });
 });
 
@@ -148,32 +176,12 @@ describe('a turn its agent’s mode refuses', () => {
     await flush();
   };
 
-  it('409 shows the API’s text where send errors show, with a link that opens the agent', async () => {
-    const onOpenAgent = vi.fn();
-    const r = await render(
-      <ConvoColumn session={session} resumable selectedTurn={null} onSelectTurn={() => {}} agents={[AGENT]} onSend={refuse(409)} onOpenAgent={onOpenAgent} />
-    );
+  it.each([400, 409, 410])('%i shows the API’s text where send errors show, with Edit and Dismiss only', async (status) => {
+    const r = await render(<ConvoColumn session={session} resumable selectedTurn={null} onSelectTurn={() => {}} agents={[AGENT]} onSend={refuse(status)} />);
     await send(r);
     const foot = r.container.querySelector('.tb.pending.failed .tb-foot')!;
-    expect(foot.querySelector('.notice, [role="alert"], .inline')?.textContent ?? foot.textContent).toContain(REFUSAL);
-    const link = foot.querySelector<HTMLButtonElement>('.pend-agent')!;
-    expect(link.textContent).toBe('Open Builder');
-    await click(link);
-    expect(onOpenAgent).toHaveBeenCalledWith(AGENT);
-    r.unmount();
-  });
-
-  it('another refusal, or a session with no more room than the agent, gets no link', async () => {
-    expect(modeRefused({ status: 400 }, 'direct', AGENT)).toBe(false);
-    expect(modeRefused({ status: 409 }, 'copy', AGENT)).toBe(false);
-    expect(modeRefused({ status: 409 }, 'direct', { ...AGENT, mode: 'direct' })).toBe(false);
-    expect(modeRefused({ status: 409 }, 'direct', AGENT)).toBe(true);
-    const r = await render(
-      <ConvoColumn session={session} resumable selectedTurn={null} onSelectTurn={() => {}} agents={[AGENT]} onSend={refuse(400)} onOpenAgent={vi.fn()} />
-    );
-    await send(r);
-    expect(r.container.querySelector('.tb.pending.failed')!.textContent).toContain(REFUSAL);
-    expect(r.container.querySelector('.pend-agent')).toBeNull();
+    expect(foot.textContent).toContain(REFUSAL);
+    expect([...foot.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Edit', 'Dismiss']);
     r.unmount();
   });
 });

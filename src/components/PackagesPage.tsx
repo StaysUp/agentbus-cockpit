@@ -35,7 +35,7 @@ interface Read {
   tools: AppSummary[];
   integrations: Integration[];
   integrationsApi: IntegrationsApi;
-  automationsApi: AutomationsApi | null;
+  automationsApi: AutomationsApi | undefined;
 }
 
 interface KindFacts {
@@ -109,18 +109,18 @@ export const PackagesPage: React.FC<
   const [hash] = useHash();
   const kind = PACKAGE_KINDS.find((k) => KINDS[k].at === `packages${hash}`) ?? 'agent';
   const { at, label, icon, columns = [], data = () => [], ...of } = KINDS[kind];
-  const read = useCallback(async (): Promise<Read | null> => {
-    const [integrationsApi, automationsApi] = await Promise.all([source.integrations?.(), source.automations?.()]);
-    if (!integrationsApi || !source.listPackages) return null;
+  const read = useCallback(async (): Promise<Read> => {
+    const integrationsApi = source.integrations!();
+    const automationsApi = source.automations?.();
     // Without the lists of what is made every Add shows, and the service refuses.
     const [list, agents, automations, tools, integrations] = await Promise.all([
-      source.listPackages(),
+      source.listPackages!(),
       source.listAgents?.().catch(() => []) ?? [],
       automationsApi?.list().catch(() => []) ?? [],
       source.listApps?.().catch(() => []) ?? [],
       integrationsApi.list().catch(() => []),
     ]);
-    return { list, agents, automations, tools, integrations, integrationsApi, automationsApi: automationsApi ?? null };
+    return { list, agents, automations, tools, integrations, integrationsApi, automationsApi };
   }, [source]);
   const { value, error, reload } = useRead(read);
   const way = value ? of.add(value, source, onAgent) : undefined;
@@ -168,7 +168,6 @@ export const PackagesPage: React.FC<
     <>
       <ReadError error={error} onAgain={reload} />
       {value === undefined && !error && <Loading />}
-      {value === null && <p className="empty">This service has no packages.</p>}
       {rows?.length === 0 && <p className="empty">No packages.</p>}
       {!!rows?.length && (
         <Rows label={label} columns={['Version', ...columns]}>

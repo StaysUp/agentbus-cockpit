@@ -24,7 +24,7 @@ import {
   wantsRecorded,
 } from './data/connection';
 import { LiveDataSource } from './data/LiveDataSource';
-import { probeQueue, TurnsClient } from './data/jobs';
+import { TurnsClient } from './data/jobs';
 import { sendFailure, splitBack, storedUnsent, storeUnsent, Unsent, UnsentText } from './data/unsent';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
@@ -91,9 +91,6 @@ export const Cockpit: React.FC = () => {
       liveRef.current = null;
     };
   }, [live]);
-  // Whether the service keeps a turn queue: agentbus up and agentbus server
-  // do; a runner's own service does not. Read once per connect.
-  const [hasQueue, setHasQueue] = useState(false);
 
   // Each check gets an id. Any mode change (disconnect, a new connect) takes a new id, so the result of an older check is ignored.
   const checkId = useRef(0);
@@ -162,8 +159,8 @@ export const Cockpit: React.FC = () => {
     return null;
   }, [saved, live, auth]);
   const queue = useMemo(
-    () => (live && auth && hasQueue ? new TurnsClient(live.address, live.token, auth) : undefined),
-    [live, auth, hasQueue]
+    () => (live && auth ? new TurnsClient(live.address, live.token, auth) : undefined),
+    [live, auth]
   );
 
   useEffect(() => {
@@ -178,9 +175,8 @@ export const Cockpit: React.FC = () => {
         return;
       }
       const c: Connection = { address: origin, token: got.token };
-      const { problem, queue } = await checkAll(c);
+      const problem = await checkConnection(c, window.location.origin);
       if (id !== checkId.current) return;
-      setHasQueue(queue);
       setChecking(false);
       if (problem) {
         setError(problem);
@@ -199,9 +195,8 @@ export const Cockpit: React.FC = () => {
   useEffect(() => {
     if (saved?.mode !== 'live' || !checking) return;
     const id = startCheck();
-    checkAll(saved.connection).then(({ problem, queue }) => {
+    checkConnection(saved.connection, window.location.origin).then((problem) => {
       if (id !== checkId.current) return;
-      setHasQueue(queue);
       setChecking(false);
       if (problem) {
         clearSaved();
@@ -240,10 +235,6 @@ export const Cockpit: React.FC = () => {
       if ('cannot' in got) return stop(() => setCannot(got.cannot));
       c = { ...c, token: got.token };
     }
-    // Asked with the token this tab keeps.
-    const queue = await probeQueue(c.address, c.token);
-    if (id !== checkId.current) return;
-    setHasQueue(queue);
     setChecking(false);
     saveConnection(c);
     giveBack(c.address);
@@ -290,7 +281,7 @@ export const Cockpit: React.FC = () => {
 
   return (
     <App
-      key={live ? `${live.address}\n${live.token}\n${hasQueue}` : 'replay'}
+      key={live ? `${live.address}\n${live.token}` : 'replay'}
       dataSource={dataSource}
       queue={queue}
       unsent={unsent}
@@ -305,13 +296,5 @@ export const Cockpit: React.FC = () => {
     />
   );
 };
-
-// The service first, then whether it keeps a turn queue. problem is the
-// first problem found, or null.
-async function checkAll(c: Connection): Promise<{ problem: string | null; queue: boolean }> {
-  const problem = await checkConnection(c, window.location.origin);
-  if (problem) return { problem, queue: false };
-  return { problem: null, queue: await probeQueue(c.address, c.token) };
-}
 
 export default Cockpit;

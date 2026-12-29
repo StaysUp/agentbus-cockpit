@@ -69,7 +69,7 @@ afterEach(() => {
 
 // A live source whose fetch answers the packages routes from the replies
 // above (or 404), and records every call.
-function live(packages: 'ok' | 'none' | 'empty') {
+function live(packages: 'ok' | 'empty') {
   const calls: Array<{ method: string; url: string; body?: unknown }> = [];
   vi.stubGlobal(
     'fetch',
@@ -77,7 +77,6 @@ function live(packages: 'ok' | 'none' | 'empty') {
       const url = new URL(input);
       calls.push({ method: init?.method ?? 'GET', url: url.pathname + url.search, body: init?.body ? JSON.parse(String(init.body)) : undefined });
       if (url.pathname.startsWith('/api/v0/packages')) {
-        if (packages === 'none') return new Response(JSON.stringify({ error: 'not found' }), { status: 404 });
         if (url.pathname === '/api/v0/packages') return new Response(JSON.stringify(packages === 'empty' ? { packages: [] } : LIST_REPLY));
         if (url.pathname === '/api/v0/packages/agent/test_lead') return new Response(JSON.stringify(GET_REPLY));
       }
@@ -124,11 +123,6 @@ describe('the live source reads packages', () => {
     ]);
   });
 
-  it('a 404 from an older framework is no packages, not an error', async () => {
-    const { src } = live('none');
-    expect(await src.listAgentPackages()).toEqual([]);
-  });
-
   it('reads one package whole from GET /api/v0/packages/agent/{id}', async () => {
     const { src, calls } = live('ok');
     const p: AgentPackage = await src.getAgentPackage('test_lead');
@@ -153,15 +147,6 @@ describe('New agent: From', () => {
     await act(async () => selectIn(document, 'from')!.dispatchEvent(new MouseEvent('click', { bubbles: true })));
     expect(document.querySelector('[role="option"][data-value="package:test_lead"] .tag')?.textContent).toBe('v3');
     expect([...document.querySelectorAll('.menu-g')].map((g) => g.textContent)).toEqual(['Harnesses', 'Packages']);
-  });
-
-  it('offers the harnesses alone when the packages route answers 404', async () => {
-    const { src, calls } = live('none');
-    await dialog(src);
-    expect(calls.some((c) => c.url === '/api/v0/packages?kind=agent')).toBe(true);
-    expect((await optionsOf(document, 'from')).map((o) => o[0])).toEqual(['harness:claude', 'harness:codex']);
-    expect(document.querySelector('.agent-form .form-error, .agent-form .notice')).toBeNull();
-    expect(document.querySelector('.agent-form input[name="name"]')).not.toBeNull();
   });
 
   it('offers the harnesses alone when the list is empty', async () => {

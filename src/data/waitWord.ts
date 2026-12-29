@@ -5,7 +5,7 @@ import { formatWhen } from '../utils/format';
 export interface TurnWait {
   state: string;
   // No runner takes the turn before this time (the API's not_before). Absent
-  // when it may start at once, and from a service that does not send it.
+  // when it may start at once.
   notBefore?: string;
   // AgentBus queued it to go on with a turn whose vendor could not be
   // reached (origin kind retry).

@@ -344,7 +344,6 @@ export const Combo: React.FC<{
   describedBy?: string;
   // The field's help (FieldLabel), for a screen reader.
   help?: string;
-  inputRef?: (el: HTMLInputElement | null) => void;
 }> = ({
   name,
   label,
@@ -364,7 +363,6 @@ export const Combo: React.FC<{
   invalid,
   describedBy,
   help,
-  inputRef,
 }) => {
   const [open, setOpen] = useState(false);
   // The row moved to, by its value: the list can change while it is open.
@@ -426,7 +424,6 @@ export const Combo: React.FC<{
       <input
         ref={(el) => {
           input.current = el;
-          inputRef?.(el);
         }}
         name={name}
         type="text"
@@ -606,12 +603,10 @@ export type ButtonKind = 'primary' | 'secondary' | 'quiet' | 'link';
 export const buttonClass = (kind: ButtonKind, small?: boolean, className?: string) =>
   `${kind === 'link' ? 'link-btn' : `btn btn-${kind}${small ? ' btn-sm' : ''}`}${className ? ` ${className}` : ''}`;
 
-// accent marks the one orange action of a screen (Apply): a primary button in
-// the accent colour. Orange is for the moment, so at most one per screen.
 export const Button: React.FC<
-  React.ButtonHTMLAttributes<HTMLButtonElement> & { kind: ButtonKind; small?: boolean; accent?: boolean }
-> = ({ kind, small, accent, className, type = 'button', ...rest }) => (
-  <button type={type} className={buttonClass(kind, small, accent ? `btn-accent${className ? ` ${className}` : ''}` : className)} {...rest} />
+  React.ButtonHTMLAttributes<HTMLButtonElement> & { kind: ButtonKind; small?: boolean }
+> = ({ kind, small, className, type = 'button', ...rest }) => (
+  <button type={type} className={buttonClass(kind, small, className)} {...rest} />
 );
 
 // FoldButton folds a side column to a thin strip and back. The icon points the

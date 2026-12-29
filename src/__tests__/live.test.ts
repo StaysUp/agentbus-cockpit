@@ -58,7 +58,7 @@ describe('LiveDataSource', () => {
     prompt: `prompt ${id}`,
     started_seq,
     started: '2026-11-05T09:00:00Z',
-    state: 'finished',
+    state: 'completed',
     usage: { input_tokens: 10, output_tokens: 5 },
     cost_usd: 0.1,
     cost_complete: true,
@@ -81,8 +81,8 @@ describe('LiveDataSource', () => {
             turns: [
               // The first page starts with the queued turns: the chat shows
               // a queued message as its own pending copy instead.
-              apiTurn('Q4', 0, { state: 'queued', started: undefined, started_seq: undefined, number: 4, asked: '2026-11-05T09:01:00Z' }),
-              apiTurn('T3', 30, { state: 'running', usage: null, cost_usd: 0, prompt: 'x'.repeat(500), prompt_truncated: true }),
+              apiTurn('Q4', 0, { state: 'submitted', started: undefined, started_seq: undefined, number: 4, asked: '2026-11-05T09:01:00Z' }),
+              apiTurn('T3', 30, { state: 'working', usage: null, cost_usd: 0, prompt: 'x'.repeat(500), prompt_truncated: true }),
               apiTurn('T2', 20, { ended: '2026-11-05T09:00:07Z', outcome: 'finished', cost_complete: false }),
             ],
             next_before: 20,
@@ -182,8 +182,8 @@ describe('LiveDataSource', () => {
 
   it('getTurns reads past a newest page of queued turns only, to the running turn', async () => {
     const turns = [
-      apiTurn('Q3', 0, { state: 'queued', started_seq: undefined, number: 3 }),
-      apiTurn('T2', 20, { state: 'running', number: 2 }),
+      apiTurn('Q3', 0, { state: 'submitted', started_seq: undefined, number: 3 }),
+      apiTurn('T2', 20, { state: 'working', number: 2 }),
       apiTurn('T1', 10, { number: 1 }),
     ];
     vi.stubGlobal(
@@ -442,25 +442,6 @@ describe('LiveDataSource', () => {
     expect(paths[0]).toBe('/api/v0/turns/T1?session=abc');
   });
 
-  it('getTurnChanges pages a turn\'s file changes, sending before only when given', async () => {
-    const paths: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string) => {
-        const u = new URL(input);
-        paths.push(u.pathname + u.search);
-        return json({ count: 2, changes: [{ path: 'a.txt', change: 'modified', size: 1 }], next_before: 1 });
-      })
-    );
-    const src = new LiveDataSource({ baseUrl: BASE });
-    const p = await src.getTurnChanges('abc', 'T1');
-    expect(p.count).toBe(2);
-    expect(p.changes[0].path).toBe('a.txt');
-    await src.getTurnChanges('abc', 'T1', 1);
-    expect(paths[0]).toBe('/api/v0/turns/T1/changes?session=abc');
-    expect(paths[1]).toBe('/api/v0/turns/T1/changes?session=abc&before=1');
-  });
-
   it('getTurn starts over once on 409, and is null for a turn with no events', async () => {
     let reads = 0;
     vi.stubGlobal(
@@ -642,16 +623,16 @@ describe('LiveDataSource', () => {
   it('follows a queued message by its turn id: only a turn that ended without starting failed it', async () => {
     const urls: string[] = [];
     const rows: Record<string, Record<string, unknown>> = {
-      q: { state: 'queued', ahead: 1 },
-      gone: { state: 'stopped', stopped: true },
+      q: { state: 'submitted', ahead: 1 },
+      gone: { state: 'canceled', stopped: true },
       refused: { state: 'failed', error: 'the session is closed' },
-      ran: { state: 'stopped', stopped: true, started_seq: 12 },
-      done: { state: 'finished', started_seq: 13 },
+      ran: { state: 'canceled', stopped: true, started_seq: 12 },
+      done: { state: 'completed', started_seq: 13 },
     };
     vi.stubGlobal('fetch', async (url: string) => {
       urls.push(url);
       const id = new URL(url).pathname.split('/').pop()!;
-      return json({ store: 'st', seq: 1, turn: { id, session: 's1', agent: '', folder: '', prompt: 'p', state: 'queued', ...rows[id] } });
+      return json({ store: 'st', seq: 1, turn: { id, session: 's1', agent: '', folder: '', prompt: 'p', state: 'submitted', ...rows[id] } });
     });
     const src = new LiveDataSource({ baseUrl: BASE });
     expect(await src.queuedTurn('s1', 'q')).toEqual({ ended: false, failed: false, why: undefined });

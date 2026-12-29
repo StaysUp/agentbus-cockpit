@@ -184,12 +184,6 @@ const BASE = '/api/v0/automations';
 // The most runs one read answers.
 export const MOST_RUNS = 1000;
 
-// Whether the service has automations, by its OpenAPI description.
-export function hasAutomations(openapi: unknown): boolean {
-  const p = (openapi as { paths?: Record<string, Record<string, unknown>> } | null)?.paths;
-  return !!(p?.[BASE]?.get && p[BASE].post && p[`${BASE}/{id}`]?.get && p[`${BASE}/runs/{id}`]?.get);
-}
-
 export function automationsApi(ask: Ask): AutomationsApi {
   const at = (name: string) => `${BASE}/${encodeURIComponent(name)}`;
   const runAt = (id: string) => `${BASE}/runs/${encodeURIComponent(id)}`;

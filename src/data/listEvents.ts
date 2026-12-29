@@ -4,18 +4,14 @@
 // One table (listsOf) maps an event's kind to the lists it changes. The app
 // hands every streamed event to the feed (useListFeed), and each list's
 // reader (useListRead) reads once for the events that came close together.
-//
-// A control from before turn.asked, on.registered and on.removed changes the
-// turn list and the ons without a word on the stream. What it serves says
-// which it is: its OpenAPI description lists every kind it writes
-// (tellsLists). Only a control that does not list every NEEDED kind is polled.
+// While the stream is down the lists are polled.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CockpitEvent, DataSource } from '../types';
+import { CockpitEvent } from '../types';
 import { isUnauthorized } from './connection';
 import { steerNotes } from './steer';
 
-// turns: GET /turns. ons: GET /ons. sent: where
-// this browser's queued messages and offered notes stand, each read by id.
+// turns: GET /turns. sent: where this browser's queued messages and offered notes
+// stand, each read by id.
 // runners: GET /runners. busy: the turns each machine there runs and has
 // waiting, which only the Machines page shows. sessions: GET /sessions, read
 // by a timer alone, while the stream that keeps it current is down.
@@ -23,32 +19,18 @@ import { steerNotes } from './steer';
 // its runs. run: the steps of a run open there. ends: what ends with a key, and
 // the turns that go on, in the confirm that ends one. signins: the cockpit
 // sign-ins under each key.
-export type ListName = 'turns' | 'ons' | 'sent' | 'runners' | 'busy' | 'sessions' | 'automations' | 'run' | 'ends' | 'signins';
-const ALL: readonly ListName[] = ['turns', 'ons', 'sent', 'runners', 'busy', 'automations', 'run', 'ends', 'signins'];
-
-// What the Machines page needs besides (tellsMachines). Each is only a reason
-// to read the machines again: join.name on the first two is the asker's own
-// text, and nothing here shows it.
-export const MACHINE_EVENTS = {
-  // A machine ran agentbus join and waits for the person.
-  joinAsked: 'runner.asked',
-  // That request ended with no machine joined: refused, withdrawn or expired.
-  // An approved one ends with runner.enrolled.
-  joinDeclined: 'runner.declined',
-  // A machine asks for work again after runner.gone.
-  back: 'runner.back',
-} as const;
+export type ListName = 'turns' | 'sent' | 'runners' | 'busy' | 'sessions' | 'automations' | 'run' | 'ends' | 'signins';
+const ALL: readonly ListName[] = ['turns', 'sent', 'runners', 'busy', 'automations', 'run', 'ends', 'signins'];
 
 const LISTS: Readonly<Record<string, readonly ListName[]>> = {
   'turn.asked': ['turns', 'sent', 'busy', 'ends'],
   // A runner has the turn, which reads working from here, before its
-  // turn.started: its copy may still be made. A control that does not write it
-  // is followed all the same (it is not in NEEDED).
+  // turn.started.
   'turn.taken': ['turns', 'sent', 'busy', 'ends'],
   'turn.started': ['turns', 'sent', 'busy', 'ends'],
   'turn.ended': ['turns', 'sent', 'busy', 'ends'],
-  'on.registered': ['ons', 'automations', 'ends'],
-  'on.removed': ['ons', 'automations', 'ends'],
+  'on.registered': ['automations', 'ends'],
+  'on.removed': ['automations', 'ends'],
   'on.skipped': ['automations'],
   'automation.added': ['automations', 'ends'],
   // What starts one ends with its key, or one above it. A key that may not read
@@ -70,9 +52,14 @@ const LISTS: Readonly<Record<string, readonly ListName[]>> = {
   'runner.gone': ['runners'],
   'runner.reported': ['runners'],
   'runner.removed': ['runners'],
-  [MACHINE_EVENTS.joinAsked]: ['runners'],
-  [MACHINE_EVENTS.joinDeclined]: ['runners'],
-  [MACHINE_EVENTS.back]: ['runners'],
+  // A machine ran agentbus join and waits for the person. join.name is the
+  // asker's own text, and nothing here shows it.
+  'runner.asked': ['runners'],
+  // That request ended with no machine joined: refused, withdrawn or expired.
+  // An approved one ends with runner.enrolled.
+  'runner.declined': ['runners'],
+  // A machine asks for work again after runner.gone.
+  'runner.back': ['runners'],
   // Events were lost: any list may have changed.
   'events.dropped': ALL,
 };
@@ -87,52 +74,18 @@ export function listsOf(e: CockpitEvent): readonly ListName[] {
   return e.kind === 'turn.asked' && (e.origin as { kind?: string } | undefined)?.kind === 'automation' ? [...lists, 'run'] : lists;
 }
 
-const NEEDED = ['turn.asked', 'on.registered', 'on.removed', 'runner.enrolled', 'runner.gone', 'runner.reported', 'runner.removed'];
-
-// Whether a service's stream says every change of these lists: its OpenAPI
-// description names all these kinds among those it writes. What it still
-// changes with no event is read slowly (useRunners).
-export function tellsLists(openapi: unknown): boolean {
-  return names(openapi, NEEDED);
-}
-
-// Whether it also says when a machine asks to join and when one is back, which
-// the Machines page needs too: the person who ran agentbus join looks there.
-export function tellsMachines(openapi: unknown): boolean {
-  return names(openapi, [...NEEDED, ...Object.values(MACHINE_EVENTS)]);
-}
-
-// What a service's stream tells: every change of the lists, and of the
-// machines as the Machines page shows them.
-export interface Told {
-  lists: boolean;
-  machines: boolean;
-}
-
-function names(openapi: unknown, kinds: readonly string[]): boolean {
-  const kind = (openapi as { components?: { schemas?: { EventFields?: { properties?: { kind?: { anyOf?: { enum?: unknown }[] } } } } } })
-    ?.components?.schemas?.EventFields?.properties?.kind;
-  const named = (Array.isArray(kind?.anyOf) ? kind.anyOf : []).flatMap((k) => (Array.isArray(k?.enum) ? k.enum : []));
-  return kinds.every((k) => named.includes(k));
-}
-
 // How long events are gathered before the lists they name are read.
 export const SETTLE_MS = 200;
-// How soon the service is asked again what it tells, after a failed answer.
-const ASK_AGAIN_MS = 60_000;
 // The longest wait before a failed read is tried again.
 const RETRY_MAX_MS = 30_000;
 
 export interface ListFeed {
-  // The lists are polled (listsPolled, below: the one place that decides).
+  // The lists are polled: the page on screen wants the stream, and it is not
+  // connected. With no stream wanted no list is on screen, and all are read
+  // when the stream starts again.
   polled: boolean;
-  // The app holds the stream now (streamHeld).
+  // The app holds the stream now: the page on screen wants it.
   stream: boolean;
-  // The stream is connected.
-  up: boolean;
-  // The service last said it tells what the Machines page needs too
-  // (tellsMachines). It counts only while the lists are not polled.
-  machines: boolean;
   // The messages a running turn was given as notes, each with that turn, as
   // the stream said (context.added). It is the last word on them: control
   // stores the event before it marks the message delivered, so a read made
@@ -144,51 +97,20 @@ export interface ListFeed {
   hear(e: CockpitEvent): void;
   // The stream starts from a snapshot: every list is read once.
   restarted(): void;
-  // The stream is up, or it is down (broken, reconnecting or let go). Up, the
-  // service, which may be another build now, is asked again what it tells;
-  // back after a drop with no snapshot since, every list is read once.
+  // The stream is up, or it is down (broken, reconnecting or let go). Back
+  // after a drop with no snapshot since, every list is read once.
   connected(up: boolean): void;
 }
 
-// What the page on screen wants of the stream: always; only from a service
-// that tells what the lists need, since the page has no other use for it
-// (Machines); or not at all (a hidden tab, or a page with no list).
-export type StreamWish = 'always' | 'if-it-tells' | 'no';
-
-// The last known answer to what the service tells opens the stream. It does
-// not make the lists live: see listsPolled.
-function streamHeld(wish: StreamWish, tells: boolean): boolean {
-  return wish === 'always' || (wish === 'if-it-tells' && tells);
-}
-
-// Whether the lists are polled. They follow events only while the stream is
-// connected and the service at its other end has said, since it connected,
-// that it tells every change. In every other state they are polled, but one:
-// a stream let go on purpose from a service that tells. No list is on screen
-// then, and all are read when the stream starts again.
-function listsPolled(wish: StreamWish, tells: boolean, confirmed: boolean): boolean {
-  if (confirmed && tells) return false;
-  return !(wish === 'no' && tells);
-}
-
-export function useListFeed(source: DataSource, wish: StreamWish): ListFeed {
-  // What the service last said it tells. Kept while the stream is down.
-  const [told, setTold] = useState<Told>({ lists: false, machines: false });
-  const tells = told.lists;
-  const machines = told.machines;
-  // The service said it on the connection that is up now.
-  const [confirmed, setConfirmed] = useState(false);
+// stream: the page on screen wants the stream. Not in a hidden tab, nor on a
+// page with no list.
+export function useListFeed(stream: boolean): ListFeed {
   const [up, setUp] = useState(false);
   const [given, setGiven] = useState<ReadonlyMap<string, string>>(new Map());
   const feed = useMemo(() => {
     const readers = new Map<ListName, Set<() => void>>();
     const due = new Set<ListName>();
     let settle: ReturnType<typeof setTimeout> | null = null;
-    let retry: ReturnType<typeof setTimeout> | null = null;
-    let asked = 0;
-    // The connection that is up, by number; 0 while there is none.
-    let conn = 0;
-    let conns = 0;
     let behind = false;
     const tell = (names: readonly ListName[]) => {
       if (names.length === 0) return;
@@ -201,26 +123,6 @@ export function useListFeed(source: DataSource, wish: StreamWish): ListFeed {
         new Set(now.flatMap((n) => [...(readers.get(n) ?? [])])).forEach((read) => read());
       }, SETTLE_MS);
     };
-    const ask = () => {
-      if (!source.tellsLists) return;
-      const mine = ++asked;
-      const on = conn;
-      if (retry) clearTimeout(retry);
-      retry = null;
-      source.tellsLists().then(
-        (said) => {
-          if (mine !== asked) return;
-          setTold(said);
-          if (on !== 0 && on === conn) setConfirmed(true);
-        },
-        (err) => {
-          // Not known: the lists stay polled. Ask again, unless the sign-in
-          // has ended.
-          if (mine !== asked || isUnauthorized(err)) return;
-          retry = setTimeout(ask, ASK_AGAIN_MS);
-        }
-      );
-    };
     return {
       follow(list: ListName, read: () => void) {
         const set = readers.get(list) ?? new Set();
@@ -232,43 +134,26 @@ export function useListFeed(source: DataSource, wish: StreamWish): ListFeed {
         if (notes.length > 0) setGiven((cur) => new Map([...cur, ...notes.map((n) => [n.message, e.turn!] as const)]));
         tell(listsOf(e));
       },
-      ask,
       restarted() {
         behind = false;
         tell(ALL);
       },
       connected(up: boolean) {
         setUp(up);
-        setConfirmed(false);
-        if (!up) {
-          conn = 0;
-          behind = true;
-          return;
-        }
-        conn = ++conns;
-        if (behind) tell(ALL);
-        behind = false;
-        ask();
+        if (up && behind) tell(ALL);
+        behind = !up;
       },
       stop() {
-        asked++;
         if (settle) clearTimeout(settle);
-        if (retry) clearTimeout(retry);
-        settle = retry = null;
+        settle = null;
       },
     };
-  }, [source]);
-  // Asked at once, whatever page is open: a page may hold the stream only for
-  // a service that tells (Machines), so the stream's start cannot be waited for.
-  useEffect(() => {
-    feed.ask();
-    return () => feed.stop();
-  }, [feed]);
-  const polled = listsPolled(wish, tells, confirmed);
-  const stream = streamHeld(wish, tells);
+  }, []);
+  useEffect(() => () => feed.stop(), [feed]);
+  const polled = stream && !up;
   return useMemo(
-    () => ({ polled, stream, up, machines, given, follow: feed.follow, hear: feed.hear, restarted: feed.restarted, connected: feed.connected }),
-    [polled, stream, up, machines, given, feed]
+    () => ({ polled, stream, given, follow: feed.follow, hear: feed.hear, restarted: feed.restarted, connected: feed.connected }),
+    [polled, stream, given, feed]
   );
 }
 

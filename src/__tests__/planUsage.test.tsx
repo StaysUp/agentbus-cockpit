@@ -31,8 +31,8 @@ const codex: SavedAgent = { id: 'codex', name: 'Codex', harness: 'codex', access
 
 const subs = (usage?: PlanReading[]): SubscriptionList => ({
   subscriptions: [
-    { harness: 'claude', connected: true, expired: false, usage },
-    { harness: 'codex', connected: true, expired: false },
+    { harness: 'claude', usage },
+    { harness: 'codex' },
   ],
 });
 
@@ -99,14 +99,12 @@ describe('usageOf', () => {
     const odd = { ...fiveHour, window: 'primary', window_minutes: undefined };
     expect(usageOf(claude, subs([weekly, odd, fiveHour]), null, now)?.map((p) => p.window)).toEqual(['5h', '7d', 'primary']);
   });
-  it('is nothing before a reading, for a harness not connected, or for another access', () => {
+  it('is nothing before a reading, or for another access', () => {
     expect(usageOf(claude, subs(), null, now)).toBeUndefined();
     expect(usageOf(claude, subs([]), null, now)).toBeUndefined();
     expect(usageOf(codex, subs([fiveHour]), null, now)).toBeUndefined();
     expect(usageOf(claude, undefined, null, now)).toBeUndefined();
     expect(usageOf({ ...claude, access: 'api' }, subs([fiveHour]), null, now)).toBeUndefined();
-    const off: SubscriptionList = { subscriptions: [{ harness: 'claude', connected: false, expired: false, usage: [fiveHour] }] };
-    expect(usageOf(claude, off, null, now)).toBeUndefined();
   });
 });
 

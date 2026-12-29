@@ -29,9 +29,8 @@ import { useNow } from '../utils/useNow';
 import { SessionPanel } from './SessionPanel';
 import { promptLabel } from '../data/notice';
 import { folderLabel, useFolders } from '../data/folders';
-import { TurnChangesTab } from './Changes';
 import { ContextView } from './ContextView';
-import { SessionContext, TurnChangesPage, TurnContext, TurnDiff } from '../types';
+import { SessionContext, TurnContext } from '../types';
 
 interface RightPanelProps {
   turn: Turn | null;
@@ -71,9 +70,6 @@ interface RightPanelProps {
   // panel. The turn level puts a function here that collapses its open row
   // and says whether there was one; App calls it before closing the panel.
   escRef?: React.MutableRefObject<(() => boolean) | null>;
-  // Given when the source keeps each turn's diff: the Changes tab reads it.
-  loadDiff?: (sessionId: string, turnId: string) => Promise<TurnDiff>;
-  loadChanges?: (sessionId: string, turnId: string, before?: number) => Promise<TurnChangesPage>;
   // Given when the source serves the context view: the Context tab reads a
   // turn's context size and parts, and the session's growth.
   loadTurnContext?: (sessionId: string, turnId: string) => Promise<TurnContext>;
@@ -81,24 +77,15 @@ interface RightPanelProps {
   // Whether the right panel is open; the Context tab re-reads when it reopens.
   panelOpen?: boolean;
   // The shown turn's data revision: it bumps when the turn gets a streamed
-  // event that changes what its fetching tabs (Changes, Context) would read
-  // (the turn ended, its changes were recorded, an apply or a discard). Those
-  // tabs re-read on a change, so they follow the turn's live events, no timer.
+  // event that changes what its Context tab would read (the turn ended). The
+  // tab re-reads on a change, so it follows the turn's live events, no timer.
   rev?: number;
-  // The session's apply preview said its copy is too big to track: a turn's
-  // cut changes say so instead of a count.
-  tooBig?: boolean;
-  // The chosen tabs and open row, from usePanelTabs in the caller, so they
-  // outlive this panel while the apply preview takes its place. Absent:
-  // kept here.
+  // The chosen tabs and open row, from usePanelTabs in the caller. Absent: kept
+  // here.
   tabs?: PanelTabs;
 }
 
-type TabKey = 'result' | 'changes' | 'events' | 'model' | 'context' | 'tools' | 'prompt';
-
-// The Changes tab of a Direct session's turn: its changes went into the folder
-// as they were made, and AgentBus keeps no record of them.
-export const DIRECT_CHANGES = 'Direct: this turn changed your folder itself. AgentBus keeps no record of its changes.';
+type TabKey = 'result' | 'events' | 'model' | 'context' | 'tools' | 'prompt';
 
 // Follows the selected level: the session, one turn, or one model call. The
 // turn and call tabs are kept here, so stepping down and back keeps them.
@@ -149,7 +136,6 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         loadContext={props.loadContext}
         loadTurn={props.loadTurn}
         turns={session?.turnsList}
-        workspace={session?.workspace}
         onClose={props.onClose}
       />
     );
@@ -198,13 +184,10 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   openRow,
   setOpenRow,
   live,
-  loadDiff: readDiff,
-  loadChanges,
   loadTurnContext,
   loadSessionContext,
   loadContext,
   panelOpen,
-  tooBig,
   rev,
 }) => {
   // A running turn's status from its events, read each second while it runs.
@@ -282,13 +265,9 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   const continued = continuedLine(turn.detail, session?.turnsList ?? []);
 
   const hasContext = !!loadTurnContext && !!loadSessionContext;
-  // With no folder there is nothing to change, so no Changes tab.
-  const loadDiff = session?.noFolder ? undefined : readDiff;
-  let baseTabs = loadDiff ? TURN_TABS : TURN_TABS.filter(([k]) => k !== 'changes');
-  if (!hasContext) baseTabs = baseTabs.filter(([k]) => k !== 'context');
-  const tabs = baseTabs;
+  const tabs = hasContext ? TURN_TABS : TURN_TABS.filter(([k]) => k !== 'context');
   const tab: TabKey =
-    (activeTab === 'changes' && !loadDiff) || (activeTab === 'context' && !hasContext) ? 'result' : activeTab;
+    activeTab === 'context' && !hasContext ? 'result' : activeTab;
 
   // The head reads the turn's own facts, so it shows while the events load.
   const head = (
@@ -617,25 +596,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
       </div>
 
       <div id="d-body">
-        {tab !== 'changes' && tab !== 'context' && <TabSum tab={tab} turn={turn} detail={detail} />}
-
-        {/* A Direct session works in the folder itself, and AgentBus keeps no
-            record of what its turns change (0.6.5), so the tab says so plainly
-            in place of a file list. */}
-        {tab === 'changes' && loadDiff && session?.sandbox === false && (
-          <div className="turn-changes">
-            <div className="tab-sum">{DIRECT_CHANGES}</div>
-          </div>
-        )}
-        {tab === 'changes' && loadDiff && session?.sandbox !== false && (
-          <TurnChangesTab
-            turnId={turn.id}
-            rev={rev}
-            loadDiff={() => loadDiff(turn.sessionId, turn.id)}
-            loadChanges={loadChanges ? (before?: number) => loadChanges(turn.sessionId, turn.id, before) : undefined}
-            tooBig={tooBig}
-          />
-        )}
+        {tab !== 'context' && <TabSum tab={tab} turn={turn} detail={detail} />}
 
         {tab === 'result' && (
           <div>
@@ -647,7 +608,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             {(turn.answers ?? detail.answers ?? []).slice(0, -1).map((a, i) => (
               <React.Fragment key={i}>
                 <div className="m-agent md-reply result-md earlier">
-                  <Markdown text={a.text} files={{ session: turn.sessionId, workspace: session?.workspace, folder: turn.folder }} />
+                  <Markdown text={a.text} files={{ folder: turn.folder }} />
                 </div>
                 <div className="tb-foot">
                   <span className="tb-stat">
@@ -661,7 +622,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             {(turn.reply ?? detail.agentResponse) ? (
               // Formatted as the chat shows it.
               <div className="m-agent md-reply result-md">
-                <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ session: turn.sessionId, workspace: session?.workspace, folder: turn.folder }} />
+                <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ folder: turn.folder }} />
               </div>
             ) : (
               <p className="dim">No reply yet.</p>
@@ -892,7 +853,6 @@ export function continuedLine(detail: TurnDetail | undefined, turns: { id: strin
 // no data for it yet.
 const TURN_TABS: [TabKey, string][] = [
   ['result', 'Result'],
-  ['changes', 'Changes'],
   ['prompt', 'Prompt'],
   ['events', 'Events'],
   ['model', 'Model calls'],
@@ -938,8 +898,6 @@ export const TabSum: React.FC<{ tab: TabKey; turn: Turn; detail: TurnDetail }> =
       if (failed) facts.push(<span className="bad">{failed} failed</span>);
       break;
     }
-    case 'changes':
-      return null;
   }
   return (
     <div className="tab-sum">

@@ -10,22 +10,7 @@ import { PANELS } from '../page';
 import { formatWhen } from '../utils/format';
 import { click, flushTurns, render, unmountAll } from './helpers';
 
-const OPENAPI = {
-  paths: {
-    '/api/v0/integrations': { get: {}, post: {} },
-    '/api/v0/integrations/{id}': { get: {}, delete: {} },
-    '/api/v0/automations': { get: {}, post: {} },
-    '/api/v0/automations/{id}': { get: {}, delete: {} },
-    '/api/v0/automations/runs/{id}': { get: {} },
-  },
-  components: {
-    schemas: {
-      IntegrationView: { properties: { name: {}, ready: {}, why: {} } },
-      IntegrationRequest: { properties: { from: {} } },
-      PackageFacts: { properties: { package: {}, needs: {} } },
-    },
-  },
-};
+
 const ADDED = '2026-12-28T06:40:11Z';
 const EXISTS = 'a tool of that name already exists; remove it first';
 const GONE = 'this package is not served any more';
@@ -82,7 +67,6 @@ function service() {
     const f = s.fail[`${method} ${path}`];
     if (f) return json(f[0], { error: f[1] });
     const kind = searchParams.get('kind');
-    if (path === '/openapi.json') return json(200, OPENAPI);
     if (path === '/version') return json(200, { version: 'dev' });
     if (path === '/sessions') return json(200, { store: 'st', seq: 1, sessions: [] });
     if (path === '/turns') return json(200, { store: 'st', seq: 1, turns: [], next_before: null });

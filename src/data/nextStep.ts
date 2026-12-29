@@ -26,7 +26,7 @@ export function nextStep(
   const ready = agents.find((a) => signInOf(a, secrets, machines)?.ok !== false);
   if (ready) return { kind: 'start', agent: ready };
   if (agents[0].access === 'subscription') {
-    const own = ownSignIn(agents[0].harness, machines);
+    const own = ownSignIn(agents[0], machines);
     if (own && own.no.length === 0 && own.ineligible.length === 0 && own.checking.length === 0 && own.unknown.length === 0 && own.offline.length > 0)
       return { kind: 'machine-offline', agent: agents[0], machines: own.offline };
   }

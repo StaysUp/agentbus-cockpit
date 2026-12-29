@@ -63,7 +63,7 @@ const turnRow = {
   folder: '/w',
   started_seq: 2,
   started: '2026-11-05T09:00:01Z',
-  state: 'running',
+  state: 'working',
   usage: null,
   cost_usd: 0,
   cost_complete: false,
@@ -114,21 +114,13 @@ afterEach(() => {
 });
 
 describe('Revoked API key mid-session (#99)', () => {
-  it('useQueue stops the 2 s timer on 401 (turns or ons), while a 503 keeps polling', async () => {
+  it('useQueue stops the 2 s timer on 401 while a 503 keeps polling', async () => {
     vi.useFakeTimers();
     let turnStatus = 200;
-    let onsStatus = 200;
     let calls = 0;
-    let onsCalls = 0;
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: string) => {
-        const url = new URL(input);
-        if (url.pathname === '/api/v0/ons') {
-          onsCalls++;
-          if (onsStatus !== 200) return json({ error: 'a valid bearer token is required' }, onsStatus);
-          return json({ ons: [] });
-        }
+      vi.fn(async () => {
         calls++;
         if (turnStatus !== 200) {
           return json({ error: turnStatus === 401 ? 'a valid bearer token is required' : 'busy' }, turnStatus);
@@ -173,40 +165,13 @@ describe('Revoked API key mid-session (#99)', () => {
     });
     await flush();
     expect(calls).toBe(2);
-    const onsAfterTurns401 = onsCalls;
     await act(async () => {
       triggerRefresh?.();
       await vi.advanceTimersByTimeAsync(10 * POLL_MS);
     });
     await flush();
     expect(calls).toBe(2);
-    expect(onsCalls).toBe(onsAfterTurns401);
     r401.unmount();
-
-    // 401 on /ons also stops the 2 s timer even if /turns returned 200.
-    calls = 0;
-    turnStatus = 200;
-    onsStatus = 200;
-    const rOns401 = await render(<Harness src={new TurnsClient(ADDR, TOKEN)} />);
-    await flush();
-    expect(calls).toBe(1);
-    onsStatus = 401;
-    const onsBefore401 = onsCalls;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(POLL_MS);
-    });
-    await flush();
-    // The ons are read on their own timer: their 401 may come before the
-    // next read of /turns, which is then never sent.
-    const afterOns401 = calls;
-    expect(afterOns401).toBeLessThanOrEqual(2);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(10 * POLL_MS);
-    });
-    await flush();
-    expect(calls).toBe(afterOns401);
-    expect(onsCalls).toBe(onsBefore401 + 1);
-    rOns401.unmount();
   });
 
   it('Cockpit returns to the connect screen, clears sessionStorage, and stops all timers on mid-session 401', async () => {
@@ -231,7 +196,6 @@ describe('Revoked API key mid-session (#99)', () => {
           return json({ store: 'st_1', seq: 5, turns: [turnRow], next_before: null });
         }
         if (url.pathname === '/api/v0/turns') return json({ store: 'st_1', seq: 5, turns: [turnRow], next_before: null });
-        if (url.pathname === '/api/v0/ons') return json({ ons: [] });
         if (/^\/api\/v0\/turns\/[^/]+$/.test(url.pathname)) {
           return json({ store: 'st_1', seq: 5, turn: { ...turnRow, prompt: 'live prompt' } });
         }
@@ -295,7 +259,6 @@ describe('Revoked API key mid-session (#99)', () => {
         if (
           holdNext &&
           (url.pathname === '/api/v0/events' ||
-            url.pathname === '/api/v0/ons' ||
             (url.pathname === '/api/v0/turns' && !url.searchParams.has('session')))
         ) {
           return new Promise<Response>((resolve) => {
@@ -311,7 +274,6 @@ describe('Revoked API key mid-session (#99)', () => {
         if (url.pathname === '/api/v0/turns') {
           return Promise.resolve(json({ store: 'st_1', seq: 5, turns: [turnRow], next_before: null }));
         }
-        if (url.pathname === '/api/v0/ons') return Promise.resolve(json({ ons: [] }));
         if (/^\/api\/v0\/turns\/[^/]+$/.test(url.pathname)) {
           return Promise.resolve(json({ store: 'st_1', seq: 5, turn: { ...turnRow, prompt: 'live prompt' } }));
         }
@@ -327,7 +289,7 @@ describe('Revoked API key mid-session (#99)', () => {
     await submit(r.container);
     expect(r.container.querySelector('form.connect')).toBeNull();
 
-    // Hold the stream reconnect (/events), queue poll (/turns), and /ons in flight at once.
+    // Hold the stream reconnect (/events) and the queue poll (/turns) in flight at once.
     holdNext = true;
     for (const s of streams) s.close();
     await act(async () => {
@@ -338,7 +300,6 @@ describe('Revoked API key mid-session (#99)', () => {
     const paths = held.map((h) => h.path);
     expect(paths).toContain('/api/v0/events');
     expect(paths).toContain('/api/v0/turns');
-    expect(paths).toContain('/api/v0/ons');
 
     // First two resolve with 401, third resolves late with 200.
     expect(r.container.querySelectorAll('.connect-error')).toHaveLength(0);
@@ -370,14 +331,14 @@ describe('Revoked API key mid-session (#99)', () => {
     const calls: string[] = [];
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (input: string, init?: RequestInit) => {
+      vi.fn(async (input: string) => {
         const url = new URL(input);
         calls.push(`${url.pathname}${url.search}`);
         if (revokeTurnPoll && /^\/api\/v0\/turns\/[^/]+$/.test(url.pathname)) {
           return json({ error: 'a valid bearer token is required' }, 401);
         }
         if (url.pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 5, sessions: [summary] });
-        if (url.pathname === '/api/v0/events') return controlledStream(init?.signal).response;
+        if (url.pathname === '/api/v0/events') return json({ error: 'busy' }, 503);
         if (url.pathname === '/api/v0/turns' && url.searchParams.get('session') === 'live-abc') {
           return json({ store: 'st_1', seq: 5, turns: [turnRow], next_before: null });
         }
@@ -430,10 +391,10 @@ describe('Revoked API key mid-session (#99)', () => {
         if (url.pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 5, sessions: [summary] });
         if (url.pathname === '/api/v0/events') return controlledStream(init?.signal).response;
         if (url.pathname === '/api/v0/turns' && url.searchParams.get('session') === 'live-abc') {
-          return json({ store: 'st_1', seq: 5, turns: [{ ...turnRow, state: 'finished', ended: '2026-11-05T09:00:05Z' }], next_before: null });
+          return json({ store: 'st_1', seq: 5, turns: [{ ...turnRow, state: 'completed', ended: '2026-11-05T09:00:05Z' }], next_before: null });
         }
         if (/^\/api\/v0\/turns\/[^/]+$/.test(url.pathname)) {
-          return json({ store: 'st_1', seq: 5, turn: { ...turnRow, state: 'finished', prompt: 'live prompt' } });
+          return json({ store: 'st_1', seq: 5, turn: { ...turnRow, state: 'completed', prompt: 'live prompt' } });
         }
         if (url.pathname === '/api/v0/sessions/live-abc/events') {
           return json({ store: 'st_1', events: turnEvents, next_after: null });
@@ -490,7 +451,6 @@ describe('Revoked API key mid-session (#99)', () => {
         if (url.pathname === '/api/v0/sessions') return Promise.resolve(json({ store: 'st_1', seq: 5, sessions: [summary] }));
         if (url.pathname === '/api/v0/events') return Promise.resolve(controlledStream(init?.signal).response);
         if (url.pathname === '/api/v0/turns') return Promise.resolve(json({ store: 'st_1', seq: 5, turns: [], next_before: null }));
-        if (url.pathname === '/api/v0/ons') return Promise.resolve(json({ ons: [] }));
         if (url.pathname === '/api/v0/keys/me') return Promise.resolve(json({ id: 'key_00000000000000aa', name: 'first key' }));
         return Promise.resolve(json({}, 404));
       })

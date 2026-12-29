@@ -564,7 +564,7 @@ export function callFailed(reply?: CockpitEvent): boolean {
 }
 
 // What a loaded turn says about how it continued, and what went wrong in it.
-// Every field is read defensively: an older service leaves them out, and
+// Every field is read defensively: an older record leaves them out, and
 // `recovered_from` is a failed turn's id and `recovered_reason` its reason.
 export interface TurnNotes {
   // From turn.started: how the session's earlier turns reached this one.

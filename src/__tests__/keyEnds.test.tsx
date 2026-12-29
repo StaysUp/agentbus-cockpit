@@ -12,11 +12,6 @@ import { click, factsOf, flushTurns, render, unmountAll } from './helpers';
 const KEY = 'key_00000000000000aa';
 const OTHER = 'key_00000000000000bb';
 const AGENT = { id: 'a_0123456789abcdef', name: 'Planner', harness: 'claude', access: 'subscription', mode: 'copy', key_id: KEY };
-const KINDS = ['turn.asked', 'on.registered', 'on.removed', 'runner.enrolled', 'runner.gone', 'runner.reported', 'runner.removed'];
-const OPENAPI = {
-  paths: { '/api/v0/keys': { get: {}, post: {} }, '/api/v0/keys/me': { get: {} }, '/api/v0/keys/{id}': { patch: {}, delete: {} }, '/api/v0/keys/{id}/made': { get: {} } },
-  components: { schemas: { EventFields: { properties: { kind: { anyOf: [{ enum: KINDS }] } } } } },
-};
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const made = (ends: object = {}, goes_on: object = {}) => ({ ends: { keys: [], agents: [], automations: [], ons: [], ...ends }, goes_on: { turns: [], ons: [], ...goes_on } });
 
@@ -25,7 +20,7 @@ const DIALOGS = [
   ['an agent', '/agents', `[data-agent="${AGENT.id}"]`, `/agents/${AGENT.id}`],
 ] as const;
 
-function service(keyIs: object, kinds = KINDS) {
+function service(keyIs: object) {
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
   // Every read of what ends, oldest first, until it is answered.
   const waiting: ((r: Response) => void)[] = [];
@@ -33,7 +28,6 @@ function service(keyIs: object, kinds = KINDS) {
   // The browsers signed in with KEY.
   const signins: object[] = [];
   const read: string[] = [];
-  let openapi: Promise<void> | undefined;
   let seq = 1;
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const path = new URL(url).pathname.replace('/api/v0', '');
@@ -42,12 +36,6 @@ function service(keyIs: object, kinds = KINDS) {
       return new Response(null, { status: 204 });
     }
     read.push(path);
-    if (path === '/openapi.json') {
-      await openapi;
-      const api = structuredClone(OPENAPI);
-      api.components.schemas.EventFields.properties.kind.anyOf[0].enum = kinds;
-      return json(api);
-    }
     if (path === '/version') return json({ version: 'dev' });
     if (path === '/sessions') return json({ store: 'st', seq: 1, sessions: [] });
     if (path === '/events') return new Response(new ReadableStream({ start: (c) => void streams.push(c) }));
@@ -63,7 +51,6 @@ function service(keyIs: object, kinds = KINDS) {
     signins,
     deleted,
     read,
-    holdOpenapi: (p: Promise<void>) => void (openapi = p),
     answer: async (r: Response) => {
       expect(waiting.length).toBe(1);
       await act(async () => waiting.shift()!(r));
@@ -86,8 +73,8 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('the API keys page polls no sessions, with a service that tells of no lists either', async () => {
-  const s = service({}, []);
+it('the API keys page polls no sessions', async () => {
+  const s = service({});
   window.history.replaceState(null, '', '/keys');
   await render(<App dataSource={new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 't' })} />);
   await flushTurns();
@@ -226,17 +213,10 @@ describe.each(DIALOGS)('Remove on %s', (what, at, row, gone) => {
     expect(stops()).toEqual([]);
   });
 
-  it('says nothing of automations when the service does not name them', async () => {
-    const { s, facts, stops } = await open();
-    await s.answer(json(made({ automations: undefined })));
-    expect(stops()).toEqual([]);
-    expect(facts().slice(0, 2)).toEqual(['Ends', 'Nothing below it.']);
-  });
 });
 
-it('waits on an agent before the service has said that it has keys', async () => {
+it('waits on an agent', async () => {
   const s = service({});
-  s.holdOpenapi(new Promise(() => undefined));
   window.history.replaceState(null, '', '/agents');
   const { container: c } = await render(<App dataSource={new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 't' })} />);
   await flushTurns();

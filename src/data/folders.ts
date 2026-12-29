@@ -28,14 +28,6 @@ export interface FolderInfo {
   name: string;
   machine?: string;
   runner?: string;
-  // How a copy of it is made, as its machine reported: the method, the one it
-  // falls back to, since when, and reason (stale, not_reported or
-  // older_agentbus) when the report cannot be trusted now.
-  method?: string;
-  fallback?: string;
-  since?: string;
-  reported_at?: string;
-  reason?: string;
   // When an agent last worked in it, and whether the folder is gone from its
   // machine. A missing folder is never offered to start in.
   used?: string;

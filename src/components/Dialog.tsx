@@ -195,7 +195,7 @@ export const DialogActions: React.FC<{ children?: React.ReactNode; cancel?: stri
 export interface ConfirmProps {
   title: string;
   line: React.ReactNode;
-  // A warning above the buttons, such as files not applied yet.
+  // A warning above the buttons, such as an agent with no box.
   warn?: React.ReactNode;
   action: string;
   busyAction: string;

@@ -18,9 +18,6 @@ export const STEER_API = {
   // GET /api/v0/sessions/{id}/messages/{message}: one message. Its fields.
   messagePath: (session: string, message: string) =>
     `/api/v0/sessions/${encodeURIComponent(session)}/messages/${encodeURIComponent(message)}`,
-  // The same route as the OpenAPI description lists it, any parameter names:
-  // a service that has it steers.
-  messageRoute: /^\/api\/v0\/sessions\/\{[^}]+\}\/messages\/\{[^}]+\}$/,
   state: 'state',
   turn: 'turn',
   deliveredTo: 'delivered_to',
@@ -62,26 +59,19 @@ export function noteBytes(text: string): number {
 // format yet, so a message to their busy turn queues.
 const NO_STEER = new Set(['agy']);
 
-// Whether a service steers: its OpenAPI description lists the message route.
-export function takesSteer(openapi: unknown): boolean {
-  const paths = (openapi as { paths?: Record<string, unknown> })?.paths;
-  return !!paths && Object.keys(paths).some((p) => STEER_API.messageRoute.test(p));
-}
-
 // What a message typed into a session's box does while a turn runs, by the
 // rule (DESIGN_steer step 1): it goes to the running turn as a note when that
 // turn runs on the same agent the message goes to, the agent's harness takes
 // a note, and the message fits one. Otherwise it queues. why: one line when it
 // will wait because the harness takes no note (agy) or it is too long.
 export function steerOf(m: {
-  steers: boolean;
   running?: { agent?: string; agentId?: string };
   agent: string;
   command: boolean;
   text: string;
 }): { steer: boolean; why?: string } {
   const r = m.running;
-  if (!m.steers || !r || m.command) return { steer: false };
+  if (!r || m.command) return { steer: false };
   const runOn = r.agentId ?? r.agent;
   if (!runOn || runOn !== m.agent) return { steer: false };
   if (r.agent && NO_STEER.has(r.agent)) return { steer: false, why: notSteeredLine(STEER_API.notSupported, r.agent) };

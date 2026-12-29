@@ -3,11 +3,11 @@
 // told apart, a key made by name with optional lines, lines changed with the
 // version read (a 409 keeps what was typed), a revoke that first shows what it
 // ends and what goes on, a week's cost on a row, a refusal that names its
-// line, and an older service that shows none of it.
+// line.
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { ApiKey, KeySignIn, keyTree, policyWords, takesKeyPolicy } from '../data/apiKeys';
+import { ApiKey, KeySignIn, keyTree, policyWords } from '../data/apiKeys';
 import { checkConnection } from '../data/connection';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { formatWhen } from '../utils/format';
@@ -17,20 +17,6 @@ const BASE = 'http://cockpit.test';
 // A fake value: no one's key.
 const VALUE = `abp_${'0f'.repeat(32)}`;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-
-// The description as 0.7.3 generates it: a key's PATCH, what it made, and the
-// calling key. Costs beside it.
-const NEW = {
-  paths: {
-    '/api/v0/keys': { get: {}, post: {} },
-    '/api/v0/keys/me': { get: {} },
-    '/api/v0/keys/{id}': { get: {}, patch: {}, delete: {} },
-    '/api/v0/keys/{id}/made': { get: {} },
-    '/api/v0/costs': { get: {} },
-  },
-};
-// A service before it: keys with no lines that change.
-const OLDER = { paths: { '/api/v0/keys': { get: {}, post: {} } } };
 
 const ROOT: ApiKey = { id: 'key_00000000000000aa', name: 'first key', created: '2026-12-22T08:00:00Z', policy: {}, version: 1, inherits: [] };
 const CHILD: ApiKey = { id: 'key_00000000000000bb', name: 'ci', created: '2026-12-22T09:00:00Z', policy: { allow: [{ action: 'read' }], forbid: [{ action: 'permissions' }] }, version: 3, made_by: ROOT.id, inherits: [ROOT.id] };
@@ -44,12 +30,12 @@ const CI_BROWSER: KeySignIn = { id: 'si_00000000000000e3', key: CHILD.id, label:
 const ALL = [ROOT, CHILD, NONE, AGENT];
 
 const MADE = {
-  ends: { keys: [CHILD], agents: [{ id: AGENT.agent, name: 'Writer', key_id: AGENT.id }], ons: [], signins: 3 },
+  ends: { keys: [CHILD], agents: [{ id: AGENT.agent, name: 'Writer', key_id: AGENT.id }], automations: [], ons: [], signins: 3 },
   goes_on: { turns: [{ id: 't_0123456789abcdef', session: 's_0123456789abcdef', state: 'working', asked: '2026-12-22T11:00:00Z' }], ons: [] },
 };
 
 // A fake service. on answers a call before the usual answer.
-function service(openapi: unknown, keys: ApiKey[] = ALL, on: (method: string, path: string, body?: Record<string, unknown>) => Response | undefined = () => undefined) {
+function service(keys: ApiKey[] = ALL, on: (method: string, path: string, body?: Record<string, unknown>) => Response | undefined = () => undefined) {
   const calls: Array<{ method: string; path: string; body?: Record<string, unknown> }> = [];
   const kept = keys.map((k) => ({ ...k }));
   const signins = [MINE, LAPTOP, CI_BROWSER];
@@ -63,7 +49,6 @@ function service(openapi: unknown, keys: ApiKey[] = ALL, on: (method: string, pa
       calls.push({ method, path: path + url.search, body });
       const own = on(method, path, body);
       if (own) return own;
-      if (path === '/api/v0/openapi.json') return json(openapi);
       if (path === '/api/v0/version') return json({ version: 'dev' });
       if (path === '/api/v0/sessions') return json({ store: 'st', seq: 1, sessions: [] });
       if (path === '/api/v0/secrets') return json({ secrets: [] });
@@ -148,7 +133,7 @@ afterEach(() => {
 
 describe('making a key', () => {
   it('makes one by name alone, and shows what it inherits first', async () => {
-    const s = service(NEW);
+    const s = service();
     const c = await open();
     await click(c.querySelector('.new-key'));
     await flushTurns();
@@ -161,7 +146,7 @@ describe('making a key', () => {
   });
 
   it('sends the lines a person adds, as written, and refuses anything but allow and forbid', async () => {
-    const s = service(NEW);
+    const s = service();
     const c = await open();
     await click(c.querySelector('.new-key'));
     await flushTurns();
@@ -179,7 +164,7 @@ describe('making a key', () => {
 
   it('shows the value once: gone after Done, and never stored or logged', async () => {
     const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((k) => vi.spyOn(console, k).mockImplementation(() => undefined));
-    service(NEW);
+    service();
     const c = await open();
     await click(c.querySelector('.new-key'));
     await flushTurns();
@@ -202,7 +187,7 @@ describe('making a key', () => {
 
   it('keeps a key not copied yet through Back, a change of the address and a reload, until Done', async () => {
     let answer: (() => void) | undefined;
-    service(NEW);
+    service();
     const real = globalThis.fetch;
     vi.stubGlobal('fetch', async (u: string, i?: RequestInit) => {
       if (i?.method === 'POST') await new Promise<void>((r) => (answer = r));
@@ -246,7 +231,7 @@ describe('making a key', () => {
   });
 
   it('a make that is refused holds nothing', async () => {
-    service(NEW, ALL, (m) => (m === 'POST' ? json({ error: 'too many keys' }, 409) : undefined));
+    service(ALL, (m) => (m === 'POST' ? json({ error: 'too many keys' }, 409) : undefined));
     window.history.replaceState(null, '', '/');
     window.history.pushState(null, '', '/keys');
     const c = await open();
@@ -261,7 +246,7 @@ describe('making a key', () => {
   it('says why Back did nothing when the make was then refused, and not again on the next key', async () => {
     let answer: (() => void) | undefined;
     let refuse = true;
-    service(NEW, ALL, (m) => (m === 'POST' && refuse ? json({ error: 'too many keys' }, 409) : undefined));
+    service(ALL, (m) => (m === 'POST' && refuse ? json({ error: 'too many keys' }, 409) : undefined));
     const real = globalThis.fetch;
     vi.stubGlobal('fetch', async (u: string, i?: RequestInit) => {
       if (i?.method === 'POST' && refuse) await new Promise<void>((r) => (answer = r));
@@ -287,7 +272,7 @@ describe('making a key', () => {
   });
 
   it('lets the person leave a make that is never answered, saying a key may have been made', async () => {
-    const { calls } = service(NEW);
+    const { calls } = service();
     const real = globalThis.fetch;
     vi.stubGlobal('fetch', (u: string, i?: RequestInit) => (i?.method === 'POST' ? new Promise(() => undefined) : real(u, i)));
     const c = await open();
@@ -320,7 +305,7 @@ describe('making a key', () => {
   });
 
   it('never quotes a reply it cannot read', async () => {
-    service(NEW, ALL, (m, p) => (m === 'POST' && p === '/api/v0/keys' ? new Response(`${VALUE} is not JSON`, { status: 201 }) : undefined));
+    service(ALL, (m, p) => (m === 'POST' && p === '/api/v0/keys' ? new Response(`${VALUE} is not JSON`, { status: 201 }) : undefined));
     const src = new LiveDataSource({ baseUrl: BASE, token: 't' });
     const err = await src.createApiKey({ name: 'x' }).catch((e: Error) => e);
     expect(String(err)).toContain('Look for it in the list');
@@ -335,7 +320,7 @@ const lines = (c: HTMLElement, id: string) => values(c, id).slice(0, 2);
 
 describe('the list', () => {
   it('is the tree it is, with agents and the root told apart', async () => {
-    service(NEW);
+    service();
     const c = await open();
     const kinds = [...c.querySelectorAll('[data-key]')].map((r) => [r.getAttribute('data-key'), r.querySelector('.row-ic [role="img"]')?.getAttribute('aria-label')]);
     expect(kinds).toEqual([
@@ -358,7 +343,7 @@ describe('the list', () => {
   });
 
   it('says no allow and an empty allow apart', async () => {
-    service(NEW);
+    service();
     const c = await open();
     expect(lines(c, AGENT.id)).toEqual(['all its maker may', '—']);
     expect(lines(c, NONE.id)).toEqual(['nothing', '—']);
@@ -368,7 +353,7 @@ describe('the list', () => {
   });
 
   it("shows a week's cost on a row, and says what is not counted, never as $0", async () => {
-    const s = service(NEW);
+    const s = service();
     const c = await open();
     const cost = (id: string) => values(c, id).slice(2, 4);
     const missed = (id: string) => row(c, id).querySelectorAll('.row-d')[2].querySelector('[title]')?.getAttribute('title');
@@ -390,7 +375,7 @@ describe("a key's sign-ins", () => {
   const ask = (c: HTMLElement) => c.querySelector('.key-signout-ask');
 
   it('are under their key, with the browser, its last use and which is this one; a key with none says nothing', async () => {
-    service(NEW);
+    service();
     const c = await open();
     const at = (s: KeySignIn) => formatWhen(s.last_used);
     expect(under(c, ROOT.id)).toEqual([
@@ -404,7 +389,7 @@ describe("a key's sign-ins", () => {
   });
 
   it('signs another browser out after a confirm, and reads them again', async () => {
-    const s = service(NEW);
+    const s = service();
     const c = await open();
     await signOut(c, LAPTOP);
     expect(ask(c)?.textContent).toContain('That browser is signed out now. Its key, and all made with it, stay.');
@@ -417,14 +402,14 @@ describe("a key's sign-ins", () => {
   });
 
   it('asks only of the keys its own may end: the service refuses any other', async () => {
-    const s = service(NEW, [CHILD, ROOT, NONE]);
+    const s = service([CHILD, ROOT, NONE]);
     await open();
     expect(s.calls.filter((x) => x.path.endsWith('/signins')).map((x) => x.path)).toEqual([`/api/v0/keys/${CHILD.id}/signins`]);
   });
 
   it('says when they could not be read, and nothing of a key that has just ended', async () => {
     const words = 'the store could not be read';
-    service(NEW, ALL, (_m, p) => (p === `/api/v0/keys/${ROOT.id}/signins` ? json({ error: words }, 503) : p === `/api/v0/keys/${CHILD.id}/signins` ? json({ error: 'no such key' }, 404) : undefined));
+    service(ALL, (_m, p) => (p === `/api/v0/keys/${ROOT.id}/signins` ? json({ error: words }, 503) : p === `/api/v0/keys/${CHILD.id}/signins` ? json({ error: 'no such key' }, 404) : undefined));
     const c = await open();
     expect(row(c, ROOT.id).querySelector('.form-error')?.textContent).toBe(`Could not read its sign-ins: ${words} Read again`);
     expect(row(c, CHILD.id).querySelector('.row-more')).toBeNull();
@@ -474,7 +459,7 @@ describe('changing lines', () => {
   const save = (c: HTMLElement, id: string) => click(row(c, id).querySelector('.key-save'));
 
   it('sends the lines with the version read, and shows the new ones and any warning', async () => {
-    const s = service(NEW);
+    const s = service();
     const c = await open();
     await edit(c, CHILD.id, '{"allow": [{"action": "read", "on": "Agent::Ghost"}]}');
     await save(c, CHILD.id);
@@ -487,7 +472,7 @@ describe('changing lines', () => {
   });
 
   it('a 409 shows the API words and the lines in force, keeps what was typed, and Save then sends their version', async () => {
-    const s = service(NEW);
+    const s = service();
     const c = await open();
     // Someone else changes it after it was read.
     const k = s.kept.find((x) => x.id === CHILD.id)!;
@@ -509,7 +494,7 @@ describe('changing lines', () => {
 describe('revoking a key', () => {
   const ask = (c: HTMLElement) => c.querySelector('.key-revoke-ask');
   it('shows what ends and what goes on before it asks, and opens a turn that goes on', async () => {
-    const s = service(NEW);
+    const s = service();
     const c = await open();
     await click(row(c, ROOT.id).querySelector('.act-remove'));
     await flushTurns();
@@ -528,7 +513,7 @@ describe('revoking a key', () => {
 
   it('says which automations stop with it, and nothing where none do or the service does not tell', async () => {
     const stops = async (automations?: string[]) => {
-      service(NEW, ALL, (_m, path) => (path.endsWith('/made') ? json({ ...MADE, ends: { ...MADE.ends, automations } }) : undefined));
+      service(ALL, (_m, path) => (path.endsWith('/made') ? json({ ...MADE, ends: { ...MADE.ends, automations } }) : undefined));
       const c = await open();
       await click(row(c, NONE.id).querySelector('.act-remove'));
       await flushTurns();
@@ -545,7 +530,7 @@ describe('revoking a key', () => {
   });
 
   it('revokes, then reads the list again', async () => {
-    const s = service(NEW);
+    const s = service();
     const c = await open();
     await click(row(c, NONE.id).querySelector('.act-remove'));
     await flushTurns();
@@ -557,7 +542,7 @@ describe('revoking a key', () => {
   });
 
   it("offers no Remove on an agent's own key: the agent is what is removed", async () => {
-    service(NEW);
+    service();
     const c = await open();
     expect(row(c, AGENT.id).querySelector('.act-remove')).toBeNull();
     expect(row(c, NONE.id).querySelector('.act-remove')).not.toBeNull();
@@ -566,7 +551,7 @@ describe('revoking a key', () => {
   it("an agent's key says it ends with its agent, and opens that agent, where it is removed", async () => {
     const agent = { id: AGENT.agent, name: 'Writer', harness: 'claude', access: 'subscription', mode: 'copy', key_id: AGENT.id, ready: true };
     const TOOL: ApiKey = { ...AGENT, id: 'key_00000000000000ce', name: 'agent claude', agent: 'claude' };
-    service(NEW, [...ALL, TOOL], (method, path) => (method === 'GET' && path === '/api/v0/agents' ? json({ agents: [agent] }) : undefined));
+    service([...ALL, TOOL], (method, path) => (method === 'GET' && path === '/api/v0/agents' ? json({ agents: [agent] }) : undefined));
     const c = await open();
     // A tool's own key has no agent on the Agents page to point to.
     await click(row(c, TOOL.id));
@@ -594,7 +579,7 @@ describe('a refusal', () => {
   const refusal = (action: string, why = 'key_00000000000000bb forbids it') => ({ error: `The key ci may not ${action}: ${why}.`, action, rule: RULE, side: 'asker', chain: ['key_00000000000000bb', ROOT.id] });
 
   it("shows the API's words in the list and in the form", async () => {
-    service(NEW, [], (m, p) => (p === '/api/v0/keys' ? json(refusal(m === 'POST' ? 'createKey' : 'listKeys'), 403) : undefined));
+    service([], (m, p) => (p === '/api/v0/keys' ? json(refusal(m === 'POST' ? 'createKey' : 'listKeys'), 403) : undefined));
     const c = await open();
     expect(c.querySelector('.pg-main .form-error')?.textContent).toContain('The key ci may not listKeys: key_00000000000000bb forbids it.');
     await click(c.querySelector('.new-key'));
@@ -607,27 +592,10 @@ describe('a refusal', () => {
   it('a refusal with a rule at sign-in ends it with those words; any other 403 is left as before', async () => {
     const c = { address: BASE, token: 't' };
     const words = `${refusal('listSessions').error} The line: ${refusal('listSessions').rule}.`;
-    service(NEW, [], (_m, p) => (p === '/api/v0/sessions' ? json(refusal('listSessions'), 403) : undefined));
+    service([], (_m, p) => (p === '/api/v0/sessions' ? json(refusal('listSessions'), 403) : undefined));
     expect(await checkConnection(c, BASE)).toBe(`AgentBus refused this key: ${words.replace(/\.$/, '')}. Run \`agentbus open\` for a new sign-in link.`);
     await expect(new LiveDataSource({ baseUrl: BASE, token: 't' }).getSessions()).rejects.toThrow(words);
-    service(OLDER, [], (_m, p) => (p === '/api/v0/sessions' ? json({ error: 'forbidden origin' }, 403) : undefined));
+    service([], (_m, p) => (p === '/api/v0/sessions' ? json({ error: 'forbidden origin' }, 403) : undefined));
     expect(await checkConnection(c, BASE)).toBe(`AgentBus at ${BASE} answered 403.`);
-  });
-});
-
-describe('a service older than 0.7.3', () => {
-  it('is told by its description alone', () => {
-    expect(takesKeyPolicy(NEW)).toBe(true);
-    expect(takesKeyPolicy(OLDER)).toBe(false);
-    expect(takesKeyPolicy({ paths: {} })).toBe(false);
-    expect(takesKeyPolicy(undefined)).toBe(false);
-  });
-
-  it('has no API keys page in the nav, and never reads the keys', async () => {
-    const { calls } = service(OLDER);
-    const c = await open();
-    expect(c.querySelector('.side-links a[href="/keys"]')).toBeNull();
-    expect(c.querySelector('.new-key')).toBeNull();
-    expect(calls.some((x) => x.path.startsWith('/api/v0/keys') || x.path.startsWith('/api/v0/costs'))).toBe(false);
   });
 });

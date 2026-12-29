@@ -194,11 +194,11 @@ describe('Markdown: the agent reply in the chat', () => {
   });
 
   it('a link to a local file is a file reference, never a browser link: its words, the path from the session folder with its line, the full path on hover', async () => {
-    const full = '/Users/test/.local/share/agentbus-mac/sessions/14b92fbf510e8dce/cmd/agentbus/main.go:69';
+    const full = '/home/me/proj/cmd/agentbus/main.go:69';
     const r = await render(
       <Markdown
         text={`See [current CLI source](${full}) and [a.ts](/home/me/proj/src/a.ts#L12) and [./file](./file) and [x](file:///tmp/x%20y.txt).`}
-        files={{ session: '14b92fbf510e8dce', folder: '/home/me/proj/' }}
+        files={{ folder: '/home/me/proj/' }}
       />,
     );
     expect(r.container.querySelector('a')).toBeNull();
@@ -222,37 +222,15 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
-  it('a link into the session\'s copy, a folder named by its workspace, shows the path from the copy', async () => {
-    const at = (dir: string) => `/Users/test/.local/share/${dir}/ws_0123456789abcdef/cmd/main.go:69`;
-    const dirs = ['agentbus-runner/work/copies', 'agentbus-copies', 'agentbus-mac-copies', 'agentbus/sessions'];
-    const r = await render(
-      <Markdown
-        text={dirs.map((d) => `[main](${at(d)})`).join(' ')}
-        files={{ session: '14b92fbf510e8dce', workspace: 'ws_0123456789abcdef', folder: '/home/me/proj' }}
-      />,
-    );
-    const refs = Array.from(r.container.querySelectorAll('.md-file'));
-    expect(refs.map((f) => f.textContent)).toEqual(dirs.map(() => 'main cmd/main.go:69'));
-    expect(refs.map((f) => f.getAttribute('title'))).toEqual(dirs.map(at));
+  it('a link outside the folder keeps its whole path', async () => {
+    const path = '/data/agentbus-runner/work/copies/ws_0123456789abcdef/main.go';
+    const r = await render(<Markdown text={`[x](${path})`} files={{ folder: '/home/me/proj' }} />);
+    expect(r.container.querySelector('.md-file')!.textContent).toBe(`x ${path}`);
     r.unmount();
   });
 
-  it('a link into another workspace\'s copy, or a folder kept beside the copies, keeps its whole path', async () => {
-    const paths = [
-      '/data/agentbus-runner/work/copies/ws_fedcba9876543210/main.go',
-      '/data/agentbus-runner/work/copies/.temps/ws_0123456789abcdef/s_a/main.go',
-      '/home/me/ws_0123456789abcdef/main.go',
-    ];
-    const r = await render(
-      <Markdown text={paths.map((p) => `[x](${p})`).join(' ')} files={{ session: 's1', workspace: 'ws_0123456789abcdef' }} />,
-    );
-    const refs = Array.from(r.container.querySelectorAll('.md-file'));
-    expect(refs.map((f) => f.textContent)).toEqual(paths.map((p) => `x ${p}`));
-    r.unmount();
-  });
-
-  it('the chat, the Result tab and a model call all show a file link from the session\'s copy', async () => {
-    const full = '/data/agentbus-runner/work/copies/ws_0123456789abcdef/src/a.ts:3';
+  it('the chat, the Result tab and a model call all show a file link from the session\'s folder', async () => {
+    const full = '/home/me/proj/src/a.ts:3';
     const text = `See [the fix](${full}).`;
     const src = new ReplayDataSource(
       jsonl([
@@ -262,8 +240,9 @@ describe('Markdown: the agent reply in the chat', () => {
         ev({ kind: 'turn.completed', session: 's1', exchange: 'x1', text }),
       ]),
     );
-    const session = { ...(await openSession(src, 's1'))!, workspace: 'ws_0123456789abcdef' };
-    const turn = session.turnsList[0];
+    const opened = (await openSession(src, 's1'))!;
+    const turn = { ...opened.turnsList[0], folder: '/home/me/proj' };
+    const session = { ...opened, folder: '/home/me/proj', turnsList: [turn] };
     const panel = { turn, session, totalTurns: 1, selection: null, onSelectEvent: () => {} };
     const views = [
       <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} />,

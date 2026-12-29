@@ -1,13 +1,13 @@
-import { anySet, ApiKey, ApiKeysApi, BoxAt, boxChange, boxless, isStale, KeyPolicy, linesByDefault, LinesAt, linesNow, NOTHING_SET, policyWords, samePolicy, SetLines } from '../data/apiKeys';
+import { anySet, ApiKey, ApiKeysApi, BoxAt, boxChange, boxless, isStale, KeyPolicy, LinesAt, linesNow, NOTHING_SET, policyWords, samePolicy, SetLines } from '../data/apiKeys';
 import { AgentKey, notListed, useAgentKey } from './ApiKeys';
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Button, Combo, ComboChoice, FieldLabel, Option, Seg, Select, Switch } from "./Controls";
 import { Dialog, DialogActions, DialogBody } from "./Dialog";
 import { KeyLinks, Loading, Notice, WithCode } from "./Notice";
-import { accessHelp, accessLabel, AGENT_HELP, harnessName, KEPT, PRODUCT } from "../words";
+import { accessHelp, accessLabel, AGENT_HELP, harnessName, IN_FOLDER, KEPT, NO_BOX, PRODUCT } from "../words";
 import { agentMode, BOX_WORD, DEFAULT_AGENT_MODE } from "../data/agentMode";
 import { agentHome, DEFAULT_AGENT_HOME, HOME_WORD } from "../data/agentHome";
-import { AccessOption, AgentBox, AgentFields, AgentHome, Harness, ModelList, modeOf, RunnerInfo, SavedAgent, SecretStatus } from "../types";
+import { AccessOption, AgentBox, AgentFields, AgentHome, Harness, ModelList, RunnerInfo, SavedAgent, SecretStatus, WorkspaceMode } from "../types";
 import { Status } from "./Icons";
 import { MODEL_KEYS, modelKeyLabel, modelSecret } from "../data/modelKeys";
 import { CHANGED_ELSEWHERE, SecretField, SecretSave } from "./SecretField";
@@ -23,8 +23,8 @@ import { readRoleFile } from "../data/roleFile";
 // Name (it follows From until the person types one), Access (only what that harness
 // offers) with what is wrong with it, Model, Description, Setup and what its key
 // may. Setup holds whether it runs in a box and its home (data/agentHome.ts; set on
-// create, a fact on edit). Its mode (data/agentMode.ts) is no choice here: a new
-// agent has its package's, else Direct, and a saved one keeps its own. Only what works
+// create, a fact on edit). Its mode (data/agentMode.ts) is no choice, so one line
+// says where a Direct one works. A saved agent keeps its own. Only what works
 // is offered: a harness or an access the service marks not available is left out. Its
 // help follows the one rule of PRINCIPLES (words.ts AGENT_HELP). The agents themselves
 // are listed in the left column
@@ -64,7 +64,7 @@ interface AgentsDialogProps {
   loadPackages?: () => Promise<PackageSummary[]>;
   readPackage?: (name: string) => Promise<AgentPackage>;
   // AgentBus's own keys: the agent's key's lines and what it inherits.
-  // Absent: a service whose keys hold no lines.
+  // Absent: from a source without them.
   keys?: ApiKeysApi;
 }
 
@@ -195,7 +195,7 @@ function freshForm(harnesses: Harness[]): FormState {
 // The mode a new agent is sent with: its package's own, else Direct.
 const newMode = (p: AgentPackage | null): BoxAt["mode"] => {
   const mode = p && given(p, "mode");
-  return mode ? modeOf({ mode }) : DEFAULT_AGENT_MODE;
+  return mode ? (mode as WorkspaceMode) : DEFAULT_AGENT_MODE;
 };
 
 // The box and the mode a saved agent has. It may have no mode: it works in its
@@ -439,7 +439,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // its own half-done save, unless someone changed them since.
   const startOf = (held: KeyPolicy): LinesAt =>
     !form?.wrote ? { policy: held, at: boxOf(edit) } : samePolicy(held, form.wrote.to.policy) ? form.wrote.from : { policy: held, at: form.wrote.to.at };
-  const base = editing ? startOf(key.k?.policy ?? {}) : { policy: linesByDefault(mode, pkg?.needs?.policy), at: boxOf() };
+  const base = editing ? startOf(key.k?.policy ?? {}) : { policy: pkg?.needs?.policy ?? {}, at: boxOf() };
   const set = form?.lines ?? NOTHING_SET;
   const now: BoxAt = { box: form?.box ?? edit?.box ?? "", mode };
   const lines = linesNow(set, base, now);
@@ -448,7 +448,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // What the person did changes the key's lines, so it takes a key that was read.
   const boxChanged = boxChange(base.at, now) !== undefined;
   const needsKey = !!edit?.key_id && !!keys && (anySet(set) || boxChanged);
-  const keyWaits = needsKey && key.offered !== false && !key.read && !key.error;
+  const keyWaits = needsKey && !key.read && !key.error;
 
   // The harnesses a package that leaves its harness open takes. One that names a
   // harness which works here has no choice of it.
@@ -518,7 +518,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       setError(lines.why);
       return;
     }
-    if (needsKey && !key.k?.policy && key.offered && !form.unread) {
+    if (needsKey && !key.k?.policy && !form.unread) {
       setError(key.k ? policyWords(undefined).join(" ") : (key.error ?? notListed(edit!.key_id!)));
       return;
     }
@@ -660,7 +660,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const fromHelp = editing ? undefined : AGENT_HELP.from;
   // Access, and what is wrong with it. One access is no choice, so only a fault shows.
   const offers = accessesOf(harness).filter((x) => !x.disabled || x.kind === form?.access);
-  const signIn = form && usesOwnLogin(access) ? signInFault(form.harness, hName, machines) : null;
+  // Advice about the person's CLI does not apply to a separate home.
+  const signIn = form && form.home === "person" && usesOwnLogin(access) ? signInFault(form.harness, hName, machines) : null;
   const keyVendor = openRouter ? "openrouter" : apiKey ? access?.key_name : undefined;
   const stored = secrets?.find((x) => keyVendor && x.name === modelSecret(keyVendor));
   const noKey = !!secrets && !!keyVendor && !(stored?.set && !stored.unusable);
@@ -882,6 +883,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                 </div>
                 <div className="nd-field ad-setup" role="group" aria-label="Setup">
                   <FieldLabel name="Setup" />
+                  {mode === "direct" && <span className="nd-note ad-mode">{IN_FOLDER}</span>}
                   {/* In a copy the box always stays, so there is only an ask to take back. The
                       agent's own ask keeps the control in place once it is taken back. */}
                   {(mode !== "copy" || form.box || edit?.box) &&
@@ -904,7 +906,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     ))}
                   {boxless(now) && (
                     <Notice kind="warn" className="box-warn">
-                      With no box, its commands can write outside your folder.
+                      {NO_BOX}
                     </Notice>
                   )}
                   <div className="under">

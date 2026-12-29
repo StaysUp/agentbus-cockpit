@@ -24,7 +24,6 @@ afterEach(() => unmountAll());
 async function form(edit: Partial<SavedAgent> = {}, policy: KeyPolicy | undefined = {}, failKey = 0, failAgent = 0, unlisted = false) {
   const at = { agent: { ...UPGRADED, ...edit } as SavedAgent, key: { id: ID, name: 'codex', policy, version: 1, made_by: ROOT.id, inherits: [ROOT.id] } as ApiKey, puts: [] as AgentFields[], lines: [] as KeyPolicy[], closed: false };
   const keys = {
-    offered: async () => true,
     list: async () => {
       if (unlisted) throw new Error('no answer');
       return [ROOT, { ...at.key }];
@@ -170,7 +169,7 @@ it('the Agents page gives the box its own line in the Mode column', async () => 
   const { container } = await render(<AgentsPage agents={[UPGRADED]} foot={{ nav: {} } as never} />);
   const cell = container.querySelector('[data-agent="codex"] [data-col="Mode"]')!;
   expect(cell.querySelector('span')!.innerHTML).toBe('Follows the workspace,<br>box as whoever asks it');
-  expect(cell.querySelector('span')!.title).toBe('Outside a copy, it has the box only when the agent that asks it has one.');
+  expect(cell.querySelector('span')!.title).toBe('It has the box only when the agent that asks it has one.');
   unmountAll();
   const none = await render(<AgentsPage agents={[{ ...UPGRADED, box: 'none' }]} foot={{ nav: {} } as never} />);
   expect(none.container.querySelector('[data-col="Mode"] span')!.innerHTML).toBe('Follows the workspace,<br>no box');
@@ -283,9 +282,9 @@ it('each choice of the box says its own, in one sentence', async () => {
   await form();
   const titles = [...document.querySelectorAll<HTMLElement>('[data-box]')].map((b) => b.title);
   expect(titles).toEqual([
-    'Outside a copy, it has the box only when the agent that asks it has one.',
+    'It has the box only when the agent that asks it has one.',
     'The box keeps its commands inside the folder it works in.',
-    'Outside a copy, its commands can write beyond your folder.',
+    'Its commands can write beyond your folder.',
   ]);
   const said = q('[aria-label="Box"]')!.getAttribute('aria-description')!;
   expect(said.startsWith('On: The box keeps')).toBe(true);

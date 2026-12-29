@@ -399,15 +399,9 @@ function trimUrl(u: string): string {
   }
 }
 
-// Where a reply's local paths are read from: the session's copy and the
-// person's folder. A path inside either is shown relative to it. A copy is a
-// folder named by its workspace in the runner's copies folder
-// (agentbus-runner/work/copies/<workspace id>). Before 0.7.1 that folder was
-// the data folder's name and "-copies", such as agentbus-copies. An older one
-// is in sessions/ or worktrees/, named by its workspace or its session.
+// Where a reply's local paths are read from: the session's folder. A path
+// inside it is shown relative to it.
 export interface FileBase {
-  session?: string;
-  workspace?: string;
   folder?: string;
 }
 const FileBaseContext = createContext<FileBase>({});
@@ -431,18 +425,15 @@ export function localPath(url: string): string | undefined {
   return p || undefined;
 }
 
-// A local path as the chat shows it: relative to the session's copy or the
-// person's folder when inside one, with its line (":69", or "#L69" as
+// A local path as the chat shows it: relative to the session's
+// folder when inside it, with its line (":69", or "#L69" as
 // ":69"), and the full path for hover.
 export function fileRef(path: string, base: FileBase): { rel: string; full: string } {
   const m = path.match(/^(.*?)(?:#L(\d+)(?:-L?\d+)?)?$/);
   const full = m && m[2] ? `${m[1]}:${m[2]}` : path;
   let rel = full;
-  const ids = [base.workspace, base.session].map((id) => id?.replace(/[^\w-]/g, '')).filter(Boolean);
-  const copy = ids.length > 0 ? full.match(new RegExp(`/(?:sessions|worktrees|(?:[^/]*-)?copies)/(?:${ids.join('|')})/(.+)$`)) : null;
   const folder = base.folder?.replace(/\/+$/, '');
-  if (copy) rel = copy[1];
-  else if (folder && full.startsWith(`${folder}/`)) rel = full.slice(folder.length + 1);
+  if (folder && full.startsWith(`${folder}/`)) rel = full.slice(folder.length + 1);
   return { rel, full };
 }
 

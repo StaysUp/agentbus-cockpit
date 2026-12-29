@@ -29,11 +29,6 @@ const refused = (status: number, words: string) => json({ error: words, ...(stat
 
 type Answer = (path: string, method: string, token: string) => Response | undefined;
 const ROOT = { id: 'key_00000000000000aa', name: 'mine', created: '2026-12-22T08:00:00Z', last_used: '2026-12-23T09:00:00Z', policy: { allow: [{ action: 'read' }] }, version: 1, inherits: [] };
-const OPENAPI = {
-  paths: { '/api/v0/keys': { get: {}, post: {} }, '/api/v0/keys/me': { get: {} }, '/api/v0/keys/{id}': { patch: {}, delete: {} }, '/api/v0/keys/{id}/made': { get: {} } },
-  components: { schemas: {} as Record<string, unknown> },
-};
-
 // A service with a stream that can be dropped. on answers before it does.
 function service() {
   const s = {
@@ -62,7 +57,6 @@ function service() {
       if (path === '/api/v0/sessions') return json({ store: 'st', seq: 1, sessions: [] });
       if (path === '/api/v0/turns') return json({ store: 'st', seq: 1, turns: [], next_before: null });
       if (path === '/api/v0/ons') return json({ ons: [] });
-      if (path === '/api/v0/openapi.json') return json(OPENAPI);
       if (path === '/api/v0/version') return json({ version: 'dev' });
       if (path === '/api/v0/secrets') return json({ secrets: [] });
       if (path === '/api/v0/keys') return json({ keys: [ROOT] });
@@ -229,24 +223,12 @@ describe('a key that stops working in an open tab', () => {
 });
 
 // The integrations, packages and archive calls end the sign-in like any other.
-const WITH_BOTH = {
-  paths: { ...OPENAPI.paths, '/api/v0/integrations': { get: {}, post: {} }, '/api/v0/integrations/{id}': { delete: {} } },
-  components: {
-    schemas: {
-      ...OPENAPI.components.schemas,
-      IntegrationView: { properties: { ready: {} } },
-      IntegrationRequest: { properties: { from: {} } },
-      PackageFacts: { properties: { needs: {} } },
-      EventFields: { properties: { kind: { anyOf: [{ enum: ['files.removed'] }] } } },
-    },
-  },
-};
 describe('integrations and archiving', () => {
   const calls: [string, string, (d: LiveDataSource) => Promise<unknown>][] = [
-    ['listing integrations', '/api/v0/integrations', async (d) => (await d.integrations())!.list()],
+    ['listing integrations', '/api/v0/integrations', async (d) => d.integrations().list()],
     ['listing packages', '/api/v0/packages', (d) => d.listPackages()],
-    ['adding one', '/api/v0/integrations', async (d) => (await d.integrations())!.add('github')],
-    ['removing one', '/api/v0/integrations/github', async (d) => (await d.integrations())!.remove('github')],
+    ['adding one', '/api/v0/integrations', async (d) => d.integrations().add('github')],
+    ['removing one', '/api/v0/integrations/github', async (d) => d.integrations().remove('github')],
     ['archiving', '/api/v0/sessions/one', (d) => d.archiveSession('one', true)],
     ['reading an archive', '/api/v0/sessions/one/events', (d) => d.getArchiveEvents('one')],
   ];
@@ -257,7 +239,7 @@ describe('integrations and archiving', () => {
       [403, FORBID('x'), false],
     ] as const) {
       const s = service();
-      s.on = (p) => (p === '/api/v0/openapi.json' ? json(WITH_BOTH) : p === path ? refused(status, words) : undefined);
+      s.on = (p) => (p === path ? refused(status, words) : undefined);
       const ended = vi.fn();
       const data = new LiveDataSource({ baseUrl: ADDR, token: OLD, auth: createAuthSession(ended) });
       await expect(call(data)).rejects.toThrow(words);
@@ -270,7 +252,7 @@ describe('integrations and archiving', () => {
 
   it('a policy that refuses the integrations shows its rule on that page only', async () => {
     const s = service();
-    s.on = (p) => (p === '/api/v0/openapi.json' ? json(WITH_BOTH) : p === '/api/v0/packages' ? json({ packages: [] }) : p === '/api/v0/integrations' ? refused(403, FORBID('listIntegrations')) : undefined);
+    s.on = (p) => (p === '/api/v0/packages' ? json({ packages: [] }) : p === '/api/v0/integrations' ? refused(403, FORBID('listIntegrations')) : undefined);
     sessionStorage.setItem('agentbus.mode', 'live');
     sessionStorage.setItem('agentbus.address', ADDR);
     sessionStorage.setItem('agentbus.token', OLD);
@@ -305,7 +287,7 @@ describe('one sign-in shared by the data source and the turn queue', () => {
     expect(ended).toHaveBeenCalledTimes(1);
     expect(ended.mock.calls[0][0]).toContain('holds no policy');
     const asked = s.calls.length;
-    const later = await Promise.all([queue.listOns(), data.revokeApiKey(ROOT.id), data.listApiKeys(), data.getSessions()].map((p) => p.then(() => null, (e: unknown) => e)));
+    const later = await Promise.all([queue.listTurns(), data.revokeApiKey(ROOT.id), data.listApiKeys(), data.getSessions()].map((p) => p.then(() => null, (e: unknown) => e)));
     expect(later.every(isUnauthorized)).toBe(true);
     expect(s.calls.length).toBe(asked);
     expect(ended).toHaveBeenCalledTimes(1);

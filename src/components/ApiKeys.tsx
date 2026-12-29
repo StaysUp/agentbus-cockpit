@@ -43,8 +43,7 @@ import { ReadError, statusOf, useFollowedRead } from './SecretField';
 // their icon. The browsers signed in with a key are listed under it. A click shows a key's detail. Its lines change in place (PATCH, with
 // the version read); "+ New" makes a key by name, its lines optional; Remove
 // first shows what a revoke would end. An agent's own key has no Remove, since
-// that ends the agent: the agent is what is removed. Shown only by a service whose keys hold
-// lines.
+// that ends the agent: the agent is what is removed.
 
 const WEEK_MS = 7 * 86_400_000;
 
@@ -231,7 +230,6 @@ export const ApiKeysPage: React.FC<
     feed?: ListFeed;
     // Whether this service's keys hold lines: undefined until it says, and
     // false shows no list.
-    offered?: boolean;
     // Opens a session in the cockpit, where a turn's Stop is.
     onOpenTurn?: (session: string) => void;
     agents?: AgentNames;
@@ -239,7 +237,7 @@ export const ApiKeysPage: React.FC<
     // Opens an agent on the Agents page, the one place it is removed.
     onOpenAgent?: (id: string) => void;
   }
-> = ({ api, feed, offered, onOpenTurn, agents, drafts: held, onOpenAgent, ...foot }) => {
+> = ({ api, feed, onOpenTurn, agents, drafts: held, onOpenAgent, ...foot }) => {
   const [own] = useState<LineDrafts>(() => new Map());
   const drafts = held ?? own;
   const [list, setList] = useState<ApiKey[] | null>(null);
@@ -293,11 +291,11 @@ export const ApiKeysPage: React.FC<
     }
   }, [api]);
   useEffect(() => {
-    if (offered) reload();
+    reload();
     return () => {
       seq.current++;
     };
-  }, [reload, offered]);
+  }, [reload]);
 
   // Each key's sign-ins, or why they could not be read. Asked only of the keys
   // this cockpit's own may end: the service refuses the rest, and records it.
@@ -318,9 +316,7 @@ export const ApiKeysPage: React.FC<
     if (asked && read) document.querySelector(`[data-key="${asked}"]`)?.scrollIntoView?.({ block: 'center' });
   }, [asked, read]);
 
-  const main = offered === false ? (
-    <p className="empty">This service's keys cannot be changed here.</p>
-  ) : (
+  const main = (
     <>
       <ReadError error={error} onAgain={reload} />
       {!list && !error && <Loading />}
@@ -385,7 +381,7 @@ export const ApiKeysPage: React.FC<
         {...foot}
         title="API keys"
         current="keys"
-        action={offered !== false && <NewButton label="New API key" className="new-key" onClick={() => setMaking(true)} />}
+        action={<NewButton label="New API key" className="new-key" onClick={() => setMaking(true)} />}
         main={main}
         side={
           shown && (
@@ -699,8 +695,6 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
 // The key of an agent on edit, or for a new one the key its own will sit under,
 // as the service has them now.
 export interface AgentKeyRead {
-  // Whether the service's keys hold lines; null until it says.
-  offered: boolean | null;
   read: boolean;
   k?: ApiKey;
   // The name of the key above it.
@@ -716,7 +710,6 @@ export function useAgentKey(api: ApiKeysApi | undefined, keyId: string | undefin
   const [all, setAll] = useState<ApiKey[] | null>(null);
   const [me, setMe] = useState<ApiKey | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [offered, setOffered] = useState<boolean | null>(null);
   const again = useCallback(async () => {
     if (!api) return undefined;
     try {
@@ -732,22 +725,10 @@ export function useAgentKey(api: ApiKeysApi | undefined, keyId: string | undefin
     }
   }, [api, keyId]);
   useEffect(() => {
-    let live = true;
-    api?.offered().then(
-      (yes) => {
-        if (!live) return;
-        setOffered(yes);
-        if (yes) again().catch(() => undefined);
-      },
-      () => live && setOffered(false),
-    );
-    return () => {
-      live = false;
-    };
-  }, [api, again]);
+    again().catch(() => undefined);
+  }, [again]);
   const k = keyId ? all?.find((x) => x.id === keyId) : undefined;
   return {
-    offered,
     read: !!all,
     k,
     above: keyId ? all?.find((x) => x.id === k?.made_by)?.name : me?.name,
@@ -772,7 +753,6 @@ export const AgentKey: React.FC<{
 }> = ({ at, keyId, lines, onMay, onText, said }) => {
   const [view, setView] = useState('switches');
   const labelId = useId();
-  if (!at.offered) return null;
   const missing = !!keyId && !at.k;
   // Lines that cannot be read allow nothing: a switch here would widen them.
   const fixed = missing || (!!keyId && !at.k?.policy);

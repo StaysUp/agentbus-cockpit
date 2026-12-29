@@ -7,23 +7,11 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cockpit } from '../Cockpit';
 import { AutomationsPage } from '../components/AutomationsPage';
-import { type AutomationsApi, cronWords, endedStarts, endedWords, hasAutomations, inputsOfFile, inputValues, skipWords, startsWords, stepWords, waitWords } from '../data/automations';
+import { type AutomationsApi, cronWords, endedStarts, endedWords, inputsOfFile, inputValues, skipWords, startsWords, stepWords, waitWords } from '../data/automations';
 import { type ListFeed, SETTLE_MS } from '../data/listEvents';
 import { formatWhen } from '../utils/format';
 import { click, flush, flushTurns, render, unmountAll } from './helpers';
 
-const KINDS = ['turn.asked', 'on.registered', 'on.removed', 'runner.enrolled', 'runner.gone', 'runner.reported', 'runner.removed'];
-const OPENAPI = {
-  paths: {
-    '/api/v0/automations': { get: {}, post: {} },
-    '/api/v0/automations/{id}': { get: {}, delete: {} },
-    '/api/v0/automations/runs/{id}': { get: {} },
-    '/api/v0/keys/{id}': { patch: {} },
-    '/api/v0/keys/{id}/made': { get: {} },
-    '/api/v0/keys/me': { get: {} },
-  },
-  components: { schemas: { EventFields: { properties: { kind: { anyOf: [{ enum: KINDS }] } } } } },
-};
 const KEY = 'key_00000000000000aa';
 const R1 = 'ar_0000000000000001';
 const R2 = 'ar_0000000000000002';
@@ -77,7 +65,6 @@ function service() {
   let seq = 10;
   const step = (id: string, state: string, more: object = {}) => ({ id, uses: 'ask_agent', state, ...more });
   const s = {
-    openapi: OPENAPI as unknown,
     files: { after_writer: watch(), gap_scan: gapScan() } as Record<string, ReturnType<typeof gapScan> | ReturnType<typeof watch>>,
     // What starts each now, in the list and in its own answer.
     says: {
@@ -113,13 +100,12 @@ function service() {
     await s.hold[`${method} ${path}`];
     const f = s.fail[`${method} ${path}`];
     if (f) return json(...f);
-    if (path === '/openapi.json') return json(200, s.openapi);
     if (path === '/version') return json(200, { version: 'dev' });
     if (path === '/sessions') return json(200, { store: 'st', seq: 1, sessions: s.sessions });
     if (path === '/turns') return json(200, { store: 'st', seq: 1, turns: s.turns, next_before: null });
     if (path === '/events') return new Response(new ReadableStream({ start: (c) => void streams.push(c) }), { status: 200 });
     if (path === '/agents') return json(200, { agents: s.agents });
-    if (path === '/ons') return json(200, { ons: [] });
+    if (path === '/runners') return json(200, { runners: [], pending: [], record: null });
     if (path === '/packages') return json(200, { packages: s.packages });
     if (path === '/packages/automation/gap_scan') return json(200, gapScan());
     if (path === '/keys/me') return json(200, { id: KEY, name: 'me', policy: {} });
@@ -516,15 +502,6 @@ describe('what it may do', () => {
     expect(pane(c)!.querySelector('a[href^="/keys"]')).toBeNull();
   });
 
-  it('says nothing of keys on a service without them', async () => {
-    const s = service();
-    s.openapi = { ...OPENAPI, paths: { ...OPENAPI.paths, '/api/v0/keys/me': {} } };
-    Object.assign(s.says.gap_scan, { key: undefined });
-    const c = await open('/automations#gap_scan');
-    expect(fact(pane(c), 'Starts')).toBeDefined();
-    expect(fact(pane(c), 'Belongs to')).toBeUndefined();
-    expect(fact(pane(c), 'Acts with')).toBeUndefined();
-  });
 });
 
 describe('Run', () => {
@@ -886,28 +863,22 @@ describe('a key that may not read', () => {
     expect(pane(c)!.querySelector('.form-error')!.textContent).toContain(POLICY);
   });
 
-  it('says at once why the service could not be asked at all', async () => {
-    const s = service();
-    s.fail['GET /openapi.json'] = [500, { error: 'the store failed' }];
-    const c = await open('/automations#gap_scan');
-    expect(pane(c)!.querySelector('.form-error')).not.toBeNull();
-    expect(pane(c)!.querySelector('.loading')).toBeNull();
-  });
-
   // The page over a service that fails the asks named, in order: the list asks first,
   // then the pane.
   const over = async (fails: number[]) => {
     const list = [{ name: 'gap_scan', version: 1, title: 'Daily gap scan', summary: '', on: { call: {} }, added: DUE }];
-    const api = { list: async () => list, one: async () => ({ id: 'am_1', added: DUE, package: gapScan() }), runs: async () => ({ runs: [], more: false, hidden: false }) } as unknown as AutomationsApi;
     let asked = 0;
+    const may = () => {
+      if (fails.includes(asked++)) throw new Error('the store failed');
+    };
+    const api = {
+      list: async () => (may(), list),
+      one: async () => (may(), { id: 'am_1', added: DUE, package: gapScan() }),
+      runs: async () => ({ runs: [], more: false, hidden: false }),
+    } as unknown as AutomationsApi;
     const heard = new Set<() => void>();
     const feed = { follow: (_l: string, read: () => void) => (heard.add(read), () => void heard.delete(read)) } as unknown as ListFeed;
-    const source = {
-      automations: async () => {
-        if (fails.includes(asked++)) throw new Error('the store failed');
-        return api;
-      },
-    };
+    const source = { automations: () => api };
     window.history.replaceState(null, '', '/automations#gap_scan');
     const { container } = await render(<AutomationsPage source={source} feed={feed} nav={{} as never} />);
     await settle();
@@ -923,14 +894,14 @@ describe('a key that may not read', () => {
     expect(c.querySelector('.pg-main .loading')).toBeNull();
     expect(pane(c)!.querySelector('.form-error')!.textContent).toContain('the store failed');
   });
-  it('says over what is drawn that it could not be read again', async () => {
+  it('says that it could not be read again, and shows it once it can', async () => {
     const { c, tell } = await over([3]);
     expect(pane(c)!.querySelector('.form-error')).toBeNull();
     await tell();
     expect(pane(c)!.querySelector('.form-error')!.textContent).toBe('the store failed Read again');
-    expect(pane(c)!.querySelector('[data-step="scan"]')).not.toBeNull();
     await tell();
     expect(pane(c)!.querySelector('.form-error')).toBeNull();
+    expect(pane(c)!.querySelector('[data-step="scan"]')).not.toBeNull();
   });
   it('hears of an ended start by its key, when it may not read the ons', async () => {
     const s = service();
@@ -957,25 +928,6 @@ describe('a key that may not read', () => {
     service();
     const c = await open('/automations#ar_00000000000000ff');
     expect(pane(c)!.textContent).toContain('no such run');
-  });
-});
-
-describe('a service without the routes', () => {
-  it('leaves the page out of the menu, and says so at its address', async () => {
-    const s = service();
-    s.openapi = { ...OPENAPI, paths: {} };
-    const c = await open();
-    expect(c.querySelector('.pg-main .empty')!.textContent).toBe('This service has no automations.');
-    expect(c.querySelector('.new-automation')).toBeNull();
-    unmountAll();
-    const other = await open('/agents');
-    expect(other.querySelector('.pg-list a[href="/automations"]')).toBeNull();
-    expect(s.log.some((r) => r.path.startsWith('/automations'))).toBe(false);
-  });
-  it('is known by its description', () => {
-    expect(hasAutomations(OPENAPI)).toBe(true);
-    expect(hasAutomations({ paths: {} })).toBe(false);
-    expect(hasAutomations(null)).toBe(false);
   });
 });
 

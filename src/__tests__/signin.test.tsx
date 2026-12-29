@@ -371,9 +371,7 @@ describe('signing out', () => {
   });
 
   it('from this browser\'s row on the API keys page does the same', async () => {
-    const paths = { '/api/v0/keys': { get: {} }, '/api/v0/keys/me': { get: {} }, '/api/v0/keys/{id}': { patch: {} }, '/api/v0/keys/{id}/made': { get: {} } };
     const s = keyService((m, p) => {
-      if (p === '/api/v0/openapi.json') return json({ paths });
       if (p === '/api/v0/keys') return json({ keys: [{ id: KEY_ID, name: 'first key', policy: {}, version: 1, inherits: [] }] });
       if (m === 'GET' && p === `/api/v0/keys/${KEY_ID}/signins`) return json({ signins: [{ id: SIGNIN_ID, key: KEY_ID, label: 'cockpit, Chrome, Dec 28' }] });
       return undefined;

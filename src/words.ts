@@ -21,13 +21,18 @@ export const AGENT_HELP = {
   box: 'The box keeps its commands inside your folder. Turn this off only when a tool it needs cannot run in the box.',
   boxes: {
     '': 'The box keeps its commands inside the folder it works in.',
-    none: 'Outside a copy, its commands can write beyond your folder.',
-    asker: 'Outside a copy, it has the box only when the agent that asks it has one.',
+    none: 'Its commands can write beyond your folder.',
+    asker: 'It has the box only when the agent that asks it has one.',
   },
   home: 'Whose setup its turns use: yours, or a home of its own with its own sign-in. It is set when the agent is made and cannot change after.',
   homes: { person: 'Its turns use your setup and your sign-in.', agent: 'Its turns use a home of its own, with its own sign-in.' },
   homeFixed: 'It is set when the agent is made and cannot change after.',
 } as const;
+
+// Where a Direct agent works.
+export const IN_FOLDER = 'It works in the folder itself, so its edits land there at once.';
+// With its box off, an agent in the folder itself has none.
+export const NO_BOX = 'With no box, its commands can write outside your folder.';
 
 // One name for a list of turns: the API's "session". Never "conversation" or
 // "chat" on screen.
