@@ -257,6 +257,61 @@ function replayState(turnEvents: CockpitEvent[]): { state: TurnState; ended?: Co
   return { state: 'working' };
 }
 
+interface ReplayCall {
+  requested?: boolean;
+  turn?: string | null; // null when explicit ids disagree
+  group?: CockpitEvent[];
+}
+
+// In a partial recording, even the start or end can be the only event
+// naming the turn. A tool sharing the exchange cannot name it for the model.
+const CALL_KINDS = new Set(['turn.started', 'model.requested', 'model.responded', 'turn.completed']);
+
+function replayCalls(events: CockpitEvent[]) {
+  const calls = new Map<string, ReplayCall>();
+  const turnIds = new Set<string>();
+  for (const e of events) {
+    if (e.probe) continue;
+    if (e.turn && e.kind !== 'model.responded') turnIds.add(e.turn);
+    if (!e.exchange || !CALL_KINDS.has(e.kind)) continue;
+    const call: ReplayCall = calls.get(e.exchange) ?? {};
+    if (e.kind === 'model.requested') call.requested = true;
+    if (e.turn) call.turn = call.turn === undefined || call.turn === e.turn ? e.turn : null;
+    calls.set(e.exchange, call);
+  }
+  // A reply can name its request's turn, but cannot create one by itself.
+  for (const call of calls.values()) if (call.requested && call.turn) turnIds.add(call.turn);
+  return { calls, turnIds };
+}
+
+// In older recordings a tool result opens the next exchange of the same
+// turn. Keep a complete chain together if its events agree on a single id.
+// A coincident exchange alone cannot bind a tool to a model call.
+function toolTurnIds(events: CockpitEvent[]) {
+  const ids = new Map<CockpitEvent, string>();
+  let start = -1;
+  for (const [i, e] of events.entries()) {
+    if (e.probe) continue;
+    if (e.kind === 'turn.started') start = i;
+    if (start < 0 || e.kind !== 'turn.completed') continue;
+    const span = events.slice(start, i + 1).filter((v) => !v.probe && !SESSION_KINDS.has(v.kind));
+    start = -1;
+    const id = span.find((v) => v.turn)?.turn;
+    let exchange = span[0].exchange;
+    if (!id || !exchange || exchange === e.exchange) continue;
+    const tools = new Set<string>();
+    const linked = span.every((v) => {
+      if (!v.exchange || (v.turn && v.turn !== id)) return false;
+      if (v.kind === 'tool.completed' && v.tool_id && tools.delete(v.tool_id)) exchange = v.exchange;
+      if (v.exchange !== exchange) return false;
+      if (v.kind === 'tool.requested' && v.tool_id) tools.add(v.tool_id);
+      return true;
+    });
+    if (linked) for (const v of span) ids.set(v, id);
+  }
+  return ids;
+}
+
 // Group a session's events into turns, oldest first, each with its detail.
 // Events marked `probe` (the harness's own check, such as Claude Code's startup
 // quota check) carry no turn id and are never part of a turn.
@@ -269,10 +324,11 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
 
   // A recording may span the introduction of turn ids. Keep older turns
   // separate, even when their exchange matches a later turn's id.
-  const keys = new Set(events.filter((e) => !e.probe && e.turn).map((e) => e.turn));
+  const { calls, turnIds } = replayCalls(events);
+  const keys = new Set(turnIds);
   const byKey = new Map<string, CockpitEvent[]>();
-  const legacyCalls = new Map<string, CockpitEvent[]>();
   const hasIds = keys.size > 0;
+  const linkedTurns = hasIds ? toolTurnIds(events) : undefined;
   let current: CockpitEvent[] = [];
   const flush = () => {
     if (!current.length) return;
@@ -285,33 +341,37 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
   };
   for (const e of events) {
     if (e.probe) continue;
-    if (e.turn) {
-      let list = byKey.get(e.turn);
+    const call = e.exchange ? calls.get(e.exchange) : undefined;
+    const paired = call?.requested && CALL_KINDS.has(e.kind) && call.turn !== null;
+    const turn = e.turn || linkedTurns?.get(e) || (paired && call.turn);
+    if (turn) {
+      if (!turnIds.has(turn)) continue;
+      let list = byKey.get(turn);
       if (!list) {
         flush();
         list = [];
-        byKey.set(e.turn, list);
-        groups.push({ key: e.turn, events: list });
+        byKey.set(turn, list);
+        groups.push({ key: turn, events: list });
       }
       list.push(e);
       continue;
     }
     if (SESSION_KINDS.has(e.kind)) continue;
-    // A reply without a turn id can arrive after a newer turn starts.
-    // Only the recorded exchange can tie it to the earlier request.
-    if (hasIds && e.exchange) {
-      if (e.kind === 'model.requested') legacyCalls.set(e.exchange, current);
-      if (e.kind === 'model.responded' || e.kind === 'turn.completed') {
-        const earlier = legacyCalls.get(e.exchange);
-        if (earlier && earlier !== current) {
-          earlier.push(e);
-          continue;
-        }
+    // Keep an unnumbered exchange with its first event, even when the
+    // reply was recorded before the request or after a later turn started.
+    if (paired && call.group && call.group !== current) {
+      call.group.push(e);
+      continue;
+    }
+    if (e.kind === 'turn.started' && !(paired && call.group)) flush();
+    if (paired) {
+      call.group = current;
+    } else if (!current.length) {
+      if (e.kind === 'model.responded' || e.kind === 'turn.completed') continue;
+      if (hasIds && e.kind !== 'turn.started' && e.kind !== 'model.requested') {
+        continue;
       }
     }
-    if (e.kind === 'turn.started') flush();
-    // A stray completion or tool result is not a new conversation turn.
-    if (hasIds && !current.length && e.kind !== 'turn.started' && e.kind !== 'model.requested') continue;
     current.push(e);
     if (e.kind === 'turn.completed') flush();
   }
@@ -377,6 +437,20 @@ export function buildTurns(sessionId: string, rawEvents: CockpitEvent[]): Turn[]
   });
 }
 
+// In 0.6.14 session.agent recorded just the id. As in the store's
+// ownHarness, shell names itself. For a saved agent use the last nonempty
+// harness it ran on (events are in seq order), even on an earlier turn.
+function legacyOwnerHarness(id: string | undefined, events: CockpitEvent[]): string {
+  if (!id || id === 'shell') return id ?? '';
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.probe || e.kind !== 'turn.started' || e.agent_id !== id) continue;
+    const harness = text(e.agent);
+    if (harness) return harness;
+  }
+  return '';
+}
+
 // Session summary from its events alone, for the replay source.
 // `dropReports` is every events.dropped in the source, whichever session it
 // was filed under: a report filed under another session (such as `default`)
@@ -411,11 +485,10 @@ export function summarizeSession(
   const firstAgentId = initial === 'shell' || initialId === 'shell' ? undefined : initialId;
   const ownId = owner ? text(owner.agent_id) : firstAgentId;
   // Keep the activity summary for old harness-only files. A later turn
-  // cannot identify an unnamed first turn or supply a saved agent's harness.
+  // cannot identify an unnamed first turn.
   const legacy = !named && client.toLowerCase().includes('claude') ? 'claude' : '';
   let agent = firstAgent ?? legacy;
-  // In 0.6.14 a command session stored only session.agent's id.
-  if (owner) agent = text(owner.agent) ?? (ownId === 'shell' ? 'shell' : '');
+  if (owner) agent = text(owner.agent) ?? legacyOwnerHarness(ownId, events);
   else if (!ownId && !named?.agent_id && firstAgent && named?.agent !== 'shell') agent = text(named?.agent) ?? firstAgent;
   let folder = (named?.folder as string) || '';
   if (!folder) folder = guessFolder(events);
