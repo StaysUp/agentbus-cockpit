@@ -71,6 +71,40 @@ export function sessionAgent(row: object | undefined, turns?: readonly TurnAgent
   return { id: '', harness: harness || turns?.[turns.length - 1]?.agent || '' };
 }
 
+// Whether the session's own saved agent is no longer in the saved list.
+// False until the saved list has been read (agents undefined), for a session
+// with no saved agent of its own (a new draft, a command session, or a
+// bare-harness turn with no agent_id), and while the agent is still listed.
+export function sessionAgentRemoved(
+  row: object | undefined,
+  turns: readonly TurnAgent[] | undefined,
+  agents: readonly { id: string }[] | undefined
+): boolean {
+  if (!agents) return false;
+  const id = savedSessionAgentId(row, turns);
+  return id !== '' && !agents.some((a) => a.id === id);
+}
+
+// The saved agent id a session belongs to, or '' when the session names no
+// saved agent (a command session, a draft, or a bare-harness turn).
+function savedSessionAgentId(row: object | undefined, turns?: readonly TurnAgent[]): string {
+  const r = (row ?? {}) as Record<string, unknown>;
+  const str = (k: string) => (typeof r[k] === 'string' ? (r[k] as string) : '');
+  const id = str(SESSION_AGENT_API.rowAgentId);
+  const harness = str(SESSION_AGENT_API.rowHarness);
+  if (id) return id;
+  if (harness === SHELL) return '';
+  const first = str('first_agent_id');
+  if (first) return first;
+  for (let i = (turns?.length ?? 0) - 1; i >= 0; i--) {
+    const t = turns![i];
+    if (t.agent === SHELL) continue;
+    if (t.agentId || t.agent_id) return t.agentId || t.agent_id || '';
+    if (t.agent) return '';
+  }
+  return '';
+}
+
 // The harness of the no-model agent that runs a command (data/tree.ts
 // SHELL_HARNESS; kept here so this file imports nothing).
 const SHELL = 'shell';

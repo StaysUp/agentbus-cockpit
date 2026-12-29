@@ -421,6 +421,8 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .form-hint.next-step { display: flex; align-items: center; gap: 0.75rem; font-size: var(--fs-s); padding: 0.625rem 0.75rem; }
 .form-error code, .form-warn code, .form-hint code { font-size: var(--fs-xs); color: inherit; }
 .reply-foot { display: flex; align-items: center; gap: 0.625rem; padding: 0.375rem 0.25rem 0; font-size: var(--fs-xs); color: var(--ink3); min-height: 1.25rem; }
+.reply-foot code { font-size: var(--fs-xs); }
+#c-reply .reply-foot { max-width: 45.6rem; }
 #c-reply .form-error { margin-top: 0.3125rem; }
 .tb.pending { cursor: default; }
 

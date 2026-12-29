@@ -11,7 +11,7 @@ import { Cost } from './Cost';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
 import { doingLook, kindOf, nodeTitle, SHELL_HARNESS, toneOf, TreeNode, turnsBelow } from '../data/tree';
-import { sessionAgent } from '../data/sessionAgent';
+import { sessionAgent, sessionAgentRemoved } from '../data/sessionAgent';
 import { MODE_WORD, modeRefused } from '../data/agentMode';
 import { bangLine, commandEnded, turnCommand } from '../data/commands';
 import { TitleEdit } from './TitleEdit';
@@ -1517,6 +1517,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   const firstMessageAgent = own === '' ? defaultAgent || undefined : undefined;
   const ownSaved = agents?.find((a) => a.id === ownAgent);
   const nextName = ownSaved?.name;
+  const agentRemoved = sessionAgentRemoved(session, session.turnsList, agents);
 
   // Steer (data/steer.ts): the service gives a message to the running turn
   // as a note when that turn runs on the session's agent, and the cockpit
@@ -2179,9 +2180,19 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             </button>
           </div>
         </form>
-        {onSend && (why || noSteer) && (
+        {onSend && (why || agentRemoved || noSteer) && (
           <div className="reply-foot">
-            <span className="reply-why"><KeyLinks text={(why ?? noSteer)!} /></span>
+            <span className="reply-why">
+              {why ? (
+                <KeyLinks text={why} />
+              ) : agentRemoved ? (
+                <>
+                  This {SESSION}&apos;s agent was removed, so the {SESSION} takes no more turns. To go on, start a new {SESSION} and ask its agent to continue from {SESSION} <code>{session.id}</code>.
+                </>
+              ) : (
+                <KeyLinks text={noSteer!} />
+              )}
+            </span>
           </div>
         )}
         {sendError && <Notice kind="error">{sendError}</Notice>}
