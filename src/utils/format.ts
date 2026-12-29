@@ -118,7 +118,7 @@ export function formatDuration(ms?: number): string {
 // from its front, at a folder where it can be, so its file name stays; any
 // other input keeps its start. An edit is one that carries new_string, even
 // an empty one: an edit that deletes text replaces it with "".
-export function toolInputSummary(input: unknown, max?: number): string {
+export function toolInputSummary(input: unknown, max?: number, folder?: string): string {
   const cut = (s: string) => (max === undefined ? s : clip(s, max));
   if (!input) return '';
   if (typeof input === 'string') return cut(input);
@@ -127,7 +127,7 @@ export function toolInputSummary(input: unknown, max?: number): string {
     if (typeof obj.command === 'string') return cut(obj.command);
     if (typeof obj.file_path === 'string') {
       const tail = ` ${typeof obj.new_string === 'string' ? '(edit)' : ''}`;
-      return `${max === undefined ? obj.file_path : pathEnd(obj.file_path, max - tail.length)}${tail}`;
+      return `${max === undefined ? obj.file_path : pathEnd(obj.file_path, max - tail.length, folder)}${tail}`;
     }
     return cut(JSON.stringify(input));
   }
@@ -135,11 +135,11 @@ export function toolInputSummary(input: unknown, max?: number): string {
 }
 
 // The end of a path in at most room characters, after a leading "…".
-function pathEnd(path: string, room: number): string {
+function pathEnd(path: string, room: number, folder?: string): string {
   if (path.length <= room) return path;
   const end = clipEnd(path, room - 1);
-  // Check the full path for a drive or UNC prefix: on Unix a backslash can be part of the name.
-  const windows = /^(?:[a-z]:[\\/]|\\\\)/i.test(path);
+  // A Unix turn can have a literal file name that looks like a drive path. Older turns may lack a folder.
+  const windows = !folder?.startsWith('/') && /^(?:[a-z]:[\\/]|\\\\)/i.test(path);
   const slash = windows ? end.search(/[\\/]/) : end.indexOf('/');
   return `…${slash > 0 ? end.slice(slash) : end}`;
 }
