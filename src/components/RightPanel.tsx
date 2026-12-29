@@ -397,7 +397,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
       case 'tool.requested':
         return (
           <span>
-            <code>{e.tool_name}</code> {toolInputSummary(e.tool_input, 80)}
+            <code>{e.tool_name}</code> {toolInputSummary(e.tool_input, 80, turn?.folder)}
           </span>
         );
       case 'tool.completed': {

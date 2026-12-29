@@ -166,7 +166,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                         </button>
                       </td>
                       <td className="sm">
-                        <code>{toolInputSummary(tc.requested.tool_input, 80)}</code>
+                        <code>{toolInputSummary(tc.requested.tool_input, 80, turn.folder)}</code>
                       </td>
                       <td>{toolOutcome(tc, turnAtWork(turn.state))}</td>
                     </tr>
