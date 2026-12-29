@@ -2,10 +2,9 @@
 // Steer (DESIGN_steer.md, 0.6.15): a message to the agent of a working turn
 // goes to that turn as a note. The cockpit sends as always. It shows Send
 // rather than Queue where the message steers; a message offered to the turn
-// with a small "sent to the running turn" mark; a delivered one as "delivered
-// to turn N" with a link and no turn of its own; the steer note inside the
-// turn that took it, with its sender and message id; and why a message
-// waits (agy, too long).
+// with a small "sent to the running turn" mark; once delivered, it leaves the
+// bottom and shows only inside the turn that took it, with its sender and
+// message id; and why a message waits (agy, too long).
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConvoColumn, Pending, QUEUED_POLL_MS } from '../components/ConvoColumn';
@@ -13,7 +12,7 @@ import { LiveDataSource } from '../data/LiveDataSource';
 import { createEmptyUsage, turnDetail } from '../data/turns';
 import { MessageState, noteBytes, steerOf } from '../data/steer';
 import { SavedAgent, SessionDetail, Started, Turn } from '../types';
-import { click, ev, render } from './helpers';
+import { ev, render } from './helpers';
 
 const AGENTS: SavedAgent[] = [
   { id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' },
@@ -160,33 +159,29 @@ describe('steer', () => {
     r.unmount();
   });
 
-  it('once delivered it reads delivered to turn N, a link, with no turn of its own and never canceled', async () => {
+  it('once delivered it leaves the bottom, with no turn of its own and never canceled', async () => {
     vi.useFakeTimers();
     const receiver = turn(2, { state: 'working' });
-    const onSelect = vi.fn();
     const getMessage = vi.fn(async (): Promise<MessageState> => ({ state: 'delivered', deliveredTo: 'T2' }));
-    const Column = column([turn(1), receiver], async () => STEERED('offered', 'pending'), getMessage, onSelect);
+    const Column = column([turn(1), receiver], async () => STEERED('offered', 'pending'), getMessage);
     const r = await render(<Column />);
     await sendText(r, Column, 'also check the tests');
+    expect(r.container.querySelector('.tb.pending .tb-state')?.textContent).toBe('sent to the running turn');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(QUEUED_POLL_MS);
     });
     await act(async () => r.root.render(<Column />));
     expect(getMessage).toHaveBeenCalledWith('s', 'm_abc');
-    const row = r.container.querySelector('.tb.pending.delivered');
-    expect(row?.querySelector('.tb-state')?.textContent).toBe('delivered to turn 2');
+    expect(r.container.querySelector('.tb.pending')).toBeNull();
+    expect(r.container.textContent).not.toMatch(/delivered to turn/i);
     expect(r.container.textContent).not.toMatch(/cancel(l)?ed/i);
     expect(r.container.querySelectorAll('.tb:not(.pending)').length).toBe(2);
-    await click(row?.querySelector('.delivered-to'));
-    expect(onSelect).toHaveBeenCalledWith(receiver);
     r.unmount();
   });
 
-  it('a delivered or still-offered message stays when later turns are listed, from a source that keeps no keys', async () => {
-    // Neither has a turn of its own yet, so a newer turn is never its turn,
-    // not even one listed with the id a delivered one would have taken.
+  it('a still-offered message stays when later turns are listed, from a source that keeps no keys', async () => {
+    // It has no turn of its own yet, so a newer turn is never its turn.
     let pending: Pending[] = [
-      { key: 'k1', prompt: 'also check the tests', state: 'delivered', deliveredTo: 'T2', turn: 'T3', turnsAtSend: 2 } as Pending,
       { key: 'k2', prompt: 'and the docs', state: 'pending', turn: 'T4', turnsAtSend: 2 } as Pending,
     ];
     const Column: React.FC<{ turns: Turn[] }> = ({ turns }) => (
@@ -195,7 +190,7 @@ describe('steer', () => {
         selectedTurn={null}
         onSelectTurn={vi.fn()}
         agents={AGENTS}
-          pending={pending}
+        pending={pending}
         onPending={(u) => {
           pending = u(pending);
         }}
@@ -204,8 +199,8 @@ describe('steer', () => {
     const r = await render(<Column turns={[turn(1), turn(2)]} />);
     await act(async () => r.root.render(<Column turns={[turn(1), turn(2), turn(3)]} />));
     await act(async () => r.root.render(<Column turns={[turn(1), turn(2), turn(3)]} />));
-    expect(pending.map((p) => p.state)).toEqual(['delivered', 'pending']);
-    expect(r.container.querySelector('.tb.pending.delivered .tb-state')?.textContent).toBe('delivered to turn 2');
+    expect(pending.map((p) => p.state)).toEqual(['pending']);
+    expect(r.container.querySelector('.tb.pending .tb-state')?.textContent).toBe('sent to the running turn');
     r.unmount();
   });
 
