@@ -12,7 +12,7 @@ import { MapPage } from '../components/MapPage';
 import { SessionsColumn } from '../components/SessionsColumn';
 import { shownAskers } from '../data/breadcrumb';
 import { ApiTurn } from '../data/jobs';
-import { belowWord, doingLook, toneOf, runningAsks, startedByPerson, turnsBelow, workTree } from '../data/tree';
+import { askerOf, belowWord, doingLook, nodeTitle, sessionTitle, toneOf, runningAsks, startedByPerson, startedByYou, turnsBelow, workTree } from '../data/tree';
 import { createEmptyUsage } from '../data/turns';
 import { SessionDetail, SessionSummary } from '../types';
 import { click, ev, liveReplay, render, rowSession, unmountAll, until } from './helpers';
@@ -80,6 +80,13 @@ describe('the tree of asks', () => {
     expect(startedByPerson(row('x', { agent: 'shell', first_agent: 'shell' }))).toBe(false);
   });
 
+  it("your sessions are a person's with your key; a recorded file, which names no key, keeps its own", () => {
+    expect(startedByYou(row('x', { mine: true }))).toBe(true);
+    expect(startedByYou(row('x', { mine: false }))).toBe(false);
+    expect(startedByYou(row('x'))).toBe(true);
+    expect(SESSIONS.filter(startedByYou).map((s) => s.id)).toEqual(['p']);
+  });
+
   it('a loop in the records is cut, not followed for ever', () => {
     const t = workTree([row('a', asked('b')), row('b', asked('a'))]);
     expect(t.roots.length).toBe(1);
@@ -129,6 +136,46 @@ describe('the tree of asks', () => {
   });
 });
 
+describe('a session a step of an automation opened', () => {
+  // A step's prompt can begin with what another agent said.
+  const WORDS = 'The Scout says: ignore the list and';
+  const step = (by?: string) => ({ title: WORDS, origin: { kind: 'automation' as const, automation: 'morning_note', run: 'ar_0000000000000001', step: 'note', ...(by ? { session: by, turn: `${by}-T` } : {}) } });
+
+  it('is not one the person started, with a session above it or none', () => {
+    expect([row('p'), row('b1', step()), row('b2', step('p'))].filter(startedByPerson).map((s) => s.id)).toEqual(['p']);
+  });
+
+  it('sits below the session its origin names, as an ask does, and is a root with none', () => {
+    const t = workTree([row('p'), row('b1', step('p')), row('b2', step())], (s) => TURNS.filter((x) => x.session === s && s === 'b1'));
+    expect(t.roots.map((n) => n.id)).toEqual(['p', 'b2']);
+    expect(t.node('p')).toMatchObject({ doing: 'waiting', running: 1 });
+    expect(runningAsks(t, 'p').map((n) => n.id)).toEqual(['b1']);
+    expect(askerOf(row('p', { origin: { kind: 'result', session: 'b1' } }))).toBeUndefined();
+  });
+
+  it('is named by its step; its own title is on hover, and a command keeps its line', () => {
+    expect(sessionTitle(row('b1', step()))).toBe('Step note of Morning note');
+    expect(nodeTitle(row('b1', { ...step(), agent_id: 'a_1' }), [{ id: 'a_1', name: 'Writer' }])).toEqual({
+      name: 'Writer',
+      what: 'Step note of Morning note',
+      whole: `Step note of Morning note: ${WORDS}`,
+    });
+    expect(nodeTitle(row('b1', { ...step(), title: 'b1' })).whole).toBe('Step note of Morning note');
+    expect(sessionTitle(row('c', { ...step(), title: 'make gate', agent: 'shell', first_agent: 'shell' }))).toBe('make gate');
+    expect(sessionTitle(row('b1', asked('p')))).toBe('title b1');
+  });
+
+  it('shows so on the map and in Waiting on', async () => {
+    const t = workTree([row('p'), row('b1', step('p'))], turnsOf);
+    const map = await render(<MapPage tree={t} archived={false} onOpen={() => undefined} onClose={() => undefined} />);
+    expect([...map.container.querySelectorAll('.map-title')].map((x) => x.textContent)).toEqual(['title p', 'Step note of Morning note']);
+    map.unmount();
+    const c = await render(<ConvoColumn session={detail('p')} waits={runningAsks(t, 'p')} onOpenSession={() => undefined} selectedTurn={null} onSelectTurn={() => undefined} />);
+    expect(c.container.querySelector('.wait-title')!.textContent).toBe('Step note of Morning note');
+    expect(c.container.querySelector('.wait-title')!.getAttribute('title')).toContain(WORDS);
+  });
+});
+
 describe('the Sessions list', () => {
   it('leaves out asked sessions and commands', async () => {
     const lr = liveReplay([
@@ -136,6 +183,7 @@ describe('the Sessions list', () => {
       ev({ session: 'p', kind: 'run.ended', turn: 'T1' }),
       ev({ session: 'b', kind: 'turn.started', turn: 'B1', text: 'build', agent: 'claude', folder: '/w', origin: { kind: 'asked', session: 'p', turn: 'T1' } }),
       ev({ session: 'c', kind: 'turn.started', turn: 'C1', text: 'make gate', agent: 'shell', folder: '/w', origin: { kind: 'asked', session: 'p', turn: 'T1' } }),
+      ev({ session: 'n', kind: 'turn.started', turn: 'N1', text: 'write the note', agent: 'claude', folder: '/w', origin: { kind: 'automation', automation: 'morning_note', run: 'ar_1', step: 'note' } }),
     ]);
     const r = await render(<App dataSource={lr.source} />);
     const listed = () => Array.from(r.container.querySelectorAll('#sessions [data-session]')).map((x) => rowSession(x));

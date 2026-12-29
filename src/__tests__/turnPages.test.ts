@@ -4,15 +4,14 @@ import { type ApiTurn, TurnsClient } from '../data/jobs';
 const base = 'http://cockpit.test';
 const list = '/api/v0/turns';
 const before = (cursor: number) => `${list}?before=${cursor}&limit=200`;
-type Row = Omit<ApiTurn, 'state'> & { state: string }; // Older services use other state names.
-const detail = (t: Row) => `${list}/${t.id}?session=${t.session}`;
-const turn = (started_seq: number, state = 'completed', session = 'main'): Row => ({
+const detail = (t: ApiTurn) => `${list}/${t.id}?session=${t.session}`;
+const turn = (started_seq: number, state: ApiTurn['state'] = 'completed', session = 'main'): ApiTurn => ({
   id: 't_' + started_seq.toString(16).padStart(16, '0'), session, agent: 'claude', folder: '/w', state, started_seq,
 });
-const queued: Row = { id: 't_000000000000ffff', session: 'main', agent: 'claude', folder: '/w', state: 'submitted' };
-const page = (seq: number, turns: Row[], next_before: number | null = null, store = 'st') =>
+const queued: ApiTurn = { id: 't_000000000000ffff', session: 'main', agent: 'claude', folder: '/w', state: 'submitted' };
+const page = (seq: number, turns: ApiTurn[], next_before: number | null = null, store = 'st') =>
   Response.json({ store, seq, turns, next_before });
-const one = (seq: number, turn: Row) => Response.json({ store: 'st', seq, turn });
+const one = (seq: number, turn: ApiTurn) => Response.json({ store: 'st', seq, turn });
 const error = (status: number, error: string) => Response.json({ error }, { status });
 
 // Each poll gets exactly these replies, once each, in any order. Keep the
@@ -40,10 +39,10 @@ function queue() {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-it('keeps the queue and recent results from an older service without paging fields', async () => {
+it('keeps the queue and recent results on a single page without a cursor', async () => {
   const read = queue();
-  const old = Response.json({ turns: [{ ...queued, state: 'queued' }, turn(80, 'finished'), turn(60, 'running', 'other')] });
-  expect(await read(old)).toEqual([queued, turn(80), turn(60, 'working', 'other')]);
+  const turns = [queued, turn(80), turn(60, 'working', 'other')];
+  expect(await read(Response.json({ turns }))).toEqual(turns);
 });
 
 it('stops at the last first-page cursor without store or seq and refreshes older working turns', async () => {
@@ -85,16 +84,16 @@ it('follows next_before through short and empty pages and adds only older workin
   expect(rows).toEqual([...head, active]);
 });
 
-it('refreshes only the older session of two working turns with the same id, including legacy running', async () => {
+it('refreshes only the older session of two working turns with the same id', async () => {
   const read = queue();
   const current = turn(90, 'working');
-  const older = { ...turn(30, 'running', 'other'), id: current.id };
-  const first = await read(page(100, [current], 90), { [before(90)]: page(100, [turn(60, 'finished'), older]) });
-  expect(first).toEqual([current, { ...older, state: 'working' }]);
+  const older = { ...turn(30, 'working', 'other'), id: current.id };
+  const first = await read(page(100, [current], 90), { [before(90)]: page(100, [turn(60), older]) });
+  expect(first).toEqual([current, older]);
 
   const updated = { ...older, model_calls: 3 };
-  const next = await read(page(110, [queued, current], 90), { [detail(older)]: one(110, updated) });
-  expect(next).toEqual([queued, current, { ...updated, state: 'working' }]);
+  const next = await read(page(110, [queued, current], 90), { [detail(older)]: one(110, { ...updated, prompt: 'private', reply: 'answer', output: 'output' }) });
+  expect(next).toEqual([queued, current, updated]);
 });
 
 it('finds a new working turn behind 200 newer starts and stops at the previous snapshot', async () => {

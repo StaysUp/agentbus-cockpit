@@ -1,5 +1,4 @@
 import type { ApiTurn } from './jobs';
-import { withTurnState } from './turnState';
 
 interface Snapshot {
   store?: string;
@@ -60,8 +59,7 @@ export function createActiveTurns(
     let page = first;
     let before: number | undefined;
     for (;;) {
-      for (const raw of page.turns ?? []) {
-        const row = withTurnState(raw);
+      for (const row of page.turns ?? []) {
         const head = before === undefined;
         if (!head && row.state !== 'working' && !missing.size) continue;
         const k = key(row);
@@ -90,7 +88,7 @@ export function createActiveTurns(
       if (data === null) continue;
       checkSnapshot(data);
       if (key(data.turn) !== k) throw new Error('Unexpected turn while refreshing the queue');
-      const row = withTurnState(data.turn);
+      const row = data.turn;
       if (row.state === 'working') working.set(k, listRow(row));
     }
     for (const [k, row] of working) if (!rows.has(k)) rows.set(k, row);

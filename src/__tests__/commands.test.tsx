@@ -1,17 +1,16 @@
 // @vitest-environment jsdom
-// Commands agents handed to AgentBus (run_command): found through their ons,
-// read by id until they end, shown in the asking session and on the Runners page.
+// Commands, turns of the shell agent (run_command, or a "!" line): each in its
+// session's chat, and in Waiting on of the session that asked.
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { COMMAND_ENDED, CommandLine, OUTPUT_KEPT } from '../components/CommandLine';
 import { ConvoColumn } from '../components/ConvoColumn';
-import { WorkspacesApi } from '../components/Workspaces';
-import { commandEnd, commandIds, CommandsView, shortLine, useCommands } from '../data/commands';
+import { commandEnd, CommandView, shortLine } from '../data/commands';
 import { runningAsks, workTree } from '../data/tree';
-import { ApiCommand, ApiOn, ApiTurn, QueueSource, TurnsClient } from '../data/jobs';
-import { buildTurns, createEmptyUsage } from '../data/turns';
-import { RunnerInfo, SessionDetail, WorkspaceRow } from '../types';
-import { click, ev, flush, render, unmountAll, MachinesView } from './helpers';
+import { ApiTurn } from '../data/jobs';
+import { createEmptyUsage } from '../data/turns';
+import { SessionDetail } from '../types';
+import { click, render, unmountAll } from './helpers';
 
 // The test's own clock: "2m 5s ago" stays 2m 5s however long the run takes.
 const now = Date.UTC(2026, 11, 1, 12, 0, 0);
@@ -20,14 +19,10 @@ beforeEach(() => {
   vi.setSystemTime(now);
 });
 const ago = (s: number) => new Date(now - s * 1000).toISOString();
-const cmd = (id: string, f: Partial<ApiCommand> = {}): ApiCommand => ({
+const cmd = (id: string, f: Partial<CommandView> = {}): CommandView => ({
   id,
   line: 'make gate',
   state: 'working',
-  session: 's1',
-  turn: 'T1',
-  workspace: 'ws_a',
-  timeout_minutes: 30,
   created: ago(125),
   ...f,
 });
@@ -37,116 +32,6 @@ afterEach(() => {
   unmountAll();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
-describe('finding commands', () => {
-  it('takes the ids of command ons (turn c_...), once each, and leaves turn and session ons out', () => {
-    const ons: ApiOn[] = [
-      { id: 'on_1', event: 'turn.completed', turn: 'c_1', session: 's1' },
-      { id: 'on_2', event: 'turn.completed', turn: 't_9', session: 's1' },
-      { id: 'on_3', event: 'turn.completed', filter: { session: 'b1' }, session: 's1' },
-      { id: 'on_4', event: 'turn.completed', turn: 'c_1', session: 's2' },
-      { id: 'on_5', event: 'turn.completed', turn: 'c_2', session: 's2' },
-    ];
-    expect(commandIds(ons)).toEqual(['c_1', 'c_2']);
-    expect(commandIds(null)).toEqual([]);
-  });
-
-  it('reads each command until it ends, then keeps it as it ended, after its on is gone', async () => {
-    vi.useFakeTimers({ now });
-    let state: ApiCommand = cmd('c_1');
-    const src: QueueSource = { address: 'x', listTurns: async () => [], stop: async () => {}, getCommand: vi.fn(async () => state) };
-    let view: CommandsView | undefined;
-    const Probe = ({ ons }: { ons: ApiOn[] }) => {
-      view = useCommands(src, ons);
-      return null;
-    };
-    const on: ApiOn = { id: 'on_1', event: 'turn.completed', turn: 'c_1', session: 's1' };
-    const r = await render(<Probe ons={[on]} />);
-    await flush();
-    expect(view!.ofSession('s1').map((c) => c.state)).toEqual(['working']);
-    state = cmd('c_1', { state: 'completed', exit_code: 0, output: 'ok\n', duration_ms: 240_000 });
-    // The on goes when it delivers; the command is still read till it ends.
-    await act(async () => r.root.render(<Probe ons={[]} />));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5100);
-    });
-    expect(view!.ofSession('s1').map((c) => c.state)).toEqual(['completed']);
-    const reads = (src.getCommand as ReturnType<typeof vi.fn>).mock.calls.length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(20_000);
-    });
-    // Ended: never read again.
-    expect((src.getCommand as ReturnType<typeof vi.fn>).mock.calls.length).toBe(reads);
-    expect(view!.ofSession('s2')).toEqual([]);
-  });
-
-  it('orders all and ofSession oldest first by created to the nanosecond, keeping insertion order on equal instants', async () => {
-    const at = (s: string) => `2026-12-24T12:00:${s}`;
-    const byId = new Map<string, ApiCommand>([
-      ['c_s2_late', cmd('c_s2_late', { session: 's2', created: at('00.12Z') })],
-      ['c_a', cmd('c_a', { session: 's1', created: at('00.123456789Z') })],
-      ['c_z', cmd('c_z', { session: 's1', created: at('00.123456788Z') })],
-      ['c_12', cmd('c_12', { session: 's1', created: at('00.12Z') })],
-      ['c_tie_z', cmd('c_tie_z', { session: 's1', created: at('00.1Z') })],
-      ['c_tie_a', cmd('c_tie_a', { session: 's1', created: at('00.100Z') })],
-      ['c_whole', cmd('c_whole', { session: 's1', created: at('00Z') })],
-      ['c_s2_early', cmd('c_s2_early', { session: 's2', created: at('00.1Z') })],
-    ]);
-    const ons: ApiOn[] = [...byId.keys()].map((id, i) => ({
-      id: `on_${i + 1}`,
-      event: 'turn.completed',
-      turn: id,
-      session: byId.get(id)!.session,
-    }));
-    const src: QueueSource = {
-      address: 'x',
-      listTurns: async () => [],
-      stop: async () => {},
-      getCommand: async (id) => byId.get(id) ?? null,
-    };
-    let view: CommandsView | undefined;
-    const Probe = () => {
-      view = useCommands(src, ons);
-      return null;
-    };
-    await render(<Probe />);
-    await flush();
-    expect(view!.all.map((c) => c.id)).toEqual([
-      'c_whole',
-      'c_tie_z',
-      'c_tie_a',
-      'c_s2_early',
-      'c_s2_late',
-      'c_12',
-      'c_z',
-      'c_a',
-    ]);
-    expect(view!.ofSession('s1').map((c) => c.id)).toEqual(['c_whole', 'c_tie_z', 'c_tie_a', 'c_12', 'c_z', 'c_a']);
-    expect(view!.ofSession('s2').map((c) => c.id)).toEqual(['c_s2_early', 'c_s2_late']);
-  });
-
-  it('the client reads GET /api/v0/commands/{id} and stops with POST .../stop; 404 is no command, 409 has ended', async () => {
-    const calls: string[] = [];
-    let status = 200;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
-        return new Response(JSON.stringify(status === 200 ? cmd('c_1') : { error: 'x' }), { status });
-      })
-    );
-    const c = new TurnsClient('http://svc', 't');
-    expect((await c.getCommand('c_1'))!.line).toBe('make gate');
-    status = 404;
-    expect(await c.getCommand('c_1')).toBeNull();
-    status = 202;
-    expect(await c.stopCommand('c_1')).toBe('stopping');
-    status = 409;
-    expect(await c.stopCommand('c_1')).toBe('not-running');
-    expect(calls).toEqual(['GET /api/v0/commands/c_1', 'GET /api/v0/commands/c_1', 'POST /api/v0/commands/c_1/stop', 'POST /api/v0/commands/c_1/stop']);
-  });
 });
 
 describe('a command in the chat', () => {
@@ -173,7 +58,7 @@ describe('a command in the chat', () => {
   it('once it ended: its exit code and how long it ran, and the end of its output folded', async () => {
     const out = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`).join('\n');
     const r = await render(
-      <CommandLine c={cmd('c_1', { state: 'failed', reason: 'exit', exit_code: 2, output: out, output_bytes: 90_000, duration_ms: 242_000 })} onStop={async () => 'stopping'} />
+      <CommandLine c={cmd('c_1', { state: 'failed', exit_code: 2, output: out, output_bytes: 90_000, duration_ms: 242_000 })} onStop={async () => 'stopping'} />
     );
     expect(r.container.querySelector('.sh-exit')!.textContent).toBe('✕ exit 2');
     expect(r.container.querySelector('.sh-meta')!.textContent).toBe('ran 4m 2s');
@@ -204,63 +89,11 @@ describe('a command in the chat', () => {
 
   it('says how it ended in plain words', () => {
     expect(commandEnd(cmd('c', { state: 'completed', exit_code: 0 }))).toBe('exit 0');
-    expect(commandEnd(cmd('c', { state: 'failed', reason: 'timeout', timed_out: true }))).toBe('timed out after 30 min');
-    expect(commandEnd(cmd('c', { state: 'failed', reason: 'runner_lost' }))).toBe('its runner was lost');
+    expect(commandEnd(cmd('c', { state: 'failed', exit_code: 2 }))).toBe('exit 2');
+    expect(commandEnd(cmd('c', { state: 'failed' }))).toBe('failed');
     expect(commandEnd(cmd('c', { state: 'canceled' }))).toBe('canceled');
   });
 
-  it('shows under the turn that asked for it, or at the foot when that turn is not on screen', async () => {
-    const events = [
-      ev({ session: 's1', kind: 'turn.started', turn: 'T1', exchange: 'x1', text: 'run the gate' }),
-      ev({ session: 's1', kind: 'turn.completed', turn: 'T1', exchange: 'x1', outcome: 'finished' }),
-    ];
-    const turns = buildTurns('s1', events);
-    const s = { id: 's1', title: 'S', agent: 'claude', turns: 1, turnsList: turns, usage: createEmptyUsage() } as unknown as SessionDetail;
-    const r = await render(
-      <ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} agentCommands={[cmd('c_1'), cmd('c_2', { turn: 'T_old', line: 'make deploy' })]} onStopCommand={async () => 'stopping'} />
-    );
-    const msgs = [...r.container.querySelectorAll('#c-msgs .tb.pick, #c-msgs [data-command]')].map((e) => e.getAttribute('data-command') ?? 'turn');
-    expect(msgs).toEqual(['turn', 'c_1', 'c_2']);
-    expect(r.container.querySelector('.tb.pick + [data-command="c_1"], .tb.pick ~ [data-command="c_1"]')).not.toBeNull();
-  });
-});
-
-describe('a machine’s commands on the Runners page', () => {
-  const runners: RunnerInfo[] = [
-    { id: 'run_a', name: 'mac', role: 'runner', machine: 'con_a', online: true, last_seen: ago(0), labels: [], harnesses: [] },
-    { id: 'run_b', name: 'box', role: 'runner', machine: 'con_b', online: true, last_seen: ago(0), labels: [], harnesses: [] },
-  ];
-  const rows: WorkspaceRow[] = [
-    { workspace: 'ws_a', sandbox: true, machine: 'con_a', folder: '/a', created: ago(600) },
-    { workspace: 'ws_b', sandbox: true, machine: 'con_b', folder: '/b', created: ago(600) },
-  ];
-  const api: WorkspacesApi = { list: async () => rows, close: async () => ({ state: 'submitted' }) };
-
-  it('lists each machine’s queued and running commands with their task, and Stop', async () => {
-    const commands = [
-      cmd('c_1', { line: LONG }),
-      cmd('c_2', { state: 'submitted', line: 'make e2e' }),
-      cmd('c_3', { state: 'completed', exit_code: 0 }),
-      cmd('c_4', { workspace: 'ws_b', line: 'make other' }),
-    ];
-    const onStop = vi.fn(async () => 'stopping' as const);
-    const r = await render(
-      <MachinesView runners={runners} error={null} onBack={() => {}} workspaces={api} taskOf={(w) => (w === 'ws_a' ? 'Fix the gate' : undefined)} commands={commands} onStopCommand={onStop} />
-    );
-    await flush();
-    const ids = () => [...r.container.querySelectorAll('table.rn-commands tr[data-command]')].map((x) => x.getAttribute('data-command'));
-    expect(ids()).toEqual(['c_1', 'c_2']);
-    const row1 = r.container.querySelector('tr[data-command="c_1"]')!;
-    expect(row1.querySelector('.cmd-line')!.getAttribute('title')).toBe(LONG);
-    expect(row1.querySelector('.cmd-task')!.textContent).toBe('Fix the gate');
-    expect(row1.querySelector('.cmd-state')!.textContent).toMatch(/running · 2m \d+s/);
-    expect(r.container.querySelector('tr[data-command="c_2"] .cmd-state')!.textContent).toBe('submitted');
-    await click(row1.querySelector('.cmd-stop'));
-    expect(onStop).toHaveBeenCalledWith('c_1');
-    await click(r.container.querySelector('[data-runner="run_b"]'));
-    await flush();
-    expect(ids()).toEqual(['c_4']);
-  });
 });
 
 describe('Waiting on: what a session waits for, above the message box', () => {
@@ -278,19 +111,17 @@ describe('Waiting on: what a session waits for, above the message box', () => {
   ] as never as ApiTurn[];
   const waitsOf = (ids: string[]) => runningAsks(workTree(sessions, (id) => turns.filter((t) => t.session === id)), 's1').filter((n) => ids.includes(n.id));
   const rows = (c: HTMLElement) => [...c.querySelectorAll('#c-reply .waiting-on .wait-row')];
-  const shown = (c: HTMLElement) => rows(c).map((r) => r.getAttribute('data-session') ?? r.getAttribute('data-command'));
+  const shown = (c: HTMLElement) => rows(c).map((r) => r.getAttribute('data-session'));
 
-  it('an asked session and a running command both show, each one line with how long and Stop', async () => {
+  it('an asked session and an asked command both show, each one line with how long and Stop', async () => {
     const stopAsked = vi.fn(async (_t: string) => 'stopping' as const);
-    const stopCommand = vi.fn(async (_c: string) => 'stopping' as const);
     const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={agents} waits={waitsOf(['b1'])} onStopAsked={stopAsked}
-        agentCommands={[cmd('c_1', { line: LONG })]} onStopCommand={stopCommand} />
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={agents} waits={waitsOf(['b1', 'sh1'])} onStopAsked={stopAsked} />
     );
     // The list is above the input, not in the chat.
     expect(r.container.querySelector('#c-msgs .wait-row')).toBeNull();
     expect(r.container.querySelector('#c-reply .waiting-on .sub-h')!.textContent).toBe('Waiting on');
-    expect(shown(r.container)).toEqual(['b1', 'c_1']);
+    expect(shown(r.container)).toEqual(['b1', 'sh1']);
     const [a, c] = rows(r.container);
     expect(a.querySelector('.wait-title')!.textContent).toBe('Build the export button');
     expect(a.querySelector('.wait-time')!.textContent).toMatch(/^1m \ds$/);
@@ -299,141 +130,21 @@ describe('Waiting on: what a session waits for, above the message box', () => {
     // Titled by its command line, cut short; the whole line is on hover.
     expect(c.querySelector('.wait-title')!.getAttribute('title')).toBe(LONG);
     expect(c.querySelector('.wait-state')!.textContent).toBe('working');
-    expect(c.querySelector('.wait-time')!.textContent).toMatch(/^2m \ds$/);
+    expect(c.querySelector('.wait-time')!.textContent).toMatch(/^(29|3\d)s$/);
     await click(a.querySelector('.wait-stop'));
     expect(stopAsked).toHaveBeenCalledWith('t_b1');
     expect(a.querySelector('.wait-stop')!.textContent).toBe('Stopping…');
     await click(c.querySelector('.wait-stop'));
-    expect(stopCommand).toHaveBeenCalledWith('c_1');
+    expect(stopAsked).toHaveBeenLastCalledWith('t_sh1');
   });
 
-  it('a finished one leaves the list, and the list goes with its last row; the output stays under its answer', async () => {
-    const events = [
-      ev({ session: 's1', kind: 'turn.started', turn: 'T1', exchange: 'x1', text: 'run the gate' }),
-      ev({ session: 's1', kind: 'turn.completed', turn: 'T1', exchange: 'x1', outcome: 'finished' }),
-    ];
-    const s = { ...session, turns: 1, turnsList: buildTurns('s1', events) } as SessionDetail;
-    const view = (ids: string[], commands: ApiCommand[]) => (
-      <ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} agents={agents} waits={waitsOf(ids)} agentCommands={commands} onStopCommand={async () => 'stopping'} />
-    );
-    const r = await render(view(['b1'], [cmd('c_1')]));
-    expect(shown(r.container)).toEqual(['b1', 'c_1']);
-    // The command ends: its row goes, the agent's stays.
-    const done = cmd('c_1', { state: 'completed', exit_code: 0, output: 'ok', duration_ms: 1000 });
-    await act(async () => r.root.render(view(['b1'], [done])));
+  it('a finished one leaves the list, and the list goes with its last row', async () => {
+    const view = (ids: string[]) => <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={agents} waits={waitsOf(ids)} />;
+    const r = await render(view(['b1', 'sh1']));
+    expect(shown(r.container)).toEqual(['b1', 'sh1']);
+    await act(async () => r.root.render(view(['b1'])));
     expect(shown(r.container)).toEqual(['b1']);
-    // Its output view is still under the answer that started it.
-    expect(r.container.querySelector('#c-msgs [data-command="c_1"] .sh-exit')!.textContent).toBe('✓ exit 0');
-    // The agent's turn ends: nothing is waited on, and the list is gone.
-    await act(async () => r.root.render(view([], [done])));
+    await act(async () => r.root.render(view([])));
     expect(r.container.querySelector('.waiting-on')).toBeNull();
-  });
-
-  it('a command that is an asked session’s turn shows once, as that session’s row', async () => {
-    const r = await render(
-      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={agents} waits={waitsOf(['sh1'])} onStopAsked={async () => 'stopping'}
-        agentCommands={[cmd('t_sh1', { line: LONG })]} onStopCommand={async () => 'stopping'} />
-    );
-    expect(shown(r.container)).toEqual(['sh1']);
-    const [row] = rows(r.container);
-    expect(row.querySelector('.wait-title')!.getAttribute('title')).toBe(LONG);
-    expect(row.querySelector('.wait-state')!.textContent).toBe('working');
-    expect(row.querySelector('.wait-time')!.textContent).toMatch(/^(29|3\d)s$/);
-    expect(row.querySelector('.wait-stop')).not.toBeNull();
-  });
-});
-
-describe('a service that no longer serves /api/v0/commands/{id} (410)', () => {
-  it('the command is forgotten: nothing shows, and it is not read again', async () => {
-    vi.useFakeTimers({ now });
-    const calls: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        calls.push(new URL(url).pathname);
-        return new Response(JSON.stringify({ error: 'gone' }), { status: 410 });
-      })
-    );
-    const src = new TurnsClient('http://svc', 't');
-    expect(await src.getCommand('c_0')).toBeNull();
-    calls.length = 0;
-    let view: CommandsView | undefined;
-    const Probe = ({ ons }: { ons: ApiOn[] }) => {
-      view = useCommands(src, ons);
-      return null;
-    };
-    const ons: ApiOn[] = [{ id: 'on_1', event: 'turn.completed', turn: 'c_1', session: 's1' }];
-    const r = await render(<Probe ons={ons} />);
-    await flush();
-    expect(calls).toEqual(['/api/v0/commands/c_1']);
-    expect(view!.all).toEqual([]);
-    // A minute on, with its on still listed: no second read.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
-    });
-    expect(calls).toEqual(['/api/v0/commands/c_1']);
-    // Another command's on arrives: only the new one is read, once.
-    await act(async () => r.root.render(<Probe ons={[...ons, { id: 'on_2', event: 'turn.completed', turn: 'c_2', session: 's1' }]} />));
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
-    });
-    expect(calls).toEqual(['/api/v0/commands/c_1', '/api/v0/commands/c_2']);
-  });
-});
-
-describe('Stop on a command the service answers 410 for', () => {
-  // The service served the command once, then the route went away.
-  const service = () => {
-    let gone = false;
-    const calls: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string, init?: RequestInit) => {
-        calls.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`);
-        return gone ? new Response(JSON.stringify({ error: 'gone' }), { status: 410 }) : new Response(JSON.stringify(cmd('c_1')), { status: 200 });
-      })
-    );
-    return { calls, go: () => (gone = true) };
-  };
-
-  it('reads as a Stop that came too late: "It had already ended."', async () => {
-    const svc = service();
-    svc.go();
-    const src = new TurnsClient('http://svc', 't');
-    expect(await src.stopCommand('c_1')).toBe('not-running');
-    const r = await render(<CommandLine c={cmd('c_1')} onStop={(id) => src.stopCommand(id)} />);
-    await click(r.container.querySelector('.cmd-stop'));
-    await flush();
-    expect(r.container.textContent).toContain(COMMAND_ENDED);
-    expect(r.container.textContent).not.toContain('gone');
-  });
-
-  it('a row already showing for it is dropped on the next read, and it is not read again', async () => {
-    vi.useFakeTimers({ now });
-    const svc = service();
-    const src = new TurnsClient('http://svc', 't');
-    let view: CommandsView | undefined;
-    const session = { id: 's1', title: 'S', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage() } as unknown as SessionDetail;
-    const Probe = () => {
-      view = useCommands(src, [{ id: 'on_1', event: 'turn.completed', turn: 'c_1', session: 's1' }]);
-      return <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agentCommands={view?.ofSession('s1')} onStopCommand={view?.stop} />;
-    };
-    const r = await render(<Probe />);
-    await flush();
-    const row = () => r.container.querySelector('.waiting-on [data-command="c_1"]');
-    expect(row()).not.toBeNull();
-    // The route goes; Stop is answered 410, and the read that follows drops the row.
-    svc.go();
-    await click(row()!.querySelector('.wait-stop'));
-    await flush();
-    expect(svc.calls.slice(-2)).toEqual(['POST /api/v0/commands/c_1/stop', 'GET /api/v0/commands/c_1']);
-    expect(row()).toBeNull();
-    expect(r.container.querySelector('[data-command="c_1"]')).toBeNull();
-    expect(view!.all).toEqual([]);
-    const n = svc.calls.length;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
-    });
-    expect(svc.calls.length).toBe(n);
   });
 });

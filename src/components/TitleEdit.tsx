@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { composing } from '../utils/composing';
 import { Notice } from './Notice';
 
 interface TitleEditProps {
@@ -58,8 +59,8 @@ export const TitleEdit: React.FC<TitleEditProps> = ({ title, onSave, onDone, cla
         aria-label="Session name"
         onChange={(e) => setValue(e.target.value)}
         onKeyDown={(e) => {
-          // Safari can report the confirming Enter as keyCode 229 after composition ends.
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
+          if (composing(e.nativeEvent)) return;
+          if (e.key === 'Enter') {
             e.preventDefault();
             void save();
           } else if (e.key === 'Escape') {

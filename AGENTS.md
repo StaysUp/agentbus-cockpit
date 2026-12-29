@@ -51,10 +51,9 @@ with no console errors. Open it in a browser and look before saying it works.
 - **The token stays in the browser session.** It is sent only to the service address the user
   entered.
 - **One API, one address, one token.** The turn queue comes from the same agentbus API
-  as sessions (`src/data/jobs.ts`). Every action is on a turn: start, stop, diff, apply. Its
-  contract is the same OpenAPI description. The cockpit probes `GET /api/v0/turns`; a 404 there
-  means no queue. Reviewing a turn is no longer a cockpit action: a person asks an agent in chat
-  to review instead.
+  as sessions (`src/data/jobs.ts`). Every action is on a turn: start and stop. Its
+  contract is the same OpenAPI description. Reviewing a turn is no longer a cockpit action: a
+  person asks an agent in chat to review instead.
 
 ## Conventions
 
@@ -66,20 +65,20 @@ enforces it.
   commit message.
 - **The look:** dense and plain. Show data rather than sentences. Use colour only for status.
 - **Error text comes from the API.** When a request fails, show the API's own words.
-- **Settings holds the cockpit's own preferences, and only those.** They stay in the browser. No
-  value of AgentBus is set there: what an agent may do is its key's lines. What you watch, such as
+- **There is no Settings page.** What an agent may do is its key's lines. What you watch, such as
   machines and the queue, is its own page.
-- **Every Settings row has one shape.** Its name, its one line, the control, then its unit after
-  the box (never in the name). No default marker anywhere: an empty number box may show the
-  default as its placeholder, without the word.
+- **Forms have one shape.** New agent and New session share the dialog, the field labels and the
+  spacing (`Dialog`, `FieldLabel`, `.nd-field`). Every field is in sight, and its help follows
+  "Help in every dialog" in `PRINCIPLES.md`. A model key is saved through `useSecretSave`, and a key's
+  lines are typed in `LinesField`, on every page and form that has them: never a second copy.
 - **A refusal links to its key.** `Notice` and `KeyLinks` turn a key's id in the service's words
   into a link to that key on the API keys page.
 - **One Save and Reset.** Every page that edits something uses the shared `SaveReset` from
   `Controls.tsx`. The labels are exactly "Save" and "Reset". Reset shows only while there are
   unsaved changes, and puts back what is stored.
-- **One place per kind.** Agents, API keys, models, tokens, integrations, packages, apps and
+- **One place per kind.** Agents, automations, API keys, models, tokens, integrations, packages, tools and
   machines each
-  have their own address (`PAGE_PATHS` in `src/page.ts`; an app is a "program" on screen). Related
+  have their own address (`PAGE_PATHS` in `src/page.ts`; the code calls a tool an "app"). Related
   kinds are sub-panels of one panel, in the left column (`SubPanels` in `PageFrame.tsx`), and the one
   nav lists the panels (`PANELS`, `FootNav.tsx`). Library holds what is
   installed, Packages what can be.

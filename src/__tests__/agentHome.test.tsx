@@ -69,8 +69,8 @@ describe('the agent form’s Setup', () => {
     const updateAgent = vi.fn(async (_id: string, f: AgentFields) => ({ ...f, id: OWN.id }) as SavedAgent);
     await dialog({ edit: OWN, updateAgent });
     await flush();
-    expect(picked()).toBe('agent');
-    expect(options().every((b) => b.disabled)).toBe(true);
+    expect(document.querySelector('.ad-fixed')!.textContent).toBe("The agent's own");
+    expect(options()).toEqual([]);
     await submit();
     expect(updateAgent).toHaveBeenCalledTimes(1);
     expect('home' in updateAgent.mock.calls[0][1]).toBe(false);
@@ -80,7 +80,7 @@ describe('the agent form’s Setup', () => {
     const { home: _h, ...old } = OWN;
     await dialog({ edit: old as SavedAgent });
     await flush();
-    expect(picked()).toBe('person');
+    expect(document.querySelector('.ad-fixed')!.textContent).toBe('Mine');
   });
 
   it('a 400 on create shows the API’s words', async () => {

@@ -1,6 +1,7 @@
 import React from 'react';
 import { RunnerInfo, RunnerHarness, SavedAgent, SecretStatus } from '../types';
 import { MODEL_KEYS, modelSecret } from '../data/modelKeys';
+import { agentHome, homeLoginOf, homeLoginState } from '../data/agentHome';
 import { Status } from './Icons';
 import { harnessName } from '../words';
 
@@ -8,9 +9,8 @@ import { harnessName } from '../words';
 // or a need of its package. Nothing is drawn when it can run. Nothing is
 // blocked by it; a turn that cannot sign in is refused when it starts.
 //
-// An agent on a plan uses its tool's own sign-in on the machine that runs
-// the turn, so this reads what each machine reports of that tool (GET
-// /api/v0/runners, login). An agent on a key reads the secrets control keeps
+// On a plan, read the login in the home the agent uses on each machine
+// (GET /api/v0/runners). An agent on a key reads the secrets control keeps
 // (GET /api/v0/secrets): its vendor's model/<vendor>.
 export interface SignIn {
   ok: boolean;
@@ -30,13 +30,9 @@ export function keyVendorOf(agent: SavedAgent): string | undefined {
 }
 
 // loginOf is a CLI's own sign-in on its machine as one word: yes, no,
-// ineligible or unknown, from login, or from signed_in on a service before
-// 0.6.11.
+// ineligible, or unknown when the service does not say.
 export function loginOf(h: RunnerHarness): string {
-  if (h.login) return h.login;
-  if (h.signed_in === true) return 'yes';
-  if (h.signed_in === false) return 'no';
-  return 'unknown';
+  return h.login || 'unknown';
 }
 
 // ineligibleWords is a login of ineligible in plain words: signed in, with
@@ -82,13 +78,19 @@ export interface OwnSignIn {
   offline: string[];
 }
 
-// ownSignIn reads it from the machines' reports. Undefined while nothing is
-// read, or when the service lists no machines.
-export function ownSignIn(harness: string, machines: RunnerInfo[] | null | undefined): OwnSignIn | undefined {
+// A harness name alone asks about the person's setup, as in the new agent form.
+export function ownSignIn(agent: SavedAgent | string, machines: RunnerInfo[] | null | undefined): OwnSignIn | undefined {
   if (!machines) return undefined;
+  const harness = typeof agent === 'string' ? agent : agent.harness;
+  const separate = typeof agent !== 'string' && agentHome(agent) === 'agent';
   const out: OwnSignIn = { yes: [], no: [], ineligible: [], checking: [], unknown: [], offline: [] };
   for (const r of machines) {
-    if (r.role === 'connector') continue;
+    if (separate) {
+      const login = homeLoginOf(r, agent);
+      if (r.online) out[homeLoginState(login)].push(r.name);
+      else if (login) out.offline.push(r.name);
+      continue;
+    }
     const h = r.harnesses?.find((x) => x.name === harness);
     if (!r.online) {
       if (h?.found) out.offline.push(r.name);
@@ -117,9 +119,10 @@ export function signInOf(
   machines?: RunnerInfo[] | null,
 ): SignIn | undefined {
   if (agent.access === 'subscription') {
-    const own = ownSignIn(agent.harness, machines);
+    const own = ownSignIn(agent, machines);
     if (!own) return undefined;
-    const h = harnessName(agent.harness);
+    const tool = harnessName(agent.harness);
+    const h = agentHome(agent) === 'agent' ? `${agent.name} (${tool})` : tool;
     if (own.yes.length > 0) return { ok: true, title: `${h} is signed in on ${own.yes.join(', ')}` };
     if (own.no.length > 0) return { ok: false, title: `${h} is not signed in on ${own.no.join(', ')}` };
     if (own.ineligible.length > 0) return { ok: false, title: `${h} on ${own.ineligible.join(', ')}: ${ineligibleWords(agent.harness)}` };

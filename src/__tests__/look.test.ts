@@ -145,7 +145,7 @@ describe('the rename pencil', () => {
     expect(base).toMatch(/opacity:\s*0\b/);
     expect(base).toMatch(/color:\s*var\(--ink3\)/);
     const opens = (sel: string) => all.some(([x, body]) => x.split(',').some((y) => y.trim() === sel) && /opacity:\s*1\b/.test(body));
-    for (const sel of ['#c-head:hover .c-rename', '.c-rename:focus-visible', '#sessions .row:hover .row-acts', '#sessions .row-acts:focus-within', '#agents .row:hover .row-acts', '#agents .row-acts:focus-within']) {
+    for (const sel of ['#c-head:hover .c-rename', '.c-rename:focus-visible', '#agents .row:hover .row-acts', '#agents .row-acts:focus-within']) {
       expect(opens(sel), sel).toBe(true);
     }
     // Still in the page, so it can be reached by keyboard: never removed.
@@ -182,32 +182,7 @@ describe('an opened table row', () => {
   });
 });
 
-describe('the apply panel', () => {
-  it('keeps its bar at the foot, outside the scroll, so no file row shows below it', () => {
-    const all = rules(css);
-    const bar = all.find(([sel]) => sel === '.apply-panel .ap-actions')?.[1] ?? '';
-    expect(bar).toMatch(/flex:\s*none/);
-    expect(bar).not.toMatch(/sticky/);
-    // #d-body is the one area that scrolls, as in every other panel.
-    expect(all.find(([sel]) => sel === '#d-body')?.[1]).toMatch(/overflow-y:\s*auto/);
-  });
-
-  it('in a narrow bar no button covers another: the row breaks between its two groups', () => {
-    const body = (sel: string) => rules(css).filter(([s]) => s.split(',').map((x) => x.trim()).includes(sel)).map(([, b]) => b).join(';');
-    // One line while the picker has room for a short name, else a line for
-    // each group. The same-harness note has a line of its own under the row.
-    expect(body('.apply-panel .ap-row')).toMatch(/flex-wrap:\s*wrap/);
-    expect(body('.apply-panel .ap-review')).toMatch(/flex:\s*1 1 \d+rem/);
-    // The picker and Review stay side by side.
-    expect(body('.apply-panel .ap-review')).not.toMatch(/flex-wrap/);
-    // Update, Discard and Apply may break too, as may Discard's question, so
-    // none is cut off at 320px.
-    for (const sel of ['.apply-panel .ap-actions .ap-right', '.apply-panel .ap-actions .ap-confirm']) {
-      expect(body(sel), sel).toMatch(/flex-wrap:\s*wrap/);
-      expect(body(sel), sel).not.toMatch(/flex:\s*none/);
-    }
-  });
-
+describe('the conversation', () => {
   it('the conversation never scrolls sideways; wide content wraps or scrolls in its own box', () => {
     const body = (sel: string) => rules(css).filter(([s]) => s.split(',').map((x) => x.trim()).includes(sel)).map(([, b]) => b).join(';');
     expect(body('#c-msgs')).toMatch(/overflow-x:\s*hidden/);

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CatalogPackage, madeFromOf } from '../data/packages';
 import { AppDef, AppSummary, AppWorkflow } from '../types';
 import type { FootProps } from './ColumnFoot';
 import { Button, NewButton } from './Controls';
@@ -10,12 +11,12 @@ import { PageFrame } from './PageFrame';
 import { Row, Rows } from './Row';
 import { ReadError, useRead } from './SecretField';
 
-// The Programs sub-panel of Packages (/apps; the API calls one a tool, the
-// code an app): the ones AgentBus serves to agents, our reusable
-// capabilities and the person's own, one row each. The list carries facts
-// only: an app's description and its definition, written for agents, open in
-// the right pane. "+ New" adds a custom app. There is no Remove until apps
-// are packages, added and removed like the others.
+// The Tools page of Library (/tools; the code calls a tool an app): every tool
+// AgentBus serves to agents, one row each: those from a package, the built-in
+// ones, an integration's and the person's own. One from a package shows the
+// package's title and short line. A tool's description and its definition,
+// written for agents, open in the right pane. "+ New" adds a custom one. There
+// is no Remove here.
 
 export interface AppsApi {
   // The apps as facts only (GET /api/v0/tools).
@@ -24,7 +25,27 @@ export interface AppsApi {
   getApp(name: string): Promise<AppDef>;
   // Add a custom app (POST /api/v0/tools); rejects with the API's own words.
   addApp(def: AppDef): Promise<AppDef>;
+  // The catalog, for the title and the short line of a tool from a package.
+  listPackages?(): Promise<CatalogPackage[]>;
 }
+
+// A tool, and the package it was made from.
+type Tool = AppSummary & { pkg?: CatalogPackage; version?: number };
+
+// The list does not say which package a tool is from. Its own answer does, so
+// that is read for each one named as a package: a person's own tool can have
+// that name.
+async function readTools(api: AppsApi): Promise<Tool[]> {
+  const [apps, packages] = await Promise.all([api.listApps(), api.listPackages?.().catch(() => []) ?? []]);
+  return Promise.all(
+    apps.map(async (a) => {
+      const pkg = packages.find((p) => p.kind === 'tool' && p.package === a.name);
+      const from = pkg && madeFromOf(await api.getApp(a.name).catch(() => ({})));
+      return from?.package === a.name ? { ...a, pkg, version: from.version } : a;
+    }),
+  );
+}
+const titleOf = (t: Tool) => t.pkg?.title ?? t.name;
 
 // whereLabel is where an app's call runs, in the cockpit's own words. A call
 // on a named runner shows that runner's name; every other case (the API side,
@@ -43,7 +64,7 @@ const SKELETON = `{
 }`;
 
 export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot }) => {
-  const read = useCallback(() => api.listApps(), [api]);
+  const read = useCallback(() => readTools(api), [api]);
   const { value: apps, error, reload } = useRead(read);
   const [info, setInfo] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -53,15 +74,16 @@ export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot 
     <>
       <ReadError error={error} onAgain={reload} />
       {!apps && !error && <Loading />}
-      {apps?.length === 0 && <p className="empty">No programs.</p>}
+      {apps?.length === 0 && <p className="empty">No tools.</p>}
       {!!apps?.length && (
-        <Rows label="Programs" columns={['Runs on']}>
+        <Rows label="Tools" columns={['Runs on']}>
           {apps.map((a) => (
             <Row
               key={a.name}
               data-app={a.name}
               icon={<AppIcon />}
-              name={a.name}
+              name={titleOf(a)}
+              line={a.pkg?.summary}
               data={[whereLabel(a.where)]}
               on={info === a.name}
               onSelect={() => setInfo((x) => (x === a.name ? null : a.name))}
@@ -76,14 +98,19 @@ export const AppsPage: React.FC<FootProps & { api: AppsApi }> = ({ api, ...foot 
     <>
       <PageFrame
         {...foot}
-        title="Programs"
+        title="Tools"
         current="apps"
-        action={<NewButton className="apps-add" label="New program" onClick={() => setAdding(true)} />}
+        action={<NewButton className="apps-add" label="New tool" onClick={() => setAdding(true)} />}
         main={main}
         side={
           shown && (
-            <InfoPanel key={shown.name} title={shown.name} onClose={() => setInfo(null)}>
-              <Facts of={[['Runs on', whereLabel(shown.where)]]} />
+            <InfoPanel key={shown.name} title={titleOf(shown)} onClose={() => setInfo(null)}>
+              <Facts
+                of={[
+                  ['Package', shown.pkg && [shown.pkg.package, Number.isFinite(shown.version) && `v${shown.version}`].filter(Boolean).join(' ')],
+                  ['Runs on', whereLabel(shown.where)],
+                ]}
+              />
               <LongText text={shown.description} />
               <Definition name={shown.name} read={api.getApp} />
             </InfoPanel>
@@ -140,8 +167,8 @@ const NewApp: React.FC<{ add: AppsApi['addApp']; onAdded: (a: AppDef) => void; o
     );
   };
   return (
-    <Dialog title="New program" onClose={onClose} busy={busy} onSubmit={submit} className="agents-dialog agent-form app-new">
-      <textarea className="pg-text apps-text" aria-label="Program definition" rows={14} spellCheck={false} disabled={busy} value={text} onChange={(e) => setText(e.target.value)} />
+    <Dialog title="New tool" onClose={onClose} busy={busy} onSubmit={submit} className="agent-form app-new">
+      <textarea className="pg-text apps-text" aria-label="Tool definition" placeholder="What it takes and what it runs, as JSON" rows={14} spellCheck={false} disabled={busy} value={text} onChange={(e) => setText(e.target.value)} />
       {error && (
         <Notice kind="error" className="apps-add-err">
           {error}
@@ -220,8 +247,9 @@ const Definition: React.FC<{ name: string; read: AppsApi['getApp'] }> = ({ name,
         <p className="apps-run">
           <span className="apps-run-m">{def.run.method}</span> <code className="apps-run-p">{def.run.path}</code>
         </p>
-      ) : def.run.kind === 'app' && def.run.app ? (
-        <Steps app={def.run.app} />
+      ) : def.run.kind === 'app' ? (
+        // The service's own word for several steps: never shown.
+        def.run.app?.steps?.length ? <Steps app={def.run.app} /> : <p className="dim">None.</p>
       ) : (
         <p className="apps-run">{def.run.kind}</p>
       )}

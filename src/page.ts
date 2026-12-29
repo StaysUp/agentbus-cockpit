@@ -1,7 +1,6 @@
 // The cockpit's pages, each at its own address: the cockpit at /, one page per
-// kind (/agents, /apps, /machines, /keys, /models, /tokens, /integrations, /packages),
-// the map of every session and what it asked at /map, and the cockpit's own
-// settings at /settings. A key's own address is /keys#<its id>. A page is the
+// kind (/agents, /automations, /tools, /machines, /keys, /models, /tokens, /integrations, /packages),
+// and the map of every session and what it asked at /map. A key's own address is /keys#<its id>. A page is the
 // path, so Back, reload and a bookmark all work; vite serves index.html
 // for each.
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react';
@@ -9,21 +8,21 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react
 export const PAGE_PATHS = {
   cockpit: '/',
   agents: '/agents',
-  apps: '/apps',
+  automations: '/automations',
+  apps: '/tools',
   machines: '/machines',
   keys: '/keys',
   models: '/models',
   integrations: '/integrations',
   tokens: '/tokens',
   packages: '/packages',
-  settings: '/settings',
   map: '/map',
 } as const;
 
 export type Page = keyof typeof PAGE_PATHS;
 
 // A place in the menu: a page, or a sub-panel of one at its own hash.
-export type Place = Page | 'packages#integrations';
+export type Place = Page | 'packages#automations' | 'packages#tools' | 'packages#integrations';
 export const hrefOf = (at: Place) => {
   const [page, hash] = at.split('#') as [Page, string?];
   return PAGE_PATHS[page] + (hash ? `#${hash}` : '');
@@ -34,15 +33,14 @@ export const hrefOf = (at: Place) => {
 export type Nav = Partial<Record<Place, () => void>>;
 
 // The menu's panels, in order. One that holds related kinds has a sub-panel for
-// each, in the left column, and each keeps its own address. Machines and
-// Settings hold their own. Library is what is installed; Packages is what can be.
+// each, in the left column, and each keeps its own address. Machines
+// holds its own. Library is what is installed; Packages is what can be.
 export const PANELS: { label: string; subs: [Place, string][] }[] = [
   { label: 'Cockpit', subs: [['cockpit', 'Cockpit']] },
-  { label: 'Library', subs: [['agents', 'Agents'], ['apps', 'Programs'], ['integrations', 'Integrations']] },
   { label: 'Keys', subs: [['keys', 'API keys'], ['models', 'Models'], ['tokens', 'Tokens']] },
-  { label: 'Packages', subs: [['packages', 'Agents'], ['packages#integrations', 'Integrations']] },
+  { label: 'Library', subs: [['agents', 'Agents'], ['automations', 'Automations'], ['apps', 'Tools'], ['integrations', 'Integrations']] },
+  { label: 'Packages', subs: [['packages', 'Agents'], ['packages#automations', 'Automations'], ['packages#tools', 'Tools'], ['packages#integrations', 'Integrations']] },
   { label: 'Machines', subs: [['machines', 'Machines']] },
-  { label: 'Settings', subs: [['settings', 'Settings']] },
 ];
 export const panelOf = (at: Place) => PANELS.find((p) => p.subs.some(([s]) => s === at));
 
@@ -65,9 +63,10 @@ export function useHash(): [string, (hash: string) => void] {
   return [hash, set];
 }
 
-// pageOf is the page at path; any other path is the cockpit.
+// pageOf is the page at path; any other path is the cockpit. /apps is where an
+// old bookmark has the tools.
 export function pageOf(path: string): Page {
-  const p = path.replace(/\/+$/, '');
+  const p = path.replace(/\/+$/, '').replace(/^\/apps$/, PAGE_PATHS.apps);
   return (Object.keys(PAGE_PATHS) as Page[]).find((k) => PAGE_PATHS[k] === p) ?? 'cockpit';
 }
 

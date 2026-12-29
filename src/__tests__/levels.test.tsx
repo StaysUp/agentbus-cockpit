@@ -70,6 +70,16 @@ async function esc(target: EventTarget = window) {
 }
 
 describe('selection levels', () => {
+  it("the session's panel names its saved agent, and says on hover what each part is", async () => {
+    const named = events().map((e) => (e.kind === 'turn.started' || e.kind === 'session.registered' ? { ...e, agent_id: 'a_1' } : e));
+    const { r, q, crumb } = await app(withSaved(new ReplayDataSource(jsonl(named))));
+    await click(crumb('Session') ?? r.container.querySelector('#p-head .crumb'));
+    await flush();
+    const agent = q('.sess-kvs [title^="Claude Code: the tool"]');
+    expect(agent?.textContent).toBe('Claude Code · haiku');
+    r.unmount();
+  });
+
   it('starts with the panel closed and nothing marked; a click on a turn opens it there', async () => {
     const r = await render(<App dataSource={new ReplayDataSource(jsonl(events()))} />);
     await flush();
@@ -332,14 +342,14 @@ describe('the turn panel', () => {
 
   it('the strip ends with the folder, the full path in its tooltip', async () => {
     const a = await app();
-    const names = a.qa('#d-head .strip > div > span').map((x) => x.textContent);
+    const names = a.qa('#d-head .strip div > span').map((x) => x.textContent);
     expect(names).toEqual(['Cost', 'Tokens', 'Time', 'Turn', 'Folder']);
     const fold = a.q('#d-head .strip .fold b') as HTMLElement;
     expect(fold.textContent).toBe('/work/levels');
     expect(fold.title).toBe('/work/levels');
     // Turn 2 names no folder; the session's is not offered for it.
     await click(a.turnBlock(2));
-    expect(a.qa('#d-head .strip > div > span').map((x) => x.textContent)).toEqual(['Cost', 'Tokens', 'Time', 'Turn']);
+    expect(a.qa('#d-head .strip div > span').map((x) => x.textContent)).toEqual(['Cost', 'Tokens', 'Time', 'Turn']);
     a.r.unmount();
   });
 
@@ -642,6 +652,8 @@ describe('the turn panel keeps its open row across levels', () => {
 });
 
 describe('failed calls and hidden details', () => {
+  afterEach(() => vi.useRealTimers());
+
   // A stream cut off mid-reply: status 200, a stop reason, and an error.
   function cutEvents() {
     return [
@@ -676,6 +688,9 @@ describe('failed calls and hidden details', () => {
   });
 
   it('a call clicked in A while B loads acts on A; B still opens on its session panel', async () => {
+    // The clock is the test's: A does not give way to the loading line, however
+    // slow the run.
+    vi.useFakeTimers();
     const both = [...events(), ...events().map((e) => ({ ...e, id: `b-${e.id}`, seq: (e.seq ?? 0) + 100, session: 'bee' }))];
     const replay = new ReplayDataSource(jsonl(both));
     let release: () => void = () => {};

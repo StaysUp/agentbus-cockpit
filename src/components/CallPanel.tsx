@@ -1,7 +1,8 @@
 import React from 'react';
 import { toolResult } from '../data/liveStatus';
 import { turnAtWork } from '../data/turnState';
-import { addedContext, CallGroup, callFailed, turnNotes } from '../data/turns';
+import { promptLabel } from '../data/notice';
+import { addedContext, CallGroup, callFailed, callRefusal, turnNotes } from '../data/turns';
 import { Level, ToolCallPair, Turn, TurnDetail } from '../types';
 import { clip, formatDuration, formatTime, toolInputSummary, toolStateClass, toolStateLabel } from '../utils/format';
 import { Markdown } from './Markdown';
@@ -9,6 +10,7 @@ import { Session, STATE } from '../words';
 import { ContextTab, LoadContext } from './ContextTab';
 import { Cost } from './Cost';
 import { PanelHead } from './PanelHead';
+import { Refused } from './Refused';
 
 export type CallTab = 'reply' | 'sent' | 'context';
 
@@ -26,27 +28,33 @@ interface CallPanelProps {
   turns?: { id: string; turnNumber: number; detail?: TurnDetail }[];
   // Reads one turn's events (of this turn's session), for the Context tab.
   loadTurn?: (sessionId: string, turnId: string) => Promise<TurnDetail | null>;
-  // The session's workspace, which names its copy in a reply's file links.
-  workspace?: string;
   onClose?: () => void;
 }
 
 const n = (v: number | undefined) => (v ?? 0).toLocaleString();
 
-function toolOutcome({ requested, completed }: ToolCallPair, running: boolean) {
+function toolOutcome({ requested, completed }: ToolCallPair, turn: Turn) {
+  const running = turnAtWork(turn.state);
   const state = completed && { tool_error: toolResult(requested, completed).failed };
-  return <span className={toolStateClass(state, running)}>{toolStateLabel(state, running)}</span>;
+  const refusal = callRefusal(requested, turn.detail?.events ?? []);
+  return (
+    <>
+      <span className={toolStateClass(state, running)}>{toolStateLabel(state, running)}</span>
+      {refusal && <Refused refusal={refusal} />}
+    </>
+  );
 }
 
 // The model call level: one request and its reply, from the call's
 // model.requested and model.responded pair.
-export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, onLevel, onOpenEvent, loadContext, turns, loadTurn, workspace, onClose }) => {
+export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, onLevel, onOpenEvent, loadContext, turns, loadTurn, onClose }) => {
   const req = call.pair.requested;
   const res = call.pair.responded;
   const usage = res?.usage;
   const failed = callFailed(res);
   const notes = turnNotes(turn.detail);
-  const prompt = turn.prompt.length > 40 ? `${clip(turn.prompt, 40)}…` : turn.prompt;
+  const label = promptLabel(turn);
+  const prompt = label.length > 40 ? `${clip(label, 40)}…` : label;
 
   return (
     <section id="right">
@@ -126,7 +134,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                 <div className="sub-h first">Text</div>
                 {typeof res.text === 'string' && res.text !== '' ? (
                   <div className="m-agent md-reply result-md">
-                    <Markdown text={res.text} files={{ session: turn.sessionId, workspace, folder: turn.folder }} />
+                    <Markdown text={res.text} files={{ folder: turn.folder }} />
                   </div>
                 ) : (
                   <p className="dim">No text yet.</p>
@@ -166,7 +174,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                       <td className="sm">
                         <code>{toolInputSummary(tc.requested.tool_input, 80)}</code>
                       </td>
-                      <td>{toolOutcome(tc, turnAtWork(turn.state))}</td>
+                      <td>{toolOutcome(tc, turn)}</td>
                     </tr>
                   ))}
                 </tbody>

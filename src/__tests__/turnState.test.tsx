@@ -8,14 +8,12 @@
 // 3. Nothing reads the session status any more: not status or status_seq on a
 //    row, not session.status_changed. Waiting on rows come from the asked
 //    turn's state.
-// 4. An older service's names (queued, running, finished, stopped) are mapped
-//    in one place, where each state enters the cockpit.
+// 4. Any other word is no state.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { runningAsks, workTree } from '../data/tree';
-import { ApiTurn, outcome, TurnsClient } from '../data/jobs';
-import { LiveDataSource } from '../data/LiveDataSource';
+import { ApiTurn, outcome } from '../data/jobs';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { TURN_STATES, turnState } from '../data/turnState';
 import { createEmptyUsage } from '../data/turns';
@@ -23,12 +21,6 @@ import { CockpitEvent, DataSource, SessionSummary } from '../types';
 import { stateLabel } from '../utils/format';
 import { STATE } from '../words';
 import { ev, flush, jsonl, render, unmountAll, until } from './helpers';
-
-const BASE = 'http://cockpit.test';
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-}
 
 function row(id: string, fields: Record<string, unknown> = {}): SessionSummary {
   return { id, title: id, agent: 'claude', client: 'claude', turns: 1, usage: createEmptyUsage(), ...fields } as unknown as SessionSummary;
@@ -144,62 +136,26 @@ describe('3. nothing reads the session status', () => {
       row('chief'),
       // A status that says working, but no turn of it is at work: not listed.
       row('b', { status: 'working', origin: { kind: 'asked', session: 'chief', turn: 'T1' } }),
-      // Its turn is at work, held for a person before 0.7.4: listed, as working.
+      // Its turn is at work: listed.
       row('r', { origin: { kind: 'asked', session: 'chief', turn: 'T1' } }),
     ];
     const turns = [
       { id: 'B1', session: 'b', agent: 'claude', folder: '/w', state: 'completed' },
-      { id: 'R1', session: 'r', agent: 'codex', folder: '/w', state: 'waiting-for-approval' as never },
+      { id: 'R1', session: 'r', agent: 'codex', folder: '/w', state: 'working' },
     ] as ApiTurn[];
     const waits = runningAsks(workTree(sessions, (s) => turns.filter((t) => t.session === s)), 'chief');
     expect(waits.map((w) => [w.id, w.doing])).toEqual([['r', 'working']]);
   });
 });
 
-describe('4. an older service’s names are mapped in one place', () => {
-  it('maps queued, running, finished and stopped, and keeps the new names', () => {
-    // input-required is no state any more: a turn an older service marked so
-    // ran to its end, so it reads as completed. "needs input" too.
-    expect(turnState('input-required')).toBe('completed');
-    expect(turnState('needs input')).toBe('completed');
-    expect(['queued', 'running', 'finished', 'stopped', 'failed'].map(turnState)).toEqual(['submitted', 'working', 'completed', 'canceled', 'failed']);
+describe('4. a state is one of the five, or not known', () => {
+  it('any other word is no state', () => {
     for (const s of TURN_STATES) expect(turnState(s)).toBe(s);
-    expect(turnState('constructor')).toBeUndefined();
-    expect(turnState(undefined)).toBeUndefined();
+    for (const s of ['running', 'constructor', undefined]) expect(turnState(s)).toBeUndefined();
   });
 
-  it('the live source maps the session rows and the turns it reads', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string) => {
-        const url = new URL(input);
-        if (url.pathname === '/api/v0/sessions') {
-          return json({ store: 'st', seq: 5, sessions: [{ ...row('a'), state: 'running' }, { ...row('b'), state: 'finished' }, { ...row('c'), state: 'input-required' }], next_before: null });
-        }
-        if (url.pathname === '/api/v0/turns') {
-          const t = (id: string, state: string, n: number) => ({ id, session: 'a', agent: 'claude', folder: '/w', started_seq: n, started: '2026-12-08T09:00:00Z', state, number: n });
-          return json({ store: 'st', seq: 5, turns: [t('T3', 'running', 3), t('T2', 'stopped', 2), t('T1', 'finished', 1)], next_before: null });
-        }
-        return json({ error: 'unexpected' }, 500);
-      })
-    );
-    const src = new LiveDataSource({ baseUrl: BASE });
-    expect((await src.getSessions()).map((s) => s.state)).toEqual(['working', 'completed', 'completed']);
-    const turns = (await src.getTurns('a')).turns;
-    expect(turns.map((t) => [t.id, t.state])).toEqual([
-      ['T1', 'completed'],
-      ['T2', 'canceled'],
-      ['T3', 'working'],
-    ]);
-    expect(turns[1].stopped).toBe(true);
-  });
-
-  it('the turn list maps its rows', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => json({ turns: [{ id: 'q', session: 's', agent: 'claude', folder: '', state: 'queued' }, { id: 'w', session: 's', agent: 'claude', folder: '', state: 'working' }] }))
-    );
-    const rows = await new TurnsClient(BASE, 'tok').listTurns();
-    expect(rows.map((t) => t.state)).toEqual(['submitted', 'working']);
+  it('a completed turn reads by its outcome, and one that finished as completed', () => {
+    const label = (outcome?: string) => stateLabel({ state: 'completed', outcome });
+    expect([label('finished'), label('partial'), label(undefined)]).toEqual(['completed', 'partial', 'completed']);
   });
 });

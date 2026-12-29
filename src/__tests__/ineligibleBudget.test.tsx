@@ -86,21 +86,18 @@ describe('agy ineligible, as a sign-in', () => {
     />
   );
 
-  it('the New agent card says not eligible, on which machine', async () => {
+  it('the New agent form says not eligible, on which machine', async () => {
     const r = await render(dialog([agyMachine('ineligible')]));
     await flush();
-    const card = document.querySelector('.sign-in-row')!;
-    expect(card.querySelector('[data-state]')!.getAttribute('aria-label')).toBe('On mac, not eligible: verify this Google account');
-    expect(card.textContent).toContain('On mac, not eligible: verify this Google account.');
+    expect(document.querySelector('.form-warn.sign-in-fault')!.textContent).toBe('On mac, not eligible: verify this Google account.');
     r.unmount();
   });
 
-  it("the New agent card says can't check for a tool with no status", async () => {
+  it("the New agent form says can't check for a tool with no status", async () => {
     const r = await render(dialog([agyMachine('unknown', 'no_status_command')]));
     await flush();
-    const card = document.querySelector('.sign-in-row')!;
-    expect(card.querySelector('[data-state]')!.getAttribute('aria-label')).toBe("Can't check on mac");
-    expect(card.textContent).not.toContain('eligible');
+    // Not a fault: a plain line.
+    expect(document.querySelector('.nd-note.sign-in-fault')!.textContent).toBe("Can't check Antigravity's sign-in on mac.");
     r.unmount();
   });
 

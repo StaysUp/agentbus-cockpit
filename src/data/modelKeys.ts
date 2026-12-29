@@ -10,3 +10,6 @@ export const MODEL_KEYS: Record<string, { label: string; placeholder: string; ha
 
 // modelSecret is the secret a model key is kept as.
 export const modelSecret = (vendor: string) => `model/${vendor}`;
+
+// modelKeyLabel is a vendor's key by its name on screen.
+export const modelKeyLabel = (vendor: string) => MODEL_KEYS[vendor]?.label ?? `${vendor} API key`;

@@ -27,16 +27,20 @@ describe('the conversation header', () => {
     }
   });
 
-  it('lets the agent and the folder give way first, cut with an ellipsis', () => {
+  it('lets the title give way first, then the agent, and where it runs last', () => {
+    // The title only takes the room the others leave, up to its own width.
+    expect(last('#c-head .colhead-title', 'flex')).toMatch(/^1 \d+ 8rem$/);
+    expect(last('#c-head .colhead-title', 'max-width')).toBe('max-content');
     const agent = shrink(last('#c-head .c-agent', 'flex'));
+    for (const sel of ['#c-head .colhead-title', '#c-head .c-crumb', '#c-head > .origin-link']) {
+      // So far above that the agent's name loses no part of a pixel meanwhile.
+      expect(shrink(last(sel, 'flex')) / agent, sel).toBeGreaterThanOrEqual(1e5);
+    }
+    expect(agent / Number(last('#c-head .c-where', 'flex-shrink'))).toBeGreaterThanOrEqual(1000);
     expect(last('#c-head .c-agent', 'min-width')).toBe('0');
     expect(last('#c-head .c-agent', 'overflow')).toBe('hidden');
     expect(last('#c-head .c-agent > .c-agent-name', 'text-overflow')).toBe('ellipsis');
     expect(last('#c-head .c-where', 'text-overflow')).toBe('ellipsis');
-    // Everything else that shrinks does so far less.
-    for (const sel of ['#c-head .colhead-title', '#c-head .c-crumb', '#c-head > .origin-link']) {
-      expect(shrink(last(sel, 'flex')), sel).toBeLessThan(agent);
-    }
   });
 
   it('lets the title, the askers and an error shrink too, so nothing is pushed past the column', () => {

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Button, Switch } from './Controls';
+import { Button, FieldLabel, Switch } from './Controls';
 import { Dialog, DialogActions } from './Dialog';
 import { Notice } from './Notice';
 import { FEEDBACK_TEAM } from '../words';
@@ -75,6 +75,7 @@ export const FeedbackDialog: React.FC<FeedbackDialogProps> = ({ version, onClose
             name="message"
             rows={5}
             maxLength={MAX_MESSAGE}
+            placeholder="What you did, and what happened"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             disabled={locked}
@@ -82,11 +83,12 @@ export const FeedbackDialog: React.FC<FeedbackDialogProps> = ({ version, onClose
           />
         </label>
         <label>
-          <span>Email (optional)</span>
+          <FieldLabel name="Email" optional />
           <input
             type="email"
             name="email"
             maxLength={MAX_EMAIL}
+            placeholder="Where an answer can reach you"
             autoComplete="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
@@ -97,6 +99,7 @@ export const FeedbackDialog: React.FC<FeedbackDialogProps> = ({ version, onClose
           className="fb-hosted"
           name="wants_hosted"
           label="Tell me when the hosted version is ready"
+          title="It needs your email above."
           on={wantsHosted}
           onChange={setWantsHosted}
           disabled={locked}

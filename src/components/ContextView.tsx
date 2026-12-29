@@ -22,8 +22,7 @@ interface Props {
   // Optional: reads the largest call body so image blocks in made_of can be
   // estimated from pixel size instead of base64 bytes.
   loadContext?: LoadContext;
-  // Bumps when the turn's data changes (a streamed turn.changed, its end, an
-  // apply or a discard): the view reads again, keeping what it shows until the
+  // Bumps when the turn's data changes (its end): the view reads again, keeping what it shows until the
   // new read lands, so a settled turn is current without a Refresh and without
   // a flash of Loading. Left out: read once.
   rev?: number;

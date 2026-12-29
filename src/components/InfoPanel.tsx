@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { composing } from '../utils/composing';
 import { CloseIcon } from './Icons';
 import { ColHead } from './PageFrame';
 
@@ -31,7 +32,7 @@ export const InfoPanel: React.FC<{ title: string; sub?: string; status?: React.R
     // On document, before the cockpit's own handler on window. A dialog over
     // the page has its own Esc, and a field only loses focus.
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || composing(e) || document.querySelector('[aria-modal="true"]')) return;
       e.preventDefault();
       const at = e.target as HTMLElement | null;
       if (at?.matches?.('input, textarea, select')) at.blur();

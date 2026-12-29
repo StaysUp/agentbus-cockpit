@@ -78,6 +78,13 @@ export function nextTurn(fn: () => void): void {
   loopTurn(fn, 0);
 }
 
+// On the connect screen: a key pasted where it gets no sign-in (here the page is
+// not on the service's own address) is kept only once the person says so.
+export async function useKeyItself(container: HTMLElement): Promise<void> {
+  const keep = container.querySelector('.connect-keep');
+  if (keep) await click(keep);
+}
+
 // Let pending promises and effects settle.
 export async function flush(): Promise<void> {
   await act(async () => {
@@ -271,7 +278,11 @@ export async function choose(scope: ParentNode, name: string, value: string): Pr
   await click(opt);
 }
 
-// The Machines tab of Settings alone, for a test: its list (the machines and
+// The names of the agent form's fields, in order.
+export const fieldNames = () =>
+  [...document.querySelectorAll('.agent-form .ad-set > *')].map((f) => f.querySelector(':scope > .ad-role-row :is(label, .nd-lab), :scope > label > span, :scope > span')?.textContent ?? '');
+
+// The Machines list alone, for a test: its list (the machines and
 // the queue) and the picked machine, as the page lays them out. The first
 // machine is picked, as a click on its row does.
 export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = ({ onBack: _onBack, ...p }) => {
@@ -292,3 +303,10 @@ export const MachinesView: React.FC<MachinesProps & { onBack?: () => void }> = (
 // What a pane says of its row (InfoPanel.tsx Facts): each value by its name.
 export const factsOf = (pane: Element) =>
   new Map([...pane.querySelectorAll('.kvs > span:nth-child(odd)')].map((n) => [n.textContent!, n.nextElementSibling!] as const));
+
+// New session's folder field: its box, a click that opens its dropdown, and the
+// folders the dropdown shows.
+export const folderInput = (dialog: ParentNode, name = 'folder') => dialog.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
+export const openFolders = (dialog: ParentNode, name = 'folder') => click(folderInput(dialog, name));
+export const folderRows = () => [...document.querySelectorAll<HTMLButtonElement>('.ctl-menu [role="option"]')];
+export const folderNames = () => folderRows().map((o) => o.querySelector('.mi-l')!.textContent);

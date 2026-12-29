@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ModelsPage } from '../components/ModelsPage';
 import { SecretsApi } from '../components/SecretField';
 import { pageOf } from '../page';
+import { setterWords } from '../components/SecretField';
 import { SecretSetter, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
 import { click, flush, render, unmountAll } from './helpers';
@@ -250,5 +251,12 @@ describe('the Models page', () => {
   it('says so on a service that keeps no secrets', async () => {
     const c = await page({ list: async () => null, put: vi.fn(), remove: vi.fn() });
     expect(c.textContent).toContain('This service keeps no model keys.');
+  });
+});
+
+describe('who set a key', () => {
+  it('names the key, and beside it the sign-in it was done through', () => {
+    expect(setterWords(PERSON)).toBe('first key');
+    expect(setterWords({ ...PERSON, signin: 'si_0123456789abcdef' })).toBe('first key, sign-in si_0123456789abcdef');
   });
 });

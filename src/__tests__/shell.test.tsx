@@ -365,7 +365,7 @@ describe('The event stream', () => {
     r.unmount();
   });
 
-  it("closes on the Settings page, which is the cockpit's own, and starts again on the cockpit", async () => {
+  it('closes on a page that needs no stream, and starts again on the cockpit', async () => {
     const svc = fakeService({ events: finishedTurn() });
     const r = await mount(svc);
     expect(svc.openStreams()).toBe(1);
@@ -376,8 +376,12 @@ describe('The event stream', () => {
       });
       await settle();
     };
-    await follow('Settings');
-    expect(r.container.querySelector('#page[aria-label="Settings"]')).not.toBeNull();
+    await act(async () => {
+      window.history.replaceState(null, '', '/models');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await settle();
+    expect(r.container.querySelector('#page[aria-label="Models"]')).not.toBeNull();
     expect(svc.openStreams()).toBe(0);
     await follow('Cockpit');
     expect(svc.openStreams()).toBe(1);

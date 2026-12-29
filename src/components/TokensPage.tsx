@@ -27,10 +27,8 @@ interface TokenRow {
 
 export const TokensPage: React.FC<FootProps & { source: Pick<DataSource, 'integrations' | 'listPackages'>; api: SecretsApi }> = ({ source, api, ...foot }) => {
   const read = useCallback(async (): Promise<TokenRow[] | string> => {
-    const integrations = await source.integrations?.();
-    if (!integrations) return 'This service has no integrations.';
     // The packages only add how to make a token: without them the rows stay.
-    const [list, secrets, packages] = await Promise.all([integrations.list(), api.list(), source.listPackages?.().catch(() => []) ?? []]);
+    const [list, secrets, packages] = await Promise.all([source.integrations!().list(), api.list(), source.listPackages?.().catch(() => []) ?? []]);
     if (!secrets) return 'This service keeps no tokens.';
     return list.flatMap((i) =>
       i.secret

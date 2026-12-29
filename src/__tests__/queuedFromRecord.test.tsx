@@ -147,9 +147,9 @@ describe('queued turns from the record', () => {
       await flush();
     }
     expect(shownSession(r.container)).toBe('p');
-    // p's column shows p's queued turn only, and q's was never read for it.
+    // p's column shows p's queued turn only. q's is read for q, with the click.
     expect(prompts(r.container)).toEqual(['text of Qp']);
-    expect(getTurnText.mock.calls.some(([s, id]) => s === 'q' || id === 'Qq')).toBe(false);
+    expect(getTurnText.mock.calls.every(([s, id]) => (s === 'q') === (id === 'Qq'))).toBe(true);
     await click(rows(r.container)[0].querySelector('.pend-cancel'));
     await flush();
     expect(stopTurn).toHaveBeenCalledWith('Qp');

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, LIST_REFRESH_MS } from '../App';
 import { SessionsColumn } from '../components/SessionsColumn';
 import { ReplayDataSource } from '../data/ReplayDataSource';
@@ -406,6 +406,11 @@ describe('switching sessions', () => {
 });
 
 describe('the switch window', () => {
+  // The clock is the test's: A does not give way to the loading line, however
+  // slow the run.
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
   it('while B loads, the conversation and the panel still show A in every value; then B', async () => {
     const reply = (session: string, turn: string, x: string, usd: number, tokens: number) =>
       ev({ session, kind: 'model.responded', turn, exchange: x, status: 200, text: `${session} answer`, cost_usd: usd, cost_complete: true, usage: { input_tokens: tokens, output_tokens: 0 } });
@@ -485,7 +490,8 @@ describe('the switch window', () => {
 
     await click(rowOf('b'));
     expect(rowOf('b')?.classList.contains('on')).toBe(true);
-    expectShowing('a', 'session');
+    // The panel too: it stays on the turn that was open in A.
+    expectShowing('a');
 
     // A message sent from A's conversation goes to A.
     const ta = q('#input') as HTMLTextAreaElement;
