@@ -56,6 +56,7 @@ import { addRun } from './data/shell';
 import { sessionAgent } from './data/sessionAgent';
 import { startsWithoutWorkspace } from './data/sessionStart';
 import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail, turnOrigin } from './data/turns';
+import { steerNotes } from './data/steer';
 import {
   CockpitEvent,
   DataSource,
@@ -940,6 +941,13 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         if (!d) return;
         liveTurnsRef.current = mergeLive(liveTurnsRef.current, session, turn, d.events);
         setLiveTurns(liveTurnsRef.current);
+        // Keep a steered turn's events on the shown session so its note stays
+        // inside the turn once the turn ends.
+        if (steerNotes(d.events).length > 0) {
+          setShown((cur) =>
+            cur && cur.session.id === session && !cur.details[turn] ? { ...cur, details: { ...cur.details, [turn]: d } } : cur
+          );
+        }
       })
       .catch((err) => console.warn(`Reading turn ${turn} failed:`, err))
       .finally(() => liveReads.current.delete(key));
@@ -1014,10 +1022,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         // the list again. While a session's turns load, its events wait.
         if (eventSession(event, s) === selectedSessionRef.current) streamedRef.current?.push(event);
         if (event.turn) loadingTurnsRef.current.get(`${event.session}/${event.turn}`)?.push(event);
-        if (s && event.session === s.session.id && event.turn && s.details[event.turn]) {
-          setShown((cur) =>
-            cur && cur.session.id === event.session ? { ...cur, details: mergeIntoDetails(cur.details, [event]) } : cur
-          );
+        if (s && event.session === s.session.id && event.turn) {
+          if (s.details[event.turn]) {
+            setShown((cur) =>
+              cur && cur.session.id === event.session ? { ...cur, details: mergeIntoDetails(cur.details, [event]) } : cur
+            );
+          } else if (steerNotes([event]).length > 0) {
+            loadTurnEvents.current(s.session.id, event.turn, event);
+          }
         }
         // An event that brings a turn's text, or a gap that may have held
         // one: the text read before it is out of date, so it is dropped.
@@ -1692,6 +1704,31 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     () => (dataSource.getMessage ? (session: string, message: string) => dataSource.getMessage!(session, message) : undefined),
     [dataSource]
   );
+  // A polled message read confirmed delivery to turnId: mark it given so its
+  // queued turn leaves the queue, and read the receiving turn's events if it
+  // does not hold that steer note yet.
+  const onDelivered = useCallback(
+    async (turnId: string, message: string) => {
+      const s = shownRef.current;
+      if (s && !steerNotes(s.details[turnId]?.events).some((n) => n.message === message)) {
+        const sessionId = s.session.id;
+        const d = await dataSource.getTurn(sessionId, turnId);
+        if (d) {
+          if (liveTurnsRef.current[sessionId]?.turn === turnId) {
+            liveTurnsRef.current = mergeLive(liveTurnsRef.current, sessionId, turnId, d.events);
+            setLiveTurns(liveTurnsRef.current);
+          }
+          setShown((cur) =>
+            cur && cur.session.id === sessionId
+              ? { ...cur, details: { ...cur.details, [turnId]: cur.details[turnId] ? addTurnEvents(d, cur.details[turnId].events) : d } }
+              : cur
+          );
+        }
+      }
+      feed.noteGiven(message, turnId);
+    },
+    [dataSource, feed.noteGiven]
+  );
   // Reads a queued message's turn; the same function across renders, so the
   // poll that uses it is not restarted by every turn-list refresh.
   const queuedTurn = useMemo(
@@ -2062,16 +2099,13 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       {offerSays && <Notice kind="error">{offerSays}</Notice>}
     </section>
   );
-  // Load the events of a selected turn that has none yet. Events streamed
-  // while they load join them.
-  useEffect(() => {
-    const s = shownRef.current;
-    const turnId = selectedTurnId;
-    if (!s || !turnId || s.details[turnId] || !s.session.turnsList.some((t) => t.id === turnId)) return;
-    const sessionId = s.session.id;
+  // Load the events of one turn of the shown session when it has none yet.
+  // Events streamed while they load join them.
+  const loadTurnEvents = useRef<(sessionId: string, turnId: string, seed?: CockpitEvent) => void>(() => {});
+  loadTurnEvents.current = (sessionId, turnId, seed) => {
     const key = `${sessionId}/${turnId}`;
     if (loadingTurnsRef.current.has(key)) return;
-    loadingTurnsRef.current.set(key, []);
+    loadingTurnsRef.current.set(key, seed ? [seed] : []);
     dataSource
       .getTurn(sessionId, turnId)
       .then((d) => {
@@ -2084,6 +2118,12 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       })
       .catch((err) => console.warn(`Reading turn ${turnId} failed:`, err))
       .finally(() => loadingTurnsRef.current.delete(key));
+  };
+  useEffect(() => {
+    const s = shownRef.current;
+    const turnId = selectedTurnId;
+    if (!s || !turnId || s.details[turnId] || !s.session.turnsList.some((t) => t.id === turnId)) return;
+    loadTurnEvents.current(s.session.id, turnId);
   }, [dataSource, selectedTurnId, shown]);
 
   // Select the awaited turn once the session on screen lists it. Declared
@@ -2404,6 +2444,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           open={sessionView.open}
           onSend={sendMessage}
           getMessage={getMessage}
+          onDelivered={onDelivered}
           feed={feed}
           sessionOf={sessionOf}
           prefill={prefill}

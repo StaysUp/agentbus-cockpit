@@ -107,7 +107,6 @@ export const STATE = {
   starting: 'starting',
   finishing: 'finishing',
   stopping: 'stopping…',
-  delivered: 'delivered',
   waiting: 'waiting',
   online: 'online',
   offline: 'offline',

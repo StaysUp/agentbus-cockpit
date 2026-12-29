@@ -2,7 +2,7 @@
 // session goes to its running turn as a note when the same agent runs that
 // turn; otherwise it queues. The service decides, and the cockpit sends as
 // always. A message offered as a note is pending until a model call takes it;
-// then it is delivered, and stays a message that names the turn that got it.
+// then it is delivered, and shows only inside the turn that got it.
 // It makes no turn of its own and is never called canceled. If the running
 // turn ends first, the message runs as an ordinary turn.
 //

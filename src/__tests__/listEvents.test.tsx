@@ -71,6 +71,8 @@ function fakeService() {
     message: { state: 'pending' } as Record<string, unknown>,
     // The answer to a sent message.
     sent: { session: 's1', turn: 't_2', state: 'pending', message: 'm_1', steer: 'offered' } as Record<string, unknown>,
+    // Stored events per turn id, returned by GET /sessions/{id}/events?turn=.
+    eventsByTurn: {} as Record<string, CockpitEvent[]>,
     // The next this many reads of the turn list fail.
     failTurns: 0,
     // Reads of the turn list wait until release().
@@ -125,7 +127,10 @@ function fakeService() {
     if (p === '/version') return json({ version: s.version, modified: false });
     if (p.startsWith('/turns/')) return json({ turn: s.turns.find((t) => p === `/turns/${t.id}`) ?? null });
     if (p.includes('/messages/')) return json(s.message);
-    if (p.endsWith('/events')) return json({ store: s.store, seq: s.seq, events: [] });
+    if (p.endsWith('/events')) {
+      const turn = url.searchParams.get('turn') ?? '';
+      return json({ store: s.store, seq: s.seq, events: s.eventsByTurn[turn] ?? [] });
+    }
     return json({ error: 'not found' }, 404);
   });
   const send = (line: string) => streams.forEach((c) => c.enqueue(enc.encode(`${line}\n\n`)));
@@ -311,7 +316,7 @@ describe('the lists follow events', () => {
 
   // Control stores context.added before it marks the message delivered: every
   // read here still says pending, and lists the message's turn as queued.
-  const NOTE = { kind: 'context.added', session: 's1', turn: 't_1', added: [{ kind: 'note', note: 1, message: 'm_1', text: 'also this' }] };
+  const NOTE = { kind: 'context.added', session: 's1', turn: 't_1', added: [{ kind: 'note', note: 1, message: 'm_1', text: 'also this', from: { kind: 'person' } }] };
   const working = () => ({ ...svc.s.turns[0], state: 'working', agent_id: 'a1', started: '2026-12-23T10:00:00Z', started_seq: 90 });
   const MESSAGE = '/sessions/s1/messages/m_1';
   async function send(r: Rendered, text: string) {
@@ -323,30 +328,147 @@ describe('the lists follow events', () => {
     await act(async () => void r.container.querySelector('#c-reply form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
   }
 
-  it('a message given as a note shows delivered from the event, though its read still says pending', async () => {
+  it('a message given as a note leaves pending and shows only in its turn, though its read still says pending', async () => {
     svc.s.turns = [working()];
     const r = await open();
     await send(r, 'also this');
     await pass(20_000);
     expect(svc.n(MESSAGE)).toBe(1);
-    expect(r.container.querySelector('.tb.pending')).not.toBeNull();
-    expect(r.container.querySelector('.tb.pending.delivered')).toBeNull();
+    expect(r.container.querySelectorAll('.tb.pending')).toHaveLength(1);
+    expect(r.container.querySelector('.m-steer')).toBeNull();
     svc.push(NOTE);
     await pass(1000);
-    expect(r.container.querySelectorAll('.tb.pending.delivered')).toHaveLength(1);
+    expect(r.container.querySelector('.tb.pending')).toBeNull();
+    expect(r.container.querySelectorAll('.m-steer[data-message="m_1"]')).toHaveLength(1);
+    expect(r.container.querySelector('#convo')!.textContent!.match(/also this/g)).toHaveLength(1);
     await pass(20_000);
-    expect(r.container.querySelectorAll('.tb.pending.delivered')).toHaveLength(1);
+    expect(r.container.querySelector('.tb.pending')).toBeNull();
+    expect(r.container.querySelectorAll('.m-steer[data-message="m_1"]')).toHaveLength(1);
     expect(svc.n(MESSAGE)).toBeLessThanOrEqual(2);
   });
 
-  it('a note given before the send was answered shows delivered too', async () => {
+  it('a note given before the send was answered leaves pending and shows only in its turn', async () => {
     svc.s.turns = [working()];
     const r = await open();
     svc.push(NOTE);
     await pass(1000);
     await send(r, 'also this');
     await pass(1000);
-    expect(r.container.querySelectorAll('.tb.pending.delivered')).toHaveLength(1);
+    expect(r.container.querySelector('.tb.pending')).toBeNull();
+    expect(r.container.querySelectorAll('.m-steer[data-message="m_1"]')).toHaveLength(1);
+    expect(r.container.querySelector('#convo')!.textContent!.match(/also this/g)).toHaveLength(1);
+  });
+
+  it('a delivered message shows only in its turn with a queued result waiting, after later turns, and after reload', async () => {
+    const queuedResult: Row = {
+      id: 't_res',
+      session: 's1',
+      number: 2,
+      agent: 'claude',
+      state: 'submitted',
+      asked: '2026-12-23T10:00:05Z',
+      prompt: 'the reviewer finished',
+      origin: { kind: 'result', session: 's_child', turn: 'tc_1', agent: 'a_rev' },
+    };
+    svc.s.turns = [working(), queuedResult];
+    const r = await open();
+    // Queued result sits in the queue before the steer is sent.
+    expect(r.container.querySelectorAll('.tb.pending')).toHaveLength(1);
+    expect(r.container.textContent).toContain('the reviewer finished');
+
+    // Send steer while turn 1 works and the result waits in the queue.
+    await send(r, 'also this');
+    await pass(1000);
+    expect(r.container.querySelectorAll('.tb.pending')).toHaveLength(2);
+    expect(r.container.querySelector('#convo')!.textContent!.match(/also this/g)).toHaveLength(1);
+
+    // Turn 1 takes the steer note: only one copy inside turn 1, none below the queued result.
+    const storedNote = { id: 'e_note', seq: 101, time: '2026-12-23T10:00:10Z', ...NOTE } as unknown as CockpitEvent;
+    svc.s.eventsByTurn['t_1'] = [storedNote];
+    svc.push(NOTE);
+    await pass(1000);
+    expect(r.container.querySelectorAll('.tb.pending')).toHaveLength(1);
+    expect(r.container.querySelector('.tb.pending')!.textContent).toContain('the reviewer finished');
+    expect(r.container.querySelector('.tb.pending')!.textContent).not.toContain('also this');
+    expect(r.container.querySelectorAll('.m-steer[data-message="m_1"]')).toHaveLength(1);
+    expect(r.container.querySelector('#convo')!.textContent!.match(/also this/g)).toHaveLength(1);
+    expect(r.container.querySelector('#convo')!.textContent).not.toContain('delivered to turn');
+
+    // Turn 1 ends, the queued result runs as turn 2, and a third turn finishes: still only in turn 1.
+    // GET /turns returns started turns newest first (LiveDataSource reverses them to oldest first).
+    svc.s.turns = [
+      { id: 't_3', session: 's1', number: 3, agent: 'claude', state: 'completed', asked: '2026-12-23T10:00:35Z', started: '2026-12-23T10:00:36Z', started_seq: 110, ended: '2026-12-23T10:00:45Z', prompt: 'follow up' },
+      { ...queuedResult, state: 'completed', started: '2026-12-23T10:00:21Z', started_seq: 105, ended: '2026-12-23T10:00:30Z' },
+      { ...svc.s.turns[0], state: 'completed', ended: '2026-12-23T10:00:20Z' },
+    ];
+    svc.push({ kind: 'turn.ended', turn: 't_1', job_session: 's1', state: 'completed' });
+    svc.push({ kind: 'turn.started', session: 's1', turn: 't_3', text: 'follow up', agent: 'claude' });
+    svc.push({ kind: 'turn.ended', turn: 't_3', job_session: 's1', state: 'completed' });
+    await pass(1000);
+    expect(r.container.querySelector('.tb.pending')).toBeNull();
+    expect(r.container.querySelectorAll('.m-steer[data-message="m_1"]')).toHaveLength(1);
+    expect(r.container.querySelector('#convo')!.textContent!.match(/also this/g)).toHaveLength(1);
+
+    // Fresh load (reload): same state, one copy in turn 1 only.
+    r.unmount();
+    const fresh = await open();
+    expect(fresh.container.querySelector('.tb.pending')).toBeNull();
+    expect(fresh.container.querySelectorAll('.m-steer[data-message="m_1"]')).toHaveLength(1);
+    expect(fresh.container.querySelector('#convo')!.textContent!.match(/also this/g)).toHaveLength(1);
+  });
+
+  it('a steer delivered into an unselected working turn stays in that turn after it ends and later turns run', async () => {
+    const t1: Row = { id: 't_1', session: 's1', number: 1, agent: 'claude', state: 'completed', asked: '2026-12-23T09:00:00Z', started: '2026-12-23T09:00:01Z', started_seq: 80, ended: '2026-12-23T09:00:10Z', prompt: 'first' };
+    const t2: Row = { id: 't_2', session: 's1', number: 2, agent: 'claude', agent_id: 'a1', state: 'working', asked: '2026-12-23T10:00:00Z', started: '2026-12-23T10:00:01Z', started_seq: 90, prompt: 'second' };
+    // Newest first, as GET /turns returns: LiveDataSource reverses to [t1, t2], so open() picks t_1.
+    svc.s.turns = [t2, t1];
+    svc.s.sent = { session: 's1', turn: 't_3', state: 'pending', message: 'm_1', steer: 'offered' };
+    const r = await open(); // picks t_1; t_2 is working and unselected
+    await send(r, 'also this');
+    await pass(1000);
+    expect(r.container.querySelectorAll('.tb.pending')).toHaveLength(1);
+
+    const noteT2 = { kind: 'context.added', session: 's1', turn: 't_2', added: [{ kind: 'note', note: 1, message: 'm_1', text: 'also this', from: { kind: 'person' } }] };
+    svc.s.eventsByTurn['t_2'] = [{ id: 'e_note2', seq: 101, time: '2026-12-23T10:00:10Z', ...noteT2 } as unknown as CockpitEvent];
+    svc.push(noteT2);
+    await pass(1000);
+    expect(r.container.querySelector('.tb.pending')).toBeNull();
+    expect(r.container.querySelectorAll('.m-steer[data-message="m_1"]')).toHaveLength(1);
+
+    // Turn 2 ends and turn 3 runs: steer note stays visible inside turn 2.
+    svc.s.turns = [
+      { id: 't_4', session: 's1', number: 3, agent: 'claude', state: 'completed', asked: '2026-12-23T10:00:25Z', started: '2026-12-23T10:00:26Z', started_seq: 110, ended: '2026-12-23T10:00:30Z', prompt: 'third' },
+      { ...t2, state: 'completed', ended: '2026-12-23T10:00:20Z' },
+      t1,
+    ];
+    svc.push({ kind: 'turn.ended', turn: 't_2', job_session: 's1', state: 'completed' });
+    svc.push({ kind: 'turn.started', session: 's1', turn: 't_4', text: 'third', agent: 'claude' });
+    svc.push({ kind: 'turn.ended', turn: 't_4', job_session: 's1', state: 'completed' });
+    await pass(1000);
+    expect(r.container.querySelector('.tb.pending')).toBeNull();
+    expect(r.container.querySelectorAll('.m-steer[data-message="m_1"]')).toHaveLength(1);
+    expect(r.container.querySelector('#convo')!.textContent!.match(/also this/g)).toHaveLength(1);
+  });
+
+  it('when polled with the stream down, delivery moves the message into its turn without resurrecting its queued turn', async () => {
+    svc.s.eventsDown = true;
+    svc.s.turns = [
+      working(),
+      { id: 't_2', session: 's1', number: 2, agent: 'claude', state: 'submitted', asked: '2026-12-23T10:00:02Z', message: 'm_1', prompt: 'also this' },
+    ];
+    const r = await open();
+    await send(r, 'also this');
+    await pass(1000);
+    expect(r.container.querySelectorAll('.tb.pending')).toHaveLength(1);
+    expect(r.container.querySelector('.m-steer')).toBeNull();
+
+    // Server delivers m_1 into t_1 while GET /turns still lists t_2 as submitted.
+    svc.s.eventsByTurn['t_1'] = [{ id: 'e_polled', seq: 101, time: '2026-12-23T10:00:10Z', ...NOTE } as unknown as CockpitEvent];
+    svc.s.message = { id: 'm_1', session: 's1', state: 'delivered', delivered_to: 't_1', steer: 'offered' };
+    await pass(4000);
+    expect(r.container.querySelector('.tb.pending')).toBeNull();
+    expect(r.container.querySelectorAll('.m-steer[data-message="m_1"]')).toHaveLength(1);
+    expect(r.container.querySelector('#convo')!.textContent!.match(/also this/g)).toHaveLength(1);
   });
 
   it("a given message's turn leaves the queue, though the list still has it queued", async () => {

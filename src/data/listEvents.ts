@@ -87,10 +87,14 @@ export interface ListFeed {
   // The app holds the stream now: the page on screen wants it.
   stream: boolean;
   // The messages a running turn was given as notes, each with that turn, as
-  // the stream said (context.added). It is the last word on them: control
-  // stores the event before it marks the message delivered, so a read made
-  // then may still say pending, or list the message's turn as queued.
+  // the stream said (context.added) or a message read confirmed. It is the
+  // last word on them: control stores the event before it marks the message
+  // delivered, so a read made then may still say pending, or list the
+  // message's turn as queued.
   given: ReadonlyMap<string, string>;
+  // Records a message delivered to turn, as learned from a message read while
+  // no stream event reached the browser.
+  noteGiven(message: string, turn: string): void;
   // Calls read when list changed; returns how to stop.
   follow(list: ListName, read: () => void): () => void;
   // One streamed event.
@@ -129,6 +133,9 @@ export function useListFeed(stream: boolean): ListFeed {
         readers.set(list, set.add(read));
         return () => void set.delete(read);
       },
+      noteGiven(message: string, turn: string) {
+        setGiven((cur) => (cur.get(message) === turn ? cur : new Map([...cur, [message, turn]])));
+      },
       hear(e: CockpitEvent) {
         const notes = e.turn ? steerNotes([e]) : [];
         if (notes.length > 0) setGiven((cur) => new Map([...cur, ...notes.map((n) => [n.message, e.turn!] as const)]));
@@ -152,7 +159,7 @@ export function useListFeed(stream: boolean): ListFeed {
   useEffect(() => () => feed.stop(), [feed]);
   const polled = stream && !up;
   return useMemo(
-    () => ({ polled, stream, given, follow: feed.follow, hear: feed.hear, restarted: feed.restarted, connected: feed.connected }),
+    () => ({ polled, stream, given, noteGiven: feed.noteGiven, follow: feed.follow, hear: feed.hear, restarted: feed.restarted, connected: feed.connected }),
     [polled, stream, given, feed]
   );
 }
