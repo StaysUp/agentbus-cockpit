@@ -36,14 +36,18 @@ export function createActiveTurns(
   async function read(): Promise<ApiTurn[]> {
     const first = await readPage();
     const { store, seq } = first;
+    const previous = last?.store === store ? last : undefined;
+    if (previous?.seq !== undefined && seq !== undefined && seq < previous.seq) {
+      throw new Error('Sequence went backwards while reading turns');
+    }
+
     // A complete first page needs no lookups. Without seq, walk only as
     // far as the first page of the last successful read of the same store.
     let stopBefore: number | undefined;
-    if (first.next_before != null && last && last.store === store) {
-      if (seq === undefined || last.seq === undefined) stopBefore = last.nextBefore;
-      else if (seq >= last.seq) stopBefore = last.seq + 1;
+    if (first.next_before != null && previous) {
+      stopBefore = seq === undefined || previous.seq === undefined ? previous.nextBefore : previous.seq + 1;
     }
-    const missing = new Map(stopBefore === undefined ? undefined : last?.working);
+    const missing = new Map(stopBefore === undefined ? undefined : previous?.working);
     const rows = new Map<string, ApiTurn>();
     const working = new Map<string, ApiTurn>();
 

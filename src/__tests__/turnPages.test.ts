@@ -191,6 +191,16 @@ it('keeps tracking a working turn after a temporary detail error', async () => {
   expect(await read(page(140, head, 90), { [detail(active)]: one(140, active) })).toEqual([...head, active]);
 });
 
+it.each([null, 60])('rejects a stale head without losing tracked turns (next_before: %s)', async (cursor) => {
+  const read = queue();
+  const active = turn(40, 'working');
+  await read(page(100, [turn(60), active]));
+  await expect(read(page(80, [turn(60, 'working')], cursor))).rejects.toThrow('Sequence went backwards');
+
+  const head = [turn(110), turn(60)];
+  expect(await read(page(120, head, 60), { [detail(active)]: one(120, active) })).toEqual([...head, active]);
+});
+
 it('forgets the previous store and searches the new one even at a lower seq', async () => {
   const read = queue();
   const previous = turn(90, 'working');
