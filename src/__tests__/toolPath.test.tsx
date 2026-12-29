@@ -9,6 +9,15 @@ import { click, ev, jsonl, openSession, render, useSelection } from './helpers';
 const DIR = '/private/tmp/claude-501/-Users-test-Sites-agentbus/63d2ec21-7c6e-4476-86d0-83fe1e490ac8/scratchpad/recordings/work';
 
 describe('toolInputSummary', () => {
+  it('cuts Windows paths at a folder, keeping the original separators and edit marker', () => {
+    const edit = { file_path: 'C:\\projects\\workbench\\src\\calc.ts', new_string: '' };
+    expect(toolInputSummary(edit, 23)).toBe('…\\src\\calc.ts (edit)');
+    expect(toolInputSummary({ file_path: '\\\\server\\share\\workbench\\src\\calc.ts' }, 16)).toBe('…\\src\\calc.ts ');
+    expect(toolInputSummary({ file_path: 'D:\\workbench\\src/calc.ts' }, 16)).toBe('…\\src/calc.ts ');
+  });
+  it('keeps a literal backslash in a Unix file name', () => {
+    expect(toolInputSummary({ file_path: '/workbench/log\\2026.txt' }, 13)).toBe('…og\\2026.txt ');
+  });
   it('a long path keeps its file name, cut from the front at a folder', () => {
     const s = toolInputSummary({ file_path: `${DIR}/calc_test.go`, content: 'package calc\n' }, 80);
     expect(s.length).toBeLessThanOrEqual(80);
