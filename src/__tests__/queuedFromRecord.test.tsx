@@ -2,7 +2,7 @@
 // The conversation shows the session's queued turns from the record (the turn
 // list, queued first), whoever asked for them, merged with the browser's own
 // just-sent messages by turn id, with Edit and Cancel on each.
-import { act } from 'react';
+import { act, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ConvoColumn, Pending, TOO_LATE } from '../components/ConvoColumn';
@@ -50,6 +50,32 @@ describe('queued turns from the record', () => {
       r.root.render(<Column queued={[{ id: 't_k2', key: 'k2', prompt: 'by key' }]} pending={[sending]} />);
     });
     expect(Array.from(r.container.querySelectorAll('.tb.pending .bubble')).map((b) => b.textContent)).toEqual(['by key']);
+    r.unmount();
+  });
+
+  it.each(['cancel', 'edit'])('%s keeps my withdrawn turn out of a stale queue snapshot', async (how) => {
+    const cancel = vi.fn(async () => 'stopping' as const);
+    const mine: Pending = { key: 'k1', prompt: 'check the tests', turnsAtSend: 0, state: 'submitted', turn: 't_mine' };
+    const other = { id: 't_other', prompt: 'review the changes' };
+    const stale = [{ id: 't_mine', key: 'k1', prompt: mine.prompt }, other];
+    const Conversation = ({ queued }: { queued: typeof stale }) => {
+      const [pending, setPending] = useState([mine]);
+      return (
+        <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={SAVED}
+          onSend={async () => undefined} pending={pending} onPending={setPending} queuedTurns={queued} onCancelQueued={cancel} keyed />
+      );
+    };
+    const r = await render(<Conversation queued={stale} />);
+    expect(prompts(r.container)).toEqual([mine.prompt, other.prompt]);
+    await click(rows(r.container)[0].querySelector(`.pend-${how}`));
+    await flush();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith('t_mine');
+    // The stop was acknowledged, but the next queue read has not returned.
+    expect(prompts(r.container)).toEqual([other.prompt]);
+    expect(r.container.querySelector('textarea')!.value).toBe(how === 'edit' ? mine.prompt : '');
+    // A later turn with the same words is a different message.
+    await act(async () => r.root.render(<Conversation queued={[other, { id: 't_new', prompt: mine.prompt }]} />));
+    expect(prompts(r.container)).toEqual([other.prompt, mine.prompt]);
     r.unmount();
   });
 
