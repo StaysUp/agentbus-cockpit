@@ -459,6 +459,15 @@ describe('the model call panel', () => {
     a.r.unmount();
   });
 
+  it('says one offered tool as "1 tool offered"', async () => {
+    const record = events().map((e) => (e.seq === 3 ? { ...e, tools_offered: ['Read'] } : e));
+    const a = await app(new ReplayDataSource(jsonl(record)));
+    await a.call(0);
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Request'));
+    expect(a.qa('#d-body .kvs > span').map((s) => s.textContent)).toContain('1 tool offered');
+    a.r.unmount();
+  });
+
   it('an incomplete call cost shows as a lower bound', async () => {
     const a = await app();
     await a.call(1);
