@@ -1483,4 +1483,4 @@ button.row-name:focus-visible { outline: none; }
 /* A long text folded, with its copy button. */
 .auto-fold > summary { width: fit-content; font-size: var(--fs-s); color: var(--ink3); }
 .auto-fold > .ctx-text { max-height: 24rem; }
-.auto-new textarea[name="file"] { font-family: var(--mono); font-size: var(--fs-xs); }
+.agent-form textarea[name="file"] { font-family: var(--mono); font-size: var(--fs-xs); }

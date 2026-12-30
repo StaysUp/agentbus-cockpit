@@ -10,8 +10,8 @@ import { SETTLE_MS } from '../data/listEvents';
 import { FOLDER_CHECK_POLL_MS, LiveDataSource } from '../data/LiveDataSource';
 import { resetClock } from '../data/liveStatus';
 import { buildTurns } from '../data/turns';
-import { CockpitEvent } from '../types';
-import { fieldNames, folderInput, folderNames, folderRows, openFolders, choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, panelOpen, render, rowSession, selectIn, shownSession, untilAdvanced } from './helpers';
+import { CockpitEvent, Harness } from '../types';
+import { fieldNames, folderInput, folderNames, folderRows, openFolders, choose as chooseOpt, click, continuedLine, ev, flush, optionsOf, packagesFor, panelOpen, render, rowSession, selectIn, shownSession, untilAdvanced } from './helpers';
 
 const BASE = 'http://cockpit.test';
 
@@ -190,10 +190,16 @@ function fakeService(opts: {
     if (p === '/api/v0/runners') return json({ runners: opts.runners ?? [], pending: [], record: null });
     if (p === '/api/v0/keys') return json({ keys: [] });
     if (p === '/api/v0/keys/me') return json({ id: 'key_00000000000000aa', name: 'mine', policy: {}, version: 1 });
-    if (p === '/api/v0/packages') return json({ packages: [] });
+    // One for each harness that works here.
+    const packages = await packagesFor(((opts.agents ?? []) as Harness[]).filter((h) => !h.disabled)).loadPackages();
+    if (p === '/api/v0/packages') return json({ packages });
+    const pkg = packages.find((x) => p === `/api/v0/packages/agent/${x.package}`);
+    if (pkg) return json(pkg);
     if (p === '/api/v0/agents' && method === 'GET') return json({ agents: state.saved });
     if (p === '/api/v0/agents' && method === 'POST') {
-      const f = body as Record<string, unknown>;
+      // The body's fields go over the package's.
+      const { from, ...over } = body as { from: { package: string } };
+      const f: Record<string, unknown> = { ...packages.find((x) => x.package === from.package)!.spec, ...over, from };
       if (state.saved.some((a) => String(a.name).toLowerCase() === String(f.name).toLowerCase()))
         return json({ error: `an agent named "${f.name}" already exists` }, 400);
       const made = { id: `a_${state.saved.length + 1}`, ...f };
@@ -1860,15 +1866,14 @@ describe('Agents', () => {
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
-    expect(fieldNames()).toEqual(['From', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Setup', 'Its key may']);
+    expect(fieldNames()).toEqual(['Package', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Setup', 'Its key may']);
     const form = r.container.querySelector('.agent-form')!;
-    // A harness or an access the service marks not available is left out, not shown disabled.
-    expect((await optionsOf(form, 'from')).map((o) => o[0])).not.toContain('harness:opencode');
+    // An access the service marks not available is left out, not shown disabled.
     expect(form.querySelector('[data-access="api"]')).toBeNull();
     expect(form.textContent).not.toMatch(/Not available yet|coming soon/i);
     expect(form.querySelector('select')).toBeNull();
     // A subscription agent starts with no model, so the harness picks its
-    // own; the name is From's, or a free one near it.
+    // own; the name is the package's, or a free one near it.
     expect((form.querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Claude Code 2');
     const models = (await optionsOf(form, 'model')).map((o) => o[0]);
     expect(models).toEqual(['sonnet', 'opus', 'haiku', '']);
@@ -1897,7 +1902,7 @@ describe('Agents', () => {
     expect((form().querySelector('input[name="name"]') as HTMLInputElement).value).toBe('Codex 2');
     await submitForm(form());
     const post = svc.reqs.find((q) => q.path === '/api/v0/agents' && q.method === 'POST');
-    expect(post?.body).toEqual({ name: 'Codex 2', harness: 'codex', access: 'subscription', mode: 'direct' });
+    expect(post?.body).toEqual({ from: { package: 'codex' }, name: 'Codex 2' });
     r.unmount();
   });
 
@@ -1918,13 +1923,7 @@ describe('Agents', () => {
     expect(form().querySelector('details.ad-advanced')).toBeNull();
     await submitForm(form());
     const post = svc.reqs.find((q) => q.path === '/api/v0/agents' && q.method === 'POST');
-    expect(post?.body).toEqual({
-      name: 'Claude Code 2',
-      harness: 'claude',
-      access: 'openrouter',
-      model: 'qwen/qwen3-coder:free',
-      mode: 'direct',
-    });
+    expect(post?.body).toEqual({ from: { package: 'claude' }, name: 'Claude Code 2', access: 'openrouter', model: 'qwen/qwen3-coder:free' });
     // The form closes, and the new agent is a row of the Agents column, with
     // no session yet.
     expect(r.container.querySelector('.agent-form')).toBeNull();

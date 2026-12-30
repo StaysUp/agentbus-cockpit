@@ -4,7 +4,7 @@ import { sessionAgentBody } from './sessionAgent';
 import { type AutomationsApi, automationsApi } from './automations';
 import { type Ask, IntegrationsApi, integrationsApi } from './integrations';
 import { ApiKey, apiKeysOf, CostRow, KeyMade, KeyPolicy, KeyRequest, KeySignIn, MadeKey } from './apiKeys';
-import { AgentCreate, AgentPackage, CatalogPackage, catalogOf, packageOf, packagesOf, PackageSummary } from './packages';
+import { AgentCreate, AgentPackage, CatalogPackage, catalogOf, checkedOf, PackageChecked, packageOf, packagesOf, PackageSummary } from './packages';
 import { sessionStartBody } from './sessionStart';
 import {
   QueuedTurn,
@@ -561,8 +561,8 @@ export class LiveDataSource implements DataSource {
   }
 
   // POST /api/v0/agents: 201 with the new agent; 400 with why a field is refused.
-  // With `from`, the agent starts from a package and the body's own fields
-  // lie over the package's (DESIGN_packages 5.2).
+  // It is made from a package, and the body's own fields lie over the package's
+  // (DESIGN_packages 5.2).
   async createAgent(f: AgentCreate): Promise<SavedAgent> {
     return this.send('POST', '/api/v0/agents', f);
   }
@@ -586,6 +586,17 @@ export class LiveDataSource implements DataSource {
     const res = await this.request(`${this.baseUrl}/api/v0/packages/agent/${encodeURIComponent(name)}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return packageOf(await res.json());
+  }
+
+  // POST /api/v0/packages/check: whether a file is a package. It stores nothing.
+  async checkAgentPackage(file: string): Promise<PackageChecked> {
+    const res = await this.request(`${this.baseUrl}/api/v0/packages/check`, {
+      method: 'POST',
+      headers: { ...this.headers(), 'Content-Type': 'application/yaml' },
+      body: file,
+    });
+    if (!res.ok) throw new Error(await apiError(res));
+    return checkedOf(await res.json());
   }
 
   // GET /api/v0/packages/{kind}/{name}: a package's whole description, the

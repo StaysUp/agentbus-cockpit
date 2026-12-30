@@ -1,7 +1,8 @@
 import React, { act, useEffect, useRef, useState } from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { ReplayDataSource } from '../data/ReplayDataSource';
-import { CockpitEvent, DataSource, EventSelection, SessionDetail } from '../types';
+import type { AgentPackage } from '../data/packages';
+import { CockpitEvent, DataSource, EventSelection, Harness, SessionDetail } from '../types';
 import { MachinesProps, useMachines } from '../components/MachinesTab';
 import { onTestFailed, vi } from 'vitest';
 import { getCurrentTest } from 'vitest/suite';
@@ -84,6 +85,16 @@ export async function useKeyItself(container: HTMLElement): Promise<void> {
   const keep = container.querySelector('.connect-keep');
   if (keep) await click(keep);
 }
+
+// A package for each harness, as AgentBus carries one: it names the harness and
+// starts on its first access. For the agent form, whose new agent is made from one.
+export const packagesFor = (harnesses: Harness[]) => {
+  const list = harnesses.map((h): AgentPackage => ({
+    kind: 'agent', package: h.name, version: 1, title: h.label,
+    spec: { name: h.label, harness: h.name, access: h.access?.[0]?.kind, mode: 'direct' },
+  }));
+  return { loadPackages: async () => list, readPackage: async (name: string) => list.find((p) => p.package === name)! };
+};
 
 // Let pending promises and effects settle.
 export async function flush(): Promise<void> {

@@ -21,6 +21,8 @@ const COPY_LINES = { forbid: [{ action: 'permissions' }, { action: 'applyWorkspa
 
 const json = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), { status });
 type Body = Record<string, unknown>;
+// One that lists no lines.
+const CLAUDE = { kind: 'agent', package: 'claude', title: 'Claude', version: 1, spec: { name: 'claude', harness: 'claude', access: 'subscription', mode: 'direct' } };
 
 // A fake service. on answers a call before the usual answer.
 function service(on: (call: string, body?: Body) => Response | Promise<Response> | undefined = () => undefined) {
@@ -43,13 +45,15 @@ function service(on: (call: string, body?: Body) => Response | Promise<Response>
       case 'GET /secrets':
         return json({ secrets: s.secrets });
       case 'GET /packages':
-        return json({ packages: [] });
+        return json({ packages: [CLAUDE] });
+      case 'GET /packages/agent/claude':
+        return json(CLAUDE);
       case 'GET /keys':
         return json({ keys: [ROOT, CI, OWN] });
       case 'GET /keys/me':
         return json(ROOT);
       case 'POST /agents':
-        return json({ ...body, id: 'a_new', key_id: OWN.id, policy: body?.mode === 'copy' ? COPY_LINES : {} }, 201);
+        return json({ ...body, name: 'x', id: 'a_new', key_id: OWN.id, policy: (body?.from as Body | undefined)?.package === 'worker' ? COPY_LINES : {} }, 201);
       case 'PUT /agents/a_b':
         return json({ ...BUILDER, ...body });
     }
@@ -104,15 +108,14 @@ afterEach(() => {
 describe("what a save did to an agent's key", () => {
   it('a new Copy agent is sent with no policy, and the lines its key got are shown, with a link to it', async () => {
     const pkg = { kind: 'agent', package: 'worker', title: 'Worker', version: 1, spec: { name: 'Worker', harness: 'claude', access: 'subscription', mode: 'copy' } };
-    const s = service((call) => (call === 'GET /packages' ? json({ packages: [pkg] }) : call === 'GET /packages/agent/worker' ? json(pkg) : undefined));
+    const s = service((call) => (call === 'GET /packages' ? json({ packages: [CLAUDE, pkg] }) : call === 'GET /packages/agent/worker' ? json(pkg) : undefined));
     const c = await open('/agents');
     await click(c.querySelector('.add-agent'));
-    await choose(c, 'from', 'package:worker');
+    await choose(c, 'package', 'worker');
     await flushTurns();
     await submit(c);
     const body = sent(s, 'POST /agents')[0].body!;
-    expect(body.mode).toBe('copy');
-    expect(body).not.toHaveProperty('policy');
+    expect(body).toEqual({ from: { package: 'worker' } });
     expect(c.querySelector('.agent-saved .key-policy')!.textContent).toContain('May not change permissions or apply workspace.');
     await follow(c.querySelector('.agent-saved .key-link'));
     expect(window.location.pathname + window.location.hash).toBe(`/keys#${OWN.id}`);
@@ -256,6 +259,24 @@ describe('nothing typed is lost', () => {
     await click(c.querySelector('.dlg-cancel'));
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
     expect(name().value).toBe('Builder');
+  });
+
+  it("a new agent's file, its inputs and its edits stay while another page is open over the form", async () => {
+    const mine = { ...CLAUDE, package: 'mine', inputs: { properties: { tone: { type: 'string' } } }, spec: { ...CLAUDE.spec, name: 'mine', description: '$inputs.tone' } };
+    const s = service((call) => (call === 'POST /packages/check' ? json({ valid: true, package: mine }) : undefined));
+    const c = await open('/agents');
+    const field = (name: string) => c.querySelector(`.agent-form [name="${name}"]`) as HTMLInputElement;
+    await click(c.querySelector('.add-agent'));
+    await choose(c, 'package', 'file:');
+    await type(field('file'), '{"package": "mine"}');
+    await submit(c);
+    await type(field('input-tone'), 'calm');
+    await type(field('name'), 'Mine two');
+    await back('/models');
+    await back('/agents');
+    expect([field('file').value, field('input-tone').value, field('name').value]).toEqual(['{"package": "mine"}', 'calm', 'Mine two']);
+    await submit(c);
+    expect(sent(s, 'POST /agents').map((x) => x.body)).toEqual([{ file: '{"package": "mine"}', with: { tone: 'calm' }, name: 'Mine two' }]);
   });
 
   const openForm = async (c: HTMLElement) => {

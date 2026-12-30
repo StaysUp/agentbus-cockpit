@@ -5,7 +5,7 @@ import { AgentsDialog } from '../components/AgentsDialog';
 import { signInOf } from '../components/SignInDot';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { Harness, SecretStatus } from '../types';
-import { click, flush, render } from './helpers';
+import { click, flush, flushTurns, packagesFor, render } from './helpers';
 
 // Fake keys: no one's credential.
 const FAKE_ANTH = 'sk-ant-api03-fake0000111122223333';
@@ -31,7 +31,7 @@ describe('The API key agent form', () => {
     const createAgent = vi.fn(async () => ({}) as never);
     const { container } = await render(
       <AgentsDialog
-        loadHarnesses={async () => harnesses}
+        loadHarnesses={async () => harnesses} {...packagesFor(harnesses)}
         createAgent={createAgent}
         updateAgent={vi.fn()}
         onClose={() => undefined}
@@ -39,7 +39,7 @@ describe('The API key agent form', () => {
         saveSecret={{ put: vi.fn(), onSaved: vi.fn(), onStale: vi.fn() }}
       />,
     );
-    await flush();
+    await flushTurns(4);
     await click(container.querySelector('[data-access="api"]'));
     await flush();
     expect(container.querySelector('.ad-access input[type="password"]')).not.toBeNull();
@@ -51,7 +51,7 @@ describe('The API key agent form', () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();
     });
     await flush();
-    expect(createAgent).toHaveBeenCalledWith({ name: 'Claude Code', harness: 'claude', access: 'api', mode: 'direct' });
+    expect(createAgent).toHaveBeenCalledWith({ from: { package: 'claude' }, access: 'api' });
   });
 });
 
@@ -135,9 +135,9 @@ describe('The provider agent form', () => {
   it('asks for no xAI key that is set, starts with its first model, and saves access xai', async () => {
     const createAgent = vi.fn(async () => ({}) as never);
     const { container } = await render(
-      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} secrets={[{ name: 'model/xai', set: true }]} />,
+      <AgentsDialog loadHarnesses={async () => harnesses} {...packagesFor(harnesses)} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} secrets={[{ name: 'model/xai', set: true }]} />,
     );
-    await flush();
+    await flushTurns(4);
     await click(container.querySelector('[data-access="xai"]'));
     await flush();
     expect(container.querySelector('.ad-key')).toBeNull();
@@ -146,6 +146,6 @@ describe('The provider agent form', () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();
     });
     await flush();
-    expect(createAgent).toHaveBeenCalledWith(expect.objectContaining({ harness: 'opencode', access: 'xai', model: 'grok-4.7' }));
+    expect(createAgent).toHaveBeenCalledWith({ from: { package: 'opencode' }, access: 'xai', model: 'grok-4.7' });
   });
 });

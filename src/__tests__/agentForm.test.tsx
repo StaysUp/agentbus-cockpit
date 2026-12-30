@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// The New agent form as a person walks it (0.7.5): the name follows From alone, a
-// choice changes nothing above it, help is on hover, From takes back only what the
-// last package filled in, and a missing model key is saved where Access asks for it,
+// The New agent form as a person walks it (0.7.5): the name follows the package alone, a
+// choice changes nothing above it, help is on hover, another package takes back only
+// what the last one filled in, and a missing model key is saved where Access asks for it,
 // by the same field as on the Models page.
 import { act, type ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -23,13 +23,15 @@ const HARNESSES = [
 ] as unknown as Harness[];
 const REVIEWER: AgentPackage = {
   kind: 'agent', package: 'reviewer', version: 1, title: 'Reviewer',
-  inputs: { properties: { harness: { enum: ['claude', 'codex'] } } },
+  inputs: { properties: { harness: { description: 'The program it runs on.', enum: ['claude', 'codex'], default: 'claude' } } },
   needs: { policy: { forbid: [{ action: 'send' }] } },
   spec: { name: 'reviewer-agent', harness: '$inputs.harness', access: 'subscription', model: 'sonnet', mode: 'copy', description: 'Reads a change.' },
 };
 const NOTES: AgentPackage = { kind: 'agent', package: 'notes', version: 1, title: 'Release notes', spec: { harness: 'claude', access: 'subscription', model: 'opus', mode: 'direct', description: 'Writes notes.' } };
 const DIRECT_REVIEWER: AgentPackage = { ...REVIEWER, spec: { ...REVIEWER.spec, mode: 'direct' } };
-const PACKAGES = [REVIEWER, NOTES];
+const general = (name: string): AgentPackage => ({ kind: 'agent', package: name, version: 1, title: name, spec: { name, harness: name, access: 'subscription', mode: 'direct' } });
+const DIRECT = async (n: string) => (n === 'reviewer' ? DIRECT_REVIEWER : general(n));
+const PACKAGES = [REVIEWER, NOTES, general('claude'), general('codex')];
 
 const ROOT: ApiKey = { id: 'key_00000000000000aa', name: 'first key', policy: {}, version: 1, inherits: [] };
 const KEYS = { list: async () => [ROOT], me: async () => ROOT, create: vi.fn(), update: vi.fn(), made: vi.fn(), revoke: vi.fn() } as unknown as ApiKeysApi;
@@ -60,64 +62,64 @@ async function form(p: Partial<ComponentProps<typeof AgentsDialog>> = {}) {
     loadPackages: async () => PACKAGES, readPackage: async (n: string) => PACKAGES.find((x) => x.package === n)!, ...p,
   };
   const r = await render(<AgentsDialog {...props} />);
-  await flushTurns(3);
+  await flushTurns(4);
   return { create, again: (more: typeof p) => act(async () => r.root.render(<AgentsDialog {...props} {...more} />)) };
 }
 
 describe('the name', () => {
-  it("is From's own, by its title, and nothing else changes it", async () => {
+  it("is the package's own, and nothing else changes it", async () => {
     await form();
-    expect(value('name')).toBe('Claude Code');
+    expect(value('name')).toBe('claude');
     await type(field('model'), 'sonnet');
     await click(q('[data-access="openrouter"]'));
-    expect(value('name')).toBe('Claude Code');
-    await choose(document, 'from', 'package:reviewer');
-    expect(value('name')).toBe('Reviewer');
-    await click(q('[data-harness="codex"]'));
-    expect(value('name')).toBe('Reviewer');
-    await choose(document, 'from', 'harness:codex');
-    expect(value('name')).toBe('Codex');
+    expect(value('name')).toBe('claude');
+    await choose(document, 'package', 'reviewer');
+    expect(value('name')).toBe('reviewer-agent');
+    await choose(document, 'input-harness', 'codex');
+    expect(value('name')).toBe('reviewer-agent');
+    await choose(document, 'package', 'codex');
+    expect(value('name')).toBe('codex');
   });
 
   it('stays as typed, and emptied by hand stays empty, so Create asks for one', async () => {
     const { create } = await form();
     await type(field('name'), 'Mine');
-    await choose(document, 'from', 'package:reviewer');
+    await choose(document, 'package', 'reviewer');
     expect(value('name')).toBe('Mine');
     await type(field('name'), '');
-    await choose(document, 'from', 'harness:codex');
+    await choose(document, 'package', 'codex');
     expect(value('name')).toBe('');
     await submit();
     expect(create).not.toHaveBeenCalled();
     expect(q('.nd-foot .form-error')!.textContent).toBe('Give the agent a name.');
   });
 
-  it("From's own is selected on focus, to type over; a typed one is not", async () => {
+  it("the package's own is selected on focus, to type over; a typed one is not", async () => {
     await form();
     const el = field('name');
     const marked = () => el.value.slice(el.selectionStart!, el.selectionEnd!);
     await act(async () => el.focus());
-    expect(marked()).toBe('Claude Code');
+    expect(marked()).toBe('claude');
     await type(el, 'Lead');
     await act(async () => { el.blur(); el.setSelectionRange(4, 4); el.focus(); });
     expect(marked()).toBe('');
   });
 
   it('is a free one when a saved agent has it, in any capitals', async () => {
-    const agents = [{ name: 'claude code' }, { name: 'Claude Code 2' }, { name: 'Reviewer' }] as SavedAgent[];
+    const agents = [{ name: 'Claude' }, { name: 'claude 2' }, { name: 'Reviewer-agent' }] as SavedAgent[];
     const { create } = await form({ agents });
-    expect(value('name')).toBe('Claude Code 3');
-    await choose(document, 'from', 'package:reviewer');
-    expect(value('name')).toBe('Reviewer 2');
+    expect(value('name')).toBe('claude 3');
+    await choose(document, 'package', 'reviewer');
+    expect(value('name')).toBe('reviewer-agent 2');
     await submit();
-    expect(create.mock.calls[0][0]).toMatchObject({ name: 'Reviewer 2' });
+    expect(create.mock.calls[0][0]).toEqual({ from: { package: 'reviewer' }, name: 'reviewer-agent 2' });
   });
 
   it('holds still while a save is in flight, though the new agent is listed already', async () => {
     const { again } = await form({ createAgent: () => new Promise(() => undefined) });
     await submit();
-    await again({ createAgent: () => new Promise(() => undefined), agents: [{ name: 'Claude Code' }] as SavedAgent[] });
-    expect(value('name')).toBe('Claude Code');
+    await again({ createAgent: () => new Promise(() => undefined), agents: [{ name: 'claude' }] as SavedAgent[] });
+    expect(value('name')).toBe('claude');
   });
 });
 
@@ -126,13 +128,13 @@ describe('the help', () => {
   const described = (sel: string) => q(sel)!.getAttribute('aria-description');
 
   it('is on a control that is clear from itself, and on a label only where that is not enough', async () => {
-    await form({ readPackage: async () => DIRECT_REVIEWER });
-    await choose(document, 'from', 'package:reviewer');
+    await form({ readPackage: DIRECT });
+    await choose(document, 'package', 'reviewer');
     const labels = [...document.querySelectorAll('.agent-form .ad-set span[title]')].filter((x) => !x.matches('.nd-seg'));
-    expect(labels.map((l) => l.textContent)).toEqual(['From', 'Name', 'Model (optional)', 'Its key may']);
+    expect(labels.map((l) => l.textContent)).toEqual(['harness (optional)', 'Name', 'Model (optional)', 'Its key may']);
     // Every choice says itself: each option its own, or the group for all.
     const options = [...document.querySelectorAll('.agent-form [role="radio"]')];
-    expect(options.length).toBeGreaterThan(6);
+    expect(options.length).toBeGreaterThan(4);
     for (const o of options) expect(title(o) ?? title(o.parentElement), o.textContent!).toBeTruthy();
     const switches = [...document.querySelectorAll('.agent-form [role="switch"]')];
     expect(switches).toHaveLength(4);
@@ -143,7 +145,7 @@ describe('the help', () => {
 
   it('is said once: no text twice, none in sight, and no line or icon', async () => {
     await form();
-    await choose(document, 'from', 'package:reviewer');
+    await choose(document, 'package', 'reviewer');
     const said = [...document.querySelectorAll('.agent-form [title]')].map((x) => title(x)!);
     expect(new Set(said).size).toBe(said.length);
     for (const t of said) expect(document.querySelector('.agent-form')!.textContent).not.toContain(t);
@@ -152,9 +154,9 @@ describe('the help', () => {
 
   it('is all in the description of its control, for a screen reader', async () => {
     await form();
-    await choose(document, 'from', 'package:reviewer');
-    expect(described('[name="from"]')).toContain('A harness is the tool that runs the agent.');
-    expect(described('[name="name"]')).toBe('What the agent is called. It follows From until you type one.');
+    await choose(document, 'package', 'reviewer');
+    expect(described('[name="input-harness"]')).toBe('The program it runs on.');
+    expect(described('[name="name"]')).toBe("What the agent is called. It is the package's until you type one.");
     expect(described('[aria-label="Access"]')).toContain('How it reaches its model');
     expect(described('[name="model"]')).toContain('type a model id');
     expect(described('.may-list')).toContain('What its key allows');
@@ -162,9 +164,9 @@ describe('the help', () => {
 
   it('on edit says nothing that is true of a new agent alone', async () => {
     await form({ edit: { id: 'a_1', name: 'Rex', harness: 'claude', access: 'subscription', mode: 'direct', home: 'agent' } as SavedAgent });
-    expect(document.querySelector('.agent-form')!.outerHTML).not.toContain('It follows From');
-    expect(title(q('[name="from"]'))).toBe('The tool that runs the agent.');
-    expect(described('[name="from"]')).toBe('The tool that runs the agent.');
+    expect(document.querySelector('.agent-form')!.outerHTML).not.toContain('until you type one');
+    expect(title(q('[name="harness"]'))).toBe('The tool that runs the agent.');
+    expect(described('[name="harness"]')).toBe('The tool that runs the agent.');
   });
 });
 
@@ -191,11 +193,10 @@ describe('a choice', () => {
   };
 
   it.each([
-    ['access', '[data-access="api"]'], ['access', '[data-access="openrouter"]'], ['harness', '[data-harness="codex"]'],
-    ['switch', '[name="may-write"]'], ['view', '[data-view="lines"]'],
+    ['access', '[data-access="api"]'], ['access', '[data-access="openrouter"]'], ['switch', '[name="may-write"]'], ['view', '[data-view="lines"]'],
   ])('of %s changes nothing above it: %s', async (_what, sel) => {
-    await form({ readPackage: async () => DIRECT_REVIEWER, secrets: [], saveSecret: { put: vi.fn(), onSaved: vi.fn(), onStale: vi.fn() } });
-    await choose(document, 'from', 'package:reviewer');
+    await form({ readPackage: DIRECT, secrets: [], saveSecret: { put: vi.fn(), onSaved: vi.fn(), onStale: vi.fn() } });
+    await choose(document, 'package', 'reviewer');
     // The group itself is where the choice is made; what is above it stays.
     const at = q(sel)!.closest('[role="radiogroup"], [role="switch"]')!;
     const before = above(at);
@@ -207,32 +208,32 @@ describe('a choice', () => {
   });
 });
 
-describe('a change of From', () => {
-  it("takes back all the last package filled in, its key's lines too", async () => {
+describe('another package', () => {
+  it("takes back all the last one filled in, its key's lines too", async () => {
     const { create } = await form();
-    await choose(document, 'from', 'package:reviewer');
+    await choose(document, 'package', 'reviewer');
     expect([value('model'), value('description')]).toEqual(['sonnet', 'Reads a change.']);
     expect(q('[name="may-send"]')!.getAttribute('aria-checked')).toBe('false');
-    await choose(document, 'from', 'harness:codex');
+    await choose(document, 'package', 'codex');
     expect([value('model'), value('description')]).toEqual(['', '']);
     expect(q('[name="may-send"]')!.getAttribute('aria-checked')).toBe('true');
     await submit();
-    expect(create.mock.calls[0][0]).toEqual({ name: 'Codex', harness: 'codex', access: 'subscription', mode: 'direct' });
+    expect(create.mock.calls[0][0]).toEqual({ from: { package: 'codex' } });
   });
 
-  it('keeps each field the person set, and fills the others from the new package', async () => {
+  it('keeps each field the person set, and fills the others from the new one', async () => {
     await form();
-    await choose(document, 'from', 'package:reviewer');
+    await choose(document, 'package', 'reviewer');
     await type(field('description'), 'My own words.');
-    await choose(document, 'from', 'package:notes');
+    await choose(document, 'package', 'notes');
     expect([value('model'), value('description')]).toEqual(['opus', 'My own words.']);
     await type(field('model'), 'typed-one');
-    await choose(document, 'from', 'harness:claude');
+    await choose(document, 'package', 'claude');
     expect([value('model'), value('description')]).toEqual(['typed-one', 'My own words.']);
     // A model of Claude's own is none of Codex's. The next package may fill it again.
-    await choose(document, 'from', 'harness:codex');
+    await choose(document, 'package', 'codex');
     expect(value('model')).toBe('');
-    await choose(document, 'from', 'package:reviewer');
+    await choose(document, 'package', 'reviewer');
     expect(value('model')).toBe('sonnet');
   });
 
@@ -242,33 +243,36 @@ describe('a change of From', () => {
     await type(field('description'), '');
     await type(field('model'), 'x');
     await type(field('model'), '');
-    await choose(document, 'from', 'package:reviewer');
+    await choose(document, 'package', 'reviewer');
     expect([value('model'), value('description')]).toEqual(['sonnet', 'Reads a change.']);
   });
 
-  it('keeps the access the person chose where the new harness has it, and an access picked keeps the harness', async () => {
-    await form();
-    await choose(document, 'from', 'package:reviewer');
-    await click(q('[data-harness="codex"]'));
+  it('keeps the access the person chose where the new harness has it', async () => {
+    const { create } = await form();
+    await choose(document, 'package', 'reviewer');
+    await choose(document, 'input-harness', 'codex');
     await click(q('[data-access="openrouter"]'));
-    expect([picked('harness'), picked('access'), value('model')]).toEqual(['codex', 'openrouter', 'x/first']);
-    await choose(document, 'from', 'harness:claude');
+    expect([picked('access'), value('model')]).toEqual(['openrouter', 'x/first']);
+    await choose(document, 'package', 'claude');
     expect(picked('access')).toBe('openrouter');
-    // Back on the package's own access, its own model is back.
-    await choose(document, 'from', 'package:notes');
+    // Back on the package's own access, its own model is back, and neither is sent.
+    await choose(document, 'package', 'notes');
     await click(q('[data-access="subscription"]'));
     expect(value('model')).toBe('opus');
+    await submit();
+    expect(create.mock.calls[0][0]).toEqual({ from: { package: 'notes' } });
   });
-});
 
-describe('the harness under From', () => {
-  it('shows when a package takes several, and not for one that names its own', async () => {
-    await form();
-    expect(q('[data-harness]')).toBeNull();
-    await choose(document, 'from', 'package:notes');
-    expect(q('[data-harness]')).toBeNull();
-    await choose(document, 'from', 'package:reviewer');
-    expect(q('.ad-from-field [data-harness]')).not.toBeNull();
+  it('has its own inputs: what was typed for the last one goes', async () => {
+    const { create } = await form();
+    await choose(document, 'package', 'reviewer');
+    await choose(document, 'input-harness', 'codex');
+    await choose(document, 'package', 'notes');
+    expect(q('[name^="input-"]')).toBeNull();
+    await choose(document, 'package', 'reviewer');
+    expect(q('[name="input-harness"]')!.textContent).toBe('claude');
+    await submit();
+    expect(create.mock.calls[0][0]).toEqual({ from: { package: 'reviewer' } });
   });
 });
 
@@ -277,32 +281,27 @@ describe('Antigravity', () => {
   const TOOLS = ['agy', 'claude', 'codex'].map((name) => ({ name, label: { agy: 'Antigravity', claude: 'Claude Code', codex: 'Codex' }[name], found: true, access }) as unknown as Harness);
   const AGY: AgentPackage = { kind: 'agent', package: 'agy', version: 3, title: 'Antigravity', spec: { name: 'agy', harness: 'agy', access: 'subscription', mode: 'direct' } };
   const OPEN: AgentPackage = { ...AGY, package: 'open', title: 'Open', spec: { ...AGY.spec, name: 'Open', harness: '$inputs.harness' }, inputs: { properties: { harness: { enum: ['agy', 'claude', 'codex'], default: 'agy' } } } };
-  const props = { loadHarnesses: async () => TOOLS, loadPackages: async () => [AGY, OPEN], readPackage: async (n: string) => (n === 'agy' ? AGY : OPEN) };
+  const props = { loadHarnesses: async () => TOOLS, loadPackages: async () => [AGY, general('claude'), OPEN], readPackage: async (n: string) => ({ agy: AGY, open: OPEN })[n] ?? general(n) };
   const saved = (harness: string, more: Partial<SavedAgent> = {}) => ({ id: 'a_1', name: 'Rex', harness, access: 'subscription', mode: 'direct', ...more }) as SavedAgent;
-  const from = async () => {
-    await click(q('[name="from"]'));
+  const offered = async (name: string) => {
+    await click(q(`[name="${name}"]`));
     const all = [...document.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('data-value'));
-    await click(q('[name="from"]'));
+    await click(q(`[name="${name}"]`));
     return all;
   };
   const tools = () => [...document.querySelectorAll('[data-harness]')].map((b) => b.getAttribute('data-harness'));
 
-  it('is no tool of a new agent, and is made from its package', async () => {
+  it('is a package as any other, and an agent is made from it by its name alone', async () => {
     const { create } = await form(props);
-    expect(q('[name="from"]')!.textContent).toBe('Claude Code');
-    expect(await from()).toEqual(['harness:claude', 'harness:codex', 'package:agy', 'package:open']);
-    await choose(document, 'from', 'package:open');
-    expect([tools(), q('[data-harness][aria-checked="true"]')!.getAttribute('data-harness')]).toEqual([['claude', 'codex'], 'claude']);
-    await choose(document, 'from', 'package:agy');
-    expect(tools()).toEqual([]);
-    expect(await from()).toEqual(['harness:claude', 'harness:codex', 'package:agy', 'package:open']);
+    expect(await offered('package')).toEqual(['agy', 'claude', 'open']);
+    await choose(document, 'package', 'agy');
     await submit();
-    expect(create.mock.calls[0][0]).toEqual({ from: { package: 'agy' }, name: 'Antigravity', mode: 'direct' });
+    expect(create.mock.calls[0][0]).toEqual({ from: { package: 'agy' } });
   });
 
   it('is nothing a saved agent on another tool can be switched to', async () => {
     await form({ ...props, edit: saved('claude') });
-    expect(await from()).toEqual(['harness:claude', 'harness:codex']);
+    expect(await offered('harness')).toEqual(['claude', 'codex']);
     unmountAll();
     await form({ ...props, edit: saved('claude', { from: { package: 'open', version: 1 } }) });
     expect(tools()).toEqual(['claude', 'codex']);
@@ -311,7 +310,7 @@ describe('Antigravity', () => {
   it('stays the tool of an agent that is on it, which saves as it was', async () => {
     const updateAgent = vi.fn(async (_id: string, f: object) => ({ ...saved('agy'), ...f }) as SavedAgent);
     await form({ ...props, edit: saved('agy'), updateAgent });
-    expect(q('[name="from"]')!.textContent).toBe('Antigravity');
+    expect(q('[name="harness"]')!.textContent).toBe('Antigravity');
     await submit();
     expect(updateAgent).toHaveBeenCalledWith('a_1', { name: 'Rex', harness: 'agy', access: 'subscription', description: '' });
     unmountAll();
@@ -339,7 +338,7 @@ describe('a missing model key', () => {
     await again({ secrets: [{ name: 'model/anthropic', set: true }], saveSecret: save });
     expect(key()).toBeNull();
     await submit();
-    expect(create.mock.calls[0][0]).toEqual({ name: 'Claude Code', harness: 'claude', access: 'api', mode: 'direct' });
+    expect(create.mock.calls[0][0]).toEqual({ from: { package: 'claude' }, access: 'api' });
   });
 
   it('typed and not saved holds Create with one line, which goes once it is saved', async () => {
@@ -370,7 +369,7 @@ describe('a missing model key', () => {
 
   it('gives its focus to Model where the harness has one access', async () => {
     const one = [{ ...HARNESSES[0], access: HARNESSES[0].access!.filter((a) => a.kind === 'api') }] as Harness[];
-    await form({ loadHarnesses: async () => one, secrets: [], saveSecret: saver() });
+    await form({ loadHarnesses: async () => one, readPackage: async (n) => ({ ...general(n), spec: { ...general(n).spec, access: 'api' } }), secrets: [], saveSecret: saver() });
     await type(key()!, FAKE);
     await click(q('.key-save'));
     expect((document.activeElement as HTMLInputElement).name).toBe('model');

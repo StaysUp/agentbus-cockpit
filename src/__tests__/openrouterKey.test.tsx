@@ -3,7 +3,7 @@ import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { Harness } from '../types';
-import { click, flush, render } from './helpers';
+import { click, flush, flushTurns, packagesFor, render } from './helpers';
 
 // The OpenRouter key of an agent on OpenRouter: its field shows in the form only
 // while none is stored, or the one stored cannot be used.
@@ -28,7 +28,7 @@ describe('The OpenRouter agent form', () => {
     const createAgent = vi.fn(async () => ({}) as never);
     let r = await render(
       <AgentsDialog
-        loadHarnesses={async () => harnesses}
+        loadHarnesses={async () => harnesses} {...packagesFor(harnesses)}
         createAgent={createAgent}
         updateAgent={vi.fn()}
         onClose={() => undefined}
@@ -37,7 +37,7 @@ describe('The OpenRouter agent form', () => {
       />,
     );
     let container = r.container;
-    await flush();
+    await flushTurns(4);
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(row(container)).not.toBeNull();
@@ -50,16 +50,16 @@ describe('The OpenRouter agent form', () => {
 
     // Set, or set but unusable.
     r = await render(
-      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} secrets={[{ name: 'model/openrouter', set: true }]} />,
+      <AgentsDialog loadHarnesses={async () => harnesses} {...packagesFor(harnesses)} createAgent={createAgent} updateAgent={vi.fn()} onClose={() => undefined} secrets={[{ name: 'model/openrouter', set: true }]} />,
     );
     container = r.container;
-    await flush();
+    await flushTurns(4);
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(row(container)).toBeNull();
     r = await render(
       <AgentsDialog
-        loadHarnesses={async () => harnesses}
+        loadHarnesses={async () => harnesses} {...packagesFor(harnesses)}
         createAgent={createAgent}
         updateAgent={vi.fn()}
         onClose={() => undefined}
@@ -67,7 +67,7 @@ describe('The OpenRouter agent form', () => {
       />,
     );
     container = r.container;
-    await flush();
+    await flushTurns(4);
     await click(container.querySelector('[data-access="openrouter"]'));
     await flush();
     expect(row(container)!.querySelector('.form-warn')!.textContent).toBe('It cannot be used. Set it again.');
@@ -77,7 +77,7 @@ describe('The OpenRouter agent form', () => {
     const updateAgent = vi.fn(async () => ({}) as never);
     const { container } = await render(
       <AgentsDialog
-        loadHarnesses={async () => harnesses}
+        loadHarnesses={async () => harnesses} {...packagesFor(harnesses)}
         createAgent={vi.fn()}
         updateAgent={updateAgent}
         onClose={() => undefined}
@@ -85,7 +85,7 @@ describe('The OpenRouter agent form', () => {
         edit={{ id: 'a1', name: 'Old', harness: 'claude', access: 'openrouter', model: 'x/y', key_env: 'MY_OR_KEY', created: '', updated: '' } as never}
       />,
     );
-    await flush();
+    await flushTurns(4);
     expect(container.querySelector('input[name="key_env"]')).toBeNull();
     await act(async () => {
       (container.querySelector('form.agent-form') as HTMLFormElement).requestSubmit();

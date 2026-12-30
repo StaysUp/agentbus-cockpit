@@ -63,7 +63,7 @@ const KINDS: Record<PackageKind, KindFacts> = {
       return [lines.allow, lines.forbid];
     },
     added: (r, name) => {
-      const a = r.agents.find((x) => x.from?.package === name);
+      const a = r.agents.find((x) => x.from?.package === name && x.from.source !== 'file');
       return a && { when: a.created };
     },
     add: (_r, source, onAgent) => source.createAgent && (async (name) => onAgent(await source.createAgent!({ from: { package: name } }))),

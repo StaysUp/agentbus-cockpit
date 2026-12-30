@@ -32,6 +32,9 @@ const PACKAGES: AgentPackage[] = POLICIES.slice(2).map((policy, i) => ({
   kind: 'agent', package: `p${i}`, version: 1, needs: { policy }, spec: { name: `P${i}`, harness: 'claude', access: 'subscription', mode: i % 2 ? 'copy' : 'direct' },
 }));
 
+// The one the form opens on, which lists none.
+const PLAIN: AgentPackage = { kind: 'agent', package: 'claude', version: 1, title: 'Claude Code', spec: { name: 'claude', harness: 'claude', access: 'subscription', mode: 'direct' } };
+
 // The same numbers on every run.
 function dice(seed: number) {
   let a = seed * 0x9e3779b1;
@@ -123,7 +126,7 @@ async function walk(seed: number, editing: boolean) {
   const say = (what = '') => `${what} seed ${seed}: ${trail.join(' > ')}`;
   const { container: c } = await render(
     <AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={svc.create} updateAgent={svc.update} onClose={() => (at.closed = true)}
-      edit={editing ? at.agent : undefined} keys={svc.api} loadPackages={async () => PACKAGES} readPackage={async (n) => PACKAGES.find((p) => p.package === n)!} />,
+      edit={editing ? at.agent : undefined} keys={svc.api} loadPackages={async () => [PLAIN, ...PACKAGES]} readPackage={async (n) => PACKAGES.find((p) => p.package === n) ?? PLAIN} />,
   );
   for (let i = 0; i < 4; i++) await flush();
   const q = <T extends Element>(sel: string) => c.querySelector<T>(sel);
@@ -189,12 +192,12 @@ async function walk(seed: number, editing: boolean) {
   for (let i = 0; i < 12 && !at.closed; i++) {
     const step = pick(['switch', 'switch', 'switch', 'text', 'back', 'elsewhere', 'save', 'save', ...(editing ? [] : ['from', 'from'])]);
     if (step === 'from') {
-      const to = pick(['harness:claude', ...PACKAGES.map((p) => `package:${p.package}`)]);
-      if (q<HTMLElement>('[name="from"]')!.textContent === (to === 'harness:claude' ? 'Claude Code' : to.slice(8))) continue;
+      const to = pick(['claude', ...PACKAGES.map((p) => p.package)]);
+      if (q<HTMLElement>('[name="package"]')!.textContent === (to === 'claude' ? 'Claude Code' : to)) continue;
       trail.push(to);
-      await choose(c, 'from', to);
+      await choose(c, 'package', to);
       await flush();
-      from = to.startsWith('package:') ? to.slice(8) : '';
+      from = to;
       mode = PACKAGES.find((p) => p.package === from)?.spec.mode ?? 'direct';
     } else if (step === 'switch') {
       const l = pick(LEVELS);

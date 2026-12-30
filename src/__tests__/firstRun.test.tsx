@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { notReported, ownSignIn } from '../components/SignInDot';
 import { Harness, ModelList, RunnerInfo, SavedAgent } from '../types';
-import { click, flush, optionsOf, render, selectIn, unmountAll } from './helpers';
+import { click, flushTurns, optionsOf, packagesFor, render, selectIn, unmountAll } from './helpers';
 
 afterEach(() => {
   unmountAll();
@@ -36,35 +36,35 @@ const said = (c: HTMLElement) => c.querySelector('.sign-in-fault')?.textContent;
 
 async function dialog(machines: RunnerInfo[], harnesses: Harness[] = [CLAUDE], edit?: SavedAgent) {
   return render(
-    <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={machines} edit={edit} />,
+    <AgentsDialog loadHarnesses={async () => harnesses} {...packagesFor(harnesses)} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={machines} edit={edit} />,
   );
 }
 
 describe('a plan agent before the machine has reported', () => {
   it('says nothing, and gives no sign-in advice, while the machine has no report', async () => {
     const { container } = await dialog([machine({})]);
-    await flush();
+    await flushTurns(4);
     expect(said(container)).toBeUndefined();
   });
 
   it('says nothing while the CLI row reads not_reported', async () => {
     const m = machine({ reported_at: '2026-12-07T10:00:00Z', harnesses: [{ name: 'claude', found: false, login: 'unknown', reason: 'not_reported' }] });
     const { container } = await dialog([m]);
-    await flush();
+    await flushTurns(4);
     expect(said(container)).toBeUndefined();
   });
 
   it('gives sign-in advice once a machine reports the tool not signed in', async () => {
     const m = machine({ reported_at: '2026-12-07T10:00:00Z', harnesses: [{ name: 'claude', found: true, login: 'no' }] });
     const { container } = await dialog([m]);
-    await flush();
+    await flushTurns(4);
     expect(said(container)).toBe('Log in to Claude Code on mac.');
   });
 
   it('identifies an offline signed-in machine instead of saying signed in', async () => {
     const m = machine({ online: false, reported_at: '2026-12-07T10:00:00Z', harnesses: [{ name: 'claude', found: true, login: 'yes' }] });
     const { container } = await dialog([m]);
-    await flush();
+    await flushTurns(4);
     expect(said(container)).toBe('Bring mac online, or log in to Claude Code on another machine.');
   });
 
@@ -72,14 +72,14 @@ describe('a plan agent before the machine has reported', () => {
     const off = machine({ online: false, harnesses: [{ name: 'claude', found: true, login: 'yes' }] });
     const unknown = machine({ id: 'r2', name: 'linux', reported_at: '2026-12-07T10:00:00Z', harnesses: [{ name: 'claude', found: true, login: 'unknown', reason: 'no_status_command' }] });
     const { container } = await dialog([off, unknown]);
-    await flush();
+    await flushTurns(4);
     expect(said(container)).toMatch(/^Can't check Claude Code's login on (mac|linux)\.$/);
   });
 
   it("gives no login advice when the tool's login can't be checked", async () => {
     const m = machine({ reported_at: '2026-12-07T10:00:00Z', harnesses: [{ name: 'claude', found: true, login: 'unknown', reason: 'no_status_command' }] });
     const { container } = await dialog([m]);
-    await flush();
+    await flushTurns(4);
     expect(said(container)).toMatch(/^Can't check Claude Code's login on (mac|linux)\.$/);
   });
 
@@ -98,7 +98,7 @@ describe('a plan agent before the machine has reported', () => {
     const m = machine({ reported_at: '2026-12-07T10:00:00Z', harnesses: [{ name: 'claude', found: true, login: 'unknown', reason: 'no_status_command' }] });
     expect(ownSignIn('claude', [off, m])?.checking).toEqual([]);
     const { container } = await dialog([off, m]);
-    await flush();
+    await flushTurns(4);
     expect(said(container)).toMatch(/^Can't check Claude Code's login on (mac|linux)\.$/);
   });
 });
@@ -120,7 +120,7 @@ describe('an agent whose access uses no login', () => {
   it('shows nothing to sign in to for an OpenCode agent saved on its own login, which it cannot use', async () => {
     const agent: SavedAgent = { id: 'oc', name: 'OpenCode', harness: 'opencode', access: 'subscription' };
     const { container } = await dialog([m], [OPENCODE], agent);
-    await flush();
+    await flushTurns(4);
     expect(container.querySelector('.sign-in-fault')).toBeNull();
     expect(container.textContent).not.toContain('Log in to');
   });
@@ -128,21 +128,20 @@ describe('an agent whose access uses no login', () => {
   it('shows nothing to sign in to for an OpenCode agent on a key', async () => {
     const agent: SavedAgent = { id: 'oc', name: 'OpenCode', harness: 'opencode', access: 'openrouter' };
     const { container } = await dialog([m], [OPENCODE], agent);
-    await flush();
+    await flushTurns(4);
     expect(container.querySelector('.sign-in-fault')).toBeNull();
   });
 });
 
-describe('the harness picker', () => {
+describe('the harness of an agent on edit', () => {
   // The shell's one access reaches no model: it runs a command line.
   const SHELL = { name: 'shell', label: 'Shell', found: true, runners: [], access: [{ kind: 'none', label: 'No model', models: [] }] } as unknown as Harness;
 
   it('does not offer a harness that cannot hold a model, even listed first', async () => {
-    const { container } = await dialog([], [SHELL, CLAUDE]);
-    await flush();
-    expect((await optionsOf(container, 'from')).map((o) => o[0])).toEqual(['harness:claude']);
-    // The new agent starts on the first harness that is an agent.
-    expect(selectIn(container, 'from')!.value).toBe('harness:claude');
+    const { container } = await dialog([], [SHELL, CLAUDE], { id: 'a1', name: 'Rex', harness: 'claude', access: 'subscription' } as SavedAgent);
+    await flushTurns(4);
+    expect((await optionsOf(container, 'harness')).map((o) => o[0])).toEqual(['claude']);
+    expect(selectIn(container, 'harness')!.value).toBe('claude');
   });
 });
 
@@ -152,9 +151,9 @@ describe('Codex with no list of models yet', () => {
   it("says an empty model uses Codex's default, not to type an id", async () => {
     const loadModels = vi.fn(async (): Promise<ModelList> => ({ harness: 'codex', access: 'subscription', models: [], source: 'runner' }));
     const { container } = await render(
-      <AgentsDialog loadHarnesses={async () => [CODEX]} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
+      <AgentsDialog loadHarnesses={async () => [CODEX]} {...packagesFor([CODEX])} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} loadModels={loadModels} />,
     );
-    await flush();
+    await flushTurns(4);
     // Said in the field's menu, not at rest.
     expect(container.textContent).not.toContain('No list');
     await click(container.querySelector('input[name="model"]'));

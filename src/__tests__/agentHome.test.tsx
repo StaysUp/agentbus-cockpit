@@ -9,7 +9,7 @@ import { agentHome } from '../data/agentHome';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { AgentPackage } from '../data/packages';
 import { Harness, SavedAgent } from '../types';
-import { choose, flush, render, unmountAll } from './helpers';
+import { flush, flushTurns, render, unmountAll } from './helpers';
 
 const HARNESSES = [{ name: 'claude', label: 'Claude Code', found: true, runners: [], access: [{ kind: 'subscription', label: 'Subscription', models: ['opus'], any_model: true }] } as Harness];
 const PKG: AgentPackage = { kind: 'agent', package: 'lead', version: 1, title: 'Lead', spec: { name: 'Lead', harness: 'claude', access: 'subscription', mode: 'direct' } };
@@ -22,7 +22,7 @@ afterEach(() => {
 
 // The form on a live source, and what it sent. The service lays a PUT over what the
 // agent has, as PUT /api/v0/agents/{id} says it does for box and home.
-async function form(edit?: SavedAgent, from?: string) {
+async function form(edit?: SavedAgent) {
   const at = { agent: edit, sent: [] as { method: string; path: string; body: Record<string, unknown> }[] };
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
@@ -35,9 +35,7 @@ async function form(edit?: SavedAgent, from?: string) {
     <AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={(f) => live.createAgent(f)} updateAgent={(id, f) => live.updateAgent(id, f)} onClose={() => undefined}
       edit={edit} loadPackages={async () => [PKG]} readPackage={async () => PKG} />,
   );
-  await flush();
-  if (from) await choose(document, 'from', from);
-  await flush();
+  await flushTurns(4);
   return at;
 }
 const save = async () => {
@@ -52,8 +50,8 @@ const offersNeither = () => {
 };
 
 describe('the box and the home of an agent', () => {
-  it.each([['by hand', undefined], ['from a package', 'package:lead']])('are not offered, and not sent, for a new one %s', async (_how, from) => {
-    const at = await form(undefined, from);
+  it('are not offered, and not sent, for a new one', async () => {
+    const at = await form();
     offersNeither();
     await save();
     expect(at.sent.map((x) => [x.method, x.path])).toEqual([['POST', '/api/v0/agents']]);

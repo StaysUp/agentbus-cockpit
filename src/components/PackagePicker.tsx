@@ -2,16 +2,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AgentPackage, madeFromOf, PackageSummary } from '../data/packages';
 import { SavedAgent } from '../types';
 
-// The agent packages the New agent form's From offers (DESIGN_packages 6.3),
-// after the harnesses. Picking one reads the whole package and hands it to the
-// form, which fills itself from it; the person can still change every field.
-// None when the service has no packages (404) or lists none.
+// The package the New agent form opens on.
+const FIRST = 'claude';
+
+// The agent packages the New agent form offers (DESIGN_packages 6.3), read once load
+// is there. Picking one reads the whole package and hands it to the form, which
+// fills itself from it; the person can still change every field. start: whether the
+// first one is picked as the list comes.
 export function usePackages(
   load: (() => Promise<PackageSummary[]>) | undefined,
   read: ((name: string) => Promise<AgentPackage>) | undefined,
   onPick: (p: AgentPackage) => void,
+  start: boolean,
 ) {
-  const [list, setList] = useState<PackageSummary[]>([]);
+  // undefined until it is read.
+  const [list, setList] = useState<PackageSummary[]>();
   const [error, setError] = useState<string | null>(null);
   // The one being read: Create waits for it, so the form never sends what was
   // picked before.
@@ -22,14 +27,25 @@ export function usePackages(
   useEffect(() => {
     let active = true;
     load?.().then(
-      (l) => active && setList(l),
-      (err: Error) => active && setError(err.message),
+      (l) => {
+        if (!active) return;
+        setList(l);
+        const first = l.find((p) => p.package === FIRST) ?? l[0];
+        if (start && first) pick(first.package);
+      },
+      (err: Error) => {
+        if (!active) return;
+        setList([]);
+        setError(err.message);
+      },
     );
     return () => {
       active = false;
       seq.current++;
       setReading(null);
     };
+    // The list is read once; start is what it was then.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
   // null drops a read on its way.
@@ -55,7 +71,7 @@ export function usePackages(
 }
 
 // MadeFrom is an agent's origin, read-only: "Made from founder v1". Nothing
-// when the agent was made without a package.
+// when it was made without one, as an older agent may be.
 export const MadeFrom: React.FC<{ agent: SavedAgent }> = ({ agent }) => {
   const from = madeFromOf(agent);
   if (!from) return null;

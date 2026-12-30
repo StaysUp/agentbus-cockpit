@@ -5,7 +5,7 @@ import type { MessageState, Sent } from './data/steer';
 import type { AutomationsApi } from './data/automations';
 import type { IntegrationsApi, SavedFor } from './data/integrations';
 import type { ApiKey, CostRow, KeyMade, KeyPolicy, KeyRequest, KeySignIn, MadeKey } from './data/apiKeys';
-import type { AgentCreate, AgentPackage, CatalogPackage, MadeFrom, PackageSummary } from './data/packages';
+import type { AgentCreate, AgentPackage, CatalogPackage, MadeFrom, PackageChecked, PackageSummary } from './data/packages';
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
@@ -522,7 +522,7 @@ export interface SavedAgent extends Omit<AgentFields, 'mode'> {
   created?: string;
   updated?: string;
   // The package it was made from, once, read-only (DESIGN_packages 6.2).
-  // Absent on an agent made without one.
+  // Absent on an agent made before each came from one.
   from?: MadeFrom;
   // Its own key, made with it (0.7.3): GET /api/v0/keys lists it.
   key_id?: string;
@@ -894,6 +894,8 @@ export interface DataSource {
   // GET /api/v0/packages/agent/{name}: one.
   listAgentPackages?(): Promise<PackageSummary[]>;
   getAgentPackage?(name: string): Promise<AgentPackage>;
+  // POST /api/v0/packages/check: a package file of the person's own.
+  checkAgentPackage?(file: string): Promise<PackageChecked>;
   // GET /api/v0/packages: every package Add can make, with what it needs.
   listPackages?(): Promise<CatalogPackage[]>;
   // GET /api/v0/packages/{kind}/{name}: its whole description, for the info

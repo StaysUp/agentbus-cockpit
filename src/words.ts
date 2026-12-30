@@ -11,10 +11,9 @@ export const PRODUCT = 'AgentBus';
 // from itself, else in the placeholder, else on hover over the label. A group's
 // whole text is its description for a screen reader, whichever of them shows it.
 export const AGENT_HELP = {
-  from: 'A harness is the tool that runs the agent. A package is a ready agent: it fills the fields below, and you can still change them.',
   harness: 'The tool that runs the agent.',
   name: 'What the agent is called.',
-  nameFrom: 'It follows From until you type one.',
+  nameFrom: "It is the package's until you type one.",
   access: "How it reaches its model: the tool's own subscription, or a key that is billed by use.",
   model: 'Pick one, or type a model id. Left empty, the harness uses its own default.',
   modelOf: 'Harness default leaves the choice to the harness.',

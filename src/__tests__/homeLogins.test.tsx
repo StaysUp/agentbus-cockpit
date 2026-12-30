@@ -10,7 +10,7 @@ import { LiveDataSource } from '../data/LiveDataSource';
 import { SETTLE_MS } from '../data/listEvents';
 import { nextStep } from '../data/nextStep';
 import { RunnerHomeLogin, RunnerInfo, SavedAgent } from '../types';
-import { choose, click, ev, flush, liveReplay, MachinesView, render, unmountAll } from './helpers';
+import { choose, click, ev, flush, liveReplay, MachinesView, packagesFor, render, unmountAll } from './helpers';
 
 const agent: SavedAgent = { id: 'a1', name: 'Helper', harness: 'codex', home: 'agent', access: 'subscription' };
 const other: SavedAgent = { ...agent, id: 'a2', name: 'Writer' };
@@ -158,13 +158,13 @@ describe('logins in an agent’s own home', () => {
     const fault = () => document.querySelector('.sign-in-fault')?.textContent;
     const open = async (edit?: SavedAgent) => {
       unmountAll();
-      await render(<AgentsDialog loadHarnesses={async () => harnesses} machines={[out]} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={vi.fn()} edit={edit} />);
+      await render(<AgentsDialog loadHarnesses={async () => harnesses} {...packagesFor(harnesses)} machines={[out]} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={vi.fn()} edit={edit} />);
       await flush();
     };
     // A new one: Claude Code keeps to the machine's login, Codex gets one of its own.
     await open();
     expect(fault()).toBe('Log in to Claude Code on mac.');
-    await choose(document, 'from', 'harness:codex');
+    await choose(document, 'package', 'codex');
     expect(fault()).toBeUndefined();
     // A saved one: what it has, and an edit of its tool sets its login again.
     await open({ ...agent, harness: 'claude', login: 'machine' });
@@ -172,7 +172,7 @@ describe('logins in an agent’s own home', () => {
     await click(document.querySelector('[data-access="api"]'));
     expect(fault()).toBeUndefined();
     await click(document.querySelector('[data-access="subscription"]'));
-    await choose(document, 'from', 'harness:codex');
+    await choose(document, 'harness', 'codex');
     expect(fault()).toBeUndefined();
     await open({ ...agent, login: 'home' });
     expect(fault()).toBeUndefined();

@@ -1394,7 +1394,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     setAgentsFailed(false);
     return list;
   }, [dataSource]);
-  // The agent packages a new agent can start from (PackagePicker).
+  // The agent packages a new agent is made from (PackagePicker).
   const loadPackages = useCallback(() => dataSource.listAgentPackages!(), [dataSource]);
   const readPackage = useCallback((name: string) => dataSource.getAgentPackage!(name), [dataSource]);
   const canKeepAgents = !!(dataSource.listAgents && dataSource.getHarnesses && dataSource.createAgent);
@@ -2334,6 +2334,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       loadModels={dataSource.getModels ? loadModels : undefined}
       loadPackages={dataSource.listAgentPackages ? loadPackages : undefined}
       readPackage={dataSource.getAgentPackage ? readPackage : undefined}
+      checkPackage={dataSource.checkAgentPackage?.bind(dataSource)}
       edit={agentsDialog.edit}
       kept={agentDraft}
       keys={keysApi}

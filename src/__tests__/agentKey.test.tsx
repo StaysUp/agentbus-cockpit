@@ -19,6 +19,8 @@ const WRITER = { id: 'a_0123456789abcdef', name: 'Writer', harness: 'claude', ac
 const PKG_LINES: KeyPolicy = { forbid: [{ action: 'permissions', except: ['createAgent'] }, { action: 'write', on: 'Integration::*' }] };
 const ALLOWS: KeyPolicy = { allow: [{ action: 'read' }, { action: 'createAgent' }], forbid: [{ action: 'permissions', except: ['createAgent'] }] };
 const PKG: AgentPackage = { kind: 'agent', package: 'lead', version: 1, spec: { name: 'Lead', harness: 'claude', access: 'subscription', mode: 'copy', description: 'Leads.' }, needs: { policy: PKG_LINES } };
+// The one the form opens on, which lists none.
+const PLAIN: AgentPackage = { kind: 'agent', package: 'claude', version: 1, title: 'Claude', spec: { name: 'claude', harness: 'claude', access: 'subscription', mode: 'direct' } };
 // Lines a key made for a Copy agent still holds: one names an action that is gone.
 const OLD_LINES = [{ action: 'permissions' }, { action: 'applyWorkspace' }];
 // A package that lists no lines.
@@ -45,7 +47,7 @@ async function form(api: ApiKeysApi, edit?: SavedAgent, pkg = PKG) {
   const onChanged = vi.fn();
   const { container: c } = await render(
     <AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={create} updateAgent={put} onClose={onClose} onChanged={onChanged} edit={edit} keys={api}
-      loadPackages={async () => [pkg]} readPackage={async () => pkg} />,
+      loadPackages={async () => [PLAIN, pkg]} readPackage={async (n) => (n === PLAIN.package ? PLAIN : pkg)} />,
   );
   await flushTurns();
   const q = (sel: string) => c.querySelector(sel);
@@ -100,11 +102,11 @@ describe("a new agent's key", () => {
     expect(await plain.line()).toBe('Keeps everything the keys above it allow.');
     await plain.save();
     const copy = await form(keys(), undefined, BARE_PKG);
-    await choose(copy.c, 'from', 'package:lead');
+    await choose(copy.c, 'package', 'lead');
     expect(await copy.line()).toBe('Keeps everything the keys above it allow.');
     await copy.save();
     const pack = await form(keys());
-    await choose(pack.c, 'from', 'package:lead');
+    await choose(pack.c, 'package', 'lead');
     expect(await pack.line()).toBe('May not change permissions (except create agent) or write on every integration.');
     await pack.save();
     const back = await form(keys());
@@ -128,9 +130,9 @@ describe("a new agent's key", () => {
   it("keeps a package's lines on a narrowed one, whichever was set first", async () => {
     for (const first of ['package', 'switch']) {
       const f = await form(keys());
-      if (first === 'package') await choose(f.c, 'from', 'package:lead');
+      if (first === 'package') await choose(f.c, 'package', 'lead');
       await f.flip('write');
-      if (first === 'switch') await choose(f.c, 'from', 'package:lead');
+      if (first === 'switch') await choose(f.c, 'package', 'lead');
       await f.save();
       expect(sentPolicy(f)).toEqual({ forbid: [...PKG_LINES.forbid!, { action: 'write' }] });
       unmountAll();
@@ -139,7 +141,7 @@ describe("a new agent's key", () => {
 
   it('starts one from a package that lists no lines with none, and sends only what was switched off', async () => {
     const f = await form(keys(), undefined, BARE_PKG);
-    await choose(f.c, 'from', 'package:lead');
+    await choose(f.c, 'package', 'lead');
     await f.flip('write');
     await f.save();
     expect(sentPolicy(f)).toEqual({ forbid: [{ action: 'write' }] });
@@ -147,7 +149,7 @@ describe("a new agent's key", () => {
 
   it('starts Edit lines from the lines it would get, so taking one out is a choice', async () => {
     const f = await form(keys(), undefined, PKG);
-    await choose(f.c, 'from', 'package:lead');
+    await choose(f.c, 'package', 'lead');
     await f.lines();
     expect(JSON.parse(f.text().value)).toEqual(PKG_LINES);
     await f.type('{"forbid": [{"action": "permissions"}]}');
@@ -310,9 +312,9 @@ describe('the findings of the first review', () => {
   it('a switch set stays set when From goes to a package and back', async () => {
     const f = await form(keys());
     await f.flip('permissions');
-    await choose(f.c, 'from', 'package:lead');
+    await choose(f.c, 'package', 'lead');
     await f.flip('write');
-    await choose(f.c, 'from', 'harness:claude');
+    await choose(f.c, 'package', 'claude');
     expect(f.off()).toEqual(['permissions', 'write']);
   });
 
@@ -383,13 +385,13 @@ describe('the findings of the first review', () => {
     const f = await form(keys(), undefined, { ...PKG, needs: { policy: { forbid: OLD_LINES } } });
     await f.lines();
     await f.type('{"forbid": [{"action": "send"}]}');
-    await choose(f.c, 'from', 'package:lead');
+    await choose(f.c, 'package', 'lead');
     expect(f.c.querySelector('.key-stale')!.textContent).toBe('The lines you typed are sent in place of these: Keeps everything the keys above it allow. May not change permissions or apply workspace. Use these');
     await f.flip('write');
     expect(JSON.parse(f.text().value)).toEqual({ forbid: [{ action: 'send' }, { action: 'write' }] });
-    await choose(f.c, 'from', 'harness:claude');
+    await choose(f.c, 'package', 'claude');
     expect(f.c.querySelector('.key-stale')).toBeNull();
-    await choose(f.c, 'from', 'package:lead');
+    await choose(f.c, 'package', 'lead');
     await f.save();
     expect(sentPolicy(f)).toEqual({ forbid: [{ action: 'send' }, { action: 'write' }] });
   });

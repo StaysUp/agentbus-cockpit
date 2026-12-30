@@ -9,7 +9,7 @@ import { App } from '../App';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { loginOf, signInOf } from '../components/SignInDot';
 import { CockpitEvent, DataSource, Harness, RunnerInfo, SavedAgent, SecretStatus, SubscriptionList } from '../types';
-import { click, ev, flush, liveReplay, render, unmountAll, until } from './helpers';
+import { click, ev, flush, flushTurns, liveReplay, packagesFor, render, unmountAll, until } from './helpers';
 
 const SAVED: SavedAgent[] = [
   { id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' },
@@ -246,10 +246,10 @@ describe('the sign-in of a plan agent in its form', () => {
 
   it("says can't check when no machine reports the login of one that uses the tool's own", async () => {
     const { container } = await render(
-      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={AGY}
+      <AgentsDialog loadHarnesses={async () => harnesses} {...packagesFor(harnesses)} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={AGY}
         edit={{ id: 'a_1', name: 'Old', harness: 'agy', access: 'subscription', mode: 'direct', home: 'person' }} />,
     );
-    await flush();
+    await flushTurns(4);
     expect(container.querySelector('.sign-in-fault')?.textContent).toBe("Can't check Antigravity's login on mac.");
   });
 });
@@ -259,7 +259,8 @@ describe('a model key saved in the agent form', () => {
     const { src, listSecrets } = source();
     const harness = { name: 'claude', label: 'Claude Code', found: true, access: [{ kind: 'subscription', label: 'Subscription', models: [], any_model: true }, { kind: 'api', label: 'API key', models: [], any_model: true, key_name: 'anthropic' }] };
     const saved = { name: 'model/anthropic', set: true, version: '1' };
-    Object.assign(src, { getHarnesses: async () => [harness], createAgent: vi.fn(), updateAgent: vi.fn(), putSecret: vi.fn(async () => saved) });
+    const { loadPackages, readPackage } = packagesFor([harness as Harness]);
+    Object.assign(src, { getHarnesses: async () => [harness], listAgentPackages: loadPackages, getAgentPackage: readPackage, createAgent: vi.fn(), updateAgent: vi.fn(), putSecret: vi.fn(async () => saved) });
     window.history.replaceState(null, '', '/agents');
     const r = await render(<App dataSource={src} />);
     await until(() => !!r.container.querySelector('.new-agent, .pg-new, .colhead button'), 'the Agents page');

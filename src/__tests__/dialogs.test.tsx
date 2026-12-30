@@ -7,7 +7,7 @@ import { ConfirmDialog, Dialog, DialogBody } from '../components/Dialog';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { FolderInfo, foldersToOffer } from '../data/folders';
 import { Harness, SavedAgent } from '../types';
-import { click, fieldNames, flush, render } from './helpers';
+import { click, fieldNames, flush, flushTurns, packagesFor, render } from './helpers';
 
 it('an input method keeps its Escape: the form around the field stays open', async () => {
   const onClose = vi.fn();
@@ -87,7 +87,7 @@ const HARNESSES: Harness[] = [
 const AGENTS = [{ id: 'claude', name: 'Claude Code', harness: 'claude' } as SavedAgent];
 
 const agentDialog = () =>
-  render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} />);
+  render(<AgentsDialog loadHarnesses={async () => HARNESSES} {...packagesFor(HARNESSES)} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} />);
 const sessionDialog = () =>
   render(<NewSessionDialog loadAgents={async () => AGENTS} loadHarnesses={async () => HARNESSES} onStart={async () => {}} onClose={() => {}} folders={[{ ref: 'fld_1', name: 'app' }]} />);
 
@@ -115,7 +115,7 @@ describe('both dialogs', () => {
   it('every text field has a placeholder', async () => {
     for (const open of [agentDialog, sessionDialog]) {
       const r = await open();
-      await flush();
+      await flushTurns(4);
       const fields = textFields();
       expect(fields.length).toBeGreaterThan(1);
       for (const f of fields) expect(f.placeholder, f.name).not.toBe('');
@@ -126,7 +126,7 @@ describe('both dialogs', () => {
   it('mark an optional field one way: a muted "(optional)" after its name, and nowhere else', async () => {
     for (const open of [agentDialog, sessionDialog]) {
       const r = await open();
-      await flush();
+      await flushTurns(4);
       const marks = [...document.querySelectorAll('.new-dialog .field-optional')];
       expect(marks.length).toBeGreaterThan(0);
       for (const m of marks) {
@@ -152,7 +152,7 @@ describe('both dialogs', () => {
 describe('New agent', () => {
   it('says Model’s default once, in its placeholder', async () => {
     const r = await agentDialog();
-    await flush();
+    await flushTurns(4);
     const model = document.querySelector<HTMLInputElement>('.new-dialog input[name="model"]')!;
     const said = [model.placeholder, document.querySelector('.new-dialog')!.textContent ?? ''].join(' ').match(/default/gi) ?? [];
     expect(said.length).toBe(1);
@@ -163,17 +163,17 @@ describe('New agent', () => {
   it('has every field as a plain row, no heading, and a wrong sign-in under Access', async () => {
     const r = await render(
       <AgentsDialog
-        loadHarnesses={async () => HARNESSES}
+        loadHarnesses={async () => HARNESSES} {...packagesFor(HARNESSES)}
         createAgent={vi.fn()}
         updateAgent={vi.fn()}
         onClose={() => undefined}
         machines={[{ id: 'r1', name: 'mac', machine: 'm1', online: true, harnesses: [{ name: 'claude', found: true, login: 'no' }] } as never]}
       />
     );
-    await flush();
+    await flushTurns(4);
     // Every field a direct row of the form: no group, no heading. One access is no
     // choice, so it has no name: only what is wrong with it shows.
-    expect(fieldNames()).toEqual(['From', 'Name', '', 'Model (optional)', 'Description (optional)', 'Setup']);
+    expect(fieldNames()).toEqual(['Package', 'Name', '', 'Model (optional)', 'Description (optional)', 'Setup']);
     expect(document.querySelector('.new-dialog h3')).toBeNull();
     expect(document.querySelector('.ad-access')!.textContent).toBe('Log in to Claude Code on mac.');
     expect(document.querySelector('.ad-access [data-access]')).toBeNull();
