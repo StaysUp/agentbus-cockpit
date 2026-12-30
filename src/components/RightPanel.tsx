@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { turnAtWork } from '../data/turnState';
+import { turnAtWork, turnOver } from '../data/turnState';
 import { callFailed, callGroups, continuityLabel, turnNotes } from '../data/turns';
 import { CockpitEvent, EventSelection, Level, SessionDetail, Turn, TurnDetail } from '../types';
 import {
@@ -628,7 +628,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                 <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ folder: turn.folder }} />
               </div>
             ) : (
-              <p className="dim">No reply yet.</p>
+              !turnOver(turn.state) ? <p className="dim">No reply yet.</p> : null
             )}
           </div>
         )}
