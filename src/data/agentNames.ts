@@ -2,64 +2,34 @@ import { harnessName } from '../words';
 
 // A session outlives its agent: once the agent is removed it leaves the
 // saved list, and the session row carries only its id and harness — never
-// the name it had. Remembering the names this browser has seen lets a
-// removed agent's session keep showing that name instead of the raw id.
-const KEY = 'agentbus.agentNames.v1';
+// the name it had. Remembering the names seen while the page is open lets
+// a removed agent's session keep showing that name instead of the raw id.
+// In memory only: nothing is kept in the browser.
 const MAX = 200;
+const seen = new Map<string, string>();
 
-export type AgentNameStorage = Pick<Storage, 'getItem' | 'setItem'>;
-
-function defaultStorage(): AgentNameStorage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-function readNames(storage: AgentNameStorage | undefined): Record<string, string> {
-  if (!storage) return {};
-  try {
-    const parsed: unknown = JSON.parse(storage.getItem(KEY) ?? '{}');
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const names: Record<string, string> = {};
-    for (const [id, name] of Object.entries(parsed)) {
-      if (typeof name === 'string' && name.trim()) names[id] = name;
-    }
-    return names;
-  } catch {
-    return {};
-  }
-}
+export type AgentNameMemory = Map<string, string>;
 
 export function rememberAgentNames(
   agents: readonly { id: string; name: string }[],
-  storage: AgentNameStorage | undefined = defaultStorage(),
+  memory: AgentNameMemory = seen,
 ): void {
-  if (!storage || agents.length === 0) return;
-  const names = readNames(storage);
-  let changed = false;
   for (const agent of agents) {
     const name = agent.name?.trim();
-    if (agent.id && name && names[agent.id] !== name) {
-      names[agent.id] = name;
-      changed = true;
-    }
+    if (agent.id && name) memory.set(agent.id, name);
   }
-  if (!changed) return;
-  const entries = Object.entries(names).slice(-MAX);
-  try {
-    storage.setItem(KEY, JSON.stringify(Object.fromEntries(entries)));
-  } catch {
-    // Storage full or blocked: the harness fallback still applies.
+  while (memory.size > MAX) {
+    const oldest = memory.keys().next().value;
+    if (oldest === undefined) break;
+    memory.delete(oldest);
   }
 }
 
 export function rememberedAgentName(
   id: string,
-  storage: AgentNameStorage | undefined = defaultStorage(),
+  memory: AgentNameMemory = seen,
 ): string | undefined {
-  return readNames(storage)[id];
+  return memory.get(id);
 }
 
 // The name to show for an agent id: the saved agent's name while it exists,
@@ -69,11 +39,11 @@ export function agentDisplayName(
   id: string,
   agents: readonly { id: string; name: string }[],
   harness?: string,
-  storage: AgentNameStorage | undefined = defaultStorage(),
+  memory: AgentNameMemory = seen,
 ): string {
   const saved = agents.find((a) => a.id === id)?.name.trim();
   if (saved) return saved;
-  const remembered = rememberedAgentName(id, storage);
+  const remembered = rememberedAgentName(id, memory);
   if (remembered) return remembered;
   if (harness) return harnessName(harness);
   return id.startsWith('agt_') ? 'an agent' : harnessName(id);
