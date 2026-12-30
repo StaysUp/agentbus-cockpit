@@ -12,7 +12,7 @@ import { ReadError, useRead } from './SecretField';
 // New automation, which shows the service's dry run before it adds anything. A
 // refusal shows once, on screen: by the field it is about, or by the buttons.
 
-type Typed = Record<string, string | boolean>;
+export type Typed = Record<string, string | boolean>;
 
 // The words of a refusal, and the field the service says they are about.
 interface Refused {
@@ -69,12 +69,12 @@ const whyAt = (r: Refused | null, drawn: Drawn): WhyAt => {
 
 // One field per input. One left empty takes its value from given, which its
 // placeholder shows, and is marked optional where it may be empty.
-const InputFields: React.FC<{
+export const InputFields: React.FC<{
   inputs: AutomationInputs | undefined;
   given: Record<string, unknown>;
   typed: Typed;
   onType: (typed: Typed) => void;
-  why: WhyAt;
+  why?: WhyAt;
   disabled?: boolean;
 }> = ({ inputs, given, typed, onType, why, disabled }) => (
   <>
@@ -98,7 +98,7 @@ const InputFields: React.FC<{
           ) : (
             <input type="text" autoComplete="off" {...field} onChange={(e) => set(e.target.value)} />
           )}
-          {why(`input-${name}`)}
+          {why?.(`input-${name}`)}
         </div>
       );
     })}

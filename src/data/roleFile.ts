@@ -43,10 +43,15 @@ export async function roleFields(markdown: string): Promise<RoleFields> {
 export function readRoleFile(file: File): Promise<RoleFields> {
   if (!/\.(md|markdown)$/i.test(file.name)) return Promise.reject(new Error('Choose a Markdown (.md or .markdown) file.'));
   if (file.size > MAX_ROLE_FILE_BYTES) return Promise.reject(new Error('Choose a Markdown file no larger than 1 MiB.'));
+  return readText(file).then(roleFields, () => Promise.reject(new Error('Could not read the Markdown file.')));
+}
+
+// The text of a file a person picked.
+export function readText(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read the Markdown file.'));
-    reader.onload = () => resolve(roleFields(String(reader.result)));
+    reader.onerror = () => reject(new Error('Could not read the file.'));
+    reader.onload = () => resolve(String(reader.result));
     reader.readAsText(file);
   });
 }
