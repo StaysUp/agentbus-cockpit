@@ -192,5 +192,10 @@ describe('Notice, Loading and the words', () => {
     expect(formatDuration(640)).toBe('640ms');
     expect(formatDuration(1658)).toBe('1.7s');
     expect(formatDuration(11240)).toBe('11.2s');
+    expect(formatDuration(59960)).toBe('1m 0s');
+    expect(formatDuration(65000)).toBe('1m 5s');
+    expect(formatDuration(2820000)).toBe('47m 0s');
+    expect(formatDuration(3725000)).toBe('1h 2m');
+    expect(formatDuration(-5)).toBe('0ms');
   });
 });

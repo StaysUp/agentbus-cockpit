@@ -107,11 +107,21 @@ export function formatWhen(isoString: string | undefined, now: number = Date.now
 }
 
 // Every duration and latency on screen, one rule: whole ms under a second,
-// else seconds with one decimal ("640ms", "1.7s", "11.2s").
+// seconds with one decimal under a minute ("640ms", "1.7s", "11.2s"), then
+// minutes and hours as a running turn's elapsed time already reads
+// ("1m 5s", "1h 2m"), so a long turn does not end as "2820.0s".
 export function formatDuration(ms?: number): string {
   if (ms === undefined || ms === null || isNaN(ms)) return '';
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  return `${(ms / 1000).toFixed(1)}s`;
+  const t = Math.max(0, ms);
+  if (t < 1000) {
+    const r = Math.round(t);
+    if (r < 1000) return `${r}ms`;
+  }
+  const sec = t / 1000;
+  if (sec < 59.95) return `${sec.toFixed(1)}s`;
+  const s = Math.round(sec);
+  if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+  return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
 // A tool call's input in one line of at most max characters. A path is cut
