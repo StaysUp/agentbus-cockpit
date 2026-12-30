@@ -55,6 +55,7 @@ import { loginOfAgent } from './data/agentHome';
 import { useQueue } from './data/useJobs';
 import { addRun } from './data/shell';
 import { sessionAgent } from './data/sessionAgent';
+import { rememberAgentNames } from './data/agentNames';
 import { startsWithoutWorkspace } from './data/sessionStart';
 import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail, turnOrigin } from './data/turns';
 import {
@@ -1390,7 +1391,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   );
   const loadSaved = useCallback(async () => {
     const list = await dataSource.listAgents!();
-    setSavedAgents(list);
+    setSavedAgents(list); 
+    rememberAgentNames(list);
     setAgentsFailed(false);
     return list;
   }, [dataSource]);
@@ -1456,6 +1458,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       (list) => {
         if (!active) return;
         setSavedAgents(list);
+        rememberAgentNames(list);
         setAgentsFailed(false);
       },
       () => active && setAgentsFailed(true)
