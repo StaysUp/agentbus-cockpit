@@ -176,7 +176,10 @@ describe('Context tab', () => {
     expect(body.querySelector(':scope > .ctx-fold.reply-piece')!.textContent).toContain('All three are TypeScript.');
 
     // Sizes in bytes, and the service's token estimate marked as one.
-    expect(fresh.querySelector('.ctx-meta')!.textContent).toMatch(/\d+ B≈\d+ tok/);
+    const message = replayedCall.pieces[2];
+    expect(fresh.querySelector('.ctx-meta')!.textContent).toBe(
+      `${message.size.toLocaleString()} B≈${message.approx_tokens!.toLocaleString()} tok`
+    );
 
     // Open the history: its messages, the person's reminder folded inside.
     await click(replayed.querySelector('.ctx-row'));
@@ -214,7 +217,7 @@ describe('Context tab', () => {
     await flush();
     await flush();
     const fresh = r.container.querySelector('.ctx-fold.msg-new')!;
-    expect(fresh.querySelector('.ctx-blocks .ctx-meta')!.textContent).toBe('0 chars');
+    expect(fresh.querySelector('.ctx-blocks .ctx-meta')!.textContent).toBe(`${(0).toLocaleString()} chars`);
     expect(fresh.textContent).not.toContain('undefined');
     r.unmount();
   });
@@ -647,8 +650,7 @@ describe('Image token estimation', () => {
 
     const fresh = r.container.querySelector('.ctx-fold.msg-new')!;
     const metaText = fresh.querySelector('.ctx-meta')!.textContent!;
-    expect(metaText).toMatch(/\d+ B≈1,9\d\d tok/);
-    expect(metaText).not.toMatch(/7[0-9],\d{3}/);
+    expect(metaText).toBe(`${call.pieces[0].size.toLocaleString()} B≈${(1_921).toLocaleString()} tok`);
 
     const sumTok = r.container.querySelector('.ctx-sum .ctx-tok')!;
     expect(sumTok.textContent).toContain('(est.)');
@@ -657,7 +659,7 @@ describe('Image token estimation', () => {
     // Image block opens with dimensions/estimate summary instead of dumping 196KB of base64.
     expect(fresh.textContent).toContain('711×2000');
     expect(fresh.textContent).not.toContain('AAAA'.repeat(20));
-    expect(blocksOf(call.pieces[0].json, 'user')[1]).toMatchObject({ type: 'image', note: '711×2000 · ≈1,896 tok' });
+    expect(blocksOf(call.pieces[0].json, 'user')[1]).toMatchObject({ type: 'image', note: `711×2000 · ≈${(1_896).toLocaleString()} tok` });
     r.unmount();
   });
 });
