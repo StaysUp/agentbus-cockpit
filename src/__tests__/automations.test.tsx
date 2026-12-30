@@ -580,6 +580,23 @@ describe('a switch', () => {
   });
 });
 
+describe('a number input', () => {
+  const inputs = { properties: { id: { type: 'integer' }, amount: { type: 'number' } } };
+  it('keeps exact numbers and never silently alters large or non-finite ones', () => {
+    expect(inputValues(inputs, { id: '42', amount: '3.14' })).toEqual({ id: 42, amount: 3.14 });
+    expect(inputValues(inputs, { id: '9007199254740991', amount: '-9007199254740991' })).toEqual({
+      id: 9007199254740991,
+      amount: -9007199254740991,
+    });
+    expect(inputValues(inputs, { id: '1234567890123456789' })).toEqual({ id: '1234567890123456789' });
+    expect(inputValues(inputs, { id: '-9007199254740993' })).toEqual({ id: '-9007199254740993' });
+    expect(inputValues(inputs, { id: ' 1234567890123456789 ' })).toEqual({ id: ' 1234567890123456789 ' });
+    expect(inputValues(inputs, { amount: '1e400' })).toEqual({ amount: '1e400' });
+    expect(inputValues(inputs, { amount: '-1e400' })).toEqual({ amount: '-1e400' });
+    expect(inputValues(inputs, { id: 'not-a-number' })).toEqual({ id: 'not-a-number' });
+  });
+});
+
 describe('Remove', () => {
   it('asks first, says its runs stop, and closes its detail', async () => {
     const s = service();

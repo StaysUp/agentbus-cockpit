@@ -243,7 +243,12 @@ export function inputValues(inputs: AutomationInputs | undefined, typed: Record<
     if (typeof v === 'boolean' || !p.type || p.type === 'string') out[name] = v;
     else {
       try {
-        out[name] = JSON.parse(v);
+        const parsed = JSON.parse(v);
+        if (typeof parsed === 'number' && (!Number.isFinite(parsed) || (/^-?\d+$/.test(v.trim()) && BigInt(v.trim()).toString() !== String(parsed)))) {
+          out[name] = v;
+        } else {
+          out[name] = parsed;
+        }
       } catch {
         out[name] = v;
       }
