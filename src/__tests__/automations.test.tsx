@@ -245,6 +245,22 @@ describe('what is set up, and when each starts next', () => {
     expect(file.querySelector('pre')!.textContent).toContain('package: gap_scan');
   });
 
+  it('writes the file so that a text the service would read as a date or a number stays a text', async () => {
+    const s = service();
+    const file = gapScan();
+    Object.assign(file.inputs.properties, { since: { type: 'string', default: '2026-01-01' }, batch: { type: 'string', default: '1_000' }, at_most: { type: 'integer', default: 1000 } });
+    s.files.gap_scan = file;
+    const c = await open('/automations#gap_scan');
+    const { parse } = await import('yaml');
+    await settle();
+    const text = [...pane(c)!.querySelectorAll('details')].find((d) => d.querySelector('summary')!.textContent === 'File')!.querySelector('pre')!.textContent!;
+    expect(text).toContain('default: "2026-01-01"');
+    expect(text).toContain('default: "1_000"');
+    expect(text).toContain('default: 1000');
+    // Pasted back into New automation, it is the same file to a YAML 1.1 reader.
+    expect(parse(text, { version: '1.1' })).toEqual(file);
+  });
+
   it('says of a schedule with no time that this key may not read when, and nothing else', async () => {
     const s = service();
     s.says = {};

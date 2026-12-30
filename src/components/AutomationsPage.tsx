@@ -417,7 +417,9 @@ const Contents: React.FC<Sessions & { of: AutomationView; titleOfName: (name: st
 };
 
 // Its file as YAML, the form it is written in. The service keeps what it read
-// of the file, so a comment is not in it.
+// of the file, so a comment is not in it. A text that YAML 1.1 takes for a
+// date or a number ("2026-01-01", "1_000") is quoted: the service's reader takes it
+// for one too, and would refuse the file when it is added again.
 const FileText: React.FC<{ of: AutomationView }> = ({ of }) => {
   const [text, setText] = useState<string | null>(null);
   const file = JSON.stringify(of.package);
@@ -425,7 +427,7 @@ const FileText: React.FC<{ of: AutomationView }> = ({ of }) => {
     let live = true;
     void import('yaml').then(({ stringify }) => {
       const { source: _by, ...written } = JSON.parse(file) as Record<string, unknown>;
-      if (live) setText(stringify(written));
+      if (live) setText(stringify(written, { compat: 'yaml-1.1' }));
     });
     return () => {
       live = false;
