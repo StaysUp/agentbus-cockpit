@@ -267,7 +267,47 @@ const unescapeAll = (s: string) => s.replace(new RegExp(`\\\\(${PUNCT.source})`,
 const unescapeParens = (s: string) => s.replace(/\\\(([^()\\]*)\\\)/g, '($1)');
 
 // The end of a backtick run of the same length starting after `from`, or -1.
-function closeTicks(s: string, from: number, n: number): number {
+// What one pass over a piece of inline text has learned about where nothing
+// closes. Without it every opener that never closes reads to the end of the
+// text, so a reply of many ("*a *a *a …", "[a](" again and again) took time
+// that grew with the square of its length: seconds at 20,000 characters.
+// With it, each place is read once for each kind of mark.
+export interface Scan {
+  // Per emphasis mark, every place a search for its closer passed through and
+  // found none after.
+  noClose: Map<string, Uint8Array>;
+  // Per length of a run of backticks, the earliest run end after which no run
+  // of that length comes.
+  noTicks: Map<number, number>;
+  // Per character, the earliest place after which it does not come.
+  noChar: Map<string, number>;
+  // For each "[", the "]" that closes it, or -1; read once, when first asked.
+  brackets?: Int32Array;
+}
+
+export const newScan = (): Scan => ({ noClose: new Map(), noTicks: new Map(), noChar: new Map() });
+
+// s.indexOf(c, from), told when c is known not to come after from.
+function indexFrom(s: string, c: string, from: number, scan?: Scan): number {
+  const none = scan?.noChar.get(c);
+  if (none !== undefined && from >= none) return -1;
+  const k = s.indexOf(c, from);
+  if (k < 0 && scan) scan.noChar.set(c, Math.min(from, none ?? from));
+  return k;
+}
+
+// Where a run of n backticks closes a code span opened just before from (the
+// end of a run), or -1. No such run after one run end means none after any
+// later one.
+function closeTicks(s: string, from: number, n: number, scan?: Scan): number {
+  const none = scan?.noTicks.get(n);
+  if (none !== undefined && from >= none) return -1;
+  const k = findTicks(s, from, n);
+  if (k < 0 && scan) scan.noTicks.set(n, Math.min(from, none ?? from));
+  return k;
+}
+
+function findTicks(s: string, from: number, n: number): number {
   let j = from;
   while (j < s.length) {
     const k = s.indexOf('`', j);
@@ -282,9 +322,24 @@ function closeTicks(s: string, from: number, n: number): number {
 
 // Where `delim` closes emphasis that opened before `from`, skipping escapes
 // and code spans; -1 when it never does.
-function closeDelim(s: string, from: number, delim: string): number {
+//
+// Past its first place the search goes the same way from wherever it is, so
+// one that reaches a place an earlier search for the same mark passed through
+// and found nothing after will find nothing either.
+function closeDelim(s: string, from: number, delim: string, scan?: Scan): number {
+  let seen = scan?.noClose.get(delim);
+  const passed: number[] = [];
+  const none = () => {
+    if (scan) {
+      if (!seen) scan.noClose.set(delim, (seen = new Uint8Array(s.length + 2)));
+      for (const p of passed) seen[p] = 1;
+    }
+    return -1;
+  };
   let j = from;
   while (j < s.length) {
+    if (j > from && seen?.[j]) return none();
+    passed.push(j);
     const c = s[j];
     if (c === '\\') {
       j += 2;
@@ -293,7 +348,7 @@ function closeDelim(s: string, from: number, delim: string): number {
     if (c === '`') {
       let e = j;
       while (s[e] === '`') e++;
-      const k = closeTicks(s, e, e - j);
+      const k = closeTicks(s, e, e - j, scan);
       j = k < 0 ? e : k + (e - j);
       continue;
     }
@@ -322,20 +377,24 @@ function closeDelim(s: string, from: number, delim: string): number {
     }
     j++;
   }
-  return -1;
+  return none();
 }
+
+// Parentheses nest at most this deep in a destination, as in the CommonMark
+// reference parser: an unclosed "(" again and again is no link, read once.
+const DEST_DEPTH = 32;
 
 // The end of a link's destination "(url)" or "(url "title")" opening at `open`,
 // with its url as written; parentheses inside the url must balance. In a web
 // address a parenthesis after a backslash is not counted. In a local path it
 // is, since the backslash may be a Windows separator ("src\(shop)\a.ts").
-function linkDest(s: string, open: number): { url: string; end: number } | undefined {
+function linkDest(s: string, open: number, scan?: Scan): { url: string; end: number } | undefined {
   let j = open + 1;
   while (s[j] === ' ') j++;
   let url = '';
   let depth = 0;
   if (s[j] === '<') {
-    const k = s.indexOf('>', j);
+    const k = indexFrom(s, '>', j, scan);
     if (k < 0) return undefined;
     url = s.slice(j + 1, k);
     j = k + 1;
@@ -343,7 +402,9 @@ function linkDest(s: string, open: number): { url: string; end: number } | undef
     const web = /^https?\\?:/i.test(s.slice(j, j + 8));
     while (j < s.length && !/\s/.test(s[j])) {
       if (web && s[j] === '\\' && PUNCT.test(s[j + 1] ?? '')) url += s[j++];
-      else if (s[j] === '(') depth++;
+      else if (s[j] === '(') {
+        if (++depth > DEST_DEPTH) return undefined;
+      }
       else if (s[j] === ')') {
         if (depth === 0) break;
         depth--;
@@ -354,7 +415,7 @@ function linkDest(s: string, open: number): { url: string; end: number } | undef
   }
   while (s[j] === ' ') j++;
   if (s[j] === '"' || s[j] === "'") {
-    const k = s.indexOf(s[j], j + 1);
+    const k = indexFrom(s, s[j], j + 1, scan);
     if (k < 0) return undefined;
     j = k + 1;
     while (s[j] === ' ') j++;
@@ -362,8 +423,29 @@ function linkDest(s: string, open: number): { url: string; end: number } | undef
   return s[j] === ')' ? { url, end: j + 1 } : undefined;
 }
 
-// The "]" that closes a link's text opening at `open`, or -1.
-function closeBracket(s: string, open: number): number {
+// The "]" that closes a link's text opening at `open`, or -1. Every "[" is
+// matched in one pass the first time one is asked for. The pass reads escapes
+// as findBracket does, so from any "[" on it goes the same way; a "[" the pass
+// reads as escaped, which inline never opens, is searched for on its own.
+function closeBracket(s: string, open: number, scan?: Scan): number {
+  if (!scan) return findBracket(s, open);
+  if (!scan.brackets) {
+    const b = new Int32Array(s.length).fill(-2);
+    const stack: number[] = [];
+    for (let j = 0; j < s.length; j++) {
+      if (s[j] === '\\') j++;
+      else if (s[j] === '[') {
+        b[j] = -1;
+        stack.push(j);
+      } else if (s[j] === ']' && stack.length > 0) b[stack.pop()!] = j;
+    }
+    scan.brackets = b;
+  }
+  const m = scan.brackets[open];
+  return m === -2 ? findBracket(s, open) : m;
+}
+
+function findBracket(s: string, open: number): number {
   let depth = 0;
   for (let j = open + 1; j < s.length; j++) {
     if (s[j] === '\\') j++;
@@ -467,6 +549,7 @@ function Link({ href, children }: { href: string; children: React.ReactNode }) {
 
 // `links` is false inside a link's own text, so links never nest.
 function inline(s: string, key = 'i', links = true): React.ReactNode[] {
+  const scan = newScan();
   const out: React.ReactNode[] = [];
   let text = '';
   let n = 0;
@@ -498,7 +581,7 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
     if (c === '`') {
       let e = i;
       while (s[e] === '`') e++;
-      const close = closeTicks(s, e, e - i);
+      const close = closeTicks(s, e, e - i, scan);
       if (close < 0) {
         text += s.slice(i, e);
         i = e;
@@ -512,9 +595,9 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
     }
 
     if (c === '[' && links) {
-      const close = closeBracket(s, i);
+      const close = closeBracket(s, i, scan);
       if (close > 0 && s[close + 1] === '(') {
-        const dest = linkDest(s, close + 1);
+        const dest = linkDest(s, close + 1, scan);
         if (dest) {
           // What the address is gets decided without its escapes, so
           // "javascript\:" is not taken for a file.
@@ -584,7 +667,7 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
       // (snake_case) is not a mark.
       const opens = after !== undefined && !/\s/.test(after) && !(c === '_' && before !== undefined && WORD.test(before)) && (c !== '~' || two);
       if (opens) {
-        const close = closeDelim(s, i + delim.length, delim);
+        const close = closeDelim(s, i + delim.length, delim, scan);
         if (close > i + delim.length) {
           const inner = inline(s.slice(i + delim.length, close), k(), links);
           if (c === '~') push(<del key={k()}>{inner}</del>);
