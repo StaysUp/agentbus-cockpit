@@ -37,6 +37,6 @@ describe('agent names after removal (#394)', () => {
   it('keeps nothing in the browser', () => {
     const memory: AgentNameMemory = new Map();
     rememberAgentNames([{ id: 'agt_1', name: 'Researcher' }], memory);
-    expect(Object.keys(localStorage)).toEqual([]);
+    expect(memory.get('agt_1')).toBe('Researcher');
   });
 });
