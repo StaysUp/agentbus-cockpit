@@ -293,6 +293,10 @@ describe('helpers', () => {
     expect(formatElapsed(-5)).toBe('0s');
     expect(formatElapsed(59_999)).toBe('59s');
     expect(formatElapsed(65_000)).toBe('1m 5s');
+    expect(formatElapsed(59 * 60_000 + 59_000)).toBe('59m 59s');
+    expect(formatElapsed(60 * 60_000)).toBe('1h 0m');
+    expect(formatElapsed(75 * 60_000)).toBe('1h 15m');
+    expect(formatElapsed(125 * 60_000)).toBe('2h 5m');
   });
   it('shortPath keeps a path outside the folder whole', () => {
     expect(shortPath('/private/tmp/x/a.py', '/tmp/x')).toBe('a.py');
