@@ -511,6 +511,20 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
       continue;
     }
 
+    // This renderer does not draw images. Keep "![alt](url)" as the agent
+    // wrote it; otherwise the "[" starts a link and a stray "!" is left in front.
+    if (c === '!' && s[i + 1] === '[' && links) {
+      const close = closeBracket(s, i + 1);
+      if (close > 0 && s[close + 1] === '(') {
+        const dest = linkDest(s, close + 1);
+        if (dest) {
+          text += s.slice(i, dest.end);
+          i = dest.end;
+          continue;
+        }
+      }
+    }
+
     if (c === '[' && links) {
       const close = closeBracket(s, i);
       if (close > 0 && s[close + 1] === '(') {
