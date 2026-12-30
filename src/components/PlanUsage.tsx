@@ -2,9 +2,9 @@ import React from 'react';
 import { PlanReading, RunnerInfo, SavedAgent, SubscriptionList, SubscriptionState } from '../types';
 
 // How much of an agent's own plan is left, as one quiet bar and one line.
-// The bar is the longest window (such as the week), with its words in the
-// bar's tooltip; the line is the shortest (such as "5h · 62% left
-// · 14:20"). With one window, only the bar shows. It comes from the
+// Both are of the window with the least left, the limit nearest to stopping
+// the agent (such as "5h · 62% left · 14:20"), and the tooltip has every
+// window. With one window, only the bar shows. It comes from the
 // subscription control keeps for the agent's harness (GET
 // /api/v0/subscriptions, usage), which the vendor reports on each model
 // reply: claude and codex do. An agent with no reading yet shows nothing.
@@ -130,6 +130,13 @@ export function shortLabel(p: PlanReading): string {
   return `${m}m`;
 }
 
+// tightest is the window the bar and its line show: the one with the least
+// left, the shorter of two with as much left. One whose use is not known
+// shows only when none is. The list is shortest first, never empty.
+function tightest(usage: PlanReading[]): PlanReading {
+  return usage.reduce((p, q) => ((percentLeft(q) ?? Infinity) < (percentLeft(p) ?? Infinity) ? q : p));
+}
+
 // shortLine is the line under the bar, short enough for one line:
 // "5h · 62% left · 14:20", the time being when it resets. The full words,
 // "as of" included, are its tooltip (planLine).
@@ -141,32 +148,27 @@ export function shortLine(p: PlanReading, now: Date): string {
 
 export const PlanUsage: React.FC<{ usage: PlanReading[] | undefined; now?: Date }> = ({ usage, now = new Date() }) => {
   if (!usage || usage.length === 0) return null;
-  const shortest = usage[0];
-  const longest = usage[usage.length - 1];
-  const left = percentLeft(longest);
-  const words = planLine(longest, now);
-  // The bar's colour is the tightest known limit as it stands now: red at 5%
-  // left or less in any window, yellow at 20% or less. A window whose use is
-  // not known (no number) does not count. A bar
-  // whose own window is not known shows no fill and says "unknown".
-  const known = usage.map(percentLeft).filter((n): n is number => n !== undefined);
-  const least = known.length > 0 ? Math.min(...known) : undefined;
-  const tone = least === undefined ? '' : least <= 5 ? ' out' : least <= 20 ? ' low' : '';
+  const shown = tightest(usage);
+  const left = percentLeft(shown);
+  const all = usage.map((p) => planLine(p, now)).join('\n');
+  // Red at 5% left or less, yellow at 20% or less. A bar with no known
+  // window shows no fill and says "unknown".
+  const tone = left === undefined ? ' unknown' : left <= 5 ? ' out' : left <= 20 ? ' low' : '';
   return (
     <>
       <span
-        className={`quota${left === undefined ? ' unknown' : tone}`}
+        className={`quota${tone}`}
         role="meter"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={left}
         aria-valuetext={left === undefined ? 'unknown' : undefined}
-        aria-label={words}
-        title={words}
+        aria-label={planLine(shown, now)}
+        title={all}
       >
         {left !== undefined && <i style={{ width: `${left}%` }} />}
       </span>
-      {usage.length > 1 && <span className="q-l plan-line" title={planLine(shortest, now)}>{shortLine(shortest, now)}</span>}
+      {usage.length > 1 && <span className="q-l plan-line" title={all}>{shortLine(shown, now)}</span>}
     </>
   );
 };

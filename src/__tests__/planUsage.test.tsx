@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // What is left of each agent's own plan, under its name in the Agents
 // column, from the subscription's usage (GET /api/v0/subscriptions): one
-// quiet bar for the longest window, its words in the bar's tooltip, and the
-// line "5h · 62% left · 14:20" for the shortest. Nothing
+// quiet bar and one line, "5h · 62% left · 14:20", both for the window with
+// the least left, and every window in the tooltip. Nothing
 // without a reading. A subscription agent's turn end reads it again.
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -192,21 +192,33 @@ const pinClock = () => {
 describe('the Agents column', () => {
   beforeEach(pinClock);
   afterEach(() => vi.useRealTimers());
-  it('shows the longest window on the bar, in its tooltip, and the shortest on the line', async () => {
-    const r = await render(
-      <AgentsColumn foot={{ nav: {} }} agents={[claude, codex]} subscriptions={subs([{ ...fiveHour, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 2 * 3600000)) }, { ...weekly, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 3 * 86400000)) }])} />
-    );
-    const row = rowOf(r.container, 'claude');
-    const bar = barOf(row);
-    expect(bar.getAttribute('aria-valuenow')).toBe('31');
-    expect((bar.querySelector('i') as HTMLElement).style.width).toBe('31%');
-    const day = new Date(now.getTime() + 3 * 86400000).toLocaleDateString([], { weekday: 'short' });
-    expect(bar.getAttribute('title')).toBe(`Weekly limit · 31% left · resets ${day} 10:00`);
-    expect(bar.getAttribute('aria-label')).toBe(bar.getAttribute('title'));
-    expect(row.querySelector('.plan-line')?.textContent).toMatch(/^5h · 62% left · (\w+ )?\d\d:\d\d$/);
-    const other = rowOf(r.container, 'codex');
-    expect(other.querySelector('.quota')).toBeNull();
-    expect(other.querySelector('.plan-line')).toBeNull();
+  it('shows the window with the least left on both the bar and the line, and every window in the tooltip', async () => {
+    const show = async (fiveHourUsed: number, weeklyUsed: number) => {
+      const r = await render(
+        <AgentsColumn foot={{ nav: {} }} agents={[claude, codex]} subscriptions={subs([{ ...fiveHour, used_percent: fiveHourUsed }, { ...weekly, used_percent: weeklyUsed }])} />
+      );
+      const row = rowOf(r.container, 'claude');
+      const other = rowOf(r.container, 'codex');
+      expect(other.querySelector('.quota')).toBeNull();
+      expect(other.querySelector('.plan-line')).toBeNull();
+      return { bar: barOf(row), line: row.querySelector('.plan-line')! };
+    };
+    const day = new Date(2026, 10, 20, 9, 0).toLocaleDateString([], { weekday: 'short' });
+    for (const [five, week, left, label, line] of [
+      [15, 5, '85', '5-hour limit · 85% left · resets 14:20', '5h · 85% left · 14:20'],
+      [38, 69, '31', `Weekly limit · 31% left · resets ${day} 09:00`, `7d · 31% left · ${day} 09:00`],
+      // As much left in both: the shorter one.
+      [40, 40, '60', '5-hour limit · 60% left · resets 14:20', '5h · 60% left · 14:20'],
+    ] as const) {
+      const shown = await show(five, week);
+      expect(shown.bar.getAttribute('aria-valuenow')).toBe(left);
+      expect((shown.bar.querySelector('i') as HTMLElement).style.width).toBe(`${left}%`);
+      expect(shown.bar.getAttribute('aria-label')).toBe(label);
+      expect(shown.line.textContent).toBe(line);
+      const all = `5-hour limit · ${100 - five}% left · resets 14:20\nWeekly limit · ${100 - week}% left · resets ${day} 09:00`;
+      expect(shown.bar.getAttribute('title')).toBe(all);
+      expect(shown.line.getAttribute('title')).toBe(all);
+    }
   });
   it("reads the bar and its tooltip from the current runners' lowest reading", async () => {
     const r = await render(
@@ -258,15 +270,16 @@ describe('the Agents column', () => {
     );
     expect(barOf(rowOf(r.container, 'claude'))).toBeNull();
   });
-  it('colours the bar by the known windows only', async () => {
+  it('shows and colours the bar by the known windows only', async () => {
     const low = { ...fiveHour, used_percent: 85, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 3600000)) };
     const unknown = { ...weekly, used_percent: undefined, read_at: iso(new Date()), resets_at: iso(new Date(Date.now() + 86400000)) } as unknown as PlanReading;
     const r = await render(
       <AgentsColumn foot={{ nav: {} }} agents={[claude]} subscriptions={subs([low, unknown])} />
     );
     const row = rowOf(r.container, 'claude');
-    // The weekly bar is unknown; the 5-hour line still says what it knows.
-    expect(barOf(row).classList.contains('unknown')).toBe(true);
+    // The week is unknown, so the bar and the line both show the 5 hours.
+    expect(barOf(row).className).toBe('quota low');
+    expect(barOf(row).getAttribute('aria-valuenow')).toBe('15');
     expect(row.querySelector('.plan-line')?.textContent).toMatch(/^5h · 15% left/);
   });
 });
