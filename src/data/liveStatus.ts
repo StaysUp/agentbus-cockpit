@@ -51,11 +51,12 @@ const ms = (iso: string): number => {
   return isNaN(t) ? 0 : t;
 };
 
-// "4s", "1m 5s". Whole seconds, rounded down, never negative.
+// "4s", "1m 5s", "1h 15m". Whole seconds, rounded down, never negative.
 export function formatElapsed(msValue: number): string {
   const s = Math.max(0, Math.floor(msValue / 1000));
   if (s < 60) return `${s}s`;
   const m = Math.floor(s / 60);
+  if (m >= 60) return `${Math.floor(m / 60)}h ${m % 60}m`;
   return `${m}m ${s % 60}s`;
 }
 
