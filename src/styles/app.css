@@ -1459,7 +1459,7 @@ button.row-name:focus-visible { outline: none; }
 .row-plan { display: block; min-width: 6rem; }
 .row-plan .plan-line { display: block; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-plan .quota { display: block; height: 0.25rem; border-radius: 0.125rem; background: var(--line2); margin: 0.5rem 0 0.25rem; overflow: hidden; width: 100%; }
-.row-plan .quota i { display: block; height: 100%; background: var(--ink3); border-radius: 0.125rem; }
+.row-plan .quota i { display: block; height: 100%; background: var(--ink3); border-radius: 0.125rem; transition: width .2s var(--ease); }
 .row-plan .quota.low { background: var(--amber-bg); }
 .row-plan .quota.low i { background: var(--amber); }
 .row-plan .quota.out { background: color-mix(in srgb, var(--bad) 25%, var(--panel)); }
