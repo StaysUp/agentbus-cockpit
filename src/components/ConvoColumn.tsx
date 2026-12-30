@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Again, SendFailure, sendFailure } from '../data/unsent';
 import { formatElapsed, liveStatus, LiveTurn, RUNNER_WAIT_MS, steadyNow } from '../data/liveStatus';
-import { harnessName, neverStarted, turnNotes } from '../data/turns';
+import { neverStarted, turnNotes } from '../data/turns';
 import { Answer, CockpitEvent, Level, placeOf, QueuedTurn, SavedAgent, SessionDetail, SessionEventsOptions, SessionPlace, ShellRun, Started, Turn, TurnOrigin } from '../types';
 import { useNow } from '../utils/useNow';
 import { composing } from '../utils/composing';
@@ -12,6 +12,7 @@ import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
 import { LiveLine } from './LiveLine';
 import { doingLook, kindOf, nodeTitle, sessionTitle, SHELL_HARNESS, TreeNode, turnsBelow } from '../data/tree';
 import { sessionAgent } from '../data/sessionAgent';
+import { agentDisplayName } from '../data/agentNames';
 import { MODE_WORD } from '../data/agentMode';
 import { bangLine, turnCommand } from '../data/commands';
 import { TitleEdit } from './TitleEdit';
@@ -231,7 +232,7 @@ export function turnAgentName(turn: Turn, agents?: SavedAgent[]): string {
   const id = turn.agentId ?? turn.agent;
   const saved = id ? agents?.find((a) => a.id === id) : undefined;
   if (saved) return saved.name;
-  return turn.agent ? harnessName(turn.agent) : '';
+  return id ? agentDisplayName(id, agents ?? [], turn.agent) : '';
 }
 
 // A turn header's agent and model, each said once. An agent's default name is
@@ -265,9 +266,9 @@ export function sessionWhere(place: SessionPlace, folder: string | undefined, ma
 }
 
 // The name of an agent an origin names: a saved agent's id, else a harness.
-export function agentNameOf(id: string | undefined, agents?: SavedAgent[]): string {
+export function agentNameOf(id: string | undefined, agents?: SavedAgent[], harness?: string): string {
   if (!id) return 'an agent';
-  return agents?.find((a) => a.id === id)?.name ?? harnessName(id);
+  return agentDisplayName(id, agents ?? [], harness);
 }
 
 // The agent a result is from: its saved name, else the name AgentBus wrote in
@@ -1935,7 +1936,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             ) : (
               <span className="c-agent" data-agent={headAgent} title={ownSaved && agentTip(ownSaved)}>
                 {agentStatus && ownSaved && agentStatus(ownSaved)}
-                <span className="c-agent-name">{agentNameOf(headAgent, agents)}</span>
+                <span className="c-agent-name">{agentNameOf(headAgent, agents, rowHarness)}</span>
               </span>
             )}
             {/* Where the session runs, as a fact: its folder, or the kind of
