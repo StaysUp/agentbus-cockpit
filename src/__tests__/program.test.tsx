@@ -61,6 +61,15 @@ describe('the program a line runs', () => {
     expect(programOf('make gate && cd /x').name).toBe('make');
     expect(programOf('cd /x').name).toBe('cd');
   });
+  it('joins backslash continuations before looking for the program', () => {
+    expect(programOf('cd /x && \\\n  make gate').name).toBe('make');
+    expect(programOf('cd /x \\\r\n  && CI=1 \\\r\n  npm test').name).toBe('npm');
+    expect(programOf('code\\\nrabbit review')).toEqual({ name: 'coderabbit', verb: 'reviewing' });
+    // A comment or a literal pair of backslashes does not continue the line.
+    expect(programOf('# the gate \\\nmake gate').name).toBe('make');
+    expect(programOf('DIR=foo\\\\\n  make gate').name).toBe('command');
+    expect(programOf('cd /x\nnpm test').name).toBe('cd');
+  });
   it('skips blank lines and comments before the command', () => {
     expect(programOf('# run the tests\nnpm test')).toEqual({ name: 'npm', verb: 'running' });
     expect(programOf('\n  \n\tnpm test').name).toBe('npm');
