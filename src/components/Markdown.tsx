@@ -1,5 +1,5 @@
-import React, { createContext, useContext } from 'react';
-import { CopyButton, TickIcon } from './Icons';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { COPIED_MS, CopyButton, TickIcon } from './Icons';
 
 // A small markdown renderer for an agent's reply in the chat. It reads the
 // common subset agents write: fenced code, inline code, GitHub tables, lists,
@@ -422,7 +422,10 @@ export function localPath(url: string): string | undefined {
   } catch {
     // Not percent-encoded as it should be: keep it as written.
   }
-  return p || undefined;
+  // A click copies this. A line break in it ("x%0A") would run a command when
+  // pasted in a terminal, and a format character (U+202E, U+200B) makes the
+  // path shown differ from the one pasted, so both are dropped.
+  return p.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '') || undefined;
 }
 
 // A local path as the chat shows it: relative to the session's
@@ -437,22 +440,42 @@ export function fileRef(path: string, base: FileBase): { rel: string; full: stri
   return { rel, full };
 }
 
-// A link to a local file: its words, then its path, quietly. It is not a
-// browser link; the full path shows on hover.
+// A link to a local file: its words, then its path. It is not a browser link:
+// the full path shows on hover, and a click copies it and says how that went.
 function FileLink({ path, label, children }: { path: string; label: string; children: React.ReactNode }) {
   const { rel, full } = fileRef(path, useContext(FileBaseContext));
   const said = unescapeParens(label.trim());
   const noPath = said === rel || said === full || said === '';
+  const [copy, setCopy] = useState<{ ok: boolean } | null>(null);
+  useEffect(() => {
+    if (!copy) return;
+    const t = setTimeout(() => setCopy(null), COPIED_MS);
+    return () => clearTimeout(t);
+  }, [copy]);
+  const onClick = async (e: React.MouseEvent) => {
+    // It does not also select the turn under it.
+    e.stopPropagation();
+    try {
+      // Throws too where the browser has no clipboard (plain http).
+      await navigator.clipboard.writeText(full);
+      setCopy({ ok: true });
+    } catch {
+      setCopy({ ok: false });
+    }
+  };
   return (
-    <span className="md-file" title={full}>
-      {noPath ? <code dir="ltr">{rel}</code> : children}
-      {!noPath && (
-        <>
-          {' '}
-          <code dir="ltr" className="md-file-path">{rel}</code>
-        </>
-      )}
-    </span>
+    <>
+      <button type="button" className="md-file lnk" title={full} onClick={onClick}>
+        {noPath ? <code dir="ltr">{rel}</code> : children}
+        {!noPath && (
+          <>
+            {' '}
+            <code dir="ltr" className="md-file-path">{rel}</code>
+          </>
+        )}
+      </button>
+      {copy && <span role="status" className={copy.ok ? 'dim' : 'bad'}> {copy.ok ? 'Copied' : 'Copy failed'}</span>}
+    </>
   );
 }
 

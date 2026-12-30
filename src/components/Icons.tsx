@@ -120,6 +120,9 @@ export const KeysNavIcon = KeyRound;
 export const PackagesNavIcon = Package;
 export const FeedbackNavIcon = MessageSquare;
 
+// How long a copy says "Copied", in place, wherever one is made.
+export const COPIED_MS = 1500;
+
 export const CopyButton: React.FC<{ text: string; label?: string; copiedLabel?: string }> = ({ text, label, copiedLabel }) => {
   const [copied, setCopied] = React.useState(false);
 
@@ -127,7 +130,7 @@ export const CopyButton: React.FC<{ text: string; label?: string; copiedLabel?: 
     e.stopPropagation();
     navigator.clipboard?.writeText(text);
     setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    setTimeout(() => setCopied(false), COPIED_MS);
   };
 
   return (
