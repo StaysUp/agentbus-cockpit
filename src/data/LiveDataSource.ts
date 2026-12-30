@@ -1276,7 +1276,7 @@ export class LiveDataSource implements DataSource {
                   if (typeof e.seq === 'number') c.after = e.seq;
                   delay = this.retryBaseMs;
                   resets = 0;
-                  onEvent(e);
+                  deliver(onEvent, e);
                 },
                 heard,
                 conn.signal
@@ -1327,6 +1327,34 @@ function quoted(v: string): string {
   return v.startsWith('"') || v.startsWith('W/') ? v : `"${v}"`;
 }
 
+// Hands one event to the screen's handler. A handler that throws is a bug of
+// the cockpit, not a malformed event or a broken stream: it is said as such,
+// and the stream goes on. The cursor is already past the event, so it would
+// be lost: the handler is handed an events.dropped in its place, which reads
+// again what the event would have changed (its session, or every one).
+export function deliver(onEvent: (e: CockpitEvent) => void, e: CockpitEvent): void {
+  try {
+    onEvent(e);
+  } catch (err) {
+    console.error(`Could not handle the ${e.kind} event ${e.id}; reading again what it changed:`, err);
+    if (e.kind === 'events.dropped') return;
+    const job = typeof e.job_session === 'string' && e.job_session ? e.job_session : undefined;
+    const session = job ?? e.session;
+    const gap: CockpitEvent = {
+      id: `${e.id}.unhandled`,
+      kind: 'events.dropped',
+      time: e.time,
+      session,
+      ...(session ? { sessions: [session] } : { all_sessions: true }),
+    };
+    try {
+      onEvent(gap);
+    } catch (again) {
+      console.error(`Could not read again what the ${e.kind} event ${e.id} changed:`, again);
+    }
+  }
+}
+
 // Reads a text/event-stream body and calls onEvent for each `data:` message.
 // onData, when given, is called for every chunk read, a ping included. An
 // abort of `stop` cancels the read, whatever the fetch does with its body.
@@ -1352,12 +1380,17 @@ async function readStream(
       const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
       if (line === '') {
         // A blank line ends one message.
+        // Only the parse is guarded here: an error of onEvent is its own
+        // (deliver), and is not called a malformed event.
         if (data.length > 0) {
+          let event: unknown;
           try {
-            onEvent(JSON.parse(data.join('\n')));
-          } catch {
-            console.error('Malformed event in stream');
+            event = JSON.parse(data.join('\n'));
+          } catch (err) {
+            event = err;
           }
+          if (typeof event === 'object' && event !== null && !(event instanceof Error)) onEvent(event as CockpitEvent);
+          else console.error('Malformed event in stream:', event);
         }
         data = [];
       } else if (line.startsWith('data:')) {
