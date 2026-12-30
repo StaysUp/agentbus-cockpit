@@ -250,7 +250,6 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
         small
         hideCleanSave
         saveClassName="rn-atonce-save"
-        resetClassName="rn-atonce-reset"
       />
       {!changed && r.capacity_set && (
         <Button kind="link" className="rn-atonce-default" disabled={busy} onClick={() => send(null)} title="Half its CPUs, 2 to 8">

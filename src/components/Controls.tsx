@@ -650,7 +650,6 @@ export const SaveReset: React.FC<{
   small?: boolean;
   hideCleanSave?: boolean;
   saveClassName?: string;
-  resetClassName?: string;
 }> = ({
   dirty,
   saving = false,
@@ -660,7 +659,6 @@ export const SaveReset: React.FC<{
   small,
   hideCleanSave = false,
   saveClassName,
-  resetClassName,
 }) => {
   if (!dirty && hideCleanSave) return null;
   return (
@@ -669,7 +667,7 @@ export const SaveReset: React.FC<{
         <Button
           kind="secondary"
           small={small}
-          className={`pg-reset${resetClassName ? ` ${resetClassName}` : ''}`}
+          className="pg-reset"
           disabled={saving}
           onClick={onReset}
         >
