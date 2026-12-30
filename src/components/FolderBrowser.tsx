@@ -139,7 +139,7 @@ export const FolderBrowser: React.FC<FolderBrowserProps> = ({ start, listFolder,
   // hidden path typed in the field still opens, and still lists.
   const visible = shown ? shown.folders.filter((f) => !f.startsWith('.')) : [];
   return (
-    <Dialog title="Choose a folder" onClose={onCancel} className="folder-dialog">
+    <Dialog title="Choose a folder" onClose={onCancel} busy={making} className="folder-dialog">
       <div className="fd-path" aria-label="Folder shown">
         {shown
           ? pathParts(shown.path, shown.home).map((p, i, all) => (
