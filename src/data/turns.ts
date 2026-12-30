@@ -1,4 +1,5 @@
-import { harnessName } from '../words';
+import { harnessName } from '../words'; 
+import { agentDisplayName } from './agentNames';
 // Call pairing within a turn, shared by the replay and live sources, and the
 // replay source's own grouping of a recorded file into turns and sessions.
 // The rules come from CLIENT_API.md, "Turns".
@@ -496,14 +497,14 @@ export { harnessName };
 // else its harness's), then the harness of its latest turn when that is
 // another one. The row names no turn in between, and names only the harness
 // of the latest turn, so a switch between two saved agents on one harness
-// shows the first alone. A saved agent since removed is named by its harness.
+// shows the first alone. A saved agent since removed keeps the name it had.
 // A session no run started is named after the client that sent it.
 export function sessionAgents(s: SessionSummary, saved: SavedAgent[] = []): string[] {
   const names: string[] = [];
   const first = s.first_agent || s.agent;
   if (first) {
     const a = s.first_agent_id ? saved.find((x) => x.id === s.first_agent_id) : undefined;
-    names.push(a ? a.name : harnessName(first));
+    names.push(a ? a.name : agentDisplayName(s.first_agent_id ?? first, saved, first));
   }
   if (s.agent && first && s.agent !== first) names.push(harnessName(s.agent));
   if (names.length === 0 && s.client) names.push(s.client.split('/')[0]);
