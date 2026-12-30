@@ -178,6 +178,85 @@ describe('the conversation repositions when the turn ends', () => {
   });
 });
 
+describe('a turn that starts by itself', () => {
+  const queued = [turn('T1', 1, { state: 'completed', reply: 'the answer' }), turn('T2', 2, { state: 'working', reply: undefined })];
+
+  it('leaves the person where they are when they had scrolled up to read', async () => {
+    fakeResizeObserver();
+    const r = await mount(session([turn('T1', 1, { state: 'working', reply: undefined })]));
+    const pos = stubScroll(r.msgs, 1000, 400, 600);
+
+    // They read something earlier; the queued message's turn starts meanwhile.
+    pretendScroll(r.msgs, 120);
+    await rerender(r, session(queued));
+    expect(pos.get()).toBe(120);
+  });
+
+  it('is followed when the person is at the end', async () => {
+    fakeResizeObserver();
+    const r = await mount(session([turn('T1', 1, { state: 'working', reply: undefined })]));
+    const pos = stubScroll(r.msgs, 1000, 400, 500);
+
+    await rerender(r, session(queued));
+    expect(pos.get()).toBe(600);
+  });
+
+  // The first turn has ended with its reply 400 down the content, and the view
+  // went to the reply's start; the queued turn is not yet seen to start.
+  // `push` adds content above the reply.
+  async function atTheReply() {
+    fakeResizeObserver();
+    const show = (turns: Turn[]) => (
+      <ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} live={LIVE} older onLoadOlder={async () => {}} />
+    );
+    const r = await render(show([turn('T1', 1, { state: 'working', reply: undefined })]));
+    const msgs = r.container.querySelector('#c-msgs') as HTMLElement;
+    const pos = stubScroll(msgs, 1000, 400, 600);
+    let above = 0;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const top = this === msgs ? 0 : above - pos.get() + (this.classList.contains('m-agent') ? 400 : 0);
+      return { top, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON() {} } as DOMRect;
+    });
+    const set = (turns: Turn[]) => act(async () => r.root.render(show(turns)));
+    await set([queued[0]]);
+    expect(pos.get()).toBe(392);
+    pretendScroll(msgs, 392);
+    return { msgs, pos, set, push: (by: number) => void (above += by) };
+  }
+
+  it('is followed when only the view itself went to the last reply', async () => {
+    const { pos, set } = await atTheReply();
+    await set(queued);
+    expect(pos.get()).toBe(600);
+  });
+
+  it('is followed when older turns came in above that reply', async () => {
+    const { msgs, pos, set, push } = await atTheReply();
+    const older = turn('T0', 0, { reply: 'before' });
+    push(50);
+    await set([older, queued[0]]);
+    expect(pos.get()).toBe(442);
+    pretendScroll(msgs, 442);
+    await set([older, ...queued]);
+    expect(pos.get()).toBe(600);
+  });
+
+  it('is followed when the browser kept that reply in place as text loaded above', async () => {
+    const { msgs, pos, set, push } = await atTheReply();
+    push(50);
+    pretendScroll(msgs, 442);
+    await set(queued);
+    expect(pos.get()).toBe(600);
+  });
+
+  it('leaves them where they are once they scroll from there', async () => {
+    const { msgs, pos, set } = await atTheReply();
+    pretendScroll(msgs, 450);
+    await set(queued);
+    expect(pos.get()).toBe(450);
+  });
+});
+
 describe('signals other than running state never move the view', () => {
   it('a stream reset mid-run is not read as a turn end', async () => {
     const { fireContent } = fakeResizeObserver();

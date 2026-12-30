@@ -1143,6 +1143,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // off; a scroll back to the end turns it on. The code's own scrolls to the
   // end land at the end, so they keep it on.
   const followRef = useRef(true);
+  // The turn whose reply the view itself brought to the top, and where in the
+  // view it put it, until the person scrolls away: that move is not theirs.
+  // Content that loads above moves the scroll and leaves the reply where it is.
+  const placedRef = useRef<{ turn: string; top: number } | null>(null);
   // Whether the newest message is out of view, so the jump-to-end button shows.
   const [awayFromEnd, setAwayFromEnd] = useState(false);
   const readEnd = () => {
@@ -1191,13 +1195,20 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
   // mid-animation would pin the view back to the bottom.
   const scrollReplyToTop = (turnId: string) => {
     const el = msgsRef.current;
+    const top = replyInView(turnId);
+    if (!el || top === null) return;
+    el.scrollTop = replyStartTop(el.scrollTop + top, el);
+    placedRef.current = { turn: turnId, top: replyInView(turnId) ?? top };
+  };
+  // How far below the view's top a turn's reply starts.
+  const replyInView = (turnId: string): number | null => {
+    const el = msgsRef.current;
     const turnEl = turnEls.current.get(turnId);
-    if (!el || !turnEl) return;
+    if (!el || !turnEl) return null;
     // The newest answer: a turn that answered more than once has earlier ones above it.
     const replies = turnEl.querySelectorAll<HTMLElement>('.m-agent');
     const reply = replies[replies.length - 1] ?? turnEl;
-    const replyTop = el.scrollTop + (reply.getBoundingClientRect().top - el.getBoundingClientRect().top);
-    el.scrollTop = replyStartTop(replyTop, el);
+    return reply.getBoundingClientRect().top - el.getBoundingClientRect().top;
   };
 
   // The session's older turns, read a page at a time as the person scrolls up.
@@ -1258,6 +1269,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     if (loadingOlderRef.current) noteAnchor();
     else if (older && el.clientHeight > 0 && el.scrollTop < OLDER_PX) loadOlder();
     followRef.current = followsEnd(el);
+    const placed = placedRef.current;
+    if (placed && Math.abs((replyInView(placed.turn) ?? Infinity) - placed.top) > 1) placedRef.current = null;
     setAwayFromEnd(!followRef.current);
     // The conversation never scrolls sideways: wide things scroll in their own
     // box. A browser can still shift it (a scrollIntoView, a text selection
@@ -1481,16 +1494,19 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.id]);
 
-  // A turn that starts (Send, a switch to a running session, Ask's Allow)
-  // follows its end. A turn that ends brings its reply's start to the top —
-  // but only if the person was still at the end; if they had scrolled up to
-  // read, they are left where they are. A layout effect, so it runs before the
-  // content observer's callback for the same frame.
+  // A turn that starts follows its end, and a turn that ends brings its reply's
+  // start to the top — but only if the person was still at the end; if they
+  // had scrolled up to read, they are left where they are: a queued message's
+  // turn starts by itself. Send and a switch to another session go to the end
+  // on their own (above). A layout effect, so it runs before the content
+  // observer's callback for the same frame.
   useLayoutEffect(() => {
     const prev = prevRunningRef.current;
     if (runningId && runningId !== prev) {
-      followRef.current = true;
-      scrollToEnd();
+      if (followRef.current || placedRef.current !== null) {
+        followRef.current = true;
+        scrollToEnd();
+      }
     } else if (!runningId && prev && followRef.current) {
       scrollReplyToTop(prev);
     }
