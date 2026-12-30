@@ -250,10 +250,16 @@ describe('logins in an agent’s own home', () => {
     expect(container.querySelector('.form-error')).toBeNull();
   });
 
-  it.each(['subscription', 'api'])('shows the runners error when another agent has a separate home (%s)', async (access) => {
-    const { container } = await openLogins('/agents#a2', undefined, [personal, { ...agent, access }]);
+  it.each<[boolean, Partial<SavedAgent>]>([
+    [true, {}],
+    [true, { login: 'home' }],
+    [false, { login: 'machine' }],
+    [false, { access: 'api' }],
+    [false, { access: 'api', login: 'none' }],
+  ])('shows the runners error (%s) when another agent, whose login the machines report, is %j', async (shown, other) => {
+    const { container } = await openLogins('/agents#a2', undefined, [personal, { ...agent, ...other }]);
     expect(container.querySelector('.info-panel')?.textContent).toContain(personal.name);
-    expect(container.querySelector('.form-error')?.textContent).toBe(unavailable);
+    expect(container.querySelector('.form-error')?.textContent).toBe(shown ? unavailable : undefined);
   });
 
   it.each(pages)('uses the agent id for copying when its name is unavailable on %s', async (path) => {

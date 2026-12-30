@@ -51,7 +51,7 @@ import { versionLabel } from './utils/format';
 import { QueueSource } from './data/jobs';
 import { listsOf, useListFeed, useListRead, READ_TRIES } from './data/listEvents';
 import { machineName, manyMachines } from './data/machines';
-import { agentHome } from './data/agentHome';
+import { loginOfAgent } from './data/agentHome';
 import { useQueue } from './data/useJobs';
 import { addRun } from './data/shell';
 import { sessionAgent } from './data/sessionAgent';
@@ -1410,7 +1410,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     [dataSource]
   );
   // The runners, with the machines that wait to join.
-  const watchHomes = page === 'agents' && savedAgents?.some((a) => agentHome(a) === 'agent');
+  const watchHomes = page === 'agents' && savedAgents?.some((a) => loginOfAgent(a) === 'home');
   const runners = useRunners(loadRunners, feed, page === 'machines', watchHomes);
   const nameOfMachine = useCallback((id: string) => machineName(id, runners.runners), [runners.runners]);
   // Not before the list is read, or failed to be: a map with one machine names none.
