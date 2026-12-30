@@ -8,7 +8,7 @@ const FIRST = 'claude';
 // The agent packages the New agent form offers (DESIGN_packages 6.3), read once load
 // is there. Picking one reads the whole package and hands it to the form, which
 // fills itself from it; the person can still change every field. start: whether the
-// first one is picked as the list comes.
+// first one is picked as the list comes, unless the person picked before it came.
 export function usePackages(
   load: (() => Promise<PackageSummary[]>) | undefined,
   read: ((name: string) => Promise<AgentPackage>) | undefined,
@@ -26,12 +26,13 @@ export function usePackages(
 
   useEffect(() => {
     let active = true;
+    const before = seq.current;
     load?.().then(
       (l) => {
         if (!active) return;
         setList(l);
         const first = l.find((p) => p.package === FIRST) ?? l[0];
-        if (start && first) pick(first.package);
+        if (start && first && seq.current === before) pick(first.package);
       },
       (err: Error) => {
         if (!active) return;

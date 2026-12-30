@@ -274,6 +274,20 @@ describe('the fields of a new agent', () => {
     expect(posts(calls)[0].body).toEqual({ from: { package: 'claude' } });
   });
 
+  it('an access put back to the package’s own is not kept over the next package’s', async () => {
+    const routed = whole('routed', { title: 'Routed', spec: { access: 'openrouter', harness: 'claude', mode: 'direct', name: 'Routed', model: 'x/routed' } });
+    const { src, calls } = live((call) => {
+      if (call === 'GET /packages') return Response.json({ packages: [...LIST_REPLY.packages, lister('routed', 'Routed', 'Uses OpenRouter.', 1, {})] });
+      return call === 'GET /packages/agent/routed' ? Response.json(routed) : undefined;
+    });
+    await dialog(src);
+    await click(q('[data-access="openrouter"]'));
+    await click(q('[data-access="subscription"]'));
+    await choose(document, 'package', 'routed');
+    await submit();
+    expect(posts(calls)[0].body).toEqual({ from: { package: 'routed' } });
+  });
+
   it('the description is held to 16384 bytes, not characters, and says what is left only when it is close', async () => {
     const { src, calls } = live();
     await dialog(src);
@@ -414,6 +428,24 @@ describe('a package file', () => {
     expect(posts(calls)[0].body).toEqual({ file: `${FILE}#`, with: { model: 'opus' } });
   });
 
+  it('drops what was typed for an input it no longer has, also when the input comes back', async () => {
+    let now = mine();
+    const { src, calls } = live((call) => (call === 'POST /packages/check' ? Response.json({ valid: true, package: now }) : undefined));
+    await dialog(src);
+    await choose(document, 'package', 'file:');
+    await type('file', FILE);
+    await submit();
+    await type('input-model', 'opus');
+    now = mine({ inputs: { type: 'object', properties: { tone: WRITER_INPUTS.properties.tone } } });
+    await type('file', `${FILE}#`);
+    await submit();
+    now = mine();
+    await type('file', `${FILE}##`);
+    await submit();
+    await submit();
+    expect(posts(calls)[0].body).toEqual({ file: `${FILE}##` });
+  });
+
   it('and back to a listed package sends no file', async () => {
     const { src, calls } = answers({ valid: true, package: mine() });
     await dialog(src);
@@ -441,6 +473,18 @@ describe('a package on its way', () => {
     };
     return { ...l, answer };
   };
+
+  it('does not take the place of a file picked before the list came', async () => {
+    let list: (r: Response) => void = () => undefined;
+    const { src, calls } = live((call) => (call === 'GET /packages' ? new Promise<Response>((go) => (list = go)) : undefined));
+    await dialog(src);
+    await choose(document, 'package', 'file:');
+    await type('file', 'package: mine');
+    await act(async () => list(Response.json(LIST_REPLY)));
+    await flushTurns(4);
+    expect(inputValue('file')).toBe('package: mine');
+    expect(calls.some((c) => c.url === '/api/v0/packages/agent/claude')).toBe(false);
+  });
 
   it('holds Create until it is read, and never sends the one before', async () => {
     const { src, calls, answer } = held();

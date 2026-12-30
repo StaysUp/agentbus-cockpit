@@ -235,11 +235,13 @@ function moved(cur: FormState, was: AgentPackage | null, p: AgentPackage | null,
   const accessesAt = (harness: string) => accessesOf(hs.find((x) => x.name === harness));
   const oldModel = cur.access === old.access ? old.model : startModel(accessesAt(cur.harness).find((x) => x.kind === cur.access));
   const set = {
+    // A saved agent's access is its own, also where it is the harness's first.
+    access: !!cur.set.access && (!was || cur.access !== old.access),
     model: !!cur.set.model && cur.model !== oldModel,
     description: !!cur.set.description && cur.description !== old.description,
   };
   const find = (kind?: string) => accessesAt(own.harness).find((x) => x.kind === kind && !x.disabled);
-  const picked = find(to.access) ?? (cur.set.access ? find(cur.access) : undefined);
+  const picked = find(to.access) ?? (set.access ? find(cur.access) : undefined);
   const access = picked?.kind ?? own.access;
   const acc = picked ?? find(access);
   const same = cur.harness === own.harness && cur.access === access;
@@ -257,9 +259,13 @@ function moved(cur: FormState, was: AgentPackage | null, p: AgentPackage | null,
   };
 }
 
-// What of typed a package still takes: all but a value its input's list no longer has.
+// What of typed a package still takes: not a value whose input is gone, or whose
+// input's list no longer has it.
 const stillTaken = (p: AgentPackage, typed: Typed): Typed =>
-  Object.fromEntries(Object.entries(typed).filter(([k, v]) => p.inputs?.properties?.[k]?.enum?.includes(String(v)) ?? true));
+  Object.fromEntries(Object.entries(typed).filter(([k, v]) => {
+    const input = p.inputs?.properties?.[k];
+    return !!input && (input.enum?.includes(String(v)) ?? true);
+  }));
 
 // The package choice for a file of one's own. No package's name has a colon.
 const FILE = "file:";
