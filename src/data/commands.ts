@@ -4,6 +4,7 @@ import { Turn } from '../types';
 import { turnAtWork } from './turnState';
 import { STATE } from '../words';
 import { clip } from '../utils/format';
+import { RUNS_NOTHING } from './program';
 
 export interface CommandView {
   id: string;
@@ -25,9 +26,16 @@ export function commandEnded(c: Pick<CommandView, 'state'>): boolean {
 // A command line on one line, cut to max characters, for a label; the whole
 // line goes on hover.
 export function shortLine(line: string, max = 72): string {
-  const first = line.split('\n')[0];
-  const cut = first.length > max ? `${clip(first, max - 1).trimEnd()}…` : first;
-  return cut !== line && !cut.endsWith('…') ? `${cut} …` : cut;
+  const lines = line.split(/\r?\n/);
+  const cmdIdx = lines.findIndex((l) => !RUNS_NOTHING.test(l));
+  const firstIdx = cmdIdx >= 0 ? cmdIdx : lines.findIndex((l) => l.trim() !== '');
+  if (firstIdx < 0) return '';
+  const first = firstIdx > 0 ? lines[firstIdx].trimStart() : lines[firstIdx];
+  const hasMore = lines.slice(firstIdx + 1).some((l) => l.trim() !== '');
+  if (first.length > max) return `${clip(first, max - 1).trimEnd()}…`;
+  if (!hasMore) return first;
+  if (first.length + 2 <= max) return `${first} …`;
+  return `${clip(first, Math.max(0, max - 1)).trimEnd()}…`;
 }
 
 // A turn of the shell agent (a person's "!" line, run as a turn of the

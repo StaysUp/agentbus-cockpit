@@ -148,3 +148,39 @@ describe('Waiting on: what a session waits for, above the message box', () => {
     expect(r.container.querySelector('.waiting-on')).toBeNull();
   });
 });
+
+describe('shortLine', () => {
+  it('keeps single-line commands and truncates long lines with an ellipsis', () => {
+    expect(shortLine('npm test')).toBe('npm test');
+    expect(shortLine('a'.repeat(80), 72)).toBe(`${'a'.repeat(71)}…`);
+    expect(shortLine('echo one\necho two')).toBe('echo one …');
+  });
+
+  it('skips leading blank lines and returns empty for whitespace-only input', () => {
+    expect(shortLine('\nnpm test')).toBe('npm test');
+    expect(shortLine('   \n  \n  npm test\necho ok')).toBe('npm test …');
+    expect(shortLine('   \n  ')).toBe('');
+  });
+
+  it('drops trailing blank lines and strips CR from CRLF line endings', () => {
+    expect(shortLine('npm test\n')).toBe('npm test');
+    expect(shortLine('npm test\r\n\r\n')).toBe('npm test');
+    expect(shortLine('echo hi\r\necho bye')).toBe('echo hi …');
+  });
+
+  it('respects max when appending the continuation marker on multiline commands', () => {
+    expect(shortLine(`${'a'.repeat(72)}\necho hi`, 72)).toBe(`${'a'.repeat(71)}…`);
+    expect(shortLine(`${'a'.repeat(71)}\necho hi`, 72)).toBe(`${'a'.repeat(71)}…`);
+    expect(shortLine(`${'a'.repeat(70)}\necho hi`, 72)).toBe(`${'a'.repeat(70)} …`);
+  });
+
+  it('skips leading comment lines to match programOf, falling back for comment-only input', () => {
+    expect(shortLine('# build it\nnpm test')).toBe('npm test');
+    expect(shortLine('# build it\nnpm test\necho ok')).toBe('npm test …');
+    expect(shortLine('#!/bin/sh\n\n  # what changed\n  npm test\r\n')).toBe('npm test');
+    expect(shortLine('npm test # inline comment\nmake gate')).toBe('npm test # inline comment …');
+    expect(shortLine('"#tool" --x')).toBe('"#tool" --x');
+    expect(shortLine('# only a comment')).toBe('# only a comment');
+    expect(shortLine('\n  # only a comment\n# second')).toBe('# only a comment …');
+  });
+});

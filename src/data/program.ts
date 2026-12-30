@@ -20,7 +20,7 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const LEADING_CD = /^\s*cd(?:\s+(?:"[^"]*"|'[^']*'|[^\s;&]+))?\s*(?:&&|;)\s*/;
 
 // A line that runs nothing: blank, or only a comment.
-const RUNS_NOTHING = /^\s*(?:#|$)/;
+export const RUNS_NOTHING = /^\s*(?:#|$)/;
 
 const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-P', '-a', '--unset', '--chdir', '--argv0']);
 const SHORT_VALUE_FLAGS = new Set(['u', 'C', 'P', 'a']);
