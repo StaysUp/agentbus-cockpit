@@ -99,9 +99,13 @@ export function turnCost(events: CockpitEvent[]): { usd: number | null; complete
 // sum: a row whose total is null after an unpriced call has cost_complete
 // false, and stays incomplete when a priced call follows. Only a row that says
 // nothing about completeness (undefined) counts as complete so far.
+// Unknown usage (null) stays unknown until a call carries usage.
 export function addCost(session: SessionSummary, usd: number | undefined, complete: boolean, used?: Usage | null): SessionSummary {
-  const usage = { ...session.usage };
-  addUsage(usage, used);
+  let usage = session.usage;
+  if (used) {
+    usage = usage ? { ...usage } : createEmptyUsage();
+    addUsage(usage, used);
+  }
   const wasComplete = session.cost_complete !== false;
   return {
     ...session,

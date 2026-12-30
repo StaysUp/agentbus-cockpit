@@ -7,7 +7,7 @@ import { ReplayDataSource } from '../data/ReplayDataSource';
 import { applyList, countedIn, isNewerList } from '../data/sessionList';
 import { addStreamedCost, buildTurns, summarizeSession } from '../data/turns';
 import { CockpitEvent, DataSource, SessionList, SessionSummary } from '../types';
-import { COST_INCOMPLETE_TITLE, formatCost } from '../utils/format';
+import { COST_INCOMPLETE_TITLE, formatCost, formatTokens } from '../utils/format';
 import { click, ev, flush, jsonl, render, openSession, shownSession } from './helpers';
 
 function row(fields: Partial<SessionSummary> = {}): SessionSummary {
@@ -224,6 +224,39 @@ describe('list against stream ordering (by store and seq)', () => {
     const out = applyList({ store: 'st', seq: 10, sessions: [row({ cost_usd: 0.3, cost_complete: true })] }, buffer);
     expect(out.sessions[0].cost_usd).toBeCloseTo(0.35);
     expect(out.buffer.map((c) => c.id)).toEqual(['e2', 'e3']);
+  });
+});
+
+describe('streamed session usage', () => {
+  const used = { input_tokens: 10, output_tokens: 5, cache_read_tokens: 3, cache_write_tokens: 2 };
+  const reply = (fields: Partial<CockpitEvent> = {}) => ev({ kind: 'model.responded', session: 's1', ...fields });
+
+  it('counts the first reported tokens, including the cache, when the list has no usage yet', () => {
+    const s = addStreamedCost(row({ usage: null }), reply({ usage: used, cost_usd: 0.01, cost_complete: true }));
+    expect(s.usage).toEqual(used);
+    expect(s.cost_usd).toBeCloseTo(0.01);
+  });
+
+  it('distinguishes missing usage from a reported zero', () => {
+    const missing = addStreamedCost(row({ usage: null }), reply());
+    expect(missing.usage).toBeNull();
+    expect(formatTokens(missing.usage)).toBe('—');
+    const zero = { input_tokens: 0, output_tokens: 0 };
+    const known = addStreamedCost(missing, reply({ usage: zero }));
+    expect(known.usage).toMatchObject(zero);
+    expect(formatTokens(addStreamedCost(known, reply()).usage)).toBe('0');
+  });
+
+  it('counts buffered usage once as the session list catches up', () => {
+    const buffer = [
+      { id: 'e1', session: 's1', seq: 11, complete: false },
+      { id: 'e2', session: 's1', seq: 12, complete: false, usage: used },
+      { id: 'e3', session: 's1', seq: 13, complete: false, usage: used },
+    ];
+    const early = applyList({ store: 'st', seq: 10, sessions: [row({ usage: null })] }, buffer);
+    const later = applyList({ store: 'st', seq: 12, sessions: [row({ usage: used })] }, early.buffer);
+    expect(early.sessions[0].usage).toEqual({ input_tokens: 20, output_tokens: 10, cache_read_tokens: 6, cache_write_tokens: 4 });
+    expect(later.sessions[0].usage).toEqual(early.sessions[0].usage);
   });
 });
 
