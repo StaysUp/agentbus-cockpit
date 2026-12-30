@@ -55,6 +55,7 @@ const SESSION_KINDS = new Set([
   'session.registered',
   'session.created',
   'session.renamed',
+  'session.archived',
   'run.started',
   'run.ended',
   'events.dropped',
@@ -429,6 +430,7 @@ export function summarizeSession(
   // The origin of the session's first turn.started, as GET /api/v0/sessions
   // reads it: kind asked marks a session an agent asked for (ask_agent).
   const origin = turnOrigin(events.find((e) => e.kind === 'turn.started')?.origin);
+  const archived = events.filter((e) => e.kind === 'session.archived').at(-1)?.archived === true;
 
   return {
     id: sessionId,
@@ -444,6 +446,7 @@ export function summarizeSession(
     started: first?.time ?? '',
     last: last?.time ?? '',
     open: holds.size > 0,
+    ...(archived ? { archived } : {}),
     turns: turns.length,
     usage,
     cost_usd: cost.usd,
