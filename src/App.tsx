@@ -2161,6 +2161,27 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // Puts an offered text back in its box: its session's, or its new session,
   // opened again. Only in an empty box, so two texts never become one.
   const [offerSays, setOfferSays] = useState<string | null>(null);
+  const startedDrafts = new Set(Object.values(pendingAlias));
+  const refusedDrafts = [...draftsMade.current].flatMap(([k, made]) =>
+    startedDrafts.has(k) || (draft && draftKey(draft.id) === k)
+      ? []
+      : (pendingBySession[k] ?? [])
+          .filter((p) => p.state === 'failed' && !p.turn)
+          .map((p) => ({
+            id: p.key,
+            text: p.prompt,
+            title: 'a new session',
+            setup: { draft: made.uid, req: made.req, title: made.title, workspace: made.workspace },
+            ...(p.failure?.sameKey ? { sent: { agent: p.agent, maybe: p.failure.maybe } } : {}),
+            why: p.error,
+            draftKey: k,
+          }))
+  );
+  const letGo = (u: UnsentText) => {
+    const refused = refusedDrafts.find((x) => x.id === u.id);
+    if (!refused) return onLetGo?.(u);
+    setPendingBySession((m) => ({ ...m, [refused.draftKey]: (m[refused.draftKey] ?? []).filter((p) => p.key !== u.id) }));
+  };
   const putBack = (u: UnsentText) => {
     const k = u.session ?? (draft && !draft.session && draft.uid === u.setup?.draft ? draftKey(draft.id) : draftKey(draftSeq.current + 1));
     if ([k, draft && draftKey(draft.id)].some((b) => b && boxes.get(b)?.trim())) {
@@ -2168,7 +2189,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       return;
     }
     setOfferSays(null);
-    onLetGo?.(u);
+    letGo(u);
     if (u.sent) again.set(k, againOf(u));
     boxes.set(k, u.text);
     // The box on screen takes it from here; one that opens now reads it above.
@@ -2189,12 +2210,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     }
     columns.forward('convo');
   };
-  const offers = offered && offered.length > 0 && (
+  const offeredNow: (UnsentText & { why?: string })[] = [...(offered ?? []), ...refusedDrafts];
+  const offers = offeredNow.length > 0 && (
     <section className="unsent-offer" aria-label="Not sent">
       <UnsentCards
-        list={offered.map((u) => ({ ...u, title: (u.session && titleOf(u.session)) || u.title }))}
+        list={offeredNow.map((u) => ({ ...u, title: (u.session && titleOf(u.session)) || u.title }))}
+        detail={(u) => u.why}
         onPutBack={putBack}
-        onDismiss={onLetGo}
+        onDismiss={letGo}
       />
       {offerSays && <Notice kind="error">{offerSays}</Notice>}
     </section>
