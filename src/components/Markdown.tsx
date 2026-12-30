@@ -20,11 +20,66 @@ type Block =
 type Align = 'left' | 'center' | 'right' | undefined;
 
 const FENCE = /^([ \t]*)(`{3,}|~{3,})(?=[^`]*$)[ \t]*([^\s`]*)/;
-const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const QUOTE = /^ {0,3}> ?(.*)$/;
 const ITEM = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+(.*))?$/;
-const DELIM = /^ *\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/;
+
+// Some lines are read by hand rather than by one regular expression: an
+// agent's reply is text from outside, and the patterns that described them
+// (runs of spaces on both sides of an optional part) took time that grew with
+// the square of a long line of spaces. Each of these reads a line once.
+
+const blankChar = (c: string | undefined) => c === ' ' || c === '\t';
+
+// An ATX heading: up to three spaces, one to six #, then nothing or a space
+// or tab and its text, without a closing run of # after a space or tab. Its
+// level and text, or null for a line that is no heading.
+export function headingOf(line: string): { level: number; text: string } | null {
+  let i = 0;
+  while (i < 3 && line[i] === ' ') i++;
+  let h = i;
+  while (h < line.length && h - i < 7 && line[h] === '#') h++;
+  const level = h - i;
+  if (level < 1 || level > 6) return null;
+  if (h === line.length) return { level, text: '' };
+  if (!blankChar(line[h])) return null;
+  // A heading is one line: a line separator ends none.
+  if (/[\r\n\u2028\u2029]/.test(line)) return null;
+  let start = h;
+  while (blankChar(line[start])) start++;
+  let end = line.length;
+  while (end > start && blankChar(line[end - 1])) end--;
+  // A closing run of # counts when a space or tab comes before it.
+  let hashes = end;
+  while (hashes > start && line[hashes - 1] === '#') hashes--;
+  if (hashes < end && hashes > start && blankChar(line[hashes - 1])) {
+    end = hashes;
+    while (end > start && blankChar(line[end - 1])) end--;
+  }
+  return { level, text: line.slice(start, end) };
+}
+
+// A table's delimiter row: cells of dashes, each with an optional colon at
+// either end, between pipes; the outer pipes are optional.
+export function isDelimRow(line: string): boolean {
+  const [a, b] = spaced(line, 0, line.length);
+  const from = line[a] === '|' ? a + 1 : a;
+  const to = b > from && line[b - 1] === '|' ? b - 1 : b;
+  return line
+    .slice(from, to)
+    .split('|')
+    .every((cell) => {
+      const [x, y] = spaced(cell, 0, cell.length);
+      return /^:?-+:?$/.test(cell.slice(x, y));
+    });
+}
+
+// The bounds of s[a, b) without its spaces at either end.
+function spaced(s: string, a: number, b: number): [number, number] {
+  while (a < b && s[a] === ' ') a++;
+  while (b > a && s[b - 1] === ' ') b--;
+  return [a, b];
+}
 
 const blank = (s: string) => s.trim() === '';
 
@@ -79,7 +134,7 @@ function cells(line: string): string[] {
 function tableStarts(lines: string[], i: number): boolean {
   const head = lines[i];
   const delim = lines[i + 1];
-  if (delim === undefined || !head.includes('|') || !delim.includes('|') || !DELIM.test(delim)) return false;
+  if (delim === undefined || !head.includes('|') || !delim.includes('|') || !isDelimRow(delim)) return false;
   return cells(head).length === cells(delim).length;
 }
 
@@ -92,7 +147,7 @@ function itemInterrupts(l: string): boolean {
 
 // A new block can end a paragraph or a table, even when it contains a pipe.
 function startsBlock(l: string): boolean {
-  return FENCE.test(l) || HEADING.test(l) || RULE.test(l) || QUOTE.test(l) || itemInterrupts(l);
+  return FENCE.test(l) || headingOf(l) !== null || RULE.test(l) || QUOTE.test(l) || itemInterrupts(l);
 }
 
 // Any list item ends a table, whatever its number: step 2 may follow one. A
@@ -141,9 +196,9 @@ function parseBlocks(src: string, depth = 0): Block[] {
       continue;
     }
 
-    const h = line.match(HEADING);
+    const h = headingOf(line);
     if (h) {
-      out.push({ t: 'h', level: h[1].length, text: h[2] ?? '' });
+      out.push({ t: 'h', level: h.level, text: h.text });
       i++;
       continue;
     }
@@ -381,21 +436,26 @@ const BARE_URL = /^https?:\/\/[^\s<>]+/i;
 // Punctuation a bare url does not end with: Latin, Ethiopic, Arabic and Urdu,
 // Devanagari, and Chinese and Japanese. Inside a url it stays, as in the
 // address of a page named "モーニング娘。の楽曲一覧".
-const URL_TAIL =
-  /[.,;:!?'"*_~\u2026\u1361-\u1368\u060c\u061b\u061f\u06d4\u0964\u0965\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]+$/u;
+const URL_TAIL = /[.,;:!?'"*_~\u2026\u1361-\u1368\u060c\u061b\u061f\u06d4\u0964\u0965\u3001\u3002\uff01\uff0c\uff1a\uff1b\uff1f]/u;
 
 // A bare url stops before trailing punctuation, an ellipsis, and a ")", "）" or
-// "]" it did not open.
-function trimUrl(u: string): string {
-  const count = (s: string, c: string) => s.split(c).length - 1;
-  let url = u;
+// "]" it did not open. It is read from the end once, with each pair counted
+// once: a url that ends in a long run of them takes no longer than its length.
+export function trimUrl(u: string): string {
+  const count = (c: string) => u.split(c).length - 1;
+  const open: Record<string, number> = { ')': count('('), '）': count('（'), ']': count('[') };
+  const close: Record<string, number> = { ')': count(')'), '）': count('）'), ']': count(']') };
+  let end = u.length;
   for (;;) {
-    const before = url;
-    url = url.replace(URL_TAIL, '');
-    if (url.endsWith(')') && count(url, '(') < count(url, ')')) url = url.slice(0, -1);
-    if (url.endsWith('）') && count(url, '（') < count(url, '）')) url = url.slice(0, -1);
-    if (url.endsWith(']') && count(url, '[') < count(url, ']')) url = url.slice(0, -1);
-    if (url === before) return url;
+    const before = end;
+    while (end > 0 && URL_TAIL.test(u[end - 1])) end--;
+    for (const c of [')', '）', ']']) {
+      if (end > 0 && u[end - 1] === c && open[c] < close[c]) {
+        close[c]--;
+        end--;
+      }
+    }
+    if (end === before) return u.slice(0, end);
   }
 }
 
