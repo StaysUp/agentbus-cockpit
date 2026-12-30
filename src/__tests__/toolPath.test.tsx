@@ -36,10 +36,18 @@ describe('toolInputSummary', () => {
       '…/63d2ec21-7c6e-4476-86d0-83fe1e490ac8/scratchpad/recordings/work/calc.go (edit)'
     );
   });
-  it('a command keeps its start, as before', () => {
+  it('a command that is cut keeps its start and ends in "…", within the limit', () => {
     const cmd = `cd ${DIR} && go test ./...`;
-    expect(toolInputSummary({ command: cmd }, 80)).toBe(cmd.slice(0, 80));
-    expect(toolInputSummary('x'.repeat(100), 80)).toBe('x'.repeat(80));
+    expect(toolInputSummary({ command: cmd }, 80)).toBe(`${cmd.slice(0, 79)}…`);
+    expect(toolInputSummary('x'.repeat(81), 80)).toBe(`${'x'.repeat(79)}…`);
+    expect(toolInputSummary({ pattern: 'x'.repeat(100) }, 80)).toBe(`{"pattern":"${'x'.repeat(67)}…`);
+  });
+  it('a command that fits, to the last character, has no "…"', () => {
+    expect(toolInputSummary({ command: 'go test ./...' }, 80)).toBe('go test ./...');
+    expect(toolInputSummary({ command: 'x'.repeat(80) }, 80)).toBe('x'.repeat(80));
+  });
+  it('a command stays within a very small limit', () => {
+    expect([0, 1, 2].map((max) => toolInputSummary({ command: 'ls -la' }, max))).toEqual(['', '…', 'l…']);
   });
   it('with no limit, nothing is cut', () => {
     expect(toolInputSummary({ file_path: `${DIR}/calc.go` })).toBe(`${DIR}/calc.go `);
@@ -65,6 +73,31 @@ describe('the Events list', () => {
     await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent!.startsWith('Events')));
     const row = Array.from(r.container.querySelectorAll('#d-body td.sm')).find((td) => td.textContent!.startsWith('Write'))!;
     expect(row.textContent).toContain('calc_test.go');
+    r.unmount();
+  });
+  it('a long command and a long output end in "…"; short ones do not', async () => {
+    const cmd = `cd ${DIR} && go test ./...`;
+    const src = new ReplayDataSource(
+      jsonl([
+        ev({ kind: 'turn.started', session: 's1', exchange: 'x1', text: 'run the tests' }),
+        ev({ kind: 'tool.requested', session: 's1', exchange: 'x1', tool_id: 't1', tool_name: 'Bash', tool_input: { command: cmd } }),
+        ev({ kind: 'tool.completed', session: 's1', exchange: 'x1', tool_id: 't1', tool_name: 'Bash', tool_output: 'z'.repeat(81) }),
+        ev({ kind: 'tool.requested', session: 's1', exchange: 'x1', tool_id: 't2', tool_name: 'Bash', tool_input: { command: 'ls' } }),
+        ev({ kind: 'tool.completed', session: 's1', exchange: 'x1', tool_id: 't2', tool_name: 'Bash', tool_output: 'y'.repeat(80) }),
+      ])
+    );
+    const turn = (await openSession(src, 's1'))!.turnsList[0];
+    const Harness = () => {
+      const [sel, setSel] = useSelection(null);
+      return <RightPanel turn={turn} totalTurns={1} selection={sel} onSelectEvent={setSel} />;
+    };
+    const r = await render(<Harness />);
+    await click(Array.from(r.container.querySelectorAll('#d-tabs .tab')).find((b) => b.textContent!.startsWith('Events')));
+    const cells = Array.from(r.container.querySelectorAll('#d-body td.sm')).map((td) => td.textContent!);
+    expect(cells).toContain(`Bash ${cmd.slice(0, 79)}…`);
+    expect(cells).toContain(`ok · ${'z'.repeat(79)}…`);
+    expect(cells).toContain('Bash ls');
+    expect(cells).toContain(`ok · ${'y'.repeat(80)}`);
     r.unmount();
   });
 });

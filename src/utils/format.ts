@@ -116,10 +116,11 @@ export function formatDuration(ms?: number): string {
 
 // A tool call's input in one line of at most max characters. A path is cut
 // from its front, at a folder where it can be, so its file name stays; any
-// other input keeps its start. An edit is one that carries new_string, even
-// an empty one: an edit that deletes text replaces it with "".
+// other input keeps its start. Either way a "…" marks the cut. An edit is one
+// that carries new_string, even an empty one: an edit that deletes text
+// replaces it with "".
 export function toolInputSummary(input: unknown, max?: number): string {
-  const cut = (s: string) => (max === undefined ? s : clip(s, max));
+  const cut = (s: string) => (max === undefined ? s : clipLine(s, max));
   if (!input) return '';
   if (typeof input === 'string') return cut(input);
   if (typeof input === 'object' && input !== null) {
@@ -172,6 +173,12 @@ export function versionLabel(v: VersionInfo): string {
 export function clip(s: string, n: number): string {
   const code = s.charCodeAt(n - 1);
   return n > 0 && n < s.length && code >= 0xd800 && code <= 0xdbff ? s.slice(0, n - 1) : s.slice(0, n);
+}
+
+// s in at most max characters: its start, then "…" when it was cut.
+export function clipLine(s: string, max: number): string {
+  if (max <= 0) return '';
+  return s.length > max ? `${clip(s, max - 1)}…` : s;
 }
 
 // The last n UTF-16 units of s, one shorter when the cut would split a

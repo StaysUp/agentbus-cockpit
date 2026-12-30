@@ -18,11 +18,12 @@ describe('a tool line never starts or ends in half an emoji', () => {
 
   it('a command cut at an emoji keeps it whole or drops it', () => {
     for (let n = 0; n < 4; n++) {
-      const cmd = `${'x'.repeat(77 + n)}🚀🚀🚀 done`;
+      const cmd = `${'x'.repeat(76 + n)}🚀🚀🚀 done`;
       const s = toolInputSummary({ command: cmd }, 80);
       expect(s).not.toMatch(HALF);
       expect(s.length).toBeLessThanOrEqual(80);
-      expect(cmd.startsWith(s)).toBe(true);
+      expect(s.endsWith('…')).toBe(true);
+      expect(cmd.startsWith(s.slice(0, -1))).toBe(true);
     }
   });
 
@@ -37,11 +38,11 @@ describe('a tool line never starts or ends in half an emoji', () => {
   });
 
   it("the Events list shows a tool's output cut whole", async () => {
-    const output = `${'z'.repeat(79)}🚀 ok`;
+    const output = `${'z'.repeat(78)}🚀 ok`;
     const src = new ReplayDataSource(
       jsonl([
         ev({ kind: 'turn.started', session: 's1', exchange: 'x1', text: 'run it' }),
-        ev({ kind: 'tool.requested', session: 's1', exchange: 'x1', tool_id: 't1', tool_name: 'Bash', tool_input: { command: `echo ${'z'.repeat(74)}🚀 ok` } }),
+        ev({ kind: 'tool.requested', session: 's1', exchange: 'x1', tool_id: 't1', tool_name: 'Bash', tool_input: { command: `echo ${'z'.repeat(73)}🚀 ok` } }),
         ev({ kind: 'tool.completed', session: 's1', exchange: 'x1', tool_id: 't1', tool_name: 'Bash', tool_output: output }),
       ])
     );
@@ -57,7 +58,7 @@ describe('a tool line never starts or ends in half an emoji', () => {
     const completed = cells.find((t) => t.includes(' · z'))!;
     expect(requested).not.toMatch(HALF);
     expect(completed).not.toMatch(HALF);
-    expect(completed.endsWith(`${'z'.repeat(79)}`)).toBe(true);
+    expect(completed.endsWith(`${'z'.repeat(78)}…`)).toBe(true);
     r.unmount();
   });
 });
