@@ -1,12 +1,11 @@
-import type { Told } from './data/listEvents';
-import type { WorkspaceOutcome } from './data/outcome';
 import type { FolderInfo } from './data/folders';
 import type { FolderListing } from './data/folderBrowse';
 import type { TurnState } from './data/turnState';
 import type { MessageState, Sent } from './data/steer';
+import type { AutomationsApi } from './data/automations';
 import type { IntegrationsApi, SavedFor } from './data/integrations';
-import type { ApiKey, CostRow, KeyMade, KeyPolicy, KeyRequest, MadeKey } from './data/apiKeys';
-import type { AgentCreate, AgentPackage, CatalogPackage, MadeFrom, PackageSummary } from './data/packages';
+import type { ApiKey, CostRow, KeyMade, KeyPolicy, KeyRequest, KeySignIn, MadeKey } from './data/apiKeys';
+import type { AgentCreate, AgentPackage, CatalogPackage, MadeFrom, PackageChecked, PackageSummary } from './data/packages';
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
@@ -36,6 +35,8 @@ export interface CockpitEvent {
   tool_input?: Record<string, unknown> | string;
   tool_output?: string;
   tool_error?: boolean;
+  // On wall.refused: what the box refused. path is empty when it is not known.
+  refused?: WallRefusal;
   outcome?: string;
   // The harness's own check, not a person's request; it belongs to no turn.
   probe?: boolean;
@@ -43,6 +44,15 @@ export interface CockpitEvent {
   cost_usd?: number;
   cost_complete?: boolean;
   [key: string]: unknown;
+}
+
+// The part of wall.refused the screens read. unconfirmed: only the system's
+// words for a refusal were seen, in a call's result. expected: refused on
+// purpose, a write of the agent's own CLI.
+export interface WallRefusal {
+  path?: string;
+  unconfirmed?: boolean;
+  expected?: boolean;
 }
 
 // A shell command the person ran in a session's copy with "!" in AgentBus
@@ -128,6 +138,8 @@ export interface Turn {
   // The reference of the person's folder (turn.started folder_ref): GET
   // /api/v0/folders gives its name. Absent in older records.
   folderRef?: string;
+  // The machine it ran or runs on (con_). Absent when not known, and in a file.
+  machine?: string;
   // From the turn's turn.started: who started it when the person did not.
   // kind result: AgentBus delivered the result of work this session asked
   // for, and the prompt is that result. kind asked: another session's turn
@@ -140,6 +152,8 @@ export interface Turn {
   // Why the turn failed, or why a continue was dropped, in the service's own
   // words, when it says.
   error?: string;
+  // The last lines its agent wrote to stderr, when it exited with an error.
+  errorTail?: string;
   // A turn of the shell agent (a "!" line), once it ended: its exit code,
   // how many bytes it wrote (from the list), and the end of what it wrote
   // (from the single turn, getTurnText, as the prompt is).
@@ -148,11 +162,6 @@ export interface Turn {
   outputBytes?: number;
   // True when the person stopped the turn (POST /api/v0/turns/<id>/stop).
   stopped?: boolean;
-  // True when a Discard dropped this turn's file changes (its id was in a
-  // workspace.discarded event's dropped_turns). The conversation stays; the
-  // turn carries a small "Discarded" mark. The record keeps it durably; the
-  // cockpit also sets it live when a discard it made returns.
-  discarded?: boolean;
   outcome?: string;
   // Sums the turn's replies that carried usage; null when none did.
   usage: Usage | null;
@@ -169,9 +178,9 @@ export interface Turn {
 
 // Who started a turn when the person did not (origin on GET /api/v0/turns).
 export interface TurnOrigin {
-  kind: 'asked' | 'result';
+  kind: 'asked' | 'result' | 'automation';
   // asked: the session and turn that asked. result: the session and turn the
-  // work ran in.
+  // work ran in. automation: those of the turn that started the run, if one did.
   session?: string;
   turn?: string;
   // result: the kind of the work's turn, turn or review, and the agent.
@@ -180,6 +189,13 @@ export interface TurnOrigin {
   // result: the id of the message the delivered work answers (the ask), from
   // origin.reply_to. Absent in records from before 0.6.14.
   replyTo?: string;
+  // automation: the step of a run that started the turn. result: the run whose
+  // result this is, with no step.
+  automation?: string;
+  run?: string;
+  step?: string;
+  // The automation's title, on turns and sessions. Events do not have it.
+  title?: string;
 }
 
 // One answer of a turn: the whole text of a reply that ended it, and when.
@@ -226,22 +242,25 @@ export interface TurnList {
 }
 
 // Where a session's edits land, its workspace's mode, and nothing else. direct:
-// in the person's folder. copy: in a copy of it; changes are applied on request.
+// in the person's folder. copy: in a copy of it (retired in 0.7.7: the service
+// refuses its turns).
 export type WorkspaceMode = 'direct' | 'copy';
 
-// A session's mode: its own field, else from sandbox (the recorded files: true
-// is a copy). A mode with another name is a copy, as control reads sandbox, a
-// mode before 0.7.4.
-export function modeOf(s: { mode?: string; sandbox?: boolean }): WorkspaceMode {
-  if (s.mode) return s.mode === 'direct' ? 'direct' : 'copy';
-  return s.sandbox ? 'copy' : 'direct';
-}
+// A session's mode. The recorded files name none, and are Direct.
+export const modeOf = (s: { mode?: string }): WorkspaceMode => (s.mode === 'copy' ? 'copy' : 'direct');
+
+// Where a session works: its mode, or none for one with no folder (0.7.5). That
+// one runs in scratch files on one machine.
+export type SessionPlace = WorkspaceMode | 'none';
+export const placeOf = (s: { noFolder?: boolean; mode?: string }): SessionPlace => (s.noFolder ? 'none' : modeOf(s));
 
 export interface SessionSummary {
   id: string;
   // The agent (harness) of the session's latest turn, and of its first:
   // a session whose later turns ran on another agent keeps its first.
   agent: string;
+  // The session's own agent (data/sessionAgent.ts). Absent when it has none set.
+  agent_id?: string;
   first_agent?: string;
   // The saved agent the session started on (from the same event as
   // first_agent). Absent when that turn named a harness alone.
@@ -251,16 +270,15 @@ export interface SessionSummary {
   // The reference of the folder, when the source gives it.
   folder_ref?: string;
   // The session's workspace, where its turns run (GET /api/v0/sessions folds
-  // it in). Apply, Discard and the changes preview act on this workspace; with
-  // none, the cockpit offers neither (there is no backward-compatible path).
+  // it in).
   workspace?: string;
-  // The session's mode, its workspace's: true when it runs in a copy behind a
-  // wall whose changes are applied on request, false when it runs
-  // in the folder as it is.
-  sandbox?: boolean;
-  // The workspace's mode (see WorkspaceMode). Absent in the recorded
-  // files: sandbox true is then a copy.
+  // The workspace's mode (see WorkspaceMode). Absent in the recorded files.
   mode?: WorkspaceMode;
+  // True for a session started with no folder. folder is then absent: what the
+  // service sends there is its scratch, which no screen shows.
+  noFolder?: boolean;
+  // For one with no folder: the machine it stays on (con_), once it ran.
+  runner?: string;
   title: string;
   started: string;
   last: string;
@@ -272,18 +290,27 @@ export interface SessionSummary {
   // True when the service can take a next message for this session
   // (POST /api/v0/turns with session).
   resumable?: boolean;
+  // Why the session takes no more turns, in the service's words, those a message
+  // to it is refused with. Absent while it does, and before 0.7.8.
+  why?: string;
+  // Whether the key the cockpit is signed in with started the session, as the
+  // service works it out. Absent in the recorded files, which know no keys.
+  mine?: boolean;
   // True when the session is archived (PATCH archived: true): hidden from the
   // default list. It can still take a turn, so the cockpit still offers Send.
-  // From 0.7.2 its home and its copy are removed (data/lifecycle.ts).
+  // From 0.7.2 its home is removed (data/lifecycle.ts).
   archived?: boolean;
   // The origin of the session's first turn (GET /api/v0/sessions): kind asked
   // when an agent's turn asked for this session (ask_agent). Absent for a
   // session the person started. The list shows every session; an asked one
   // links back to the session that asked.
   origin?: TurnOrigin;
+  // The session that opened this one, which an archive follows: archiving that
+  // one archives this one too. Absent when no session opened it. It can differ
+  // from origin, which is the first turn's.
+  opened_by?: string;
   // The state of the session's latest turn, for display only (A2A names,
-  // data/turnState.ts; an older service's names are mapped when the row is
-  // read). Absent from a service that does not send it.
+  // data/turnState.ts).
   state?: TurnState;
 }
 
@@ -329,8 +356,8 @@ export interface Harness {
   access?: AccessOption[];
   // What AgentBus always turns off in this harness, in every mode, as the
   // registry entry says it: each a short line, such as "its own subagents",
-  // with whether it can. Read for the Agents tab of Settings; the cockpit names
-  // no vendor of its own. Absent from a service that does not say.
+  // with whether it can. The cockpit names
+  // no vendor of its own.
   always_off?: AlwaysOff[];
 }
 
@@ -352,16 +379,27 @@ export interface RunnerHarness {
   reason?: string;
 }
 
+// One tool in an agent's own home. This probe ages separately from the
+// machine's CLIs. Even a home with a login file (own) may be signed out.
+export interface RunnerHomeLogin {
+  agent: string;
+  harness: string;
+  login: 'yes' | 'no' | 'unknown';
+  own?: boolean;
+  home?: string;
+  line?: string;
+  reported_at?: string;
+  reason?: string;
+}
+
 // One machine's runner, from GET /api/v0/runners: one row per machine.
 export interface RunnerInfo {
   id: string;
   name: string;
   // runner: the one program of its machine, which holds its folders and runs
-  // their sessions. connector: one from before 0.5, which takes no work.
+  // their sessions.
   role: string;
-  // The machine's id: a new session on it names it as machine. From 0.7.1
-  // the same as id (con_), which every route takes. Absent from a service
-  // before 0.5.
+  // The machine's id, the same as id: a new session on it names it as machine.
   machine?: string;
   // It asked control for work in the last minute.
   online: boolean;
@@ -374,21 +412,22 @@ export interface RunnerInfo {
   capacity_set?: boolean;
   // Its delegated turns: how many it runs at once, runs now, and waits.
   delegated?: { at_once: number; busy: number; waiting: number };
+  // Its runner was asked to stop: it finishes its running turns first, turns of
+  // them, and takes no new ones. Only while that lasts and it is online.
+  finishing?: { turns: number };
   // When control last heard its report still stands.
   reported_at?: string;
   inventory?: { turns?: { total: number }; folder_jobs?: { total: number }; cpus?: number };
   // Set when it speaks an older runner protocol: it runs an older AgentBus.
   older_protocol?: number;
-  // How it makes a copy, as it reported: whether it can use an overlay, and
-  // why not.
-  copies?: { overlay?: boolean | string; overlay_why?: string };
   labels: string[];
   // From its report; absent before its first one.
   os?: string;
   arch?: string;
   harnesses: RunnerHarness[];
-  // Its report's folders, as GET /api/v0/folders lists them. Absent from a
-  // service before machine actions.
+  // Absent before protocol 18 or when no agent homes were reported.
+  logins?: RunnerHomeLogin[];
+  // Its report's folders, as GET /api/v0/folders lists them.
   folders?: FolderInfo[];
   // The report's generation: the runner's own counter, which grows with each
   // report that replaces the last. The same generation is the same report.
@@ -404,14 +443,12 @@ export interface PendingMachine {
   id: string;
   // The machine's id it asks to sign in as (con_). When a listed runner has
   // it, approving moves that machine to this sign-in. Absent when the
-  // request named none, and from a service before 0.7.1.
+  // request named none.
   machine?: string;
   name: string;
   os?: string;
   arch?: string;
   labels: string[];
-  // Not in the 0.7.1 pending row; kept for an older service.
-  capacity?: number;
   asked: string;
   expires: string;
 }
@@ -421,8 +458,8 @@ export interface RunnersRead {
   runners: RunnerInfo[];
   pending: PendingMachine[];
   // Control's record: its size on disk and the free space beside it. null
-  // when control cannot read it; absent from an older service.
-  record?: RecordSize | null;
+  // when control cannot read it.
+  record: RecordSize | null;
 }
 
 // Control's record size, from record in GET /api/v0/runners.
@@ -456,30 +493,36 @@ export interface AgentFields {
   // given. On PUT, absent keeps the stored one and "" clears it.
   description?: string;
   // Where its edits land: direct or copy (0.6.15, data/agentMode.ts).
-  // Always sent: POST /api/v0/agents requires it.
-  mode: WorkspaceMode;
-  // none: it asks to run with no box where its edits land in the folder. Its
-  // key decides, as each turn starts. '' on PUT takes the ask back; absent on
-  // POST, its turns run in the box.
-  box?: 'none' | '';
-  // Whose setup its turns use (0.7.1, data/agentHome.ts): person, the
-  // person's own (the default), or agent, a home of its own. Sent on POST
-  // only: a PUT that changes it gets 400.
-  home?: AgentHome;
+  // POST /api/v0/agents requires it. On PUT, absent keeps the stored one.
+  mode?: WorkspaceMode;
 }
 
 // An agent's home: the person's own setup, or the agent's own.
 export type AgentHome = 'person' | 'agent';
 
+// Which login its turns use: the tool's own on the machine, one kept in the
+// agent's home there, or none, on a key.
+export type AgentLogin = 'machine' | 'home' | 'none';
+
 // A saved agent, from GET /api/v0/agents. A turn names it by id.
 export interface SavedAgent extends Omit<AgentFields, 'mode'> {
-  // Absent on an agent saved before modes.
-  mode?: WorkspaceMode;
+  // Empty on an agent the upgrade to 0.7.6 made, and absent on one saved before
+  // modes: it works in its workspace's mode.
+  mode?: WorkspaceMode | '';
   id: string;
+  // Whether it asks to run with no box, or (asker, 0.7.6) with the box of whoever
+  // asks it. Read-only here, as home and login are: AgentBus decides all three, and
+  // a PUT that leaves out box and home keeps what the agent has.
+  box?: 'none' | 'asker' | '';
+  // Whose setup its turns use (0.7.1, data/agentHome.ts): person, the
+  // person's own, or agent, a home of its own.
+  home?: AgentHome;
+  // Absent on an agent whose home is the person's, or saved before 0.7.8.
+  login?: AgentLogin;
   created?: string;
   updated?: string;
   // The package it was made from, once, read-only (DESIGN_packages 6.2).
-  // Absent on an agent made without one.
+  // Absent on an agent made before each came from one.
   from?: MadeFrom;
   // Its own key, made with it (0.7.3): GET /api/v0/keys lists it.
   key_id?: string;
@@ -495,15 +538,11 @@ export interface SavedAgent extends Omit<AgentFields, 'mode'> {
 }
 
 // POST /api/v0/turns: a saved agent and a folder, with the first message.
-// The service gives the session its own copy of the folder. The folder is a
-// path typed for the machine in machine, or a listed folder by folder_ref
+// The session works in the folder itself. The folder is a path typed for the machine in machine, or a listed folder by folder_ref
 // and machine (GET /api/v0/folders). The session runs on that machine.
-// A new session, the cockpit's New Session send. The source creates it as three
-// calls in order: POST /api/v0/workspaces (the folder and the mode), POST
-// /api/v0/sessions (the workspace and the name), then POST /api/v0/turns (the
-// first message). The turn carries no folder or mode; its workspace owns them.
-// What the New session dialog sets up: the session's agent, folder, mode and
-// name. It carries no message; the first message is sent from the
+// A new session, the cockpit's New Session send: which calls make it is in
+// data/sessionStart.ts. The turn carries no folder; its workspace owns it.
+// What the New session dialog sets up: the session's agent, folder and name. It carries no message; the first message is sent from the
 // conversation box like every other.
 export type SessionSetup = Omit<RunRequest, 'prompt'>;
 
@@ -511,14 +550,7 @@ export interface RunRequest {
   agent: string;
   folder?: string;
   folder_ref?: string;
-  // In place of folder and folder_ref: a session in several folders, all on
-  // machine. Its copy holds each folder side by side, and Review, Apply,
-  // Discard and Update cover them together. Copy only.
-  folders?: WorkspaceFolderReq[];
   machine?: string;
-  // The workspace's one mode, set when it is created (POST /api/v0/workspaces
-  // takes it as mode): direct or copy (the default).
-  mode?: WorkspaceMode;
   // The session's name, set on POST /api/v0/sessions. Absent leaves the first
   // message as its title.
   title?: string;
@@ -533,182 +565,6 @@ export interface RunRequest {
   // workspace POST answered 202), so a form can show the folder as checking.
   // Never sent.
   onChecking?: () => void;
-}
-
-// One folder of a session in several: a listed folder by its reference, or
-// a typed path.
-export type WorkspaceFolderReq = { folder_ref: string } | { folder: string };
-
-// GET /api/v0/workspaces/<id>, as the cockpit reads it: the folders, each
-// with the name its files are listed under. One folder has no name.
-export interface WorkspaceInfo {
-  workspace: string;
-  folders?: { name?: string; folder?: string; folder_ref?: string }[];
-  last_action?: LastAction;
-}
-
-// A workspace's latest action (apply, discard, update or close), as the
-// workspace routes name it: its kind, the event its 202 named, and its state.
-// Shown, never followed: an action is followed by its own event.
-export interface LastAction {
-  kind?: string;
-  event?: string;
-  state?: string;
-  time?: string;
-}
-
-// One row of GET /api/v0/workspaces, as the Runners page reads it. machine is
-// the con_ id of the machine that owns the folder, absent for the service's
-// own; closed is when Close removed the copy; head_turn is the latest turn
-// with changes and applied_turn the latest one applied.
-export interface WorkspaceRow {
-  workspace: string;
-  sandbox: boolean;
-  mode?: WorkspaceMode;
-  created: string;
-  machine?: string;
-  folder?: string;
-  folder_ref?: string;
-  folders?: { name?: string; folder?: string; folder_ref?: string }[];
-  closed?: string;
-  head_turn?: string;
-  applied_turn?: string;
-  last_action?: LastAction;
-}
-
-// POST /api/v0/workspaces/<id>/close: 202 queued with the event to follow on
-// GET /api/v0/workspaces/<id>/outcome (it ends in workspace.closed or
-// workspace.failed); closed with already when it was closed before.
-export interface CloseState {
-  state?: string;
-  event?: string;
-  already?: boolean;
-  error?: string;
-}
-
-// GET /api/v0/turns/<id>/diff, as the cockpit reads it: what one turn
-// changed, ran and called.
-export interface TurnDiffFile {
-  path: string;
-  change: 'added' | 'modified' | 'deleted';
-  size: number;
-  diff?: string;
-  diff_left_out?: boolean;
-  content?: string;
-}
-
-// An apply: the 202 reply (queued, with the event to follow) and, read from
-// the outcome route, how it ended: applied, refused (conflicts lists each file
-// and why) or failed.
-export interface ApplyState {
-  // none, queued, running, applied, refused or failed.
-  state: string;
-  event?: string;
-  // When the record wrote the outcome (a refusal's time).
-  time?: string;
-  // The turn the apply was asked for. An apply makes the folder as the
-  // session was at that turn: every turn not yet applied, up to it. With
-  // already, the turn whose apply covered this one.
-  turn?: string;
-  already?: boolean;
-  files?: string[];
-  // All the files written or removed: files may list fewer (truncated).
-  count?: number;
-  truncated?: boolean;
-  conflicts?: { path: string; why: string; markers?: boolean }[];
-  error?: string;
-}
-
-// POST /api/v0/workspaces/<id>/discard: 202 queued with the event to follow.
-// What it dropped (dropped_turns) is on the outcome, not here.
-export interface DiscardState {
-  state?: string;
-  event?: string;
-  error?: string;
-}
-
-// POST /api/v0/workspaces/<id>/update: merging the person's folder as it is
-// now into the copy, so the session's unapplied work sits on top of the
-// folder and the next apply writes only that work. updated is true on a clean
-// merge; on a conflict, conflicts names the files that changed on both sides and
-// nothing changed.
-// The reply is 202 queued with the event to follow; how it ended (updated,
-// conflict with its files, merged with unresolved files, or failed) is on the
-// outcome.
-export interface UpdateState {
-  state?: string;
-  event?: string;
-  error?: string;
-}
-
-// GET /api/v0/sessions/<id>/changes: what applying the conversation now
-// would do, computed by the runner with the same code as Apply, writing
-// nothing. files lists every file the apply would write or remove and each
-// conflicting file, each diffed against the person's folder now.
-export interface ApplyPreviewFile {
-  path: string;
-  change: 'added' | 'modified' | 'deleted';
-  added?: number;
-  removed?: number;
-  diff?: string;
-  diff_left_out?: boolean;
-}
-
-export interface ApplyPreview {
-  session: string;
-  isolated: boolean;
-  // Files or conflicts are not empty.
-  unapplied: boolean;
-  // The turn "Apply to my folder" applies (POST /api/v0/turns/<turn>/apply).
-  turn?: string;
-  turns?: string[];
-  files: ApplyPreviewFile[];
-  count: number;
-  truncated?: boolean;
-  diffs_cut?: boolean;
-  // When this preview was taken; a reused preview is as of then, not now.
-  previewed_at?: string;
-  // The changes.previewed event this is from, and the store; next_before
-  // pages the same preview.
-  event?: string;
-  store?: string;
-  next_before?: number | null;
-  // Out of date: the session changed after this preview was taken, but a fresh
-  // one could not run (the runner is offline). why says so.
-  stale?: boolean;
-  // Each file the person changed in their folder since: an apply refuses it.
-  // markers: the file still holds the conflict markers an update's merge
-  // left (the agent combining it clears it), rather than a folder change.
-  conflicts: { path: string; why: string; markers?: boolean }[];
-  // Why there is nothing to apply (not isolated, or closed), or why it is stale.
-  why?: string;
-}
-
-// GET /api/v0/turns/<id>/diff: the turn's summary. Each list is on its own
-// paged route: the file changes at /changes, the model calls at /calls, the
-// tool calls (with their commands) at /tools.
-export interface TurnDiff {
-  turn: string;
-  session: string;
-  state: string;
-  files: {
-    isolated: boolean;
-    count: number;
-  } | null;
-  model_calls: { count: number };
-  tools: { count: number };
-  apply: ApplyState;
-}
-
-// GET /api/v0/turns/<id>/changes: a page of the turn's changed files. Page
-// older files with before set to the previous page's next_before.
-export interface TurnChangesPage {
-  count: number;
-  truncated?: boolean;
-  diffs_cut?: boolean;
-  content_left_out?: boolean;
-  changes: TurnDiffFile[];
-  next_before: number | null;
 }
 
 // The reply to POST /api/v0/turns: the session, and the turn it started.
@@ -736,6 +592,8 @@ export interface QueuedTurn {
   ended: boolean;
   failed: boolean;
   why?: string;
+  // The seq of its turn.started, once it started: its place in the record.
+  startedSeq?: number;
 }
 
 // GET /api/v0/turns/<turn>/calls/<exchange>: what one model call sent, split into
@@ -847,44 +705,12 @@ export interface CallContext {
   request?: Record<string, unknown>;
   pieces: ContextPiece[];
 }
-
-// The person's own subscription for a harness, kept on control: every turn
-// uses it, on one machine as on many (GET /api/v0/subscriptions). Never the
-// token.
-export interface ConnectView {
-  harness: string;
-  state: 'running' | 'connected' | 'failed';
-  // While it runs: the links the login printed. Empty once it ended.
-  output: string[];
-  // While it runs: a one-time code to enter at the link (codex's device
-  // login); nothing is typed back here.
-  code?: string;
-  // While it runs: the login waits for the code the sign-in page shows
-  // (claude, agy).
-  paste: boolean;
-  // Why a failed one ended: the login did not take the code sent, or it was
-  // cancelled. error says it in full.
-  rejected?: boolean;
-  cancelled?: boolean;
-  error?: string;
-}
 export interface SubscriptionState {
   harness: string;
-  // Absent since 0.6.11: a plan turn uses the tool's own login on its
-  // machine, and control holds none.
-  connected?: boolean;
-  connected_at?: string;
-  expires_at?: string;
-  // Control renews the token itself before it expires (codex).
-  renews?: boolean;
-  expired?: boolean;
-  // Why it cannot be used, when it cannot.
-  error?: string;
-  connect?: ConnectView;
   // How much of the plan is used, per window, shortest first, as the vendor
   // said on the latest model reply on this subscription. Absent until one.
   usage?: PlanReading[];
-  // Whether plan usage is known: false when connected with no reading yet.
+  // Whether plan usage is known: false with no reading yet.
   usage_known?: boolean;
 }
 // One window of a subscription's plan (GET /api/v0/subscriptions, usage).
@@ -892,7 +718,7 @@ export interface PlanReading {
   // The vendor's name for it: 5h or 7d (claude), primary or secondary (codex).
   window: string;
   // The runner it was read from, by its id in GET /api/v0/runners. That
-  // runner may be retired since. Absent from an older service.
+  // runner may be retired since.
   runner?: string;
   // Its length, such as 300 or 10080. Absent when the vendor did not say.
   window_minutes?: number;
@@ -916,6 +742,8 @@ export interface SecretSetter {
   kind: string;
   key_id?: string;
   key_name?: string;
+  // The id of the cockpit sign-in of that key it was done through.
+  signin?: string;
   agent?: string;
   session?: string;
   turn?: string;
@@ -932,7 +760,7 @@ export interface SecretStatus {
   unusable?: boolean;
   set_at?: string;
   // Who set it (the API's By): kind person, through a key (key_id,
-  // key_name), or agent, a Direct agent's turn (agent, session, turn).
+  // key_name, and signin in the cockpit), or agent, a Direct agent's turn (agent, session, turn).
   set_by?: SecretSetter;
   source?: string;
   // Sent back in If-Match to replace or remove it.
@@ -988,6 +816,8 @@ export interface AppRun {
 export interface AppDef extends AppSummary {
   inputs: Record<string, unknown>;
   run: AppRun;
+  // The package it was made from. The list does not say it.
+  from?: MadeFrom;
 }
 
 // How a caller follows and stops a long read of a session's events.
@@ -1048,29 +878,24 @@ export interface DataSource {
   setTurnsAtOnce?(id: string, n: number | null): Promise<RunnerInfo>;
   // GET /api/v0/version: which build the service is. Read once.
   getVersion?(): Promise<VersionInfo>;
-  // GET /api/v0/openapi.json: whether the service steers a message to a
-  // running turn (data/steer.ts). Read once, beside the version.
-  steers?(): Promise<boolean>;
-  // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts),
-  // from the same OpenAPI description. App reads it once, beside steers.
-  takesSessionAgent?(): Promise<boolean>;
-  // Whether the stream says every change of the turn list, the ons and the
-  // runners, and what the Machines page needs besides
-  // (data/listEvents.ts), from the OpenAPI description of the build that
-  // answers now. Asked each time the stream starts or comes back.
-  tellsLists?(): Promise<Told>;
   // GET /api/v0/sessions/{id}/messages/{message}: where a message stands
   // (data/steer.ts). null for an answer the cockpit cannot read.
   getMessage?(session: string, message: string): Promise<MessageState | null>;
   listAgents?(): Promise<SavedAgent[]>;
+  // GET /api/v0/agents/{id}: whether the service has no such agent. The list
+  // leaves out one the key may not read; asked for it by its id, the service
+  // refuses it, and this rejects.
+  agentMissing?(id: string): Promise<boolean>;
   // Where a queued message's turn stands, by the session and turn
   // POST /api/v0/turns answered with.
   queuedTurn?(session: string, turn: string): Promise<QueuedTurn>;
   createAgent?(f: AgentCreate): Promise<SavedAgent>;
-  // GET /api/v0/packages?kind=agent: the agent packages; [] when the service
-  // has no packages route (404). GET /api/v0/packages/agent/{name}: one.
+  // GET /api/v0/packages?kind=agent: the agent packages.
+  // GET /api/v0/packages/agent/{name}: one.
   listAgentPackages?(): Promise<PackageSummary[]>;
   getAgentPackage?(name: string): Promise<AgentPackage>;
+  // POST /api/v0/packages/check: a package file of the person's own.
+  checkAgentPackage?(file: string): Promise<PackageChecked>;
   // GET /api/v0/packages: every package Add can make, with what it needs.
   listPackages?(): Promise<CatalogPackage[]>;
   // GET /api/v0/packages/{kind}/{name}: its whole description, for the info
@@ -1078,16 +903,8 @@ export interface DataSource {
   packageText?(kind: string, name: string): Promise<string>;
   updateAgent?(id: string, f: AgentFields): Promise<SavedAgent>;
   removeAgent?(id: string): Promise<void>;
-  // A control that adds the person's own subscription to their runners'
-  // calls has these: the subscriptions (null when the service keeps none),
-  // a connect started with the harness's own login, its output with the
-  // token taken out, and a line typed into it.
+  // The plans and how much of each is used; null when the service keeps none.
   listSubscriptions?(): Promise<SubscriptionList | null>;
-  connectSubscription?(harness: string): Promise<ConnectView>;
-  getConnect?(harness: string): Promise<ConnectView>;
-  connectInput?(harness: string, line: string): Promise<void>;
-  // DELETE /api/v0/subscriptions/<harness>/connect: stop a running login.
-  cancelConnect?(harness: string): Promise<void>;
   // The secrets control keeps (/api/v0/secrets): null when the service keeps
   // none (404). A value is sent once and never read back. putSecret sends
   // If-None-Match: * without a version, If-Match with one; removeSecret
@@ -1095,30 +912,32 @@ export interface DataSource {
   listSecrets?(): Promise<SecretStatus[] | null>;
   putSecret?(name: string, value: string, version?: string): Promise<SecretStatus>;
   removeSecret?(name: string, version: string): Promise<void>;
-  // The integrations (data/integrations.ts); null on a service without them.
-  integrations?(): Promise<IntegrationsApi | null>;
+  // The integrations (data/integrations.ts).
+  integrations?(): IntegrationsApi;
+  // The automations (data/automations.ts).
+  automations?(): AutomationsApi;
   // AgentBus's own keys and their lines (data/apiKeys.ts), for the API
-  // keys page and an agent's page. takesKeyPolicy and takesCosts: whether the
-  // service has them, from its OpenAPI description. createApiKey's reply holds
-  // the key's value, once.
-  takesKeyPolicy?(): Promise<boolean>;
-  takesCosts?(): Promise<boolean>;
+  // keys page and an agent's page. createApiKey's reply holds the key's value,
+  // once.
   listApiKeys?(): Promise<ApiKey[]>;
   ownApiKey?(): Promise<ApiKey>;
   createApiKey?(req: KeyRequest): Promise<MadeKey>;
   updateApiKey?(id: string, version: number, policy: KeyPolicy): Promise<ApiKey>;
   apiKeyMade?(id: string): Promise<KeyMade>;
   revokeApiKey?(id: string): Promise<void>;
+  // A key's cockpit sign-ins, and the end of one.
+  listKeySignIns?(id: string): Promise<KeySignIn[]>;
+  endKeySignIn?(id: string, signIn: string): Promise<void>;
   listCosts?(by: 'acting_key' | 'starting_key' | 'agent', from: string): Promise<CostRow[]>;
   // GET /api/v0/settings: when control's settings database was made.
   getSettings?(): Promise<{ created?: string }>;
   // The apps (tools) control serves, for the Apps page. The list carries facts
   // only; getApp reads one app's full definition (GET /api/v0/tools/{name}).
-  // addApp adds a custom app. Each rejects with the API's own words; a source
+  // addApp adds a custom app, or one from its package. Each rejects with the API's own words; a source
   // without these has no Apps page.
   listApps?(): Promise<AppSummary[]>;
   getApp?(name: string): Promise<AppDef>;
-  addApp?(def: AppDef): Promise<AppDef>;
+  addApp?(def: AppDef | { from: { package: string } }): Promise<AppDef>;
   // A source that can start and continue sessions has these. Each rejects with
   // an Error whose message is the API's own words. Starting resolves with the
   // session id and, from the live API, the new turn's id.
@@ -1129,12 +948,9 @@ export interface DataSource {
   // createWorkspace already made, so the folder is never re-checked there.
   createWorkspace?(req: SessionSetup): Promise<string>;
   startInWorkspace?(workspace: string, req: RunRequest): Promise<Started>;
-  // A service that picks the workspace from the agent's mode (0.6.15,
-  // data/sessionStart.ts): the session from the agent and folder, then its
-  // first turn. opensOwnWorkspace says, from the OpenAPI description, whether
-  // the service does.
+  // The session from the agent and folder, whose workspace the service finds
+  // (data/sessionStart.ts), then its first turn.
   startSession?(req: RunRequest): Promise<Started>;
-  opensOwnWorkspace?(): Promise<boolean>;
   // agent names a saved agent: the turn runs on it, in the session's folder.
   sendMessage?(
     sessionId: string,
@@ -1144,19 +960,16 @@ export interface DataSource {
   // from before AgentBus 0.5, oldest first, each as a ShellRun in the state
   // that event says. Rejects with an Error in the API's own words.
   getCommands?(sessionId: string): Promise<ShellRun[]>;
+  // The session's context.added events, oldest first: what its turns were given
+  // while they worked, read without each turn's other events. from: a stored
+  // seq, to read from it on; before: one to stop at. Absent: all of them.
+  getNotes?(sessionId: string, range?: { store?: string; from?: number; before?: number }): Promise<CockpitEvent[]>;
   // A source that can name sessions has this: a new title for one. Rejects
   // with an Error in the API's own words.
   renameSession?(sessionId: string, title: string): Promise<void>;
-  // Archive a session (true) or un-archive it (false). archiveRemoves says
-  // what an archive does. 'ok' when done, 'running' when
-  // the session has not finished a turn on this service yet (so it has no
-  // record to carry the flag). Rejects with the API's words.
-  archiveSession?(sessionId: string, archived: boolean): Promise<'ok' | 'running'>;
-  // Whether an archive removes the session's home and copy
-  // (data/lifecycle.ts), from the OpenAPI description of the build that
-  // answers now. False: it only hides the session. Rejects when it is not
-  // known.
-  archiveRemoves?(): Promise<boolean>;
+  // Archive a session (true) or un-archive it (false). Rejects with the API's
+  // words.
+  archiveSession?(sessionId: string, archived: boolean): Promise<void>;
   // The session's session.archived and files.removed events, oldest first.
   // Rejects with the API's words.
   getArchiveEvents?(sessionId: string): Promise<CockpitEvent[]>;
@@ -1169,46 +982,6 @@ export interface DataSource {
   // the stop (202, also when it was already stopping), 'not-running' when the
   // turn has already ended (409). Rejects with an Error in the API's own words.
   stopTurn?(turnId: string): Promise<'stopping' | 'not-running'>;
-  // A source that keeps isolated copies has these: one turn's full diff, and
-  // applying its changes to the person's folder. apply resolves with the
-  // API's answer on 200, 202 and 409 (a refusal names each file); any other
-  // failure rejects with the API's words.
-  getTurnDiff?(sessionId: string, turnId: string): Promise<TurnDiff>;
-  getTurnChanges?(sessionId: string, turnId: string, before?: number): Promise<TurnChangesPage>;
-  // A source that keeps copies has these, each on the workspace the
-  // session's turns run in (its `workspace` field). applyWorkspace writes the
-  // workspace's unapplied changes to the person's folder, up to `turn` when
-  // given (POST /api/v0/workspaces/{id}/apply); it resolves on 200, 202 and 409
-  // (a refusal names each file). discardWorkspace drops them instead (POST
-  // /api/v0/workspaces/{id}/discard). Any other failure rejects with the API's
-  // words.
-  applyWorkspace?(workspace: string, turn?: string): Promise<ApplyState>;
-  discardWorkspace?(workspace: string): Promise<DiscardState>;
-  // updateWorkspace merges the person's folder as it is now into the copy, so a
-  // later apply writes only the session's work (POST
-  // /api/v0/workspaces/{id}/update): the calm way forward when an apply is
-  // refused because the folder changed. It resolves on 200 (updated or
-  // conflict), 202 and 409; any other failure rejects with the API's words.
-  // mode merge: a conflict leaves both sides in the files between conflict
-  // markers for the agent to combine (state merged, unresolved), instead of
-  // changing nothing.
-  updateWorkspace?(workspace: string, mode?: 'merge'): Promise<UpdateState>;
-  // What applying the workspace now would do (a dry run,
-  // GET /api/v0/workspaces/{id}/changes): the files not yet in the person's
-  // folder, their diffs and conflicts. Rejects with the API's words.
-  getWorkspaceChanges?(workspace: string, fresh?: boolean): Promise<ApplyPreview>;
-  // The workspace's record (GET /api/v0/workspaces/{id}): its folders, for
-  // grouping a review by folder. Rejects with the API's words.
-  getWorkspace?(workspace: string): Promise<WorkspaceInfo>;
-  // Every workspace (GET /api/v0/workspaces), for the Runners page; null on a
-  // service without the route. closeWorkspace removes a workspace's
-  // copy (POST /api/v0/workspaces/{id}/close); sessions and the record stay.
-  // It resolves on 200 and 202; any other answer rejects with the API's words.
-  listWorkspaces?(): Promise<WorkspaceRow[] | null>;
-  closeWorkspace?(workspace: string): Promise<CloseState>;
-  // GET /api/v0/workspaces/{id}/outcome?event=: how the action whose 202 named
-  // event stands, waiting or ended.
-  getWorkspaceOutcome?(workspace: string, event: string): Promise<WorkspaceOutcome>;
   // A source that keeps request bodies has this: one model call's request
   // and reply by its turn and exchange. Rejects with an Error in the API's
   // own words.

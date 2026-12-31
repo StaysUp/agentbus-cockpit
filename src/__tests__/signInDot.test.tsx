@@ -7,9 +7,9 @@ import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { AgentsDialog } from '../components/AgentsDialog';
-import { signInOf } from '../components/SignInDot';
+import { loginOf, signInOf } from '../components/SignInDot';
 import { CockpitEvent, DataSource, Harness, RunnerInfo, SavedAgent, SecretStatus, SubscriptionList } from '../types';
-import { click, ev, flush, liveReplay, render, unmountAll, until } from './helpers';
+import { click, ev, flush, flushTurns, liveReplay, packagesFor, render, unmountAll, until } from './helpers';
 
 const SAVED: SavedAgent[] = [
   { id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' },
@@ -88,12 +88,12 @@ describe('signInOf', () => {
   const claude = SAVED[0];
   const router = SAVED[2];
   it('is green when a machine reports the tool signed in, and names it', () => {
-    expect(signInOf(claude, NONE, MACHINES)).toEqual({ ok: true, title: 'Claude Code is signed in on mac' });
+    expect(signInOf(claude, NONE, MACHINES)).toEqual({ ok: true, title: 'Claude Code is logged in on mac' });
   });
   it('does not mark a plan agent ready when its signed-in machine is offline', () => {
     expect(signInOf(claude, NONE, [{ ...MACHINES[0], online: false }])).toEqual({
       ok: false,
-      title: 'Claude Code has no online signed-in machine; mac is offline',
+      title: 'Claude Code has no online logged-in machine; mac is offline',
     });
   });
   it('uses an online signed-out machine over an offline signed-in one', () => {
@@ -101,7 +101,7 @@ describe('signInOf', () => {
       { ...MACHINES[0], online: false },
       { ...MACHINES[0], id: 'r2', name: 'linux', harnesses: [{ name: 'claude', found: true, login: 'no' }] },
     ];
-    expect(signInOf(claude, NONE, machines)).toEqual({ ok: false, title: 'Claude Code is not signed in on linux' });
+    expect(signInOf(claude, NONE, machines)).toEqual({ ok: false, title: 'Claude Code is not logged in on linux' });
   });
   it('keeps an online machine with an uncheckable login unknown', () => {
     const machines = [
@@ -112,7 +112,7 @@ describe('signInOf', () => {
   });
   it('is yellow when the machines report the tool not signed in, and never says connect', () => {
     const no = signInOf(SAVED[1], NONE, MACHINES);
-    expect(no).toEqual({ ok: false, title: 'Codex is not signed in on mac' });
+    expect(no).toEqual({ ok: false, title: 'Codex is not logged in on mac' });
     expect(no!.title).not.toMatch(/connect/i);
   });
   it('shows nothing for a plan agent until the machines are read, when there are none, or none reports', () => {
@@ -149,7 +149,7 @@ describe('the sign-in dot in the cockpit', () => {
     const r = await render(<App dataSource={src} />);
     await until(() => rowDot(r.container, 'claude') !== null, 'the dot');
     expect(rowDot(r.container, 'claude')).not.toBeNull();
-    expect(rowDot(r.container, 'claude')?.getAttribute('title')).toBe('Claude Code has no online signed-in machine; mac is offline');
+    expect(rowDot(r.container, 'claude')?.getAttribute('title')).toBe('Claude Code has no online logged-in machine; mac is offline');
   });
 
   it('marks only an agent that cannot run, with why', async () => {
@@ -158,8 +158,8 @@ describe('the sign-in dot in the cockpit', () => {
     await until(() => rowDot(r.container, 'codex') !== null, 'the status');
     expect(rowDot(r.container, 'claude')).toBeNull();
     const no = rowDot(r.container, 'codex')!;
-    expect(no.getAttribute('title')).toBe('Codex is not signed in on mac');
-    expect(no.getAttribute('aria-label')).toBe('Codex is not signed in on mac');
+    expect(no.getAttribute('title')).toBe('Codex is not logged in on mac');
+    expect(no.getAttribute('aria-label')).toBe('Codex is not logged in on mac');
     expect(rowDot(r.container, 'or')).not.toBeNull();
     // No Connect button on agents.
     expect([...r.container.querySelectorAll('#agents button')].some((b) => /connect/i.test(b.textContent ?? ''))).toBe(false);
@@ -226,7 +226,7 @@ describe('the sign-in dot in the cockpit', () => {
     const r = await render(<App dataSource={src} />);
     await until(() => sendDot(r.container) !== null, 'the send-box dot');
     expect(sendDot(r.container)).not.toBeNull();
-    expect(sendDot(r.container)!.getAttribute('title')).toBe('Codex is not signed in on mac');
+    expect(sendDot(r.container)!.getAttribute('title')).toBe('Codex is not logged in on mac');
     expect(r.container.querySelector('#c-reply .c-agent [data-state]')).toBeNull();
     await click(sendDot(r.container));
     await flush();
@@ -234,7 +234,7 @@ describe('the sign-in dot in the cockpit', () => {
   });
 });
 
-describe('the sign-in card of a plan agent', () => {
+describe('the sign-in of a plan agent in its form', () => {
   // agy runs there, but nothing reads its sign-in yet: the runner has no
   // status command for it.
   const AGY: RunnerInfo[] = [
@@ -244,13 +244,50 @@ describe('the sign-in card of a plan agent', () => {
     { name: 'agy', label: 'Antigravity', found: true, runners: [], access: [{ kind: 'subscription', label: 'Google plan', models: [], any_model: true }] },
   ] as unknown as Harness[];
 
-  it("says can't check when no machine reports the tool's sign-in", async () => {
+  it("says can't check when no machine reports the login of one that uses the tool's own", async () => {
     const { container } = await render(
-      <AgentsDialog loadHarnesses={async () => harnesses} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={AGY} />,
+      <AgentsDialog loadHarnesses={async () => harnesses} {...packagesFor(harnesses)} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} machines={AGY}
+        edit={{ id: 'a_1', name: 'Old', harness: 'agy', access: 'subscription', mode: 'direct', home: 'person' }} />,
     );
-    await flush();
-    const card = container.querySelector('.sign-in-row [data-harness="agy"]');
-    expect(card?.querySelector('[data-state]')?.getAttribute('aria-label')).toMatch(/^Can't check/);
-    expect(card?.textContent).not.toContain('no report');
+    await flushTurns(4);
+    expect(container.querySelector('.sign-in-fault')?.textContent).toBe("Can't check Antigravity's login on mac.");
   });
+});
+
+describe('a model key saved in the agent form', () => {
+  it('is followed by a fresh read, so an older one that lands late does not undo it', async () => {
+    const { src, listSecrets } = source();
+    const harness = { name: 'claude', label: 'Claude Code', found: true, access: [{ kind: 'subscription', label: 'Subscription', models: [], any_model: true }, { kind: 'api', label: 'API key', models: [], any_model: true, key_name: 'anthropic' }] };
+    const saved = { name: 'model/anthropic', set: true, version: '1' };
+    const { loadPackages, readPackage } = packagesFor([harness as Harness]);
+    Object.assign(src, { getHarnesses: async () => [harness], listAgentPackages: loadPackages, getAgentPackage: readPackage, createAgent: vi.fn(), updateAgent: vi.fn(), putSecret: vi.fn(async () => saved) });
+    window.history.replaceState(null, '', '/agents');
+    const r = await render(<App dataSource={src} />);
+    await until(() => !!r.container.querySelector('.new-agent, .pg-new, .colhead button'), 'the Agents page');
+    // The read the form starts is slow, and began before the key was saved.
+    let late!: (s: SecretStatus[]) => void;
+    listSecrets.mockImplementationOnce(() => new Promise((ok) => (late = ok)));
+    await click([...r.container.querySelectorAll('button')].find((b) => /New$/.test(b.textContent ?? ''))!);
+    await until(() => !!document.querySelector('.agent-form [data-access="api"]'), 'the form');
+    await click(document.querySelector('.agent-form [data-access="api"]'));
+    listSecrets.mockImplementation(async () => [saved]);
+    const box = document.querySelector<HTMLInputElement>('.agent-form input[type="password"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'fake-value-0000');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(document.querySelector('.agent-form .key-save'));
+    await flush();
+    await act(async () => late([]));
+    await flush();
+    expect(document.querySelector('.agent-form [data-access="api"]')!.getAttribute('aria-checked')).toBe('true');
+    expect(document.querySelector('.agent-form input[type="password"]')).toBeNull();
+  });
+});
+
+it('a login the service does not say is unknown, whatever signed_in says', () => {
+  const of = (signed_in: boolean) => ({ name: 'claude', found: true, signed_in });
+  expect([of(true), of(false)].map(loginOf)).toEqual(['unknown', 'unknown']);
+  expect(signInOf(SAVED[0], NONE, [{ ...MACHINES[0], harnesses: [of(false)] }])).toBeUndefined();
+  expect(loginOf({ ...of(false), login: 'yes' })).toBe('yes');
 });

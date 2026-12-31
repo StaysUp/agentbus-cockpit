@@ -5,16 +5,16 @@ import { useHash } from '../page';
 import { MachinesProps, useMachines } from './MachinesTab';
 
 // The Machines page (/machines): what runs turns, and what is waiting to run.
-// Not a setting, so not in Settings. Two views, each at its own address:
+// Two views, each at its own address:
 // Machines (/machines), the machines with each one's turns at once on its row
-// and the picked machine beside them; Queue (/machines#queue), the turns
-// waiting and running.
+// and the picked machine beside them; Turns (/machines#turns), the turns
+// waiting and running. It was called Queue: a link to /machines#queue opens it.
 
-type View = 'machines' | 'queue';
-const viewOf = (hash: string): View => (hash === '#queue' ? 'queue' : 'machines');
+type View = 'machines' | 'turns';
+const viewOf = (hash: string): View => (hash === '#turns' || hash === '#queue' ? 'turns' : 'machines');
 const VIEWS: [View, string][] = [
   ['machines', 'Machines'],
-  ['queue', 'Queue'],
+  ['turns', 'Turns'],
 ];
 
 interface MachinesPageProps extends FootProps {
@@ -28,17 +28,17 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ machines, ...foot })
   const mv = useMachines(machines);
 
   const list = VIEWS.map(([v, name]) => {
-    const to = v === 'queue' ? '#queue' : '';
+    const to = v === 'turns' ? '#turns' : '';
     return { id: v, name, href: `/machines${to}`, on: view === v, open: () => setHash(to) };
   });
 
   let main: React.ReactNode;
   let side: React.ReactNode;
-  if (view === 'queue') {
+  if (view === 'turns') {
     main = (
       <>
-        <ColHead title="Queue" />
-        <div className="colbody pg-body">{machines ? mv.queue : <p className="empty">This service keeps no queue.</p>}</div>
+        <ColHead title="Turns" />
+        <div className="colbody pg-body">{machines ? mv.queue : <p className="empty">This service keeps no turns.</p>}</div>
       </>
     );
   } else {

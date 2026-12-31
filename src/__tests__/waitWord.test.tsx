@@ -6,7 +6,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { ConvoColumn, QueuedRow } from '../components/ConvoColumn';
+import { ConvoColumn, Pending, QueuedRow } from '../components/ConvoColumn';
 import { SessionsColumn } from '../components/SessionsColumn';
 import { ApiTurn, QueueSource } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
@@ -62,6 +62,41 @@ describe('waitWord', () => {
     // One that ran and was stopped, and a stopped turn that is no continue.
     expect(waitWord(waitOf({ ...DROPPED, started_seq: 7 }), NOW)).toBeUndefined();
     expect(waitWord(waitOf({ ...DROPPED, origin: undefined }), NOW)).toBeUndefined();
+  });
+});
+
+// A turn that waits for a machine whose runner finishes its turns first.
+const FINISHING = 'The runner of build-box is being replaced: new turns start when its running turns end (1 still running).';
+const HELD = turn({ wait_reason: 'runner_finishing', wait_why: FINISHING });
+
+describe("the service's own sentence for a wait", () => {
+  it('is what a queued turn says, and no turn that is over or at work', () => {
+    expect(waitWord(waitOf(HELD), NOW)).toBe(FINISHING);
+    expect(waitWord(waitOf({ ...HELD, state: 'working' }), NOW)).toBeUndefined();
+    expect(waitWord(waitOf({ ...HELD, state: 'completed' }), NOW)).toBeUndefined();
+  });
+
+  it('stands in the conversation in place of waiting for a runner, and goes when the field goes', async () => {
+    const r = await render(convo([{ id: 'q', prompt: 'go on', waitWhy: FINISHING }]));
+    const words = () => r.container.querySelector('.tb.pending .tb-state')!.textContent;
+    expect(words()).toBe(FINISHING);
+    await act(async () => r.root.render(convo([{ id: 'q', prompt: 'go on' }])));
+    expect(words()).toBe('submitted · waiting for a runner');
+  });
+
+  it("is on the person's own message too, as it is one row with the record's turn", async () => {
+    const own: Pending = { key: 'k', prompt: 'mine', turnsAtSend: 0, state: 'submitted', turn: 'q' };
+    const r = await render(
+      <ConvoColumn session={session()} selectedTurn={null} onSelectTurn={() => {}} pending={[own]} onPending={() => {}} queuedTurns={[{ id: 'q', waitWhy: FINISHING }]} keyed />
+    );
+    expect([...r.container.querySelectorAll('.tb.pending .tb-state')].map((x) => x.textContent)).toEqual([FINISHING]);
+  });
+
+  it('is why it waits in the queue, and the one-word places keep their word', async () => {
+    const r = await render(<MachinesView runners={[]} error={null} queue={{ turns: [HELD], error: null }} />);
+    expect(r.container.querySelector('[data-turn="q"] td.dim')!.textContent).toBe(FINISHING);
+    const n = workTree([{ id: 'p', title: 'p', agent: 'claude', client: 'claude', turns: 0, usage: createEmptyUsage() } as unknown as SessionSummary], () => [HELD]).node('p')!;
+    expect(doingLook(n, NOW).word).toBe('submitted');
   });
 });
 

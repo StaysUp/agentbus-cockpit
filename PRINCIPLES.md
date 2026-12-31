@@ -8,6 +8,23 @@ and a reviewer from another vendor checks the screen against it.
 works. The reviewer compares before and after pictures of every touched
 page, side by side.
 
+**A new form, or one redesigned,** starts from the person's real tasks.
+Write them down, walk them, and count steps and surprises. The person
+sees a mockup before any code. The reviewer walks the same tasks on the
+built form and counts again. What a choice reveals appears right below
+it, never above.
+
+**Help in every dialog follows one rule, in this order:**
+
+1. A control that is clear from itself has a short hover text on the
+   control. "Subscription" or "API key" is one, and so is a switch of an
+   agent's key. The mouse already shows a hand there.
+2. An input's placeholder is its help text.
+3. Only when those are not enough, the control's label has a hover text
+   too. The mouse shows an arrow over it, never a text cursor.
+
+No info icon, no line under each field, and nothing said twice.
+
 References are in `~/Sites/agentbus-framework/_references` (`ref/`
 below); the new ones are in `ref/frontend/`.
 
@@ -16,14 +33,15 @@ below); the new ones are in `ref/frontend/`.
 1. **One place per kind, few panels.** Each kind has one list. Related
    kinds are sub-panels of one panel, in the left column. No tabs above a
    list. "+ New" is beside the open sub-panel's title. Each keeps its own
-   address. The panels are Cockpit, Library (Agents, Programs,
+   address. The panels are Cockpit, Library (Agents, Automations, Tools,
    Integrations), Keys (API keys, Models, Tokens), Packages (Agents,
-   Integrations), Machines (Machines, Queue) and Settings.
+   Automations, Tools, Integrations), and Machines (Machines, Turns).
    **Installed and installable never mix.** Library holds what is
    installed. Packages is the catalog of what can be.
    **A key is in Keys.** An integration's token too: its row names the
    integration. The integration's row in Library says what is wrong and
-   links there. It has no token field.
+   links there. It has no token field. One exception: a missing model key
+   can be pasted in the agent form, saved by the same code as in Keys.
    *Follows headlamp: every kind has its own list in one sidebar
    (`ref/frontend/headlamp/frontend/src/components/Sidebar/useSidebarItems.tsx:264-278`).*
 2. **One list, one row.** Every kind uses the same list and the same
@@ -60,8 +78,8 @@ below); the new ones are in `ref/frontend/`.
    link or a field in a row does its own thing. One hover colour, one
    selected colour, one corner radius and one padding, in every list and
    in the menu.
-   This is for the list panels: Library, Keys, Packages, Machines and
-   Settings. In the cockpit's own columns a click does what the column is
+   This is for the list panels: Library, Keys, Packages and
+   Machines. In the cockpit's own columns a click does what the column is
    for. A session's row opens the session, never a detail of it. An agent's
    row does nothing: no detail, no selected style. Library, Agents has its
    detail.
@@ -133,9 +151,11 @@ keeps its remove, since a leaked key must be stoppable.
 | Integration token | Yes | Agents cannot use its tools | Set the token again |
 | Integration | Yes | Its tools and its token | Add it from Packages, set the token again in Keys |
 | Machine | When offline | Its work and its sessions | Run `agentbus join` on it |
-| Session | Archive | Its row, and work in its copy not applied, unless another open session shares the copy | Unarchive it |
-| API key | Yes | The key and every key below it | It cannot: make a new key |
-| Agent | Yes | Its key, its own home if it has one, and new turns in its sessions | It cannot |
+| Session | Archive | Its row | Unarchive it |
+| API key | Yes | The key and every key below it, with their agents, their automations and the runs of those, and the browsers signed in with them | It cannot: make a new key |
+| Sign-in | Yes, as Sign out | That browser's access. Its key, and all made with it, stay | Sign in there again |
+| Agent | Yes | Its key and all that ends with that, its own home if it has one, and new turns in its sessions | It cannot |
 | An agent's own key | No | | It ends with its agent, on Agents |
-| Program | No, for now | | From 0.7.6 programs are packages, added and removed like the others |
+| Automation | Yes | All that starts it, and its runs at work. The key it belongs to stays | Add its file again |
+| Tool | No, for now | | One from a package that was removed through the API: add it again from Packages |
 | Package | Nothing to remove | | It is a list of what can be added |

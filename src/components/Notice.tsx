@@ -5,8 +5,7 @@ import { LOADING } from '../words';
 
 // One look for every message that is not data: an error is red, a warning
 // amber. An error is something that did not happen (a refusal, a failed
-// read); a warning is something to know before acting (files not applied, a
-// folder too big to track). A hint is neither: it names the next step to take
+// read); a warning is something to know before acting. A hint is neither: it names the next step to take
 // (the accent tints). inline sits inside a line of text.
 export type NoticeKind = 'error' | 'warn' | 'hint';
 
@@ -16,18 +15,19 @@ export const Notice: React.FC<{
   className?: string;
   role?: string;
   title?: string;
+  id?: string;
   children: React.ReactNode;
-}> = ({ kind, inline, className, role, title, children }) => {
+}> = ({ kind, inline, className, role, title, id, children }) => {
   const base = { error: 'form-error', warn: 'form-warn', hint: 'form-hint' }[kind];
   const cls = `${base}${className ? ` ${className}` : ''}`;
   const r = role;
   const words = React.Children.map(children, (c) => (typeof c === 'string' ? <KeyLinks text={c} /> : c));
   return inline ? (
-    <span className={cls} role={r} title={title}>
+    <span id={id} className={cls} role={r} title={title}>
       {words}
     </span>
   ) : (
-    <div className={cls} role={r} title={title}>
+    <div id={id} className={cls} role={r} title={title}>
       {words}
     </div>
   );

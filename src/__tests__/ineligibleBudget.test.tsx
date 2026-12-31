@@ -9,7 +9,7 @@ import { ContextMeter } from '../components/ContextMeter';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { signInOf } from '../components/SignInDot';
 import { ContextWindow, Harness, ModelList, RunnerInfo } from '../types';
-import { flush, MachinesView, render, unmountAll } from './helpers';
+import { flush, flushTurns, MachinesView, packagesFor, render, unmountAll } from './helpers';
 
 afterEach(() => unmountAll());
 
@@ -77,30 +77,28 @@ describe('agy ineligible, as a sign-in', () => {
   ];
   const dialog = (machines: RunnerInfo[]) => (
     <AgentsDialog
-      loadHarnesses={async () => harnesses}
+      loadHarnesses={async () => harnesses} {...packagesFor(harnesses)}
       createAgent={vi.fn()}
       updateAgent={vi.fn()}
       onClose={() => undefined}
       machines={machines}
+      edit={{ ...agy, mode: 'direct', home: 'person' }}
       loadModels={async () => ({ harness: 'agy', access: 'subscription', models: [], source: 'fixed' }) as ModelList}
     />
   );
 
-  it('the New agent card says not eligible, on which machine', async () => {
+  it("the form of one that uses the tool's own login says not eligible, on which machine", async () => {
     const r = await render(dialog([agyMachine('ineligible')]));
-    await flush();
-    const card = document.querySelector('.sign-in-row')!;
-    expect(card.querySelector('[data-state]')!.getAttribute('aria-label')).toBe('On mac, not eligible: verify this Google account');
-    expect(card.textContent).toContain('On mac, not eligible: verify this Google account.');
+    await flushTurns(4);
+    expect(document.querySelector('.form-warn.sign-in-fault')!.textContent).toBe('On mac, not eligible: verify this Google account.');
     r.unmount();
   });
 
-  it("the New agent card says can't check for a tool with no status", async () => {
+  it("that form says can't check for a tool with no status", async () => {
     const r = await render(dialog([agyMachine('unknown', 'no_status_command')]));
     await flush();
-    const card = document.querySelector('.sign-in-row')!;
-    expect(card.querySelector('[data-state]')!.getAttribute('aria-label')).toBe("Can't check on mac");
-    expect(card.textContent).not.toContain('eligible');
+    // Not a fault: a plain line.
+    expect(document.querySelector('.nd-note.sign-in-fault')!.textContent).toBe("Can't check Antigravity's login on mac.");
     r.unmount();
   });
 

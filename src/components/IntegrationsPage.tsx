@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Integration, IntegrationsApi, toolsOf } from '../data/integrations';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Integration, toolsOf } from '../data/integrations';
 import { CatalogPackage, needsOf } from '../data/packages';
 import { DataSource } from '../types';
 import { formatWhen } from '../utils/format';
@@ -33,15 +33,12 @@ interface Read {
 export const IntegrationsPage: React.FC<
   FootProps & { source: Source; onNew?: () => void; onToken?: () => void }
 > = ({ source, onNew, onToken, ...foot }) => {
-  const [api, setApi] = useState<IntegrationsApi | null>(null);
-  const read = useCallback(async (): Promise<Read | null> => {
-    const a = (await source.integrations?.()) ?? null;
-    setApi(a);
-    if (!a) return null;
+  const api = useMemo(() => source.integrations!(), [source]);
+  const read = useCallback(async (): Promise<Read> => {
     // Without the packages a row has no short line: they do not hold back the list.
-    const [list, packages] = await Promise.all([a.list(), source.listPackages?.().catch(() => []) ?? []]);
+    const [list, packages] = await Promise.all([api.list(), source.listPackages?.().catch(() => []) ?? []]);
     return { list, packages };
-  }, [source]);
+  }, [source, api]);
   const { value, error, reload } = useRead(read);
 
   const [removing, setRemoving] = useState<Integration | null>(null);
@@ -65,7 +62,6 @@ export const IntegrationsPage: React.FC<
     <>
       <ReadError error={error} onAgain={reload} />
       {value === undefined && !error && <Loading />}
-      {value === null && <p className="empty">This service has no integrations.</p>}
       {value?.list.length === 0 && <p className="empty">No integrations.</p>}
       {!!value?.list.length && (
         <Rows label="Integrations" columns={['Tools', 'Package', 'Added']}>

@@ -5,14 +5,19 @@ import { PlanUsage, planLine, usageOf } from './PlanUsage';
 import { AgentStatus, signInOf } from './SignInDot';
 import { FoldButton, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
+import { EndKeyDialog } from './KeyEnds';
 import { CopyButton } from './Icons';
 import { Facts, InfoPanel, InfoPart, LongText } from './InfoPanel';
+import { HomeLogins } from './HomeLogins';
+import { Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
-import { agentHome, HOME_WORD } from '../data/agentHome';
-import { agentMode, MODE_WORD } from '../data/agentMode';
+import { agentHome, loginOfAgent } from '../data/agentHome';
+import type { ApiKeysApi } from '../data/apiKeys';
+import type { ListFeed } from '../data/listEvents';
+import { AGENT_MODE_WORD, agentMode } from '../data/agentMode';
 import { formatWhen } from '../utils/format';
-import { harnessName } from '../words';
+import { AGENT_HELP, harnessName } from '../words';
 
 // The agents, in one list: the Agents column of the cockpit, and the Agents
 // page (/agents), with a column for each value. Both have the same rows, "+ New",
@@ -20,6 +25,8 @@ import { harnessName } from '../words';
 
 interface AgentsListProps {
   agents: SavedAgent[];
+  // The first read of them has not answered.
+  reading?: boolean;
   // Picks one, or lets it go when it is the one picked.
   selectedAgentId?: string | null;
   onSelectAgent?: (agentId: string) => void;
@@ -27,6 +34,10 @@ interface AgentsListProps {
   // API's words when it is refused.
   onEditAgent?: (agent: SavedAgent) => void;
   onRemoveAgent?: (agentId: string) => Promise<void>;
+  // What ends with a key: an agent's ends with it.
+  keyMade?: ApiKeysApi['made'];
+  // Says when that changed.
+  feed?: ListFeed;
   // The subscriptions control keeps (GET /api/v0/subscriptions), for how
   // much of each agent's plan is left; undefined before
   // the first read, null when the service keeps none.
@@ -42,10 +53,13 @@ interface AgentsListProps {
 
 const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   agents,
+  reading,
   selectedAgentId,
   onSelectAgent,
   onEditAgent,
   onRemoveAgent,
+  keyMade,
+  feed,
   subscriptions,
   secrets,
   machines,
@@ -57,7 +71,7 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   const [removing, setRemoving] = useState<SavedAgent | null>(null);
   return (
     <>
-      {agents.length === 0 && <p className="empty agents-empty">No agents yet.</p>}
+      {agents.length === 0 && !reading && <p className="empty agents-empty">No agents yet.</p>}
       {agents.length > 0 && (
         <Rows label="Agents" columns={wide ? ['Mode', 'Access', 'Model', 'Plan'] : undefined}>
           {agents.map((a) => {
@@ -76,7 +90,7 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
                 name={a.name}
                 status={<AgentStatus agent={a} signIn={signInOf(a, secrets, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />}
                 line={wide ? roleLine(a) : <span title={roleLine(a) || undefined}>{savedLine(a)}</span>}
-                data={wide ? [modeWord(a), accessWord(a), a.model || undefined, plan] : plan ? [plan] : []}
+                data={wide ? [modeCell(a), accessWord(a), a.model || undefined, plan] : plan ? [plan] : []}
                 on={selectedAgentId === a.id}
                 onSelect={onSelectAgent && (() => onSelectAgent(a.id))}
                 actions={
@@ -92,32 +106,44 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
           })}
         </Rows>
       )}
-      {removing && onRemoveAgent && (
-        <ConfirmDialog
-          className="ag-remove-ask"
-          title={`Remove ${removing.name}?`}
-          line={
-            <>
-              <p>
-                This removes its key{agentHome(removing) === 'agent' && ' and its own home'}, and its sessions take no more turns; their history stays.
-              </p>
-              <p>This cannot be undone.</p>
-            </>
-          }
-          action="Remove"
-          busyAction="Removing…"
-          onConfirm={() => onRemoveAgent(removing.id)}
-          onClose={() => setRemoving(null)}
-        />
-      )}
+      {removing && onRemoveAgent && <RemoveAgentDialog agent={removing} onRemove={onRemoveAgent} made={keyMade} feed={feed} onClose={() => setRemoving(null)} />}
     </>
   );
 };
 
+// Its key ends with it, so it says all that ends with that. An agent with no key
+// of its own is from a service without them.
+const RemoveAgentDialog: React.FC<{ agent: SavedAgent; onRemove: (id: string) => Promise<void>; made?: ApiKeysApi['made']; feed?: ListFeed; onClose: () => void }> = ({
+  agent: a,
+  onRemove,
+  made,
+  feed,
+  onClose,
+}) => {
+  const ask = {
+    className: 'ag-remove-ask',
+    title: `Remove ${a.name}?`,
+    line: (
+      <>
+        <p>
+          This removes its key{agentHome(a) === 'agent' && ' and its own home'}, and its sessions take no more turns; their history stays.
+        </p>
+        <p>This cannot be undone.</p>
+      </>
+    ),
+    action: 'Remove',
+    busyAction: 'Removing…',
+    onConfirm: () => onRemove(a.id),
+    onClose,
+  };
+  return made && a.key_id ? <EndKeyDialog {...ask} id={a.key_id} made={made} feed={feed} agent /> : <ConfirmDialog {...ask} />;
+};
+
 // AgentPane is an agent's detail in the right pane of the Agents page.
-const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<AgentsListProps, 'subscriptions' | 'secrets' | 'machines' | 'onOpenSignIn'>> = ({
+const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void; unconfirmed?: boolean } & Pick<AgentsListProps, 'subscriptions' | 'secrets' | 'machines' | 'onOpenSignIn'>> = ({
   agent: a,
   onClose,
+  unconfirmed,
   subscriptions,
   secrets,
   machines,
@@ -134,11 +160,11 @@ const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<Agen
       <Facts
         of={[
           ['Tool', harnessName(a.harness)],
-          ['Mode', modeWord(a)],
+          ['Mode', AGENT_MODE_WORD[agentMode(a) ?? '']],
           ['Access', accessWord(a)],
           ['Model', a.model],
           ['Plan', plan.map((p) => <div key={p.window}>{planLine(p, now)}</div>)],
-          ['Setup', HOME_WORD[agentHome(a)]],
+          ['Setup', setupLine(a)],
           ['Package', a.from && `${a.from.package} v${a.from.version}`],
           ['Its key', a.key_id && <code>{a.key_id}</code>],
           ['Made', formatWhen(a.created)],
@@ -151,6 +177,7 @@ const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void } & Pick<Agen
           ],
         ]}
       />
+      {loginOfAgent(a) === 'home' && <HomeLogins agent={a} machines={machines} unconfirmed={unconfirmed} />}
       {a.description?.trim() && (
         <InfoPart title="Instructions">
           <LongText text={a.description} />
@@ -185,7 +212,7 @@ export const AgentsColumn: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list 
 // The Agents page (/agents).
 const atHash = () => window.location.hash.slice(1) || null;
 
-export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list }) => {
+export const AgentsPage: React.FC<AgentsProps & { machinesError?: string | null }> = ({ foot, onAddAgent, machinesError, ...list }) => {
   // An agent may be opened by its address, /agents#<id>, as an agent's key does.
   // The address follows what is picked, and the page follows the address.
   const [picked, setPicked] = useState<string | null>(atHash);
@@ -209,8 +236,13 @@ export const AgentsPage: React.FC<AgentsProps> = ({ foot, onAddAgent, ...list })
       title="Agents"
       current="agents"
       action={onAddAgent && <NewButton className="add-agent" label="New agent" onClick={onAddAgent} />}
-      main={<AgentsList {...list} wide selectedAgentId={picked} onSelectAgent={(id) => pick(picked === id ? null : id)} />}
-      side={shown && <AgentPane key={shown.id} {...list} agent={shown} onClose={() => pick(null)} />}
+      main={
+        <>
+          {machinesError && <Notice kind="error" role="alert">{machinesError}</Notice>}
+          <AgentsList {...list} wide selectedAgentId={picked} onSelectAgent={(id) => pick(picked === id ? null : id)} />
+        </>
+      }
+      side={shown && <AgentPane key={shown.id} {...list} agent={shown} onClose={() => pick(null)} unconfirmed={machinesError != null} />}
     />
   );
 };
@@ -228,9 +260,30 @@ const accessWord = (a: SavedAgent) => ACCESS_WORDS[a.access] ?? a.access;
 // A saved agent's mode, access and model, such as "Copy · subscription · haiku".
 const savedLine = (a: SavedAgent) => [modeWord(a), accessWord(a), a.model].filter(Boolean).join(' · ');
 
-const modeWord = (a: SavedAgent) => {
-  const m = agentMode(a);
-  return m && `${MODE_WORD[m]}${m === 'direct' && a.box === 'none' ? ', no box' : ''}`;
+// Its mode, then its box where that says something: in a copy the box always stays.
+const boxWord = (a: SavedAgent) => (agentMode(a) === 'copy' ? undefined : a.box === 'none' ? 'no box' : a.box === 'asker' ? 'box as whoever asks it' : undefined);
+const modeParts = (a: SavedAgent) => [AGENT_MODE_WORD[agentMode(a) ?? ''], boxWord(a)];
+const modeWord = (a: SavedAgent) => modeParts(a).filter(Boolean).join(', ');
+
+// The same with what its box means on hover. The column would cut a long one off, so
+// the box has its own line there.
+const modeCell = (a: SavedAgent) => {
+  const [mode, box] = modeParts(a);
+  if (!box || (a.mode && a.box === 'none')) return modeWord(a);
+  return (
+    <span title={boxHelp(a)}>
+      {mode},<br />
+      {box}
+    </span>
+  );
+};
+const boxHelp = (a: SavedAgent) => (a.box ? AGENT_HELP.boxes[a.box] : undefined);
+
+// What an agent has that a new one does not get, in one line, for its page: the
+// person's own setup, and its box. Nothing for any other.
+const setupLine = (a: SavedAgent) => {
+  const line = [agentHome(a) === 'person' && 'uses your own setup', boxWord(a)].filter(Boolean).join(', ');
+  return line && <span title={boxWord(a) && boxHelp(a)}>{line[0].toUpperCase() + line.slice(1)}</span>;
 };
 
 // A saved agent's role in one line: the first of its description, which holds

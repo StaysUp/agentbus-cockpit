@@ -18,7 +18,6 @@ import {
   Copy,
   Cpu,
   ExternalLink,
-  FileDiff,
   Folder,
   Info,
   LayoutGrid,
@@ -26,6 +25,7 @@ import {
   KeyRound,
   Lock,
   LogIn,
+  LogOut,
   Menu,
   MessageSquare,
   Monitor,
@@ -34,13 +34,13 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Play,
   Plug,
   Plus,
   Server,
-  Settings,
-  ShieldCheck,
   Trash2,
   Unplug,
+  Workflow,
   X,
 } from 'lucide-react';
 
@@ -62,7 +62,13 @@ export const PencilIcon: React.FC = () => <Pencil size={12} strokeWidth={1.8} ar
 // in the right pane, add, and remove.
 export const InfoIcon: React.FC = () => <Info size={14} strokeWidth={1.8} aria-hidden="true" />;
 
+export const RunIcon: React.FC = () => <Play size={13} strokeWidth={1.8} aria-hidden="true" />;
+
+export const StopIcon: React.FC = () => <CircleStop size={13} strokeWidth={1.8} aria-hidden="true" />;
+
 export const TrashIcon: React.FC = () => <Trash2 size={13} strokeWidth={1.8} aria-hidden="true" />;
+
+export const SignOutIcon: React.FC = () => <LogOut size={13} strokeWidth={1.8} aria-hidden="true" />;
 
 // OutsideIcon marks a link that leaves the cockpit.
 export const OutsideIcon: React.FC = () => <ExternalLink size={12} strokeWidth={1.8} aria-hidden="true" />;
@@ -73,6 +79,7 @@ export const KeyIcon: React.FC = () => <KeyRound size={16} strokeWidth={1.7} ari
 export const SignInIcon: React.FC = () => <LogIn size={16} strokeWidth={1.7} aria-hidden="true" />;
 export const ModelIcon: React.FC = () => <Cpu size={16} strokeWidth={1.7} aria-hidden="true" />;
 export const IntegrationIcon: React.FC = () => <Plug size={16} strokeWidth={1.7} aria-hidden="true" />;
+export const AutomationIcon: React.FC = () => <Workflow size={16} strokeWidth={1.7} aria-hidden="true" />;
 export const AppIcon: React.FC = () => <LayoutGrid size={16} strokeWidth={1.7} aria-hidden="true" />;
 export const MachineIcon: React.FC = () => <Server size={16} strokeWidth={1.7} aria-hidden="true" />;
 
@@ -95,17 +102,12 @@ export const TickIcon: React.FC = () => <Check size={13} strokeWidth={2.5} aria-
 
 export const CloseIcon: React.FC = () => <X size={16} strokeWidth={2.2} aria-hidden="true" />;
 
-// ShieldIcon marks a session that runs in a copy of the folder.
-export const ShieldIcon: React.FC = () => <ShieldCheck size={14} strokeWidth={1.8} aria-hidden="true" />;
-
 // LockIcon marks an archived session, hidden from the list.
 export const LockIcon: React.FC = () => <Lock size={14} strokeWidth={1.8} aria-hidden="true" />;
 
 // OldIcon marks a session with no activity for a long time (data/oldSession.ts).
 export const OldIcon: React.FC = () => <Clock size={13} strokeWidth={1.8} aria-hidden="true" />;
 
-// UnappliedIcon marks a workspace with changes not applied to the folder yet.
-export const UnappliedIcon: React.FC = () => <FileDiff size={13} strokeWidth={1.8} aria-hidden="true" />;
 
 // MapIcon opens the map: the whole tree of asks, on its own page.
 export const MapIcon: React.FC = () => <Network size={14} strokeWidth={1.8} aria-hidden="true" />;
@@ -116,10 +118,9 @@ export const MachinesNavIcon = Server;
 export const LibraryNavIcon = Library;
 export const KeysNavIcon = KeyRound;
 export const PackagesNavIcon = Package;
-export const SettingsNavIcon = Settings;
 export const FeedbackNavIcon = MessageSquare;
 
-export const CopyButton: React.FC<{ text: string; copiedLabel?: string }> = ({ text, copiedLabel }) => {
+export const CopyButton: React.FC<{ text: string; label?: string; copiedLabel?: string }> = ({ text, label, copiedLabel }) => {
   const [copied, setCopied] = React.useState(false);
 
   const handleCopy = (e: React.MouseEvent) => {
@@ -134,16 +135,13 @@ export const CopyButton: React.FC<{ text: string; copiedLabel?: string }> = ({ t
       type="button"
       className="copy"
       onClick={handleCopy}
-      title={copied ? (copiedLabel ?? 'Copied!') : 'Copy to clipboard'}
-      aria-label={copied ? (copiedLabel ?? 'Copied') : 'Copy'}
+      title={copied ? (copiedLabel ?? 'Copied!') : (label ?? 'Copy to clipboard')}
+      aria-label={copied ? (copiedLabel ?? 'Copied') : (label ?? 'Copy')}
     >
       {copied ? (copiedLabel ? <span className="copy-ok">{copiedLabel}</span> : <TickIcon />) : <CopyIcon />}
     </button>
   );
 };
-
-// What a copy session's shield says on hover.
-export const COPY_TIP = 'Copy: its edits land in a copy of the folder; apply them when ready';
 
 type Glyph = React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: 'true' }>;
 

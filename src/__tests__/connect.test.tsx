@@ -3,7 +3,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentsColumn } from '../components/AgentsColumn';
 import { Cockpit } from '../Cockpit';
-import { click, ev, flush, render } from './helpers';
+import { click, ev, flush, render, useKeyItself } from './helpers';
 
 const ADDR = 'http://127.0.0.1:8787';
 const TOKEN = 'tok-test-1234';
@@ -90,6 +90,10 @@ async function submit(container: HTMLElement) {
   await flush();
   await flush();
   await flush();
+  await useKeyItself(container);
+  await flush();
+  await flush();
+  await flush();
 }
 
 beforeEach(() => {
@@ -168,16 +172,16 @@ describe('Connect screen', () => {
     const paths = svc.calls.map((c) => new URL(c.url).pathname);
     expect(paths).toContain('/api/v0/events');
     expect(paths).toContain('/api/v0/turns');
-    // One turn's events, or only the session's "!" commands from before 0.5, never the
-    // whole session's.
+    // One turn's events, or only the session's "!" commands from before 0.5 or the
+    // notes its turns were given, never the whole session's.
     const eventReads = svc.calls.map((c) => new URL(c.url)).filter((u) => u.pathname === '/api/v0/sessions/live-abc/events');
     expect(eventReads.length).toBeGreaterThan(0);
-    expect(eventReads.every((u) => u.searchParams.get('turn') === 'T1' || (u.searchParams.get('kind') ?? '').startsWith('command.'))).toBe(true);
+    expect(eventReads.every((u) => u.searchParams.get('turn') === 'T1' || /^(command\.|context\.added$)/.test(u.searchParams.get('kind') ?? ''))).toBe(true);
     expect(svc.calls.every((c) => c.auth === `Bearer ${TOKEN}`)).toBe(true);
     r.unmount();
   });
 
-  it('disconnect clears storage and goes back to the connect screen', async () => {
+  it('Sign out of a kept key clears storage and goes back to the connect screen', async () => {
     const svc = fakeService();
     vi.stubGlobal('fetch', svc.fn);
     const r = await render(<Cockpit />);
@@ -186,6 +190,7 @@ describe('Connect screen', () => {
     expect(sessionStorage.getItem('agentbus.token')).toBe(TOKEN);
 
     await click(r.container.querySelector('button.disconnect'));
+    await flush();
     expect(sessionStorage.getItem('agentbus.token')).toBeNull();
     expect(sessionStorage.getItem('agentbus.address')).toBeNull();
     expect(r.container.querySelector('form.connect')).not.toBeNull();
@@ -328,19 +333,6 @@ describe('The turn queue on the one API', () => {
     await submit(r.container);
     expect(sessionStorage.getItem('agentbus.jobs.token')).toBeNull();
     expect(sessionStorage.getItem('agentbus.jobs.address')).toBeNull();
-    r.unmount();
-  });
-
-  it('a service with no turn queue still connects, without the queue', async () => {
-    const svc = fakeService();
-    vi.stubGlobal('fetch', svc.fn);
-    const r = await render(<Cockpit />);
-    await type(r.container.querySelector('input[name="token"]'), TOKEN);
-    await submit(r.container);
-    expect(r.container.querySelector('form.connect')).toBeNull();
-    // One probe of GET /api/v0/turns, answered 404, and no more reads of it.
-    expect(svc.calls.filter((c) => c.url.endsWith('/api/v0/turns?limit=1')).length).toBe(1);
-    expect(svc.calls.filter((c) => c.url.includes('/api/v0/turns?limit=200')).length).toBe(0);
     r.unmount();
   });
 });

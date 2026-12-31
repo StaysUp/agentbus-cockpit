@@ -5,8 +5,11 @@ import { formatWhen } from '../utils/format';
 export interface TurnWait {
   state: string;
   // No runner takes the turn before this time (the API's not_before). Absent
-  // when it may start at once, and from a service that does not send it.
+  // when it may start at once.
   notBefore?: string;
+  // The service's own sentence on why its machine does not take it yet (the
+  // API's wait_why).
+  waitWhy?: string;
   // AgentBus queued it to go on with a turn whose vendor could not be
   // reached (origin kind retry).
   retry?: boolean;
@@ -17,22 +20,25 @@ export interface TurnWait {
 export function waitOf(t: {
   state: string;
   not_before?: string;
+  wait_why?: string;
   origin?: { kind: string };
   started_seq?: number;
   error?: string;
 }): TurnWait {
-  return { state: t.state, notBefore: t.not_before, retry: t.origin?.kind === 'retry', startedSeq: t.started_seq, error: t.error };
+  return { state: t.state, notBefore: t.not_before, waitWhy: t.wait_why, retry: t.origin?.kind === 'retry', startedSeq: t.started_seq, error: t.error };
 }
 
-// The one wording of a turn that waits for a time, or no longer has to run,
-// for every screen. Undefined for any other turn: the screen's own words
+// The one wording of a turn that waits for a time or a machine, or no longer
+// has to run, for every screen. Undefined for any other turn: the screen's own words
 // stand.
+//   queued, with a sentence        the service's sentence
 //   queued, its start time ahead   "retrying at 10:09" for an automatic
 //                                  continue, else "starts at 10:09"
 //   a continue that was dropped    the reason the service gives
 // now is on the events' clock (useNow): the start time is the service's.
 export function waitWord(t: TurnWait, now: number): string | undefined {
   if (t.state === 'submitted') {
+    if (t.waitWhy) return t.waitWhy;
     const at = t.notBefore ? Date.parse(t.notBefore) : NaN;
     return at > now ? `${t.retry ? 'retrying' : 'starts'} at ${formatWhen(t.notBefore, now)}` : undefined;
   }

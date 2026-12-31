@@ -7,7 +7,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cockpit } from '../Cockpit';
-import { click, flushTurns, render, unmountAll } from './helpers';
+import { click, flushTurns, render, unmountAll, useKeyItself } from './helpers';
 
 const OLD = 'tok-old';
 const FRESH = 'tok-fresh';
@@ -70,6 +70,8 @@ async function signIn(c: HTMLElement, token: string, address?: string) {
   if (address) await type(c.querySelector('input[name="address"]'), address);
   await type(c.querySelector('input[name="token"]'), token);
   await submit(c.querySelector('form.connect'));
+  await useKeyItself(c);
+  await flushTurns();
 }
 const box = (c: HTMLElement) => c.querySelector('#convo textarea') as HTMLTextAreaElement;
 const sendBox = (c: HTMLElement) => submit(c.querySelector('#c-reply form'));
@@ -416,16 +418,18 @@ describe('text that was not sent when the key ended', () => {
     await flushTurns();
     expect(box(c).value).toBe('');
     await click(c.querySelector('button.disconnect'));
+    await flushTurns();
     expect(cards(c)).toEqual([['For Fix the parser', 'for the first service']]);
     expect(c.querySelector('.unsent .row-line')?.textContent).toBe('http://127.0.0.1:8787');
   });
 
-  it('is not kept by Disconnect, which the person chose', async () => {
+  it('is not kept by Sign out, which the person chose', async () => {
     const { c } = await opened();
     await click(c.querySelector('[data-session="one"]'));
     await flushTurns();
     await type(box(c), 'given up');
     await click(c.querySelector('button.disconnect'));
+    await flushTurns();
     expect(c.querySelector('form.connect')).not.toBeNull();
     expect(c.querySelector('.unsent')).toBeNull();
     expect(sessionStorage.getItem(KEPT)).toBeNull();

@@ -8,10 +8,10 @@ import { STATE } from '../words';
 import { Usage } from '../types';
 import { AuthSession, createAuthSession, stopIfEnded } from './connection';
 import type { ApiOrigin } from './turns';
-import { apiError, statusError } from './turnNotReady';
-import { turnOver, TurnState, withTurnState } from './turnState';
+import { apiError, statusError } from './apiError';
+import { turnOver, TurnState } from './turnState';
 
-// A turn's state, with A2A's names (turnState.ts maps an older service's).
+// A turn's state, with A2A's names (turnState.ts).
 export type QueueState = TurnState;
 
 // One turn as GET /api/v0/turns and GET /api/v0/turns/{id} send it.
@@ -28,6 +28,10 @@ export interface ApiTurn {
   idempotency_key?: string;
   folder: string;
   folder_ref?: string;
+  // The machine it ran or runs on (con_), as id in GET /api/v0/runners. For a
+  // queued turn: the one that will run it, once that is decided. Absent: not
+  // known.
+  machine?: string;
   origin?: ApiOrigin;
   // The id of the turn's message (0.6.14): an answer delivered to the asker
   // names it in origin.reply_to.
@@ -50,13 +54,17 @@ export interface ApiTurn {
   // For a queued turn: how many of its session's turns are before it.
   ahead?: number;
   // For a queued turn: no runner takes it before this time. Absent when it
-  // may start at once, and from a service that does not send it.
+  // may start at once.
   not_before?: string;
+  // For a queued turn that its machine does not take yet: why, and a sentence
+  // for the person. runner_finishing: its runner finishes its turns first.
+  wait_reason?: string;
+  wait_why?: string;
   stopped?: boolean;
-  // True when a Discard dropped this turn's file changes, from the record.
-  discarded?: boolean;
   unsettled?: boolean;
   error?: string;
+  // The last lines the agent wrote to stderr, when it exited with an error.
+  error_tail?: string;
   outcome?: string;
   exit_code?: number;
   // A turn of the shell agent, once it ended: the end of what its line wrote
@@ -78,24 +86,6 @@ export interface QueueStarted {
   base_url?: string;
 }
 
-// A registered on, as GET /api/v0/ons lists it: when `turn` completes, its
-// reply goes to `session` as that session's next turn. by is the turn that
-// registered it, absent for one the main token registered. Only ons still
-// waiting are listed.
-//
-// Two shapes: an on over one turn names it (turn), as command ons
-// (run_command) and every on of an older service do; an on over a whole
-// session (0.6.8, what ask_agent and review_turn register) has no turn and
-// names the session in filter.
-export interface ApiOn {
-  id: string;
-  event: string;
-  turn?: string;
-  filter?: { session?: string };
-  session: string;
-  by?: { session: string; turn: string };
-}
-
 // What the screens call. One implementation talks to the agentbus API; the
 // tests give their own.
 export interface QueueSource {
@@ -107,37 +97,6 @@ export interface QueueSource {
   listTurns(): Promise<ApiTurn[]>;
   // Stops a queued or running turn.
   stop(turnId: string): Promise<void>;
-  // The ons still waiting (GET /api/v0/ons); null on a service without the
-  // route, so the cockpit falls back to the asked session's origin.
-  listOns?(): Promise<ApiOn[] | null>;
-  // A command an agent handed to AgentBus (run_command): GET
-  // /api/v0/commands/{id}; null when the service has no such command (404)
-  // or no longer serves the route (410).
-  getCommand?(id: string): Promise<ApiCommand | null>;
-  // POST /api/v0/commands/{id}/stop: stopping (202), or not-running when it
-  // had ended (409) or the service no longer serves the route (410).
-  stopCommand?(id: string): Promise<'stopping' | 'not-running'>;
-}
-
-// One command (GET /api/v0/commands/{id}). The API lists none: the cockpit
-// finds them through their delivery ons (an on whose turn is the command's id).
-export interface ApiCommand {
-  id: string;
-  line: string;
-  state: TurnState | string;
-  reason?: string;
-  session: string;
-  turn: string;
-  workspace: string;
-  exit_code?: number;
-  timed_out?: boolean;
-  output?: string;
-  output_bytes?: number;
-  duration_ms?: number;
-  error?: string;
-  timeout_minutes?: number;
-  created: string;
-  ended?: string;
 }
 
 // The turn is over (turnState.ts: completed, failed, canceled).
@@ -194,67 +153,13 @@ export class TurnsClient implements QueueSource {
 
   async listTurns(): Promise<ApiTurn[]> {
     const data = await this.call<{ turns?: ApiTurn[] }>('GET', `/api/v0/turns?limit=${LIST_LIMIT}`);
-    // Each state under its A2A name, whichever names this service sends.
-    return Array.isArray(data.turns) ? data.turns.map(withTurnState) : [];
+    return Array.isArray(data.turns) ? data.turns : [];
   }
 
   async stop(turnId: string): Promise<void> {
     await this.call('POST', `/api/v0/turns/${encodeURIComponent(turnId)}/stop`);
   }
 
-  async getCommand(id: string): Promise<ApiCommand | null> {
-    const res = await this.request(`/api/v0/commands/${encodeURIComponent(id)}`, {
-      headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` },
-    });
-    // 404: no such command. 410: the route is gone (a command is an asked
-    // turn of the shell agent now). Either way there is nothing to read.
-    if (res.status === 404 || res.status === 410) return null;
-    if (!res.ok) throw statusError(await apiError(res), res.status);
-    return withTurnState((await res.json()) as ApiCommand);
-  }
-
-  async stopCommand(id: string): Promise<'stopping' | 'not-running'> {
-    const res = await this.request(`/api/v0/commands/${encodeURIComponent(id)}/stop`, {
-      method: 'POST',
-      headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` },
-    });
-    // 409: it had ended. 410: the route is gone (a command is an asked turn
-    // of the shell agent now), so there is nothing left to stop here.
-    if (res.status === 409 || res.status === 410) return 'not-running';
-    if (!res.ok) throw statusError(await apiError(res), res.status);
-    return 'stopping';
-  }
-
-  async listOns(): Promise<ApiOn[] | null> {
-    const res = await this.request('/api/v0/ons', { headers: { Accept: 'application/json', Authorization: `Bearer ${this.token}` } });
-    // An older service has POST and DELETE on this path but no list.
-    if (res.status === 404 || res.status === 405) return null;
-    if (!res.ok) throw statusError(await apiError(res), res.status);
-    const data = (await res.json()) as { ons?: ApiOn[] };
-    return Array.isArray(data.ons) ? data.ons : [];
-  }
-}
-
-export const CHECK_TIMEOUT_MS = 10_000;
-
-// Whether the service keeps a turn queue, read from GET /api/v0/turns. Only
-// a 404 says it does not. Any other answer, a failure included, counts as a
-// queue, so a passing error never hides the turn list: it then shows the
-// error.
-export async function probeQueue(address: string, token: string): Promise<boolean> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT_MS);
-  try {
-    const res = await fetch(`${address}/api/v0/turns?limit=1`, {
-      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
-      signal: controller.signal,
-    });
-    return res.status !== 404;
-  } catch {
-    return true;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 // The words and colour for a turn's state.

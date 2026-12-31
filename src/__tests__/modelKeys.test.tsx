@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ModelsPage } from '../components/ModelsPage';
 import { SecretsApi } from '../components/SecretField';
 import { pageOf } from '../page';
+import { setterWords } from '../components/SecretField';
 import { SecretSetter, SecretStatus } from '../types';
 import { formatWhen } from '../utils/format';
 import { click, flush, render, unmountAll } from './helpers';
@@ -250,5 +251,29 @@ describe('the Models page', () => {
   it('says so on a service that keeps no secrets', async () => {
     const c = await page({ list: async () => null, put: vi.fn(), remove: vi.fn() });
     expect(c.textContent).toContain('This service keeps no model keys.');
+  });
+
+  it('shows Save and Cancel directly on the edit row with no Reset, and Cancel clears and closes it', async () => {
+    const { api } = fakeControl([{ name: 'model/anthropic', set: true, version: '1' }]);
+    const c = await page(api);
+    await click(row(c, 'model/anthropic')!.querySelector('.act-edit'));
+    const box = row(c, 'model/anthropic')!.querySelector('.cs-input')!;
+    const buttons = () => [...box.children].filter((el) => el.tagName === 'BUTTON').map((b) => b.textContent);
+    expect(buttons()).toEqual(['Save', 'Cancel']);
+    expect((box.querySelector('.key-save') as HTMLButtonElement).disabled).toBe(true);
+    await type(field(c)!, FAKE);
+    expect(buttons()).toEqual(['Save', 'Cancel']);
+    expect(box.querySelector('.save-reset, .key-reset')).toBeNull();
+    expect((box.querySelector('.key-save') as HTMLButtonElement).disabled).toBe(false);
+    await click(box.querySelector('.key-cancel'));
+    expect(field(c)).toBeNull();
+    expect(c.innerHTML).not.toContain(FAKE);
+  });
+});
+
+describe('who set a key', () => {
+  it('names the key, and beside it the sign-in it was done through', () => {
+    expect(setterWords(PERSON)).toBe('first key');
+    expect(setterWords({ ...PERSON, signin: 'si_0123456789abcdef' })).toBe('first key, sign-in si_0123456789abcdef');
   });
 });

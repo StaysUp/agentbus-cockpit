@@ -7,20 +7,24 @@ import {
   Connection,
   createAuthSession,
   DEFAULT_ADDRESS,
+  endOwnSignIn,
   exchangeSignInCode,
-  KEY_REVOKED,
   keyRefused,
   loadSaved,
   normalizeAddress,
+  notEnded,
   Saved,
   saveConnection,
   saveReplay,
   servedByAgentbus,
+  SIGN_IN_ENDED,
+  signInWithKey,
   takeSignInCode,
+  TOKEN_REFUSED,
   wantsRecorded,
 } from './data/connection';
 import { LiveDataSource } from './data/LiveDataSource';
-import { probeQueue, TurnsClient } from './data/jobs';
+import { TurnsClient } from './data/jobs';
 import { sendFailure, splitBack, storedUnsent, storeUnsent, Unsent, UnsentText } from './data/unsent';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
@@ -69,6 +73,11 @@ export const Cockpit: React.FC = () => {
   // a sign-in code is traded and checked.
   const [checking, setChecking] = useState(() => saved?.mode === 'live' || code !== null);
   const [error, setError] = useState<string | null>(null);
+  // Why the key just pasted gets no sign-in: the person may use the key itself.
+  const [cannot, setCannot] = useState<string | null>(null);
+  // Signing out: what is refused meanwhile is no news.
+  const [leaving, setLeaving] = useState(false);
+  const leavingRef = useRef(false);
   const [address, setAddress] = useState(() =>
     saved?.mode === 'live' ? saved.connection.address : served ? window.location.origin : DEFAULT_ADDRESS
   );
@@ -82,9 +91,6 @@ export const Cockpit: React.FC = () => {
       liveRef.current = null;
     };
   }, [live]);
-  // Whether the service keeps a turn queue: agentbus up and agentbus server
-  // do; a runner's own service does not. Read once per connect.
-  const [hasQueue, setHasQueue] = useState(false);
 
   // Each check gets an id. Any mode change (disconnect, a new connect) takes a new id, so the result of an older check is ignored.
   const checkId = useRef(0);
@@ -137,13 +143,13 @@ export const Cockpit: React.FC = () => {
     if (!live) return null;
     const conn = live;
     return createAuthSession((words) => {
-      if (liveRef.current !== conn) return;
+      if (leavingRef.current || liveRef.current !== conn) return;
       liveRef.current = null;
       cancelChecks();
       hold([...heldRef.current, ...unsent.current().map((u) => ({ ...u, address: conn.address }))]);
       clearSaved();
       setSaved(null);
-      setError(words ? keyRefused(words) : KEY_REVOKED);
+      setError(words ? keyRefused(words) : SIGN_IN_ENDED);
     });
   }, [live]);
 
@@ -153,8 +159,8 @@ export const Cockpit: React.FC = () => {
     return null;
   }, [saved, live, auth]);
   const queue = useMemo(
-    () => (live && auth && hasQueue ? new TurnsClient(live.address, live.token, auth) : undefined),
-    [live, auth, hasQueue]
+    () => (live && auth ? new TurnsClient(live.address, live.token, auth) : undefined),
+    [live, auth]
   );
 
   useEffect(() => {
@@ -169,9 +175,8 @@ export const Cockpit: React.FC = () => {
         return;
       }
       const c: Connection = { address: origin, token: got.token };
-      const { problem, queue } = await checkAll(c);
+      const problem = await checkConnection(c, window.location.origin);
       if (id !== checkId.current) return;
-      setHasQueue(queue);
       setChecking(false);
       if (problem) {
         setError(problem);
@@ -190,14 +195,13 @@ export const Cockpit: React.FC = () => {
   useEffect(() => {
     if (saved?.mode !== 'live' || !checking) return;
     const id = startCheck();
-    checkAll(saved.connection).then(({ problem, queue }) => {
+    checkConnection(saved.connection, window.location.origin).then((problem) => {
       if (id !== checkId.current) return;
-      setHasQueue(queue);
       setChecking(false);
       if (problem) {
         clearSaved();
         setSaved(null);
-        setError(problem);
+        setError(problem === TOKEN_REFUSED ? SIGN_IN_ENDED : problem);
         return;
       }
       giveBack(saved.connection.address);
@@ -208,30 +212,52 @@ export const Cockpit: React.FC = () => {
     // Only the first check on load runs here; connect() does its own.
   }, []);
 
-  const connect = async (rawAddress: string, token: string) => {
-    const c: Connection = { address: normalizeAddress(rawAddress), token };
+  // A pasted key is changed for a sign-in of it, which is what this tab keeps.
+  // Where it gets none, the screen says why, and the key itself is kept only
+  // when the person then asks for that (keepKey).
+  const connect = async (rawAddress: string, token: string, keepKey = false) => {
+    let c: Connection = { address: normalizeAddress(rawAddress), token };
     const id = startCheck();
     setChecking(true);
     setError(null);
-    const { problem, queue } = await checkAll(c);
+    setCannot(null);
+    const stop = (say: () => void) => {
+      setChecking(false);
+      say();
+    };
+    const problem = await checkConnection(c, window.location.origin);
     if (id !== checkId.current) return;
-    setHasQueue(queue);
-    setChecking(false);
-    if (problem) {
-      setError(problem);
-      return;
+    if (problem) return stop(() => setError(problem));
+    if (!keepKey) {
+      const got = await signInWithKey(c, window.location.origin);
+      if (id !== checkId.current) return;
+      if ('error' in got) return stop(() => setError(got.error));
+      if ('cannot' in got) return stop(() => setCannot(got.cannot));
+      c = { ...c, token: got.token };
     }
+    setChecking(false);
     saveConnection(c);
     giveBack(c.address);
     setSaved({ mode: 'live', connection: c });
   };
 
-  const disconnect = () => {
+  // Signs this browser out: its sign-in ends on the service, then the token is
+  // forgotten here, whatever the service said.
+  const signOut = async () => {
+    if (leavingRef.current) return;
+    let why: string | null = null;
+    if (live) {
+      leavingRef.current = true;
+      setLeaving(true);
+      why = await endOwnSignIn(live);
+      leavingRef.current = false;
+      setLeaving(false);
+    }
     liveRef.current = null;
     cancelChecks();
     clearSaved();
     setSaved(null);
-    setError(null);
+    setError(why && notEnded(why));
   };
 
   // Where the AgentBus card's data comes from: its address, or the recording.
@@ -244,6 +270,7 @@ export const Cockpit: React.FC = () => {
         onAddressChange={setAddress}
         checking={checking}
         error={error}
+        cannot={cannot}
         onConnect={connect}
         served={served}
         unsent={held}
@@ -254,7 +281,7 @@ export const Cockpit: React.FC = () => {
 
   return (
     <App
-      key={live ? `${live.address}\n${live.token}\n${hasQueue}` : 'replay'}
+      key={live ? `${live.address}\n${live.token}` : 'replay'}
       dataSource={dataSource}
       queue={queue}
       unsent={unsent}
@@ -264,18 +291,10 @@ export const Cockpit: React.FC = () => {
       offered={live ? held.filter((u) => u.address === live.address) : undefined}
       onLetGo={(u) => letGo(heldRef.current.filter((x) => x.id === u.id))}
       sourceLabel={label}
-      onDisconnect={disconnect}
-      disconnectLabel={live ? 'Disconnect' : 'Connect'}
+      onDisconnect={signOut}
+      disconnectLabel={!live ? 'Connect' : leaving ? 'Signing out…' : 'Sign out'}
     />
   );
 };
-
-// The service first, then whether it keeps a turn queue. problem is the
-// first problem found, or null.
-async function checkAll(c: Connection): Promise<{ problem: string | null; queue: boolean }> {
-  const problem = await checkConnection(c, window.location.origin);
-  if (problem) return { problem, queue: false };
-  return { problem: null, queue: await probeQueue(c.address, c.token) };
-}
 
 export default Cockpit;

@@ -1,17 +1,18 @@
 // The catalog (PackagesPage) lists what each package needs. The rest is
 // agent packages (DESIGN_packages 5.1, 5.2, 6.1): a named, versioned
-// definition an agent can start from. The cockpit lists them, reads one, and
-// creates the agent with POST /api/v0/agents {"from": {...}, ...}. The body's
-// own fields lie over the package's, so the cockpit sends only what the
+// definition an agent is made from. The cockpit lists them, reads one or checks a
+// file, and creates the agent with POST /api/v0/agents {"from": {...}, ...}. The
+// body's own fields lie over the package's, so the cockpit sends only what the
 // person set or changed. Nothing compares versions afterwards.
 
+import type { AgentFields } from '../types';
+import { DEFAULT_AGENT_MODE } from './agentMode';
 import type { KeyPolicy } from './apiKeys';
-import { AgentFields } from '../types';
+import { inputValues } from './automations';
 
 // How to meet a need, and whether it is met now, in the service's words. how
 // is the long text agents read; short is one line for a person, and url where
-// the step happens, when that is outside AgentBus. Both are absent on an
-// older service.
+// the step happens, when that is outside AgentBus. A package may have neither.
 interface HowTo {
   how: string;
   short?: string;
@@ -24,7 +25,9 @@ interface HowTo {
 // key.
 export interface PackageNeeds {
   secret?: HowTo;
-  runner?: (HowTo & { name: string })[];
+  // A machine's: a thing by name, with the versions that will do when only some
+  // will, or an operating system, as Go names it.
+  runner?: (HowTo & { name?: string; version?: string; os?: string })[];
   policy?: KeyPolicy;
 }
 
@@ -33,14 +36,22 @@ export interface Need extends HowTo {
   title: string;
 }
 
+const OS_WORD: Record<string, string> = { linux: 'Linux', darwin: 'macOS', windows: 'Windows' };
+const runnerTitle = (r: { name?: string; version?: string; os?: string }) =>
+  r.name ? [r.name, r.version].filter(Boolean).join(' ') : r.os ? (OS_WORD[r.os] ?? r.os) : 'A machine';
+
 export const needsOf = (n: PackageNeeds | undefined): Need[] => [
   ...(n?.secret ? [{ title: 'Token', ...n.secret }] : []),
-  ...(n?.runner ?? []).map((r) => ({ title: r.name, ...r })),
+  ...(n?.runner ?? []).map((r) => ({ title: runnerTitle(r), ...r })),
 ];
+
+// The kinds Add can make, in Library's order.
+export const PACKAGE_KINDS = ['agent', 'automation', 'tool', 'integration'] as const;
+export type PackageKind = (typeof PACKAGE_KINDS)[number];
 
 // One row of GET /api/v0/packages that Add can make.
 export interface CatalogPackage {
-  kind: 'agent' | 'integration';
+  kind: PackageKind;
   package: string;
   title: string;
   summary: string;
@@ -48,13 +59,13 @@ export interface CatalogPackage {
   needs: PackageNeeds;
 }
 
-// The list reply's agents and integrations. Any other kind, such as a policy,
-// makes nothing, so it is left out.
+// The list reply's packages of those kinds. Any other kind, such as a policy,
+// is left out.
 export function catalogOf(data: unknown): CatalogPackage[] {
   const rows = (data as { packages?: unknown } | null)?.packages;
   if (!Array.isArray(rows)) return [];
   return (rows as (Partial<CatalogPackage> | null)[]).flatMap((p) =>
-    p && typeof p.package === 'string' && (p.kind === 'agent' || p.kind === 'integration')
+    p && typeof p.package === 'string' && p.kind && PACKAGE_KINDS.includes(p.kind)
       ? [{ kind: p.kind, package: p.package, title: p.title || p.package, summary: p.summary ?? '', version: num(p.version), needs: p.needs ?? {} }]
       : [],
   );
@@ -70,6 +81,9 @@ export interface PackageSummary {
   version: number;
   source?: string;
   uses?: string[];
+  // Why no machine has all it needs, in the service's words (0.7.8). Absent when one
+  // has, from an older service, and for a package that lets a person pick its harness.
+  runnerWhy?: string;
 }
 
 // One input of a package: a string, maybe from a fixed list, maybe with a
@@ -95,6 +109,8 @@ export interface AgentPackage {
   description?: string;
   inputs?: { type?: string; properties?: Record<string, PackageInput>; required?: string[] };
   uses?: string[];
+  // The lines an agent made from it gets on its key, when it lists any.
+  needs?: Pick<PackageNeeds, 'policy'>;
   spec: AgentSpec;
   source?: string;
 }
@@ -103,17 +119,28 @@ export interface AgentPackage {
 export interface MadeFrom {
   package: string;
   version: number;
+  // file: made from a file, also when its name is a listed package's (0.7.8).
+  source?: string;
 }
 
-// POST /api/v0/agents with a package: `from` (its name only: control takes
-// the version it serves, and refuses any other key), `with` for the
-// package's inputs, and only the fields the person set or changed.
-export type AgentFromPackage = Partial<AgentFields> & {
-  from: { package: string };
-  with?: Record<string, string>;
-};
+// What an agent is made from: a listed package, or one of the person's own with the
+// text of its file.
+export interface PackageSource {
+  pkg: AgentPackage;
+  file?: string;
+}
 
-export type AgentCreate = AgentFields | AgentFromPackage;
+// The answer to a check of a file: the package as the service reads it, or why not.
+export type PackageChecked = { pkg: AgentPackage } | { error: string };
+
+// POST /api/v0/agents: `from` (a package's name only: control takes the version it
+// serves, and refuses any other key) or `file` (a package's text), `with` for the
+// package's inputs, and only the fields the person set or changed. policy is the
+// whole of its key's lines. Absent, the service gives the package's.
+export type AgentCreate = Partial<Omit<AgentFields, 'harness'>> & {
+  with?: Record<string, unknown>;
+  policy?: KeyPolicy;
+} & ({ from: { package: string } } | { file: string });
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
@@ -137,6 +164,7 @@ export function packagesOf(data: unknown): PackageSummary[] {
       version,
       source: str(raw.source),
       uses: Array.isArray(raw.uses) ? raw.uses.filter((u): u is string => typeof u === 'string') : undefined,
+      runnerWhy: str((raw.needs as { runner_why?: unknown } | undefined)?.runner_why),
     });
   }
   return out;
@@ -163,9 +191,19 @@ export function packageOf(data: unknown): AgentPackage {
     description: str(raw.description),
     inputs,
     uses: Array.isArray(raw.uses) ? raw.uses.filter((u): u is string => typeof u === 'string') : undefined,
+    needs: (raw.needs as PackageNeeds | undefined)?.policy ? { policy: (raw.needs as PackageNeeds).policy } : undefined,
     spec,
     source: str(raw.source),
   };
+}
+
+// The reply to POST /api/v0/packages/check, for a file an agent is to be made from.
+export function checkedOf(data: unknown): PackageChecked {
+  const raw = (data ?? {}) as Record<string, unknown>;
+  if (raw.valid !== true) return { error: str(raw.error) ?? 'The file is not a package.' };
+  const pkg = packageOf(raw.package);
+  // The check takes a package of any kind.
+  return pkg.kind === 'agent' ? { pkg } : { error: `kind: ${pkg.kind} makes no agent` };
 }
 
 // The `from` an agent carries, when it has a usable one.
@@ -181,54 +219,33 @@ export function inputName(v: string | undefined): string | null {
   return m ? m[1] : null;
 }
 
-// The value the package gives a field when the person changes nothing: its
-// literal, else its input's default. undefined when it gives none.
-export function given(p: AgentPackage, k: keyof AgentSpec): string | undefined {
+// The value the package gives a field: its literal, else what was typed for its
+// input, else that input's default. undefined when it gives none.
+export function given(p: AgentPackage, k: keyof AgentSpec, typed: Record<string, string | boolean> = {}): string | undefined {
   const input = inputName(p.spec[k]);
   if (!input) return p.spec[k];
-  return p.inputs?.properties?.[input]?.default;
+  const now = typed[input];
+  return typeof now === 'string' && now.trim() ? now : p.inputs?.properties?.[input]?.default;
 }
 
-// The values the form may start a field on, best first: what the package
-// gives, else each value of its input's enum. Empty: the package leaves it
-// to the form.
-export function startsOf(p: AgentPackage, k: keyof AgentSpec): string[] {
-  const g = given(p, k);
-  if (g !== undefined) return [g];
-  const input = inputName(p.spec[k]);
-  return (input && p.inputs?.properties?.[input]?.enum) || [];
-}
+const LAID_OVER = ['name', 'description', 'access', 'model'] as const;
 
-const SPEC_FIELDS = ['name', 'description', 'harness', 'access', 'model', 'mode'] as const;
-
-// The create body. `fields` is what the form holds now. A field the package
-// fixes is sent only when the form differs from it; a field the package
-// leaves out is sent when the form holds one. A field the package fills
-// from an input goes in `with` under that input's name, so control checks
-// it against the input's enum. Any other field the form sends (key_env,
-// and fields of later releases) passes through as it is.
-export function fromPackageBody(p: AgentPackage, fields: AgentFields): AgentFromPackage {
-  const body: AgentFromPackage = { from: { package: p.package } };
-  const inputs: Record<string, string> = {};
-  const out = body as Record<string, unknown>;
-  for (const [k, v] of Object.entries(fields)) {
-    if (v !== undefined && !(SPEC_FIELDS as readonly string[]).includes(k)) out[k] = v;
-  }
-  for (const k of SPEC_FIELDS) {
-    const now = (fields[k] ?? '') as string;
-    const input = inputName(p.spec[k]);
-    if (input) {
-      if (now) inputs[input] = now;
-      // Omitting the input would bring back the package's default model.
-      // An explicit override leaves the choice to the new harness.
-      else if (k === 'model' && given(p, k)) body.model = '';
-      continue;
-    }
-    // The form sends trimmed text; a role from YAML ends in a newline.
-    const fixed = p.spec[k]?.trim();
-    if (fixed === undefined ? now === '' : now === fixed) continue;
-    out[k] = now;
-  }
+// The create body: what the agent is made from, the inputs that were filled in, and
+// each field of now that is not what the package gives. The harness is the package's
+// alone. A create needs a mode, so one is sent for a package without.
+export function createBody(
+  { pkg, file }: PackageSource,
+  typed: Record<string, string | boolean>,
+  now: Record<(typeof LAID_OVER)[number], string>,
+): AgentCreate {
+  const body: AgentCreate = file === undefined ? { from: { package: pkg.package } } : { file };
+  const inputs = inputValues(pkg.inputs, typed);
   if (Object.keys(inputs).length) body.with = inputs;
+  for (const k of LAID_OVER) {
+    // The form sends trimmed text; a role from YAML ends in a newline.
+    const value = now[k].trim();
+    if (value !== (given(pkg, k, typed) ?? '').trim()) body[k] = value;
+  }
+  if (given(pkg, 'mode', typed) === undefined) body.mode = DEFAULT_AGENT_MODE;
   return body;
 }

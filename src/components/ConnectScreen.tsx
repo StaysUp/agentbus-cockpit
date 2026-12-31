@@ -17,7 +17,9 @@ interface ConnectScreenProps {
   onAddressChange: (address: string) => void;
   checking: boolean;
   error: string | null;
-  onConnect: (address: string, token: string) => void;
+  // Why the token gets no sign-in. The person may then use it as it is (keepKey).
+  cannot?: string | null;
+  onConnect: (address: string, token: string, keepKey?: boolean) => void;
   // Served by agentbus itself: say how to get a sign-in link.
   served?: boolean;
   // The messages not sent when the last sign-in ended (data/unsent.ts).
@@ -30,6 +32,7 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
   onAddressChange,
   checking,
   error,
+  cannot,
   onConnect,
   served = false,
   unsent = [],
@@ -87,10 +90,20 @@ export const ConnectScreen: React.FC<ConnectScreenProps> = ({
             <WithCode text={error} />
           </Notice>
         )}
+        {cannot && (
+          <Notice kind="warn" className="connect-cannot">
+            <WithCode text={`${cannot} You can use the key itself: this tab then keeps it until you sign out or close the tab.`} />
+          </Notice>
+        )}
         <div className="connect-actions">
           <Button kind="primary" type="submit" className="connect-go" disabled={checking}>
             {checking ? 'Connecting…' : 'Connect'}
           </Button>
+          {cannot && (
+            <Button kind="secondary" className="connect-keep" disabled={checking} onClick={() => onConnect(address, token, true)}>
+              Use the key itself
+            </Button>
+          )}
         </div>
       </form>
       {unsent.length > 0 && (

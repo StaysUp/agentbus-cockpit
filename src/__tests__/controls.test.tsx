@@ -123,6 +123,13 @@ describe('Select', () => {
     expect(act_()).toContain('beta two');
   });
 
+  it('a title that says the label again is not its description', async () => {
+    const pick = (title: string) => <Select name="t" label="Agent" title={title} value="a" options={OPTIONS} onChange={() => {}} />;
+    const said = async (title: string) => selectIn((await render(pick(title))).container, 't')!.getAttribute('aria-description');
+    expect(await said('Agent')).toBeNull();
+    expect(await said('Who works on it')).toBe('Who works on it');
+  });
+
   it('closes on a click outside, and a disabled one does not open', async () => {
     const r = await render(
       <>
@@ -158,6 +165,45 @@ describe('Combo, Switch and Button', () => {
     await click(menu()!.querySelector('[data-value="opus"]'));
     expect(input.value).toBe('opus');
     expect(menu()).toBeNull();
+  });
+
+  it('Combo keeps the row moved to when the list changes, and has none once that row left', async () => {
+    const pick = vi.fn();
+    const all = ['one', 'two', 'three'].map((v) => ({ value: v, label: v }));
+    let set: (c: typeof all) => void = () => {};
+    const Box: React.FC = () => {
+      const [choices, setChoices] = useState(all);
+      set = setChoices;
+      return <Combo name="m" label="Folder" value="" onChange={() => {}} suggestions={[]} choices={choices} onPick={pick} max={5} />;
+    };
+    const r = await render(<Box />);
+    const input = r.container.querySelector('input[name="m"]')!;
+    const at = () => document.querySelector('.ctl-menu .act')?.textContent;
+    await key(input, 'ArrowDown');
+    await key(input, 'ArrowDown');
+    expect(at()).toBe('two');
+    await act(async () => set([{ value: 'new', label: 'new' }, ...all]));
+    expect(at()).toBe('two');
+    await act(async () => set([all[1], all[2]]));
+    expect(at()).toBe('two');
+    await act(async () => set([all[0], all[2]]));
+    expect(at()).toBeUndefined();
+    await key(input, 'Enter');
+    expect(pick).not.toHaveBeenCalled();
+  });
+
+  it('Combo leaves every key to an input method that composes', async () => {
+    const r = await render(<Combo name="m" label="Model" value="" onChange={() => {}} suggestions={['one', 'two']} />);
+    const input = r.container.querySelector('input[name="m"]')!;
+    await key(input, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    for (const k of ['ArrowDown', 'ArrowUp', 'Escape', 'Enter', 'Tab']) {
+      const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, isComposing: true });
+      await act(async () => void input.dispatchEvent(e));
+      expect(e.defaultPrevented).toBe(false);
+      expect(menu()).not.toBeNull();
+      expect(document.querySelector('.ctl-menu .act')?.textContent).toBe('one');
+    }
   });
 
   it('Combo closes on Tab, and ArrowUp from no suggestion goes to the last', async () => {

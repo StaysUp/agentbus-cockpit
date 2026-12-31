@@ -1,5 +1,3 @@
-import type { WorkspaceMode } from './types';
-
 // The cockpit's own words for the things it names, in one place, so a rename
 // is one edit here. The nouns match the API (/api/v0/sessions, /agents,
 // /runners, /subscriptions). Text the API sends is shown in its own words and
@@ -9,12 +7,24 @@ import type { WorkspaceMode } from './types';
 // screen: that is the framework's word for its own part.
 export const PRODUCT = 'AgentBus';
 
-// Where an agent's edits land, which is all its mode says: one line under the
-// choice in the agent dialog.
-export const MODE_NOTE: Record<WorkspaceMode, string> = {
-  direct: 'Its edits land in your folder.',
-  copy: 'Its edits land in a copy of your folder.',
-};
+// The agent form's help, by PRINCIPLES' one rule: on the control when it is clear
+// from itself, else in the placeholder, else on hover over the label. A group's
+// whole text is its description for a screen reader, whichever of them shows it.
+export const AGENT_HELP = {
+  harness: 'The tool that runs the agent.',
+  name: 'What the agent is called.',
+  nameFrom: "It is the package's until you type one.",
+  access: "How it reaches its model: the tool's own subscription, or a key that is billed by use.",
+  model: 'Pick one, or type a model id. Left empty, the harness uses its own default.',
+  modelOf: 'Harness default leaves the choice to the harness.',
+  boxes: {
+    none: 'Its commands can write beyond your folder.',
+    asker: 'It has the box only when the agent that asks it has one.',
+  },
+} as const;
+
+// Where a Direct agent works.
+export const IN_FOLDER = 'It works in the folder itself, so its edits land there at once.';
 
 // One name for a list of turns: the API's "session". Never "conversation" or
 // "chat" on screen.
@@ -22,6 +32,9 @@ export const SESSION = 'session';
 export const SESSIONS = 'sessions';
 export const Session = 'Session';
 export const Sessions = 'Sessions';
+
+// What stands where a session's folder shows, for one that has none.
+export const NO_FOLDER = 'No folder';
 
 // Where a key or a sign-in is kept, said the same way everywhere.
 export const KEPT = `It stays in ${PRODUCT} and is never shown.`;
@@ -62,6 +75,16 @@ export function accessLabel(kind: string, label?: string): string {
   return ACCESS_LABELS[kind] ?? (label || kind);
 }
 
+// How an access reaches the model, in a few words: on hover over the choice in
+// the agent form, and over an agent's line.
+const ACCESS_HELP: Record<string, string> = {
+  subscription: "reaches the model with the tool's own login, on your plan",
+  openrouter: 'reaches the model with your OpenRouter key, billed by use',
+  api: "reaches the model with its vendor's API key, billed by use",
+};
+
+export const accessHelp = (kind: string): string => ACCESS_HELP[kind] ?? 'reaches the model with a key, billed by use';
+
 // The state words: one lowercase word per state, the same on the session
 // card, the chat, the panel, the queue and the runners.
 export const STATE = {
@@ -76,7 +99,6 @@ export const STATE = {
   starting: 'starting',
   finishing: 'finishing',
   stopping: 'stopping…',
-  delivered: 'delivered',
   waiting: 'waiting',
   online: 'online',
   offline: 'offline',
@@ -88,4 +110,7 @@ export const TOOL_STATE = {
   failed: 'failed',
   running: 'running',
   none: 'no result',
+  // Beside the state, on a call the box refused something of.
+  refused: 'refused',
+  maybeRefused: 'possibly refused',
 } as const;

@@ -39,7 +39,7 @@ function json(body: unknown, status = 200): Response {
 
 // The turn numbered n: its row of GET /api/v0/turns, and its events.
 const at = (n: number) => new Date(Date.UTC(2026, 10, 1, 0, 0, 0) + n * 60_000).toISOString();
-function apiTurn(n: number, state = 'finished') {
+function apiTurn(n: number, state = 'completed') {
   return {
     id: `T${n}`,
     session: 's1',
@@ -49,7 +49,7 @@ function apiTurn(n: number, state = 'finished') {
     folder: '/w',
     started_seq: n * 10,
     started: at(n),
-    ended: state === 'running' ? undefined : at(n),
+    ended: state === 'working' ? undefined : at(n),
     state,
     usage: { input_tokens: 1, output_tokens: 1 },
     cost_usd: 0,
@@ -92,6 +92,7 @@ function fakeService(count: number) {
       });
     if (p === '/api/v0/agents') return json({ agents: [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }] });
     if (p === '/api/v0/harnesses') return json({ harnesses: [] });
+    if (p === '/api/v0/runners') return json({ runners: [], pending: [], record: null });
     if (p === '/api/v0/turns') {
       const before = Number(url.searchParams.get('before') ?? Infinity);
       const limit = Number(url.searchParams.get('limit') ?? 100);
@@ -103,13 +104,13 @@ function fakeService(count: number) {
     if (one) {
       const n = Number(one[1]);
       const t = turns[n - 1];
-      return json({ store: 'st', seq, turn: { ...t, prompt: `message ${n}`, reply: t.state === 'running' ? undefined : `reply ${n}` } });
+      return json({ store: 'st', seq, turn: { ...t, prompt: `message ${n}`, reply: t.state === 'working' ? undefined : `reply ${n}` } });
     }
     const evs = p.match(/^\/api\/v0\/sessions\/s1\/events$/);
     if (evs && url.searchParams.has('turn')) {
       const n = Number(url.searchParams.get('turn')!.slice(1));
       const t = turns[n - 1];
-      return json({ store: 'st', events: t ? turnEvents(n, t.state !== 'running') : [], next_after: null });
+      return json({ store: 'st', events: t ? turnEvents(n, t.state !== 'working') : [], next_after: null });
     }
     if (p === '/api/v0/events') {
       const stream = new ReadableStream<Uint8Array>({
@@ -131,7 +132,7 @@ function fakeService(count: number) {
   // A new turn starts: the list gains it, running, and the stream says so.
   const start = async () => {
     const n = turns.length + 1;
-    turns.push(apiTurn(n, 'running'));
+    turns.push(apiTurn(n, 'working'));
     await push({ kind: 'turn.started', turn: `T${n}`, exchange: `x${n}`, text: `message ${n}` });
     return `T${n}`;
   };

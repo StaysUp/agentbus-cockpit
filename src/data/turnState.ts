@@ -12,11 +12,6 @@ import { STATE } from '../words';
 //   failed     ended with an error
 //   canceled   someone stopped it
 //
-// An older service sends the earlier names (queued, running, finished,
-// stopped), and may send input-required or waiting-for-approval, states that
-// no longer exist.
-// turnState maps them here, where every state enters the cockpit, so nothing
-// else knows which version it talks to.
 export const TURN_STATES = [
   'submitted',
   'working',
@@ -27,34 +22,10 @@ export const TURN_STATES = [
 
 export type TurnState = (typeof TURN_STATES)[number];
 
-const EARLIER: Readonly<Record<string, TurnState>> = {
-  queued: 'submitted',
-  running: 'working',
-  finished: 'completed',
-  stopped: 'canceled',
-  // input-required (and "needs input", the word an older cockpit showed for
-  // it) meant the agent's turn had ended and it waited for the next
-  // message: the turn ran to its end without an error, which AgentBus
-  // records as completed.
-  'input-required': 'completed',
-  'needs input': 'completed',
-  // A call held for a person, before 0.7.4: its agent had not ended.
-  'waiting-for-approval': 'working',
-};
-
-// The state a service sent, under its A2A name. Undefined when it sent none
-// or one the cockpit does not know.
+// The state a service sent. Undefined when it sent none or one the cockpit does
+// not know.
 export function turnState(v: unknown): TurnState | undefined {
-  if (typeof v !== 'string') return undefined;
-  if ((TURN_STATES as readonly string[]).includes(v)) return v as TurnState;
-  return Object.prototype.hasOwnProperty.call(EARLIER, v) ? EARLIER[v] : undefined;
-}
-
-// A row with its state under the A2A name. A state the cockpit does not know
-// is kept as sent, so it still shows in the service's own word.
-export function withTurnState<T extends { state?: unknown }>(row: T): T {
-  const s = turnState(row.state);
-  return s && s !== row.state ? { ...row, state: s } : row;
+  return (TURN_STATES as readonly unknown[]).includes(v) ? (v as TurnState) : undefined;
 }
 
 // The turn is over: nothing more runs for it.
@@ -77,7 +48,7 @@ export function stateWord(s: TurnState): string {
   return WORDS[s];
 }
 
-// The word for a state as sent: its A2A word, or the service's own word for a
+// The word for a state as sent: its own, or the service's word for a
 // state the cockpit does not know.
 export function stateWordOf(s: string): string {
   const t = turnState(s);

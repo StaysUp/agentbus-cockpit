@@ -7,10 +7,10 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cockpit } from '../Cockpit';
-import { createAuthSession, isUnauthorized, KEY_REVOKED, keyRefused } from '../data/connection';
+import { createAuthSession, isUnauthorized, SIGN_IN_ENDED, keyRefused } from '../data/connection';
 import { TurnsClient } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
-import { click, flushTurns, render, unmountAll } from './helpers';
+import { click, flushTurns, render, unmountAll, useKeyItself } from './helpers';
 
 const ADDR = 'http://127.0.0.1:8787';
 const OLD = 'tok-old';
@@ -29,11 +29,6 @@ const refused = (status: number, words: string) => json({ error: words, ...(stat
 
 type Answer = (path: string, method: string, token: string) => Response | undefined;
 const ROOT = { id: 'key_00000000000000aa', name: 'mine', created: '2026-12-22T08:00:00Z', last_used: '2026-12-23T09:00:00Z', policy: { allow: [{ action: 'read' }] }, version: 1, inherits: [] };
-const OPENAPI = {
-  paths: { '/api/v0/keys': { get: {}, post: {} }, '/api/v0/keys/me': { get: {} }, '/api/v0/keys/{id}': { patch: {}, delete: {} }, '/api/v0/keys/{id}/made': { get: {} } },
-  components: { schemas: {} as Record<string, unknown> },
-};
-
 // A service with a stream that can be dropped. on answers before it does.
 function service() {
   const s = {
@@ -62,7 +57,6 @@ function service() {
       if (path === '/api/v0/sessions') return json({ store: 'st', seq: 1, sessions: [] });
       if (path === '/api/v0/turns') return json({ store: 'st', seq: 1, turns: [], next_before: null });
       if (path === '/api/v0/ons') return json({ ons: [] });
-      if (path === '/api/v0/openapi.json') return json(OPENAPI);
       if (path === '/api/v0/version') return json({ version: 'dev' });
       if (path === '/api/v0/secrets') return json({ secrets: [] });
       if (path === '/api/v0/keys') return json({ keys: [ROOT] });
@@ -99,6 +93,8 @@ async function signIn(c: HTMLElement, token: string) {
     c.querySelector('form.connect')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   });
   for (let i = 0; i < 6; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
+  await useKeyItself(c);
+  for (let i = 0; i < 6; i++) await act(async () => void (await vi.advanceTimersByTimeAsync(0)));
 }
 
 const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -121,7 +117,7 @@ describe('a key that stops working in an open tab', () => {
   // The upgrade: the service restarts, the stream drops, and from then on
   // every request with the old key is refused.
   const cases: [string, Answer, string][] = [
-    ['a 401 on every request', (_p, _m, t) => (t === OLD ? refused(401, DENIED) : undefined), KEY_REVOKED],
+    ['a 401 on every request', (_p, _m, t) => (t === OLD ? refused(401, DENIED) : undefined), SIGN_IN_ENDED],
     ['a key made before 0.7.3', (p, _m, t) => (t === OLD ? refused(403, NO_POLICY(p.split('/').pop()!)) : undefined), ''],
     ['a policy that refuses only the stream', (p, _m, t) => (t === OLD && p === '/api/v0/events' ? refused(403, FORBID('streamEvents')) : undefined), keyRefused(`${FORBID('streamEvents')} The line: ${ruleFor(FORBID('streamEvents'))}.`)],
   ];
@@ -208,7 +204,7 @@ describe('a key that stops working in an open tab', () => {
     const { container: c } = await render(<Cockpit />);
     await flushTurns();
     await click(c.querySelector(`[data-key="${ROOT.id}"] .act-remove`));
-    expect(c.querySelector('.confirm-warn')?.textContent).toContain('This cockpit is signed in with this key.');
+    expect(c.querySelector('.key-revoke-ask .nd-note')?.firstElementChild?.textContent).toBe('This browser is signed in with this key, so you are signed out here. Run agentbus open for a new sign-in link.');
     // Watched all the way: once the connect screen is up, the view is gone.
     let readAgain = false;
     const watch = new MutationObserver(() => (readAgain ||= !!c.textContent?.includes('Read again')));
@@ -218,7 +214,7 @@ describe('a key that stops working in an open tab', () => {
     watch.disconnect();
     expect(readAgain).toBe(false);
     expect(c.querySelectorAll('form.connect')).toHaveLength(1);
-    expect(c.querySelector('.connect-error')?.textContent).toBe(shown(KEY_REVOKED));
+    expect(c.querySelector('.connect-error')?.textContent).toBe(shown(SIGN_IN_ENDED));
     expect(sessionStorage.getItem('agentbus.token')).toBeNull();
     const asked = s.calls.length;
     await flushTurns();
@@ -227,24 +223,12 @@ describe('a key that stops working in an open tab', () => {
 });
 
 // The integrations, packages and archive calls end the sign-in like any other.
-const WITH_BOTH = {
-  paths: { ...OPENAPI.paths, '/api/v0/integrations': { get: {}, post: {} }, '/api/v0/integrations/{id}': { delete: {} } },
-  components: {
-    schemas: {
-      ...OPENAPI.components.schemas,
-      IntegrationView: { properties: { ready: {} } },
-      IntegrationRequest: { properties: { from: {} } },
-      PackageFacts: { properties: { needs: {} } },
-      EventFields: { properties: { kind: { anyOf: [{ enum: ['files.removed'] }] } } },
-    },
-  },
-};
 describe('integrations and archiving', () => {
   const calls: [string, string, (d: LiveDataSource) => Promise<unknown>][] = [
-    ['listing integrations', '/api/v0/integrations', async (d) => (await d.integrations())!.list()],
+    ['listing integrations', '/api/v0/integrations', async (d) => d.integrations().list()],
     ['listing packages', '/api/v0/packages', (d) => d.listPackages()],
-    ['adding one', '/api/v0/integrations', async (d) => (await d.integrations())!.add('github')],
-    ['removing one', '/api/v0/integrations/github', async (d) => (await d.integrations())!.remove('github')],
+    ['adding one', '/api/v0/integrations', async (d) => d.integrations().add('github')],
+    ['removing one', '/api/v0/integrations/github', async (d) => d.integrations().remove('github')],
     ['archiving', '/api/v0/sessions/one', (d) => d.archiveSession('one', true)],
     ['reading an archive', '/api/v0/sessions/one/events', (d) => d.getArchiveEvents('one')],
   ];
@@ -255,7 +239,7 @@ describe('integrations and archiving', () => {
       [403, FORBID('x'), false],
     ] as const) {
       const s = service();
-      s.on = (p) => (p === '/api/v0/openapi.json' ? json(WITH_BOTH) : p === path ? refused(status, words) : undefined);
+      s.on = (p) => (p === path ? refused(status, words) : undefined);
       const ended = vi.fn();
       const data = new LiveDataSource({ baseUrl: ADDR, token: OLD, auth: createAuthSession(ended) });
       await expect(call(data)).rejects.toThrow(words);
@@ -268,7 +252,7 @@ describe('integrations and archiving', () => {
 
   it('a policy that refuses the integrations shows its rule on that page only', async () => {
     const s = service();
-    s.on = (p) => (p === '/api/v0/openapi.json' ? json(WITH_BOTH) : p === '/api/v0/packages' ? json({ packages: [] }) : p === '/api/v0/integrations' ? refused(403, FORBID('listIntegrations')) : undefined);
+    s.on = (p) => (p === '/api/v0/packages' ? json({ packages: [] }) : p === '/api/v0/integrations' ? refused(403, FORBID('listIntegrations')) : undefined);
     sessionStorage.setItem('agentbus.mode', 'live');
     sessionStorage.setItem('agentbus.address', ADDR);
     sessionStorage.setItem('agentbus.token', OLD);
@@ -276,7 +260,7 @@ describe('integrations and archiving', () => {
     const { container: c } = await render(<Cockpit />);
     await flushTurns();
     expect(c.querySelector('.pg-main')?.textContent).toContain(FORBID('listIntegrations'));
-    for (const part of ['agents', 'apps']) {
+    for (const part of ['agents', 'tools']) {
       await click(c.querySelector(`.pg-list .colbody a[href="/${part}"]`));
       await flushTurns();
       expect(c.querySelector('.pg-main')?.textContent).not.toContain('may not listIntegrations');
@@ -286,7 +270,7 @@ describe('integrations and archiving', () => {
     await click(c.querySelector('.pg-list .colbody a[href="/integrations"]'));
     await flushTurns();
     expect(c.querySelectorAll('form.connect')).toHaveLength(1);
-    expect(c.querySelector('.connect-error')?.textContent).toBe(shown(KEY_REVOKED));
+    expect(c.querySelector('.connect-error')?.textContent).toBe(shown(SIGN_IN_ENDED));
   });
 });
 
@@ -303,7 +287,7 @@ describe('one sign-in shared by the data source and the turn queue', () => {
     expect(ended).toHaveBeenCalledTimes(1);
     expect(ended.mock.calls[0][0]).toContain('holds no policy');
     const asked = s.calls.length;
-    const later = await Promise.all([queue.listOns(), data.revokeApiKey(ROOT.id), data.listApiKeys(), data.getSessions()].map((p) => p.then(() => null, (e: unknown) => e)));
+    const later = await Promise.all([queue.listTurns(), data.revokeApiKey(ROOT.id), data.listApiKeys(), data.getSessions()].map((p) => p.then(() => null, (e: unknown) => e)));
     expect(later.every(isUnauthorized)).toBe(true);
     expect(s.calls.length).toBe(asked);
     expect(ended).toHaveBeenCalledTimes(1);

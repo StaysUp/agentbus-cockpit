@@ -1,6 +1,6 @@
 :root, .modal-back, .bus-card {
   /* Calm navy, one warm orange (agentbus-notes/plans/DESIGN_cockpit_theme.md).
-     Navy is the structure; orange is the moment: Apply, a running agent, a
+     Navy is the structure; orange is the moment: a running agent, a
      selected choice. Dark values are in the block after this one. */
   color-scheme: light;
   /* Surfaces: three colours. Navy (--side) for the sidebar, one page grey
@@ -109,15 +109,26 @@
 html { font-size: clamp(14px, calc(100vw / 96), 22px); }
 html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 body { font-family: var(--sans); color: var(--ink); font-size: 1rem; line-height: 1.45; -webkit-font-smoothing: antialiased; }
-button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: inherit; }
 button:focus { outline: none; }
 [hidden] { display: none !important; }
+
+/* The mouse, for the whole cockpit: no other rule sets a cursor. Text is an
+   arrow, with hover help or without. What can be pressed is the hand. A place
+   to type is the text cursor, and so is a block of output, a prompt or code that
+   is read and copied, where a press does nothing else. */
+body, label { cursor: default; }
+a[href], button, summary, [role="button"], .pick, .c-title-edit { cursor: pointer; }
+input, textarea, pre:not(.pick pre, .tb pre), .prompt { cursor: text; }
+:disabled { cursor: default; }
+/* Not to be pressed, inside or in place of something that is. */
+.pick.on.side-link, .pick.on.prow, .row.on:not(:has(button.row-name:not(.s-tt-edit))), .row-more, .shell, .md-file { cursor: default; }
 
 #app { width: 100vw; height: 100vh; display: flex; transform-origin: 0 0; background: var(--bg); overflow: hidden; }
 
 /* ---------- sidebar ---------- */
 #side { width: 10.5rem; flex: none; background: var(--side); padding: 1.25rem 0.75rem; display: flex; flex-direction: column; gap: 0.1875rem; }
-.side-new { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.625rem; margin-bottom: 1rem; border-radius: 0.5rem; font-size: 0.9062rem; font-weight: 600; color: var(--ink); cursor: default; }
+.side-new { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.625rem; margin-bottom: 1rem; border-radius: 0.5rem; font-size: 0.9062rem; font-weight: 600; color: var(--ink); }
 .side-new svg { flex: none; }
 .side-chat { display: block; width: 100%; padding: 0.5rem 0.625rem; border-radius: 0.5rem; font-size: var(--fs-m); line-height: 1.3; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: background .15s; }
 .side-chat.on { color: var(--ink); font-weight: 550; }
@@ -135,7 +146,7 @@ button:focus { outline: none; }
 #input { width: 100%; border: 0; outline: 0; resize: none; font: inherit; font-size: 1.1875rem; line-height: 1.35; background: none; color: var(--ink); display: block; max-height: 8rem; }
 #input::placeholder { color: var(--ink3); }
 .go { position: absolute; right: 0.75rem; bottom: 0.75rem; height: 2.5rem; padding: 0 1rem; border-radius: 0.75rem; background: var(--ink); color: #fff; font-size: 0.9375rem; font-weight: 600; transition: opacity .15s, transform .1s; }
-.go:disabled { opacity: .22; cursor: default; }
+.go:disabled { opacity: .22; }
 .go:not(:disabled):active { transform: scale(.97); }
 .attach { display: flex; }
 .attach:empty { display: none; }
@@ -223,7 +234,7 @@ button:focus { outline: none; }
 .redo:active { transform: scale(.98); }
 .redo.dirty { background: var(--ink); color: #fff; border-color: var(--ink); box-shadow: 0 0.1875rem 0.75rem var(--shadow-lg); }
 .redo.dirty:hover { background: var(--navy-hover); }
-.redo:disabled { opacity: .45; cursor: default; }
+.redo:disabled { opacity: .45; }
 .d-proof { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.375rem; font-size: 0.9375rem; color: var(--ink2); min-height: 1.5rem; }
 .d-proof .mark { width: 1.25rem; height: 1.25rem; border-radius: 50%; flex: none; display: grid; place-items: center; background: var(--green); color: #fff; }
 .d-proof .mark.same { background: var(--line2); color: var(--ink2); }
@@ -275,7 +286,7 @@ button:focus { outline: none; }
 
 /* ---------- artefacts ---------- */
 .paper { background: var(--panel); border: 1px solid var(--line); border-radius: 0.625rem; padding: 1.5rem 2rem; box-shadow: 0 2px 0.625rem var(--shadow); }
-.file-link { display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.625rem; font-size: var(--fs-m); color: var(--blue); font-weight: 500; cursor: pointer; }
+.file-link { display: inline-flex; align-items: center; gap: 0.5rem; margin-top: 0.625rem; font-size: var(--fs-m); color: var(--blue); font-weight: 500; }
 .file-link:hover { text-decoration: underline; }
 .file-link svg { flex: none; }
 .facts { display: flex; gap: 1rem; margin-top: 0.375rem; font-size: var(--fs-m); color: var(--ink2); flex-wrap: wrap; }
@@ -317,7 +328,7 @@ button:focus { outline: none; }
 .cv-doc .cv-h { font-size: var(--fs-m); font-weight: 600; color: #2F5597; margin: 0.625rem 0 2px; }
 .cv-doc li::marker { color: #2F5597; }
 
-.viewer { border-radius: 0.625rem; overflow: hidden; cursor: zoom-in; transition: box-shadow .2s, transform .2s; }
+.viewer { border-radius: 0.625rem; overflow: hidden; transition: box-shadow .2s, transform .2s; }
 .viewer:hover { box-shadow: 0 0.375rem 1.5rem var(--shadow-lg); }
 .pdfv { background: #4A4B50; padding: 0 0 1rem; }
 .pdfv-bar { display: flex; align-items: center; justify-content: space-between; padding: 0.5rem 0.75rem; background: #38393D; color: #E5E5E5; font-size: var(--fs-s); }
@@ -425,8 +436,8 @@ button:focus { outline: none; }
 .phone .sb-text { padding: 0.375rem 0.75rem 0.75rem; font-size: var(--fs-s); min-height: 5rem; }
 
 /* ---------- preview overlay ---------- */
-#lightbox { position: fixed; inset: 0; z-index: 90; background: rgba(24,24,26,.62); display: flex; align-items: flex-start; justify-content: center; padding: 2rem; overflow-y: auto; animation: fade .2s ease; cursor: zoom-out; }
-.lb-doc { background: #fff; width: 43rem; padding: 3rem 3.75rem; box-shadow: 0 1.25rem 4rem rgba(0,0,0,.4); border-radius: 0.1875rem; cursor: default; animation: rise .3s var(--ease) both; zoom: 1.2; }
+#lightbox { position: fixed; inset: 0; z-index: 90; background: rgba(24,24,26,.62); display: flex; align-items: flex-start; justify-content: center; padding: 2rem; overflow-y: auto; animation: fade .2s ease; }
+.lb-doc { background: #fff; width: 43rem; padding: 3rem 3.75rem; box-shadow: 0 1.25rem 4rem rgba(0,0,0,.4); border-radius: 0.1875rem; animation: rise .3s var(--ease) both; zoom: 1.2; }
 .lb-close { position: fixed; right: 1.5rem; top: 1.25rem; width: 2.5rem; height: 2.5rem; border-radius: 50%; background: #fff; display: grid; place-items: center; }
 
 /* ---------- checks ---------- */

@@ -66,7 +66,11 @@ export interface Again {
 // and after a 5xx part of it may be made, so it may have run. It keeps its key
 // then, and when the sign-in was refused. After any other refusal the key may
 // be spent: a turn refused once it was queued answers so to its key for good.
-export function sendFailure(err: unknown): { maybe: boolean; sameKey: boolean } {
+export interface SendFailure {
+  maybe: boolean;
+  sameKey: boolean;
+}
+export function sendFailure(err: unknown): SendFailure {
   const status = (err as { status?: unknown } | null)?.status;
   const maybe = typeof status !== 'number' || status >= 500;
   return { maybe, sameKey: maybe || status === 401 || status === 403 };

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CockpitNavIcon, FeedbackNavIcon, KeysNavIcon, LibraryNavIcon, MachinesNavIcon, PackagesNavIcon, SettingsNavIcon } from './Icons';
+import { CockpitNavIcon, FeedbackNavIcon, KeysNavIcon, LibraryNavIcon, MachinesNavIcon, PackagesNavIcon } from './Icons';
 import { follow, hrefOf, PANELS, type Nav, type Page } from '../page';
 import { FeedbackDialog } from './FeedbackDialog';
 
@@ -18,7 +18,6 @@ const ICONS: Record<string, typeof CockpitNavIcon> = {
   Keys: KeysNavIcon,
   Packages: PackagesNavIcon,
   Machines: MachinesNavIcon,
-  Settings: SettingsNavIcon,
 };
 
 // FootNav is the one foot nav list, the same rows in the same order on the

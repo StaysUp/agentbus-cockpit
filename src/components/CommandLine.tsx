@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ApiCommand } from '../data/jobs';
-import { commandEnd, commandEnded, shortLine } from '../data/commands';
+import { commandEnd, commandEnded, CommandView, shortLine } from '../data/commands';
 import { formatElapsed } from '../data/liveStatus';
 import { programOf } from '../data/program';
 import { Button } from './Controls';
@@ -18,11 +17,10 @@ export const COMMAND_ENDED = 'It had already ended.';
 // The running time counts from when it was asked: the API gives no start time.
 const SINCE_ASKED = 'Since it was asked. The API gives no start time, so a wait in the queue counts too.';
 
-// A command an agent handed to AgentBus (run_command), in the chat of the
-// session that asked: the line, shortened (whole on hover), then while it runs
+// A command, a turn of the shell agent, in its session's chat: the line, shortened (whole on hover), then while it runs
 // how long, and Stop; once it ended, how it ended, and the end of its output,
 // folded.
-export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Promise<'stopping' | 'not-running'> }> = ({ c, onStop }) => {
+export const CommandLine: React.FC<{ c: CommandView; onStop?: (id: string) => Promise<'stopping' | 'not-running'> }> = ({ c, onStop }) => {
   const ended = commandEnded(c);
   const [now, setNow] = useState(() => Date.now());
   const [open, setOpen] = useState(false);
@@ -104,97 +102,5 @@ export const CommandLine: React.FC<{ c: ApiCommand; onStop?: (id: string) => Pro
         </Notice>
       )}
     </div>
-  );
-};
-
-// How long a running command has run, ticking each second.
-const RunTime: React.FC<{ since: string }> = ({ since }) => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
-  const at = Date.parse(since);
-  return <>{isNaN(at) ? '' : formatElapsed(now - at)}</>;
-};
-
-// A machine's queued and running commands on the Runners page, beside its
-// workspaces: the line (whole on hover), the task it runs for, how long, and
-// Stop.
-export const CommandsTable: React.FC<{
-  commands: ApiCommand[];
-  taskOf?: (workspace: string) => string | undefined;
-  onStop?: (id: string) => Promise<'stopping' | 'not-running'>;
-}> = ({ commands, taskOf, onStop }) => {
-  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
-  const [err, setErr] = useState<{ id: string; text: string } | null>(null);
-  if (commands.length === 0) return null;
-  const stop = async (id: string) => {
-    if (!onStop) return;
-    setStopping((s) => new Set(s).add(id));
-    setErr(null);
-    try {
-      if ((await onStop(id)) === 'not-running') setErr({ id, text: COMMAND_ENDED });
-    } catch (e) {
-      setStopping((s) => {
-        const n = new Set(s);
-        n.delete(id);
-        return n;
-      });
-      setErr({ id, text: (e as Error).message });
-    }
-  };
-  const cols = onStop ? 4 : 3;
-  return (
-    <>
-      <h2 className="pg-ctl-h">Commands</h2>
-      <table className="grid rn-commands" aria-label="Commands">
-        <thead>
-          <tr>
-            <th>Command</th>
-            <th>Task</th>
-            <th>State</th>
-            {onStop && <th aria-label="Stop" />}
-          </tr>
-        </thead>
-        <tbody>
-          {commands.map((c) => (
-            <React.Fragment key={c.id}>
-              <tr data-command={c.id} data-state={c.state}>
-                <td className="cmd-n">
-                  <code className="cmd-line" title={c.line}>
-                    $ {shortLine(c.line, 56)}
-                  </code>
-                </td>
-                <td className={`cmd-task${taskOf?.(c.workspace) ? '' : ' dim'}`}>{taskOf?.(c.workspace) ?? c.session}</td>
-                <td className="cmd-state" title={c.state === 'working' ? SINCE_ASKED : undefined}>
-                  {c.state === 'working' ? (
-                    <>
-                      <i className="spin run-spin" aria-hidden /> running · <RunTime since={c.created} />
-                    </>
-                  ) : (
-                    c.state
-                  )}
-                </td>
-                {onStop && (
-                  <td className="ws-act">
-                    <Button kind="link" className="cmd-stop" disabled={stopping.has(c.id)} onClick={() => stop(c.id)}>
-                      {stopping.has(c.id) ? 'Stopping…' : 'Stop'}
-                    </Button>
-                  </td>
-                )}
-              </tr>
-              {err?.id === c.id && (
-                <tr className="ws-err-row">
-                  <td colSpan={cols} className="bad ws-err">
-                    {err.text}
-                  </td>
-                </tr>
-              )}
-            </React.Fragment>
-          ))}
-        </tbody>
-      </table>
-    </>
   );
 };

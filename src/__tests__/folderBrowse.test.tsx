@@ -71,7 +71,6 @@ async function open(opts: { machines?: RunnerInfo[]; refuseMake?: string; refuse
       loadAgents={async () => AGENTS}
       onStart={onStart}
       onClose={() => {}}
-      recentFolders={() => []}
       machines={opts.machines}
       browseFolder={browse}
       makeFolder={make}
@@ -219,7 +218,7 @@ describe('Choose a folder', () => {
   });
 
   it('opens at the folder already in the field, on the machine the dialog targets', async () => {
-    const machines = [{ id: 'run_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo];
+    const machines = [{ id: 'con_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo];
     const { browse: b } = await open({ machines });
     await type(field(), '/w/app');
     await browse();
@@ -402,7 +401,6 @@ describe('Choose a folder', () => {
         loadAgents={async () => AGENTS}
         onStart={async () => {}}
         onClose={() => {}}
-        recentFolders={() => []}
         browseFolder={(machine, path) => src.browseFolder({ machine, path })}
         makeFolder={(machine, path, name) => src.makeFolder({ machine, path, name })}
       />
@@ -433,7 +431,6 @@ describe('Choose a folder', () => {
         loadAgents={async () => AGENTS}
         onStart={async () => {}}
         onClose={() => {}}
-        recentFolders={() => []}
         machines={machines}
         browseFolder={browseFn}
       />
@@ -444,7 +441,7 @@ describe('Choose a folder', () => {
     expect(browseFn).toHaveBeenCalledWith(undefined, undefined);
     // The machines load while the picker is open, and the dialog takes one.
     await act(async () => {
-      r.root.render(dialog([{ id: 'run_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo]));
+      r.root.render(dialog([{ id: 'con_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo]));
     });
     await flush();
     expect(picker()).toBeNull();
@@ -518,6 +515,9 @@ describe('Choose a folder: keyboard focus', () => {
     await browse();
     await click(picker()!.querySelector('.fd-new'));
     const box = picker()!.querySelector('input[name="new-folder"]');
+    expect(focused()).toBe(box);
+    // One that ends an input method's candidates is not the box's.
+    await act(async () => void box!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })));
     expect(focused()).toBe(box);
     await press(box, 'Escape');
     expect(picker()!.querySelector('input[name="new-folder"]')).toBeNull();

@@ -76,7 +76,7 @@ async function polled<T>(call: Promise<T>): Promise<T> {
 describe('createWorkspace and the folder check', () => {
   it('202 reads the machine action until done, then the same POST once more gives the workspace', async () => {
     const calls = service(
-      [() => json(CHECKING, 202), () => json({ workspace: 'ws_1', mode: 'copy' }, 201)],
+      [() => json(CHECKING, 202), () => json({ workspace: 'ws_1', mode: 'direct' }, 201)],
       [() => json(CHECKING), () => json(DONE)]
     );
     let checking = 0;
@@ -101,7 +101,7 @@ describe('createWorkspace and the folder check', () => {
   });
 
   it("a 201 with no workspace field falls back to the action's result.workspace", async () => {
-    service([() => json(CHECKING, 202), () => json({ id: 'ws_1', mode: 'copy' }, 201)]);
+    service([() => json(CHECKING, 202), () => json({ id: 'ws_1', mode: 'direct' }, 201)]);
     expect(await polled(source().createWorkspace({ agent: 'a', folder: '/a' }))).toBe('ws_1');
   });
 
@@ -129,7 +129,7 @@ describe('createWorkspace and the folder check', () => {
 
   it('every POST of one call carries the same idempotency_key and body, made when the request has none', async () => {
     const calls = service([() => json(CHECKING, 202), () => json({ workspace: 'ws_1' }, 201)]);
-    await polled(source().createWorkspace({ agent: 'a', folders: [{ folder: '/a' }, { folder_ref: 'fld_1' }], machine: 'con_1' }));
+    await polled(source().createWorkspace({ agent: 'a', folder: '/a', machine: 'con_1' }));
     const keys = posts(calls, '/api/v0/workspaces').map((c) => c.body.idempotency_key);
     expect(keys).toHaveLength(2);
     expect(typeof keys[0]).toBe('string');
@@ -153,7 +153,7 @@ describe('createWorkspace and the folder check', () => {
     expect(checking).toBe(0);
     const ws = posts(calls, '/api/v0/workspaces');
     expect(ws).toHaveLength(1);
-    expect(ws[0].body).toEqual({ folder_ref: 'fld_1', machine: 'con_1', mode: 'copy' });
+    expect(ws[0].body).toEqual({ folder_ref: 'fld_1', machine: 'con_1', mode: 'direct' });
     expect(reads(calls)).toHaveLength(0);
   });
 

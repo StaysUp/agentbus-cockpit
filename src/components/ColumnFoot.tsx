@@ -8,17 +8,17 @@ import type { Nav, Page } from '../page';
 export interface FootProps {
   nav: Nav;
   // The AgentBus card: its build, the live dot, where the data comes from, and
-  // Disconnect.
+  // Sign out.
   version?: string;
   sourceLabel?: string;
   streamUp?: boolean;
-  onDisconnect?: () => void;
+  onDisconnect?: () => Promise<void> | void;
   disconnectLabel?: string;
 }
 
 // ColumnFoot is the left column's foot, the same on the cockpit and on every
 // page: the one foot nav (FootNav) then the AgentBus card — its name and build,
-// a live dot, where the data comes from, and Disconnect. One component in one
+// a live dot, where the data comes from, and Sign out. One component in one
 // container, so the foot is identical everywhere; only which nav row is
 // marked current changes. It stays put while the list above it scrolls.
 export const ColumnFoot: React.FC<FootProps & { current: Page }> = ({
@@ -28,7 +28,7 @@ export const ColumnFoot: React.FC<FootProps & { current: Page }> = ({
   sourceLabel = '',
   streamUp,
   onDisconnect,
-  disconnectLabel = 'Disconnect',
+  disconnectLabel = 'Sign out',
 }) => (
   <div className="brand-foot">
     <FootNav
@@ -73,7 +73,7 @@ export const ColumnFoot: React.FC<FootProps & { current: Page }> = ({
           <span className="bc-addr">{sourceLabel}</span>
         )}
         {onDisconnect && (
-          <Button kind="link" className="disconnect" onClick={onDisconnect}>
+          <Button kind="link" className="disconnect" onClick={() => void onDisconnect()}>
             {disconnectLabel}
           </Button>
         )}

@@ -7,14 +7,14 @@ import { useNow } from '../utils/useNow';
 import { formatAgo, formatCost, formatTokens } from '../utils/format';
 import { Cost } from './Cost';
 import { CopyButton, MapIcon, MenuIcon, SessionStatus } from './Icons';
-import { Row, RowAction, Rows } from './Row';
-import { oldAfterDays, oldWord } from '../data/oldSession';
+import { Row, Rows } from './Row';
+import { oldWord } from '../data/oldSession';
 import { turnAtWork } from '../data/turnState';
 import { doingLook, endedState, TreeNode } from '../data/tree';
 import { TitleEdit } from './TitleEdit';
 
 interface SessionsColumnProps {
-  // Only the sessions the person started (data/tree.ts startedByPerson).
+  // Only the sessions you started (data/tree.ts startedByYou).
   sessions: SessionSummary[];
   selectedSessionId: string | null;
   onSelectSession: (sessionId: string) => void;
@@ -89,7 +89,6 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
   const [folded, setFolded] = useState(false);
   // "3 min ago" moves on with the clock, not only when an event arrives.
   const [now, setNow] = useState(() => Date.now());
-  const oldAfter = oldAfterDays();
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), AGO_TICK_MS);
     return () => clearInterval(id);
@@ -197,7 +196,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
               tone={look?.cls}
               word={look?.word}
               lock={s.archived ? 'Archived' : null}
-              old={busy ? null : oldWord(s.last, now, oldAfter)}
+              old={busy ? null : oldWord(s.last, now)}
               state={shownState}
             />
           );
@@ -211,15 +210,12 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
               data-session={s.id}
               on={isSelected}
               onSelect={pick ? () => onSelectSession(s.id) : undefined}
+              onName={isSelected && !isEditing && onRename ? { label: `Rename ${s.title}`, run: () => setEditing(s.id) } : undefined}
               name={
                 isEditing ? (
                   <TitleEdit title={s.title} onSave={(t) => onRename!(s.id, t)} onDone={() => setEditing(null)} />
-                ) : isSelected && onRename ? (
-                  <span className="s-tt s-tt-edit" title={`${s.title} · Edit`} onClick={() => setEditing(s.id)}>
-                    {s.title}
-                  </span>
                 ) : (
-                  <span className="s-tt" title={s.title}>
+                  <span className="s-tt" title={isSelected && onRename ? `${s.title} · Rename` : s.title}>
                     {s.title}
                   </span>
                 )
@@ -236,7 +232,6 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
                     ]
                   : []
               }
-              actions={onRename && !isEditing && <RowAction act="edit" name={s.title} onClick={() => setEditing(s.id)} />}
             />
           );
         })}</Rows>}

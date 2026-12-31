@@ -1,7 +1,7 @@
 // Where the cockpit connects, kept for this tab only. The token goes in
 // sessionStorage (cleared when the tab closes), never localStorage, never a URL.
 
-import { holdsNoPolicy, refusalWords, ruleOf } from './apiKeys';
+import { ApiKey, holdsNoPolicy, refusalWords, ruleOf } from './apiKeys';
 
 export const DEFAULT_ADDRESS = 'http://127.0.0.1:8787';
 
@@ -123,16 +123,22 @@ export const CHECK_TIMEOUT_MS = 10_000;
 // body read share one 10-second limit: a service that answers and then keeps
 // the body open fails the same way as one that never answers.
 export async function checkConnection(c: Connection, pageOrigin: string): Promise<string | null> {
+  return inTime(c.address, (signal) => check(c, pageOrigin, signal), (words) => words);
+}
+
+// Runs work under the 10-second limit. Past it, its requests stop and the answer
+// is late's, given the words that say so.
+async function inTime<T>(address: string, work: (signal: AbortSignal) => Promise<T>, late: (words: string) => T): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<string>((resolve) => {
+  const timedOut = new Promise<T>((resolve) => {
     timer = setTimeout(() => {
       controller.abort();
-      resolve(`AgentBus at ${c.address} did not answer within ${CHECK_TIMEOUT_MS / 1000} seconds.`);
+      resolve(late(`AgentBus at ${address} did not answer within ${CHECK_TIMEOUT_MS / 1000} seconds.`));
     }, CHECK_TIMEOUT_MS);
   });
   try {
-    return await Promise.race([check(c, pageOrigin, controller.signal), timedOut]);
+    return await Promise.race([work(controller.signal), timedOut]);
   } finally {
     clearTimeout(timer);
   }
@@ -152,7 +158,7 @@ async function check(c: Connection, pageOrigin: string, signal: AbortSignal): Pr
     // Plain `agentbus up` allows every origin; -origin locks it to one.
     return `Cannot reach AgentBus at ${c.address}. Start it with \`agentbus up\`. If it runs with \`-origin\`, that must be ${pageOrigin}.`;
   }
-  if (res.status === 401) return 'The token was refused.';
+  if (res.status === 401) return TOKEN_REFUSED;
   if (res.status === 403) {
     // A key's lines refuse it: the service names the line, beside its words.
     const body: unknown = await res.json().catch(() => null);
@@ -205,8 +211,13 @@ export function takeSignInCode(loc: Location = window.location, hist: History = 
 export const SIGN_IN_EXPIRED =
   'The sign-in link was already used or has expired. Run `agentbus open` for a new one.';
 
-export const KEY_REVOKED =
-  'Your API key is no longer valid. Run `agentbus open` for a new sign-in link.';
+// A 401 to a token typed now.
+export const TOKEN_REFUSED = 'The token was refused.';
+
+// A 401 to a token that worked before: the sign-in or its key ended, or it was
+// made before 0.7.7.
+export const SIGN_IN_ENDED =
+  'You are signed out: this sign-in is no longer valid. Run `agentbus open` for a new sign-in link.';
 
 // The key is still known, but its policy refuses the cockpit: the service's
 // own words, which name the rule.
@@ -270,26 +281,77 @@ export async function exchangeSignInCode(
   address: string,
   code: string
 ): Promise<{ token: string } | { error: string }> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<{ error: string }>((resolve) => {
-    timer = setTimeout(() => {
-      controller.abort();
-      resolve({ error: `AgentBus at ${address} did not answer within ${CHECK_TIMEOUT_MS / 1000} seconds.` });
-    }, CHECK_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([exchange(address, code, controller.signal), timedOut]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return inTime(address, (signal) => exchange(address, code, signal), (error) => ({ error }));
 }
+
+// The service trades a code only for the cockpit it serves itself.
+export const NOT_ITS_ADDRESS = "This page is not on AgentBus's own address, so it cannot get a sign-in.";
+
+// Makes a sign-in of a pasted key, so the browser keeps that and not the key: a
+// code made with the key (POST /api/v0/signin/codes), traded at once. cannot:
+// this key, or this page, gets no sign-in, and why; the key itself would work.
+export async function signInWithKey(c: Connection, pageOrigin: string): Promise<{ token: string } | { error: string } | { cannot: string }> {
+  // Asked first: a code made here would be left untraded.
+  if (new URL(c.address).origin !== pageOrigin) return { cannot: NOT_ITS_ADDRESS };
+  return inTime<{ token: string } | { error: string } | { cannot: string }>(
+    c.address,
+    async (signal) => {
+      let res: Response;
+      try {
+        res = await fetch(`${c.address}/api/v0/signin/codes`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', Authorization: `Bearer ${c.token}` },
+          signal,
+        });
+      } catch {
+        return { error: `Cannot reach AgentBus at ${c.address}. Is \`agentbus up\` still running?` };
+      }
+      const body = (await res.json().catch(() => null)) as { code?: unknown } | null;
+      if (res.status === 401) return { error: TOKEN_REFUSED };
+      if (res.status === 403) return { cannot: refusalWords(body) ?? 'This key may not make a sign-in.' };
+      if (!res.ok) return { error: refusalWords(body) ?? `AgentBus at ${c.address} answered ${res.status}.` };
+      if (typeof body?.code !== 'string' || !body.code) return { error: `${c.address} did not answer like AgentBus.` };
+      const got = await exchange(c.address, body.code, signal);
+      return 'error' in got && got.notHere ? { cannot: NOT_ITS_ADDRESS } : got;
+    },
+    (error) => ({ error })
+  );
+}
+
+// Ends the sign-in c holds on the service (its id from GET /api/v0/keys/me).
+// null when it is ended, or c holds a key itself, which signing out does not
+// end; else why it was not.
+export async function endOwnSignIn(c: Connection): Promise<string | null> {
+  return inTime<string | null>(
+    c.address,
+    async (signal) => {
+      const headers = { Accept: 'application/json', Authorization: `Bearer ${c.token}` };
+      const why = async (res: Response) => refusalWords(await res.json().catch(() => null)) ?? `AgentBus at ${c.address} answered ${res.status}.`;
+      try {
+        const me = await fetch(`${c.address}/api/v0/keys/me`, { headers, signal });
+        if (me.status === 401) return null;
+        if (!me.ok) return await why(me);
+        const { id, signin } = (await me.json()) as ApiKey;
+        if (!signin) return null;
+        const res = await fetch(`${c.address}/api/v0/keys/${encodeURIComponent(id)}/signins/${encodeURIComponent(signin.id)}`, { method: 'DELETE', headers, signal });
+        // 401 and 404: it had ended already.
+        return res.ok || res.status === 401 || res.status === 404 ? null : await why(res);
+      } catch {
+        return `Cannot reach AgentBus at ${c.address}.`;
+      }
+    },
+    (words) => words
+  );
+}
+
+// Signed out here, and not on the service.
+export const notEnded = (why: string) => `This browser forgot its sign-in, but AgentBus did not end it: ${why.replace(/\.$/, '')}. Sign it out on the API keys page.`;
 
 async function exchange(
   address: string,
   code: string,
   signal: AbortSignal
-): Promise<{ token: string } | { error: string }> {
+): Promise<{ token: string } | { error: string; notHere?: boolean }> {
   let res: Response;
   try {
     res = await fetch(`${address}/api/v0/signin`, {
@@ -302,7 +364,7 @@ async function exchange(
     return { error: `Cannot reach AgentBus at ${address}. Is \`agentbus up\` still running?` };
   }
   if (res.status === 401) return { error: SIGN_IN_EXPIRED };
-  if (!res.ok) return { error: `AgentBus at ${address} answered ${res.status} to the sign-in link.` };
+  if (!res.ok) return { error: `AgentBus at ${address} answered ${res.status} to the sign-in.`, notHere: res.status === 403 };
   const body: unknown = await res.json().catch(() => null);
   const token = typeof body === 'object' && body !== null ? (body as Record<string, unknown>).token : undefined;
   if (typeof token !== 'string' || token === '') return { error: `${address} did not answer like AgentBus.` };
