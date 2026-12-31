@@ -68,6 +68,8 @@ export interface ToolCard {
   label: string;
   // The file path (shortened to the turn's folder), the command, or the pattern.
   target: string;
+  // The whole target, when `target` was cut: for hover and for the Tools tab.
+  full?: string;
   // Edit: the lines taken out and put in, from the tool input.
   diff?: { del: string[]; add: string[] };
   // Write: the new file's lines.
@@ -139,12 +141,22 @@ function input(e: CockpitEvent): Record<string, unknown> {
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
 // The card's label and target from the tool's name and input.
-export function describeTool(req: CockpitEvent, folder?: string): Pick<ToolCard, 'label' | 'target' | 'diff' | 'write' | 'script'> {
+// A path as a tool's line shows it: from the folder. Without one (AgentBus 0.7.5
+// sends only the folder's reference) a long path keeps its last two parts, so
+// the file's name is in sight. With one, a path outside it stays whole.
+function toolPath(path: string, folder?: string): string {
+  if (folder) return shortPath(path, folder);
+  const parts = path.split('/');
+  return path.startsWith('/') && parts.length > 3 ? `…/${parts.slice(-2).join('/')}` : path;
+}
+
+export function describeTool(req: CockpitEvent, folder?: string): Pick<ToolCard, 'label' | 'target' | 'full' | 'diff' | 'write' | 'script'> {
   const name = req.tool_name || 'tool';
   const inp = input(req);
   if (FILE_TOOLS[name]) {
     const path = str(inp.file_path) ?? str(inp.notebook_path) ?? '';
-    const out: Pick<ToolCard, 'label' | 'target' | 'diff' | 'write' | 'script'> = { label: FILE_TOOLS[name], target: shortPath(path, folder) };
+    const out: Pick<ToolCard, 'label' | 'target' | 'full' | 'diff' | 'write' | 'script'> = { label: FILE_TOOLS[name], target: toolPath(path, folder) };
+    if (!folder && out.target !== path) out.full = path;
     if (name === 'Edit' && (str(inp.old_string) !== undefined || str(inp.new_string) !== undefined)) {
       out.diff = { del: lines(str(inp.old_string)), add: lines(str(inp.new_string)) };
     } else if (name === 'MultiEdit' && Array.isArray(inp.edits)) {
@@ -164,7 +176,9 @@ export function describeTool(req: CockpitEvent, folder?: string): Pick<ToolCard,
   if (SEARCH_TOOLS.has(name)) {
     const pattern = str(inp.pattern) ?? '';
     const where = str(inp.path);
-    return { label: 'Search', target: where ? `${pattern} in ${shortPath(where, folder)}` : pattern };
+    if (!where) return { label: 'Search', target: pattern };
+    const shown = toolPath(where, folder);
+    return { label: 'Search', target: `${pattern} in ${shown}`, full: !folder && shown !== where ? `${pattern} in ${where}` : undefined };
   }
   if (SCRIPT_TOOLS.has(name) && typeof req.tool_input === 'string') {
     return { label: name, target: '', script: req.tool_input };
@@ -282,6 +296,24 @@ export function toolResult(req: CockpitEvent, done: CockpitEvent): ToolResult {
 function visible(events: CockpitEvent[]): CockpitEvent[] {
   // A probe exchange is the harness's own check, never a step of the turn.
   return events.filter((e) => !e.probe);
+}
+
+// The lines a command or search printed, for the chat's preview. A file
+// tool's result is the file or a confirmation, and a failure already says why.
+export function printed(card: ToolCard): string[] {
+  const done = card.pair.completed;
+  if (!done || card.result?.failed || FILE_TOOLS[card.pair.requested.tool_name ?? ''] || typeof done.tool_output !== 'string') return [];
+  let out = done.tool_output;
+  if (card.script !== undefined) {
+    const steps = codexExits(out);
+    const said = steps.map((s) => (s.output ?? '').trimEnd()).filter(Boolean).join('\n');
+    // A script can print the text itself, then the exit code in its own object.
+    out = said || codexPlainOutput(out).replace(/\{[^{}]*\}/g, (o) => (o.includes('"exit_code":') ? '' : o));
+  }
+  // Claude's words for a command that printed nothing.
+  if (out === '(Bash completed with no output)') return [];
+  // Two steps: one pattern for both ends backtracks on a long run of spaces.
+  return lines(out.replace(/^\s*\n/, '').trimEnd());
 }
 
 // The tools a turn ran, grouped by the reply that asked for them, oldest first.

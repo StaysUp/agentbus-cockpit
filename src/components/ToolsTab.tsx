@@ -107,12 +107,14 @@ const Card: React.FC<CardProps> = ({ card, grouped, now, running, isOpen, onTogg
   // The header's spans are read as one run of text, so the button names its
   // parts itself, with spaces between them.
   const state = r ? r.text + took : open ? 'running' : 'no result';
-  const name = [card.label, card.target, state, card.refusal && refusedWord(card.refusal)].filter(Boolean).join(' ');
+  // This tab has the room for the whole target; the chat and the status line show the cut one.
+  const target = card.full ?? card.target;
+  const name = [card.label, target, state, card.refusal && refusedWord(card.refusal)].filter(Boolean).join(' ');
   return (
     <div className={cls} data-tool={card.pair.requested.tool_name}>
       <button type="button" className="tcard-h" aria-label={name} aria-expanded={isOpen} onClick={() => onToggle(card.pair.requested.id, isOpen)}>
         <span className="k">{card.label}</span>
-        <span className="t" title={card.target || undefined}>{card.target ? <code>{card.target}</code> : null}</span>
+        <span className="t" title={target || undefined}>{target ? <code>{target}</code> : null}</span>
         {right}
       </button>
       {card.diff && <Diff del={card.diff.del} add={card.diff.add} />}

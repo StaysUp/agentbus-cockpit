@@ -209,8 +209,9 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
     if (!selectedEventId) return;
     setExpandedEventId(selectedEventId);
     // Keep the tab when it already shows this row (a row opened in Model calls
-    // or Tool calls). A selection from elsewhere opens it in Events.
-    setActiveTab((tab) => (tabShows(tab, turn?.detail, selectedEventId) ? tab : 'events'));
+    // or Tool calls). A selection from elsewhere opens it in Events. A step
+    // picked in the chat is on Tool calls before the turn's details are in.
+    setActiveTab((tab) => ((tab === 'tools' && !turn?.detail) || tabShows(tab, turn?.detail, selectedEventId) ? tab : 'events'));
   }, [selection?.nonce]);
 
   // Esc collapses the open row before the panel closes (see escRef).

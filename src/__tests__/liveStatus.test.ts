@@ -7,7 +7,7 @@
 //   codex A:  exec (two exec_command steps), exec (apply_patch + command).
 import { describe, expect, it, beforeEach } from 'vitest';
 import raw from '../../testdata/live-turns-2026-11-07.jsonl?raw';
-import { codexExits, eventsNow, formatElapsed, liveStatus, noteEventTime, resetClock, shortPath, toolGroups, toolResult } from '../data/liveStatus';
+import { codexExits, describeTool, eventsNow, formatElapsed, liveStatus, noteEventTime, printed, resetClock, shortPath, toolGroups, toolResult } from '../data/liveStatus';
 import { turnDetail } from '../data/turns';
 import { CockpitEvent } from '../types';
 
@@ -294,6 +294,18 @@ describe('helpers', () => {
     expect(formatElapsed(59_999)).toBe('59s');
     expect(formatElapsed(65_000)).toBe('1m 5s');
   });
+  it('cuts a long path to its last two parts when the folder is not known', () => {
+    const read = (file_path: string, folder?: string) =>
+      describeTool({ kind: 'tool.requested', tool_name: 'Read', tool_input: { file_path } } as unknown as Parameters<typeof describeTool>[0], folder).target;
+    expect(read('/home/a/work/proj/README.md')).toBe('…/proj/README.md');
+    expect(read('/tmp/notes.txt')).toBe('/tmp/notes.txt');
+    expect(read('src/main.rs')).toBe('src/main.rs');
+    // With the folder known, a file outside it still shows whole.
+    expect(read('/home/a/other/x.md', '/home/a/work/proj')).toBe('/home/a/other/x.md');
+    const search = { kind: 'tool.requested', tool_name: 'Grep', tool_input: { pattern: 'TODO', path: '/home/a/work/proj/src' } };
+    expect(describeTool(search as unknown as Parameters<typeof describeTool>[0]).target).toBe('TODO in …/proj/src');
+  });
+
   it('shortPath keeps a path outside the folder whole', () => {
     expect(shortPath('/private/tmp/x/a.py', '/tmp/x')).toBe('a.py');
     expect(shortPath('/etc/hosts', '/tmp/x')).toBe('/etc/hosts');
@@ -304,5 +316,27 @@ describe('helpers', () => {
     noteEventTime('2026-11-07T10:00:00Z', Date.parse('2026-11-07T10:05:00Z')); // a resent old event
     noteEventTime('2026-11-07T10:06:00Z', Date.parse('2026-11-07T10:06:00.008Z'));
     expect(eventsNow(Date.parse('2026-11-07T10:07:00.008Z'))).toBe(Date.parse('2026-11-07T10:07:00Z'));
+  });
+});
+
+describe('printed', () => {
+  it('drops blank lines before and after the output, and keeps an indent', () => {
+    const card = {
+      label: 'Run',
+      result: { text: 'ok', failed: false },
+      pair: { requested: { tool_name: 'Bash' }, completed: { tool_output: '\n  \n  one  two\nthree  \n\n' } },
+    } as unknown as Parameters<typeof printed>[0];
+    expect(printed(card)).toEqual(['  one  two', 'three']);
+  });
+
+  // As the recorded script does: text(r.output); text({exit_code:r.exit_code}).
+  it('keeps what a script printed itself when the exit code comes alone after it', () => {
+    const card = {
+      label: 'exec',
+      script: 'text(r.output); text({exit_code:r.exit_code});',
+      result: { text: 'ok', failed: false },
+      pair: { requested: { tool_name: 'exec' }, completed: { tool_output: 'Script completed\nWall time 0.3 seconds\nOutput:\nhello {name}\n{"exit_code":0}' } },
+    } as unknown as Parameters<typeof printed>[0];
+    expect(printed(card)).toEqual(['hello {name}']);
   });
 });

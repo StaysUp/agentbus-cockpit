@@ -496,6 +496,12 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     panelTabs.setTurnTab('result');
     clickTurn(turn);
   };
+  // A step in the chat: its turn, on Tool calls, with that step open.
+  const openTurnStep = (turn: Turn, eventId: string) => {
+    panelTabs.setTurnTab('tools');
+    openEvent(turn, eventId);
+    columns.forward('turn');
+  };
   // Which column a narrow screen shows, and its moves (src/columns.ts).
   const columns = useColumns(panelOpen, setPanelOpen);
   const closePanel = () => columns.back('turn');
@@ -2583,6 +2589,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           selectedTurn={selectedTurn}
           onSelectTurn={clickTurn}
           onOpenError={openTurnError}
+          onOpenStep={openTurnStep}
           level={shownLevel}
           panelOpen={panelOpen}
           agentName={nameOf(sessionView.agent)}
