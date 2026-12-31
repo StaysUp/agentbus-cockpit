@@ -459,6 +459,19 @@ describe('the model call panel', () => {
     a.r.unmount();
   });
 
+  it("the Request tab's tools offered line reads singular when there is one tool", async () => {
+    const single = events().map((e) =>
+      e.kind === 'model.requested' && e.exchange === 'x1' ? { ...e, tools_offered: ['Read'] } : e,
+    );
+    const a = await app(new ReplayDataSource(jsonl(single)));
+    await a.call(0);
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Request'));
+    const body = a.q('#d-body')!.textContent!;
+    expect(body).toContain('1 tool offered');
+    expect(body).not.toContain('1 tools offered');
+    a.r.unmount();
+  });
+
   it('an incomplete call cost shows as a lower bound', async () => {
     const a = await app();
     await a.call(1);
