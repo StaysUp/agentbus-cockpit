@@ -71,6 +71,9 @@
   /* A status mark stays on the name's line; its tap area reaches 40px around it. */
   #app .status-why { min-height: 1.25rem; }
   #app .status-why.opens::before { content: ''; position: absolute; inset: -0.75rem; }
+  /* Copy buttons inside summary strip values stay aligned with the metric text while keeping a 40px tap area. */
+  #app :is(.strip, .places) > div > b .copy { position: relative; min-height: 0; }
+  #app :is(.strip, .places) > div > b .copy::before { content: ''; position: absolute; inset: -0.7rem; }
   #app .row-act, #app .icon-btn, #app .col-back, #app .agents-menu { min-width: 40px; }
   /* The title renames here. The hidden icon takes no room, not even its gap,
      until the keyboard's focus shows it. */
@@ -85,6 +88,8 @@
   .c-in { padding: 0 0.75rem; }
   #c-reply { padding: 0.5rem 0.75rem 0.75rem; }
   #right #d-head, #right #d-body { padding-left: 0.75rem; padding-right: 0.75rem; }
-  #right #d-tabs { padding: 0 0.5rem; overflow-x: auto; }
+  #right .strip { flex-wrap: wrap; row-gap: 0.5rem; }
+  #right #d-tabs { padding: 0 0.5rem; overflow-x: auto; overflow-y: hidden; }
   #right #d-tabs .tab { flex: none; white-space: nowrap; }
+  #right #d-tabs .tab.on::after { bottom: 0; }
 }
