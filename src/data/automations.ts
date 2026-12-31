@@ -229,7 +229,7 @@ export async function inputsOfFile(text: string): Promise<AutomationInputs | und
 // empty field is one left out, and takes its value from given or its default. A
 // switch always shows a value, so with neither it is sent as it shows, off. What
 // is not of its input's type goes as typed, and the service says so. So does a
-// number a number here cannot hold.
+// number a number here cannot hold, at the top or inside an object or an array.
 export function inputValues(inputs: AutomationInputs | undefined, typed: Record<string, string | boolean>, given: Record<string, unknown> = {}): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [name, p] of Object.entries(inputs?.properties ?? {})) {
@@ -239,7 +239,7 @@ export function inputValues(inputs: AutomationInputs | undefined, typed: Record<
     else {
       try {
         const read: unknown = JSON.parse(v);
-        out[name] = typeof read === 'number' && !holds(read, v.trim()) ? v : read;
+        out[name] = holdsAll(v) ? read : v;
       } catch {
         out[name] = v;
       }
@@ -251,6 +251,17 @@ export function inputValues(inputs: AutomationInputs | undefined, typed: Record<
 // Whether n is the number typed: a long id is rounded to another one, and one too
 // large is Infinity, which JSON writes as null.
 const holds = (n: number, typed: string) => Number.isFinite(n) && (!/^-?\d+$/.test(typed) || BigInt(typed) === BigInt(n));
+
+// A string or a number in JSON text. A string, a key too, is matched whole, so
+// the digits in it are skipped.
+const DIGITS = /"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g;
+
+// Whether every number in json holds. JSON.parse has already read json as valid,
+// so what is matched and not a string is a number.
+function holdsAll(json: string): boolean {
+  for (const [t] of json.matchAll(DIGITS)) if (!t.startsWith('"') && !holds(Number(t), t)) return false;
+  return true;
+}
 
 export const valueText = (v: unknown): string => (typeof v === 'string' ? v : (JSON.stringify(v) ?? ''));
 
