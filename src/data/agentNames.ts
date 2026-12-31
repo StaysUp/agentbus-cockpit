@@ -28,9 +28,11 @@ export interface AgentNames {
 
 // listed: the agents as they were last read, undefined before that. before: the
 // names agents had. whole: that list is up to date, so an agent not in it is gone.
-export function agentNames(listed: readonly Named[] | undefined, before?: ReadonlyMap<string, string>, whole = !!listed): AgentNames {
+// isMissing: whether the service said it has no such agent. Given, one with no name known
+// is gone only then: the list leaves out one the key may not read.
+export function agentNames(listed: readonly Named[] | undefined, before?: ReadonlyMap<string, string>, whole = !!listed, isMissing?: (id: string) => boolean): AgentNames {
   const known = (id: string | undefined) => (id ? listed?.find((a) => a.id === id)?.name.trim() || before?.get(id) || undefined : undefined);
-  const gone = (id: string | undefined) => !!id && whole && !isHarness(id) && !listed?.some((a) => a.id === id);
+  const gone = (id: string | undefined) => !!id && whole && !isHarness(id) && !listed?.some((a) => a.id === id) && (!isMissing || !!known(id) || isMissing(id));
   const of = (id: string | undefined, harness?: string) => {
     if (id) {
       const name = known(id);
