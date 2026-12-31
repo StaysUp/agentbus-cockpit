@@ -553,9 +553,25 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const [agentsRead, setAgentsRead] = useState<number | null>(null);
   const agentsWhole = !!savedAgents && !agentsFailed && agentsRead === agentsChanges;
   const rowNames = JSON.stringify([...new Map((allSessions ?? []).flatMap((s) => (s.agent_id && s.agent_name ? [[s.agent_id, s.agent_name] as const] : [])))].sort());
+  // The list also leaves out an agent this key may not read, so the service is asked
+  // for one a screen names that is not in it, once for each list. Until it says there
+  // is none, the agent is not called removed. An id is never given again, so one that
+  // is missing stays so.
+  const [missing, setMissing] = useState<ReadonlySet<string>>(() => new Set());
+  const asked = useMemo(() => new Set<string>(), [dataSource, savedAgents]);
+  const isMissing = useCallback(
+    (id: string) => {
+      if (!missing.has(id) && !asked.has(id)) {
+        asked.add(id);
+        dataSource.agentMissing?.(id).then((none) => none && setMissing((cur) => new Set(cur).add(id)), () => undefined);
+      }
+      return missing.has(id);
+    },
+    [dataSource, asked, missing]
+  );
   const names = useMemo(
-    () => agentNames(savedAgents, new Map([...namesSeen.current, ...(JSON.parse(rowNames) as [string, string][])]), agentsWhole),
-    [savedAgents, rowNames, agentsWhole]
+    () => agentNames(savedAgents, new Map([...namesSeen.current, ...(JSON.parse(rowNames) as [string, string][])]), agentsWhole, dataSource.agentMissing && isMissing),
+    [dataSource, savedAgents, rowNames, agentsWhole, isMissing]
   );
   const nameOf = (id?: string, harness?: string) => (id ? names.of(id, harness) : undefined);
   // What each part of a saved agent's line is, on hover over its name.
@@ -2155,18 +2171,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // is no saved agent.
   const own = sessionAgent(sessionView ?? undefined);
   const unlisted = own.id !== own.harness && savedAgents && !agentsFailed && !savedAgents.some((a) => a.id === own.id) ? own.id : '';
-  const [missingAgent, setMissingAgent] = useState('');
-  useEffect(() => {
-    if (!unlisted || !dataSource.agentMissing) return;
-    let active = true;
-    dataSource.agentMissing(unlisted).then(
-      (missing) => active && setMissingAgent(missing ? unlisted : ''),
-      () => active && setMissingAgent('')
-    );
-    return () => {
-      active = false;
-    };
-  }, [dataSource, unlisted, savedAgents]);
 
   // A text for the message box: the conversation takes it once, then it is
   // cleared.
@@ -2562,7 +2566,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           key={pendingKey(sessionView.id)}
           session={sessionView}
           resumable={sessionView.resumable}
-          agentRemoved={unlisted !== '' && missingAgent === unlisted}
+          agentRemoved={unlisted !== '' && isMissing(unlisted)}
           archived={sessionView.archived}
           open={sessionView.open}
           onSend={sendMessage}
