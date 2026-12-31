@@ -48,7 +48,7 @@ export const ToolsTab: React.FC<ToolsTabProps> = ({ detail, folder, now, running
             <div className="tgroup-t">
               {g.tools.length} tools from {g.call ? `call ${g.call}` : 'one reply'} ·{' '}
               {g.endedMs !== undefined
-                ? formatElapsed(g.endedMs - g.startedMs)
+                ? formatDuration(Math.max(0, g.endedMs - g.startedMs))
                 : running
                   ? `${formatElapsed(now - g.startedMs)} · they finish together`
                   : 'they finish together'}
@@ -93,7 +93,9 @@ const Card: React.FC<CardProps> = ({ card, grouped, now, running, isOpen, onTogg
   const open = !r && running;
   const cls = ['tcard', open ? 'running' : '', r?.failed ? 'failed' : '', isOpen ? 'sel' : ''].filter(Boolean).join(' ');
   // A tool alone has its own time; tools of one reply show it once, on the group.
-  const took = !grouped && card.endedMs !== undefined ? ` · ${formatElapsed(card.endedMs - card.startedMs)}` : '';
+  // A finished time reads as every other duration does ("548ms", "1.7s"); only a
+  // running tool shows the ticking clock in whole seconds.
+  const took = !grouped && card.endedMs !== undefined ? ` · ${formatDuration(Math.max(0, card.endedMs - card.startedMs))}` : '';
   const right = r ? (
     <span className={`d${r.failed ? ' bad' : ''}`}>{r.text + took}</span>
   ) : open ? (
