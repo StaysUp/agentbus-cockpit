@@ -7,15 +7,17 @@ import React, { useEffect, useState } from 'react';
 import { PendingMachine, RunnerInfo, SavedAgent } from '../types';
 import { formatAgo } from '../utils/format';
 import { Facts, InfoPanel, InfoPart } from './InfoPanel';
+import type { AgentNames } from '../data/agentNames';
+import type { ApiKey } from '../data/apiKeys';
 import { HomeLogins } from './HomeLogins';
 import { RunnersState } from './RunnersList';
 import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { MachineIcon, Status } from './Icons';
-import { Notice, WithCode } from './Notice';
+import { KeyLinks, Notice, WithCode } from './Notice';
+import { keyNamed, NO_NAMES } from './ApiKeys';
 import { Row, RowAction, Rows } from './Row';
 import { cantCheck, ineligibleWords, loginOf } from './SignInDot';
-import { FolderInfo } from '../data/folders';
 import { machineName, reasonWords } from '../data/machines';
 import { harnessName, LOADING, STATE } from '../words';
 
@@ -35,6 +37,9 @@ export interface RunnerActions {
 export interface MachinesProps extends RunnersState {
   // Names for the agent homes reported by each machine.
   agents?: SavedAgent[];
+  names?: AgentNames;
+  // The keys, to name the one each machine joined with.
+  keys?: ApiKey[];
   // The turn list, when the service keeps a queue: its queued and running
   // turns. Undefined when it keeps none.
   queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined };
@@ -43,8 +48,6 @@ export interface MachinesProps extends RunnersState {
   // PUT /api/v0/runners/{id}/turns-at-once. Undefined: the number is shown,
   // not edited.
   setTurnsAtOnce?: (id: string, n: number | null) => Promise<unknown>;
-  // The folders each machine holds, as the service lists them.
-  folders?: FolderInfo[];
 }
 
 const Sep = () => <span className="sep">·</span>;
@@ -57,15 +60,13 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 export function useMachines(m: MachinesProps | undefined): { list: React.ReactNode; detail: React.ReactNode; queue: React.ReactNode } {
   const [picked, setPicked] = useState<string | null>(null);
   if (!m) return { list: null, detail: null, queue: null };
-  const { runners, error, pending, reload, actions, folders, queue, setTurnsAtOnce } = m;
+  const { runners, error, pending, reload, actions, queue, setTurnsAtOnce } = m;
   const waiting = pending ?? [];
   // Nothing is shown until one is picked, and nothing once it left the list.
   const shownPending = waiting.find((p) => p.id === picked);
   const shown = runners?.find((r) => r.id === picked);
   const pick = (id: string) => setPicked((x) => (x === id ? null : id));
   const close = () => setPicked(null);
-  const foldersOf = (r: RunnerInfo): FolderInfo[] =>
-    (folders ?? []).filter((f) => f.machine === r.id);
   const after = () => {
     setPicked(null);
     reload?.();
@@ -90,9 +91,10 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
       key={shown.id}
       r={shown}
       agents={m.agents}
+      names={m.names}
+      keys={m.keys}
       loginsUnconfirmed={error !== null}
       onClose={close}
-      folders={foldersOf(shown)}
     />
   ) : null;
   return { list, detail, queue: <Queue queue={queue} runners={runners} /> };
@@ -161,6 +163,11 @@ const MachinesTable: React.FC<{
 // left.
 const finishingWords = ({ finishing }: RunnerInfo): string | undefined =>
   finishing && (finishing.turns > 0 ? `${STATE.finishing} · ${plural(finishing.turns, 'turn')} left` : STATE.finishing);
+
+// The AgentBus a machine runs. One that has reported and names none runs 0.7.8
+// or before.
+const versionOf = (r: RunnerInfo): React.ReactNode =>
+  r.version || (r.generation !== undefined ? '0.7.8 or before' : <span className="dim">not reported yet</span>);
 
 // What is wrong with a machine, if anything.
 const MachineStatus: React.FC<{ r: RunnerInfo }> = ({ r }) =>
@@ -398,10 +405,11 @@ const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?:
 const RunnerDetail: React.FC<{
   r: RunnerInfo;
   agents?: SavedAgent[];
+  names?: AgentNames;
+  keys?: ApiKey[];
   loginsUnconfirmed: boolean;
   onClose: () => void;
-  folders: FolderInfo[];
-}> = ({ r, agents, loginsUnconfirmed, onClose, folders }) => {
+}> = ({ r, agents, names, keys, loginsUnconfirmed, onClose }) => {
   return (
     <InfoPanel title={r.name} status={<MachineStatus r={r} />} sub="machine" onClose={onClose}>
     <div className="rn-detail" data-runner={r.id}>
@@ -417,7 +425,7 @@ const RunnerDetail: React.FC<{
       {r.older_protocol ? (
         <Notice kind="error">This machine runs an older AgentBus. It takes no work until it is updated there.</Notice>
       ) : null}
-      <HomeLogins machine={r} agents={agents} unconfirmed={loginsUnconfirmed} />
+      <HomeLogins machine={r} agents={agents} names={names} unconfirmed={loginsUnconfirmed} />
       {r.harnesses.length > 0 && (
         <InfoPart title="CLIs">
         <table className="grid rn-harnesses" aria-label="CLIs">
@@ -451,37 +459,16 @@ const RunnerDetail: React.FC<{
       <InfoPart title="About">
         <Facts
           of={[
+            ['AgentBus', versionOf(r)],
             ['OS', osOf(r) || <span className="dim">not reported yet</span>],
             ['CPUs', r.inventory?.cpus],
             ['Labels', labelsOf(r)],
             ['Enrolled', r.enrolled && new Date(r.enrolled).toLocaleString()],
+            ['Joined with', r.key_id && <KeyLinks text={keyNamed(r.key_id, keys ?? [], names ?? NO_NAMES)} />],
             ['Machine', <code>{r.id}</code>],
           ]}
         />
       </InfoPart>
-      {folders.length > 0 && (
-        <InfoPart title="Folders">
-          <table className="grid rn-folders" aria-label="Folders">
-            <thead>
-              <tr>
-                <th>Folder</th>
-                <th>Last used</th>
-              </tr>
-            </thead>
-            <tbody>
-              {folders.map((f) => (
-                <tr key={f.ref} data-folder={f.ref}>
-                  <td title={f.ref}>
-                    {f.name}
-                    {f.missing && <span className="dim"> · folder missing</span>}
-                  </td>
-                  <td className="t">{f.used ? formatAgo(f.used) || 'now' : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </InfoPart>
-      )}
     </div>
     </InfoPanel>
   );

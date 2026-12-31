@@ -6,8 +6,7 @@ import { CopyButton } from './Icons';
 import { PanelHead } from './PanelHead';
 import { promptLabel } from '../data/notice';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
-import { MODE_WORD } from '../data/agentMode';
-import { NO_FOLDER, Session } from '../words';
+import { NO_FOLDER, OLD_COPY, Session } from '../words';
 import { Button } from './Controls';
 import { earlierTurns } from '../data/turnRows';
 
@@ -78,7 +77,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
             <span>Session</span>
             <b>
               {session.id}
-              <CopyButton text={session.id} />
+              <CopyButton text={session.id} onScreen />
             </b>
           </div>
         </div>
@@ -90,7 +89,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
           {modeOf(session) !== 'direct' && (
             <>
               <span>Mode</span>
-              <span>{MODE_WORD[modeOf(session)]}</span>
+              <span>{OLD_COPY}</span>
             </>
           )}
         </div>

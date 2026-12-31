@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { turnAtWork } from '../data/turnState';
+import { turnAtWork, turnOver } from '../data/turnState';
 import { callFailed, callGroups, continuityLabel, turnNotes } from '../data/turns';
 import { CockpitEvent, EventSelection, Level, SessionDetail, Turn, TurnDetail } from '../types';
 import {
@@ -23,7 +23,7 @@ import { CallPanel, CallTab } from './CallPanel';
 import { LoadContext } from './ContextTab';
 import { ChevIcon, CopyButton, DownIcon } from './Icons';
 import { PanelHead } from './PanelHead';
-import { TurnError } from './TurnError';
+import { hasError, TurnError } from './TurnError';
 import { ToolsTab } from './ToolsTab';
 import { formatElapsed, liveStatus, toolResult } from '../data/liveStatus';
 import { useNow } from '../utils/useNow';
@@ -317,7 +317,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             <span>Turn</span>
             <b>
               {turn.id}
-              <CopyButton text={turn.id} />
+              <CopyButton text={turn.id} onScreen />
             </b>
           </div>
           {/* The folder the turn ran in, cut with an ellipsis; the full path is its tooltip.
@@ -628,7 +628,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                 <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ folder: turn.folder }} />
               </div>
             ) : (
-              <p className="dim">No reply yet.</p>
+              // An error above already says why there is none.
+              !hasError(turn) && <p className="dim">{turnOver(turn.state) ? 'No reply.' : 'No reply yet.'}</p>
             )}
           </div>
         )}

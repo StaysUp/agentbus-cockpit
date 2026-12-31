@@ -15,6 +15,7 @@ import { AgentsColumn } from '../components/AgentsColumn';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { MapPage } from '../components/MapPage';
 import { ApiTurn } from '../data/jobs';
+import { agentNames } from '../data/agentNames';
 import { askedText, nodeTitle, runningAsks, treeCost, workTree } from '../data/tree';
 import { createEmptyUsage } from '../data/turns';
 import { CockpitEvent, SavedAgent, SessionDetail, SessionSummary, Turn } from '../types';
@@ -33,6 +34,7 @@ const AGENTS: SavedAgent[] = [
   { id: 'a_old', name: 'Old', harness: 'claude', access: 'subscription' },
 ];
 
+const NAMES = agentNames(AGENTS);
 const REVIEW_ASK =
   'Review a change another agent made in turn t_4f2a9c1e8b7d6a50. Read the turn at GET /api/v0/turns/t_4f2a9c1e8b7d6a50/diff and say what is wrong';
 
@@ -41,16 +43,13 @@ function row(id: string, fields: Partial<SessionSummary> & { agent_id?: string }
 }
 const asked = (by: string) => ({ origin: { kind: 'asked' as const, session: by, turn: `${by}-T` } });
 
-describe('1. the Agents column: mode in words, role on hover', () => {
-  it('each row says its mode, access and model, and its role on hover', async () => {
+describe('1. the Agents column: access and model, role on hover', () => {
+  it('each row says its access and model, never a mode, and its role on hover', async () => {
     const r = await render(<AgentsColumn foot={{ nav: {} }} agents={AGENTS} />);
     const line = (id: string) => r.container.querySelector(`[data-agent="${id}"] .row-line > span`)!;
-    expect(line('a_cto').textContent).toMatch(/^Direct · /);
+    expect(line('a_cto').textContent).toMatch(/^Subscription/);
     expect(line('a_cto').getAttribute('title')).toBe('Plans the work and asks the others');
-    expect(line('a_b').textContent).toMatch(/^Copy · /);
-    expect(line('a_r').textContent).toMatch(/^Copy · /);
-    // An agent with no mode: none is said.
-    expect(line('a_old').textContent).not.toMatch(/Copy|Direct/);
+    for (const a of AGENTS) expect(line(a.id).textContent).not.toMatch(/Copy|Direct/);
     expect(line('a_b').textContent).not.toContain('Writes the code');
   });
 });
@@ -71,7 +70,7 @@ describe('2. the map names the agent; Waiting on names it on the kind pill', () 
     expect(askedText(REVIEW_ASK)).toBe('Review a change another agent made…');
     expect(askedText('t_4f2a9c1e8b7d6a50 GET /api/v0/turns check it')).toBe('check it');
     expect(askedText('Add the orders page')).toBe('Add the orders page');
-    expect(nodeTitle(sessions[1], AGENTS)).toEqual({ name: 'Reviewer', what: 'Review a change another agent made…', whole: REVIEW_ASK });
+    expect(nodeTitle(sessions[1], NAMES)).toEqual({ name: 'Reviewer', what: 'Review a change another agent made…', whole: REVIEW_ASK });
   });
 
   it("keeps the project's own API paths and names: only AgentBus's ids and paths are cut", () => {
@@ -95,12 +94,12 @@ describe('2. the map names the agent; Waiting on names it on the kind pill', () 
 
   it('a session with no title reads "Untitled session", never an empty title', async () => {
     for (const r of [row('s_abcdef', { title: '' }), row('x', { title: 'GET /api/v0/turns/t_4f2a9c1e8b7d6a50' })]) {
-      const t = nodeTitle(r, AGENTS);
+      const t = nodeTitle(r, NAMES);
       expect(t.what).toBe('Untitled session');
       expect(t.name).toBeUndefined();
     }
     // With its agent named, the name is the title.
-    expect(nodeTitle(row('y', { title: '', agent_id: 'a_b' } as Partial<SessionSummary>), AGENTS)).toMatchObject({ name: 'Builder', what: '' });
+    expect(nodeTitle(row('y', { title: '', agent_id: 'a_b' } as Partial<SessionSummary>), NAMES)).toMatchObject({ name: 'Builder', what: '' });
     const m = await render(<MapPage tree={workTree([row('s_abcdef', { title: '' })])} onOpen={() => {}} onClose={() => {}} />);
     expect(m.container.querySelector('.map-node[data-session="s_abcdef"] .map-title')!.textContent).toBe('Untitled session');
   });
@@ -119,7 +118,7 @@ describe('2. the map names the agent; Waiting on names it on the kind pill', () 
   });
 
   it('a map node reads the agent’s name first, never an id or a path', async () => {
-    const r = await render(<MapPage tree={tree} agents={AGENTS} onOpen={() => {}} onClose={() => {}} />);
+    const r = await render(<MapPage tree={tree} names={NAMES} onOpen={() => {}} onClose={() => {}} />);
     const t = r.container.querySelector('.map-node[data-session="rev"] > .map-line .map-title')!;
     expect(t.textContent!.startsWith('Reviewer')).toBe(true);
     expect(t.textContent).not.toMatch(/t_4f2a|\/api\//);

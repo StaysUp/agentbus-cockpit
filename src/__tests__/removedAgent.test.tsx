@@ -4,7 +4,7 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { LiveDataSource } from '../data/LiveDataSource';
+import { ApiKey } from '../data/apiKeys';
 import { CockpitEvent, DataSource, SavedAgent, SessionSummary } from '../types';
 import { click, ev, flushTurns, liveReplay, render, unmountAll, until } from './helpers';
 
@@ -22,6 +22,8 @@ const NEUTRAL = 'This session takes no more turns.';
 const saved = (id: string): SavedAgent => ({ id, name: id, harness: 'claude', access: 'subscription' });
 const BUILDER = saved('a_builder');
 const OTHER = saved('a_other');
+// A root key sees every agent, so one it does not list was removed.
+const ROOT: ApiKey = { id: 'key_00000000000000a1', name: 'first key', inherits: [] };
 
 const why = (c: HTMLElement) => c.querySelector('#c-reply .reply-foot .reply-why')?.textContent ?? null;
 const box = (c: HTMLElement) => c.querySelector('#c-reply textarea') as HTMLTextAreaElement;
@@ -34,7 +36,7 @@ async function open(service: Partial<DataSource>, agent: Partial<SessionSummary>
       ev({ session: S, kind: 'turn.started', turn: 'T1', text: 'hi' }),
       ev({ session: S, kind: 'turn.ended', turn: 'T1', state: 'completed' }),
     ],
-    { sendMessage: async () => ({ session: S, turn: 'T2', state: 'working' }), ...service }
+    { sendMessage: async () => ({ session: S, turn: 'T2', state: 'working' }), ownApiKey: async () => ROOT, ...service }
   );
   const { getSessions, subscribe } = live.source;
   const named = (list: SessionSummary[]) => list.map((s) => ({ ...s, ...agent, resumable: !words(), ...(words() ? { why: words() } : {}) }));
@@ -53,7 +55,7 @@ async function open(service: Partial<DataSource>, agent: Partial<SessionSummary>
 
 describe('a session whose agent was removed', () => {
   it('says so under the message box as it opens, and the box still takes a command', async () => {
-    const { c } = await open({ listAgents: async () => [OTHER], agentMissing: async () => true });
+    const { c } = await open({ listAgents: async () => [OTHER] });
     expect(why(c)).toBe(NEUTRAL);
     expect(box(c).disabled).toBe(false);
     await act(async () => {
@@ -65,22 +67,18 @@ describe('a session whose agent was removed', () => {
   });
 
   it('says nothing while the agents are read', async () => {
-    const agentMissing = vi.fn(async () => true);
-    const { c } = await open({ listAgents: () => new Promise(() => undefined), agentMissing });
+    const { c } = await open({ listAgents: () => new Promise(() => undefined) });
     expect(why(c)).toBeNull();
-    expect(agentMissing).not.toHaveBeenCalled();
   });
 
   it('says nothing when the agents could not be read', async () => {
-    const { c } = await open({ listAgents: () => Promise.reject(new Error('no')), agentMissing: async () => true });
+    const { c } = await open({ listAgents: () => Promise.reject(new Error('no')) });
     expect(why(c)).toBeNull();
   });
 
-  it('says nothing for an agent that is there, and does not ask about it', async () => {
-    const agentMissing = vi.fn(async () => true);
-    const { c } = await open({ listAgents: async () => [BUILDER], agentMissing });
+  it('says nothing for an agent that is there', async () => {
+    const { c } = await open({ listAgents: async () => [BUILDER] });
     expect(why(c)).toBeNull();
-    expect(agentMissing).not.toHaveBeenCalled();
   });
 
   // first_agent only lets the cockpit open a command session first here: it
@@ -89,25 +87,24 @@ describe('a session whose agent was removed', () => {
     ['a command session', 'shell'],
     ['an agent named by its harness alone', 'claude'],
   ])('says nothing for %s', async (_what, id) => {
-    const agentMissing = vi.fn(async () => true);
-    const { c } = await open({ listAgents: async () => [OTHER], agentMissing }, { agent: id, agent_id: id, first_agent: 'claude' });
+    const { c } = await open({ listAgents: async () => [OTHER] }, { agent: id, agent_id: id, first_agent: 'claude' });
     expect(why(c)).toBeNull();
-    expect(agentMissing).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['has', async () => false],
-    ['refuses to show', () => Promise.reject(new Error('refused'))],
-  ])('says nothing for an agent the list left out that the service %s', async (_what, answer) => {
-    const agentMissing = vi.fn(answer);
-    const { c } = await open({ listAgents: async () => [OTHER], agentMissing });
-    expect(agentMissing).toHaveBeenCalledWith('a_builder');
+  // Such an agent may be another key's, which this one does not see.
+  it.each<[string, () => Promise<ApiKey>]>([
+    ['is below another', async () => ({ ...ROOT, id: 'key_00000000000000a2', made_by: ROOT.id, inherits: [ROOT.id] })],
+    ['could not be read', () => Promise.reject(new Error('no'))],
+  ])('says nothing for an agent that is not listed, for a key that %s', async (_what, ownApiKey) => {
+    const { c } = await open({ listAgents: async () => [OTHER], ownApiKey });
     expect(why(c)).toBeNull();
+    expect(box(c).disabled).toBe(false);
+    expect(c.querySelector('#convo')!.textContent).not.toContain('removed');
   });
 
   it('follows the live list: removed, back, removed, and a read that failed', async () => {
     let list: () => Promise<SavedAgent[]> = async () => [BUILDER, OTHER];
-    const { c, agentsChanged } = await open({ listAgents: () => list(), agentMissing: async () => true });
+    const { c, agentsChanged } = await open({ listAgents: () => list() });
     expect(why(c)).toBeNull();
     list = async () => [OTHER];
     await agentsChanged();
@@ -142,7 +139,7 @@ describe('a message to a removed agent says why once', () => {
   };
 
   it('with the agents read: under the box, and the message keeps Edit and Dismiss', async () => {
-    const { c } = await open({ listAgents: async () => [OTHER], agentMissing: async () => true, sendMessage: refusal(LINE, 403) }, undefined, () => LINE);
+    const { c } = await open({ listAgents: async () => [OTHER], sendMessage: refusal(LINE, 403) }, undefined, () => LINE);
     await send(c, 'go on');
     expect(rowOf(c)!.querySelector('.form-error')).toBeNull();
     expect(actions(c)).toEqual(['Edit', 'Dismiss']);
@@ -152,7 +149,7 @@ describe('a message to a removed agent says why once', () => {
   it('before the page knows: on the message, and it moves under the box once the agents are read', async () => {
     let list: () => Promise<SavedAgent[]> = async () => [BUILDER];
     let words: string | undefined;
-    const { c, agentsChanged } = await open({ listAgents: () => list(), agentMissing: async () => true, sendMessage: refusal(LINE, 403) }, undefined, () => words);
+    const { c, agentsChanged } = await open({ listAgents: () => list(), sendMessage: refusal(LINE, 403) }, undefined, () => words);
     await send(c, 'go on');
     expect(rowOf(c)!.querySelector('.form-error')!.textContent).toBe(LINE);
     expect(why(c)).toBeNull();
@@ -168,7 +165,6 @@ describe('a message to a removed agent says why once', () => {
     const ended = 'its agent was removed before this turn started; send it to another agent';
     const { c } = await open({
       listAgents: async () => [OTHER],
-      agentMissing: async () => true,
       sendMessage: async () => ({ session: S, turn: 'T2', state: 'submitted' }),
       queuedTurn: async () => ({ ended: true, failed: true, why: ended }),
     }, undefined, () => LINE);
@@ -187,7 +183,7 @@ describe('a message to a removed agent says why once', () => {
   });
 
   it('with a service that gives no why: on the message, the one place that has it', async () => {
-    const { c } = await open({ listAgents: async () => [OTHER], agentMissing: async () => true, sendMessage: refusal(LINE, 403) });
+    const { c } = await open({ listAgents: async () => [OTHER], sendMessage: refusal(LINE, 403) });
     await send(c, 'go on');
     expect(rowOf(c)!.querySelector('.form-error')!.textContent).toBe(LINE);
     expect(why(c)).toBe(NEUTRAL);
@@ -207,25 +203,8 @@ describe('a message to a removed agent says why once', () => {
     ['a message refused for the limits of a key', 'go on', 'your key may not start turns', 403],
     ['a message whose send failed for something else', 'go on', 'the store is busy', 500],
   ])('and hides no other reason: %s', async (_what, text, words, status) => {
-    const { c } = await open({ listAgents: async () => [OTHER], agentMissing: async () => true, sendMessage: refusal(words, status) }, undefined, () => LINE);
+    const { c } = await open({ listAgents: async () => [OTHER], sendMessage: refusal(words, status) }, undefined, () => LINE);
     await send(c, text);
     expect(rowOf(c)!.querySelector('.form-error')!.textContent).toBe(words);
-  });
-});
-
-describe('GET /api/v0/agents/{id} tells a missing agent from one the key may not read', () => {
-  const asks = (status: number, body: unknown) => {
-    const fetched = vi.fn(async (_url: string) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }));
-    vi.stubGlobal('fetch', fetched);
-    return { fetched, answer: new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 't' }).agentMissing('a_builder') };
-  };
-
-  it('404 is missing, 200 is there, and a refusal is neither', async () => {
-    const gone = asks(404, { error: 'no such agent' });
-    expect(await gone.answer).toBe(true);
-    expect(gone.fetched.mock.calls[0][0]).toBe('http://cockpit.test/api/v0/agents/a_builder');
-    expect(await asks(200, BUILDER).answer).toBe(false);
-    await expect(asks(403, { error: 'your key may not', rule: 'forbid getAgent on Agent::Builder' }).answer).rejects.toThrow('your key may not');
-    await expect(asks(500, { error: 'the store is busy' }).answer).rejects.toThrow('the store is busy');
   });
 });

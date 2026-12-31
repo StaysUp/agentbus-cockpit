@@ -6,6 +6,7 @@ import { CatalogPackage, Need, needsOf, PACKAGE_KINDS, PackageKind } from '../da
 import { type Place, useHash } from '../page';
 import { AppSummary, DataSource, SavedAgent } from '../types';
 import { formatWhen } from '../utils/format';
+import { SaveWarnings } from './AgentsColumn';
 import { NewAutomationDialog } from './AutomationForms';
 import type { FootProps } from './ColumnFoot';
 import { Button } from './Controls';
@@ -101,11 +102,12 @@ const keyOf = (p: CatalogPackage) => `${p.kind}/${p.package}`;
 export const PackagesPage: React.FC<
   FootProps & {
     source: Source;
-    // The agent Add made: what the person should know of it, such as what its
-    // key may do, is told on any page.
+    // The agent saved last, and the one Add made: what the service warned of is
+    // said here too.
+    saved?: SavedAgent | null;
     onAgent: (a: SavedAgent) => void;
   }
-> = ({ source, onAgent, ...foot }) => {
+> = ({ source, saved, onAgent, ...foot }) => {
   const [hash] = useHash();
   const kind = PACKAGE_KINDS.find((k) => KINDS[k].at === `packages${hash}`) ?? 'agent';
   const { at, label, icon, columns = [], data = () => [], ...of } = KINDS[kind];
@@ -166,6 +168,7 @@ export const PackagesPage: React.FC<
   const rows = value?.list.filter((p) => p.kind === kind);
   const main = (
     <>
+      {kind === 'agent' && <SaveWarnings of={saved} />}
       <ReadError error={error} onAgain={reload} />
       {value === undefined && !error && <Loading />}
       {rows?.length === 0 && <p className="empty">No packages.</p>}

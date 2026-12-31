@@ -71,8 +71,10 @@ describe('a session with no folder', () => {
     expect([placeOf(b), b.folder]).toEqual(['direct', '/w']);
   });
 
-  it('an archive speaks of its scratch files, never of a copy', () => {
-    expect(archiveLine('none')).toBe('It leaves the list, and its scratch files are lost, unless another open session shares them. To bring it back, unarchive it.');
+  it('an archive says that its temporary folder is cleaned up', () => {
+    expect(archiveLine('none')).toBe(
+      'Archiving hides this session. Its history stays, and you can unarchive it later. Temporary folders AgentBus made for it are cleaned up, so push any work you want to keep. Your own folders are never touched.'
+    );
     const facts = archiveFacts([
       ev({ id: 'e1', session: 'c1', kind: 'session.archived', archived: true, archive_why: 'person' }),
       ev({ session: 'c1', kind: 'files.removed', machine: NEON, removed: { event: 'e1', home: true, scratch: true, scratch_bytes: 2000 } }),

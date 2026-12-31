@@ -20,7 +20,7 @@ const ErrorText: React.FC<{ text: string }> = ({ text }) => {
       {parts.map((part, i) =>
         i % 2 ? (
           <React.Fragment key={i}>
-            <code>{part}</code> <CopyButton text={part} label="Copy command" />
+            <code>{part}</code> <CopyButton text={part} label="Copy command" onScreen />
           </React.Fragment>
         ) : (
           <KeyLinks key={i} text={part} />

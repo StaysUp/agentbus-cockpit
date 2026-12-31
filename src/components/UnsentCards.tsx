@@ -28,7 +28,7 @@ export function UnsentCards<T extends UnsentText>({
           line={[u.sent?.maybe && 'May not have been sent', detail?.(u)].filter(Boolean).join(' · ')}
           actions={
             <>
-              <CopyButton text={u.text} />
+              <CopyButton text={u.text} onScreen />
               {onPutBack && (
                 <Button kind="link" className="unsent-back" onClick={() => onPutBack(u)}>
                   Put back

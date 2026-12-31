@@ -11,7 +11,7 @@ const HARNESSES: Harness[] = [
 ];
 const AGENT: SavedAgent = { id: 'ag_rev', name: 'Reviewer', description: 'Reads diffs', harness: 'claude', access: 'subscription', mode: 'direct', model: 'opus' } as SavedAgent;
 
-const ORDER = ['Package', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Setup'];
+const ORDER = ['Package', 'Name', 'Access', 'Model (optional)', 'Description (optional)'];
 
 async function fieldsOf(edit?: SavedAgent): Promise<string[]> {
   const r = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} {...packagesFor(HARNESSES)} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} edit={edit} />);
@@ -36,7 +36,7 @@ describe('the agent form', () => {
     for (const edit of [undefined, AGENT]) {
       const r = await render(<AgentsDialog loadHarnesses={async () => HARNESSES} {...packagesFor(HARNESSES)} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} edit={edit} />);
       await flushTurns(4);
-      const mark = (field: string) => document.querySelector(`.agent-form [name="${field}"]`)!.closest('label, .nd-field')!.querySelector(':scope > span:first-child .field-optional, .ad-role-row .field-optional');
+      const mark = (field: string) => document.querySelector(`.agent-form [name="${field}"]`)!.closest('label, .nd-field')!.querySelector(':scope > span:first-child .field-optional, label:first-child .field-optional');
       expect(mark('name')).toBeNull();
       expect(mark('description')?.textContent).toBe('(optional)');
       expect(mark('model')?.textContent).toBe('(optional)');

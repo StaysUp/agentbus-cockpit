@@ -17,14 +17,7 @@ export const AGENT_HELP = {
   access: "How it reaches its model: the tool's own subscription, or a key that is billed by use.",
   model: 'Pick one, or type a model id. Left empty, the harness uses its own default.',
   modelOf: 'Harness default leaves the choice to the harness.',
-  boxes: {
-    none: 'Its commands can write beyond your folder.',
-    asker: 'It has the box only when the agent that asks it has one.',
-  },
 } as const;
-
-// Where a Direct agent works.
-export const IN_FOLDER = 'It works in the folder itself, so its edits land there at once.';
 
 // One name for a list of turns: the API's "session". Never "conversation" or
 // "chat" on screen.
@@ -57,6 +50,9 @@ const HARNESS_NAMES: Record<string, string> = {
   agy: 'Antigravity',
   opencode: 'OpenCode',
 };
+
+// Whether an agent's id is a harness's own name; shell runs commands.
+export const isHarness = (id: string) => id === 'shell' || Object.hasOwn(HARNESS_NAMES, id);
 
 export function harnessName(harness: string, label?: string): string {
   return label || HARNESS_NAMES[harness] || harness;
@@ -114,3 +110,6 @@ export const TOOL_STATE = {
   refused: 'refused',
   maybeRefused: 'possibly refused',
 } as const;
+
+// Where an old session worked, before Copy was retired (0.7.7).
+export const OLD_COPY = 'Copy';

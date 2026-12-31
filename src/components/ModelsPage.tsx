@@ -26,7 +26,14 @@ const usedBy = (vendor: string) => {
   return k.harness ? `For ${harnessName(k.harness)} agents on an API key` : 'For agents on OpenRouter';
 };
 
-export const ModelsPage: React.FC<FootProps & { api: SecretsApi; agents?: SavedAgent[] }> = ({ api, agents, ...foot }) => {
+export const ModelsPage: React.FC<
+  FootProps & {
+    api: SecretsApi;
+    agents?: SavedAgent[];
+    // Whether agents is every agent there is. Else one it does not hold may use a key.
+    everyAgent?: boolean;
+  }
+> = ({ api, agents, everyAgent, ...foot }) => {
   const { value: list, error, reload } = useRead(api.list);
   const [info, setInfo] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -119,7 +126,7 @@ export const ModelsPage: React.FC<FootProps & { api: SecretsApi; agents?: SavedA
               <Facts
                 of={[
                   ['Is', usedBy(vendorOf(shown))],
-                  ['Used by', agents && (agents.filter((a) => keyVendorOf(a) === vendorOf(shown)).map((a) => a.name).join(', ') || 'No agent')],
+                  ['Used by', agents && (agents.filter((a) => keyVendorOf(a) === vendorOf(shown)).map((a) => a.name).join(', ') || (everyAgent && 'No agent'))],
                   ['Set', formatWhen(shown.set_at)],
                   ['Set by', setterWords(shown.set_by)],
                   ['Kept as', <code>{shown.name}</code>],

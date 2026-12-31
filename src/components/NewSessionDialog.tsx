@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { FolderInfo, folderName, foldersToOffer, lastMachine, RECENT_KEEP } from '../data/folders';
-import { machineName } from '../data/machines';
+import { machineName, machinesFor, whyOnNone } from '../data/machines';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
 import { agentLine, agentTip } from './AgentsDialog';
 import { Button, Combo, ComboChoice, FieldLabel, Select } from './Controls';
@@ -38,7 +38,8 @@ interface NewSessionDialogProps {
   // The whole path of a folder, by reference, where a session names it.
   folderPaths?: ReadonlyMap<string, string>;
   // The machines, one runner each (GET /api/v0/runners). A session runs on
-  // the machine picked, in a folder on it. Empty or absent: none is known,
+  // the machine picked, in a folder on it. One the agent cannot run on is not
+  // offered. Empty or absent: none is known,
   // and the folder is a path on the one AgentBus runs on.
   // null: not read yet.
   machines?: RunnerInfo[] | null;
@@ -112,9 +113,14 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const [knownHarnesses] = useState(harnesses);
   const [agentsError, setAgentsError] = useState<string | null>(null);
   const [agent, setAgent] = useState(() => (known ? usualAgent(known, harnessList, initialAgent ?? '') : (initialAgent ?? '')));
+  const chosen = agents?.find((a) => a.id === agent);
   const byMachine = usable.length > 0;
-  // The machine: the one used last while it is online, else the first online
-  // one. Picked once, when the list first has one, unless the person chose.
+  // Only machines the agent can run on are offered. Where there is none, why.
+  const offered = machinesFor(chosen, usable);
+  const whyNone = whyOnNone(chosen, usable);
+  // The machine: of those offered, the one used last while it is online, else the
+  // first online one. Picked once, when the list first has one, unless the person
+  // chose, and again when the agent cannot run on it.
   const firstMachine = (list: RunnerInfo[]) => {
     const on = list.filter((m) => m.online);
     const last = lastMachine();
@@ -122,9 +128,14 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   };
   const [machineSet, setMachine] = useState('');
   // Known in the render that first has the machines, so no list is drawn for none.
-  const machine = machineSet || firstMachine(usable);
-  useEffect(() => setMachine(machine), [machine]);
-  const picked = usable.find((m) => m.id === machine);
+  const fits = !usable.some((m) => m.id === machineSet) || offered.some((m) => m.id === machineSet);
+  const machine = (fits && machineSet) || firstMachine(offered);
+  useEffect(() => {
+    // The folder was one of the machine that is let go.
+    if (machineSet && machineSet !== machine) setWhere(null);
+    setMachine(machine);
+  }, [machine]);
+  const picked = offered.find((m) => m.id === machine);
   // The folders of the machine picked, the one used last first; all of them
   // where no machine is known.
   const folders = foldersToOffer(byMachine ? allFolders.filter((f) => f.machine === machine) : allFolders);
@@ -188,15 +199,19 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // no harness list, every agent can be picked; the service says why not.
   const found = (a: SavedAgent) => canStart(a, harnesses);
 
+  // A list of agents read: the one picked stays while it is there and can start.
+  const take = (list: SavedAgent[], hs: Harness[] | undefined) => {
+    setAgents(list);
+    setAgent((cur) => usualAgent(list, hs, cur));
+  };
   useEffect(() => {
     let active = true;
     Promise.all([loadAgents(), loadHarnesses ? loadHarnesses().catch(() => undefined) : Promise.resolve(undefined)]).then(
       ([list, read]) => {
         if (!active) return;
         const hs = read ?? knownHarnesses;
-        setAgents(list);
         setHarnesses(hs);
-        setAgent((cur) => usualAgent(list, hs, cur));
+        take(list, hs);
       },
       // The agents it opened with still stand.
       (err: Error) => active && !known && setAgentsError(err.message || 'The agents could not be read.')
@@ -205,6 +220,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
       active = false;
     };
   }, [loadAgents, loadHarnesses, known, knownHarnesses]);
+
+  // The agents read again while the form is open: where each can run may have changed.
+  useEffect(() => {
+    if (savedAgents && agents) take(savedAgents, harnesses);
+  }, [savedAgents]);
 
   // The form is drawn whole, once its agents are known: the agent's line and what
   // its mode offers are in it. It does not wait for the machines or the folders,
@@ -217,7 +237,6 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     if (whole && !atOnce) agentField.current?.closest('[role="dialog"]')?.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled])')?.focus();
   }, [whole, atOnce]);
 
-  const chosen = agents?.find((a) => a.id === agent);
   const hasWhere = !!where && ('ref' in where || where.path.trim() !== '');
   // What is typed is neither a path nor a folder's name: it names no place.
   const isNowhere = !!where && 'path' in where && where.path.trim() !== '' && !isPath(where.path);
@@ -297,9 +316,9 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               label="Machine"
               title="Where its turns run."
               value={picked ? machine : ''}
-              placeholder={byMachine ? 'Pick a machine' : LOADING}
-              disabled={!byMachine}
-              options={usable.map((m) => ({
+              placeholder={!byMachine ? LOADING : offered.length > 0 ? 'Pick a machine' : 'No machine can run this agent'}
+              disabled={offered.length === 0}
+              options={offered.map((m) => ({
                 value: m.id,
                 label: m.name,
                 hint: m.online ? undefined : 'offline',
@@ -307,11 +326,16 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               }))}
               onChange={pickMachine}
             />
-            {byMachine && !usable.some((m) => m.online) && (
+            {offered.length > 0 && !offered.some((m) => m.online) && (
               <span className="nd-note">
-                No machine is online. Run <code>agentbus runner</code> on one.
+                No machine {offered.length < usable.length && 'this agent can run on '}is online. Run <code>agentbus runner</code> on one.
               </span>
             )}
+            {whyNone.map((why) => (
+              <Notice kind="warn" key={why}>
+                {why}
+              </Notice>
+            ))}
           </div>
         )}
         <div className="nd-folders">

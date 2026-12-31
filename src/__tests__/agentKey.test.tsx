@@ -34,7 +34,6 @@ function keys(own: Partial<ApiKey> = {}) {
     create: vi.fn(),
     update: vi.fn(async (_id: string, version: number, policy: KeyPolicy): Promise<ApiKey> => ({ ...held, version: version + 1, policy })),
     made: vi.fn(),
-    revoke: vi.fn(),
     signIns: vi.fn(),
     endSignIn: vi.fn(),
   } satisfies ApiKeysApi;
@@ -255,7 +254,7 @@ describe("the key of an agent on edit", () => {
 
   it('lines that cannot be read allow nothing, and no switch widens them', async () => {
     const f = await form(keys({ policy: undefined }), WRITER);
-    expect(await f.line()).toBe('Its lines cannot be read, so it allows nothing.');
+    expect(await f.line()).toBe('Its policy cannot be read, so it allows nothing.');
     expect(f.c.querySelector('.agent-key button, .agent-key textarea')).toBeNull();
   });
 });
@@ -265,17 +264,17 @@ describe('the lines, by themselves', () => {
     const p: KeyPolicy = { forbid: [{ action: 'permissions', except: ['createAgent'] }, { action: 'send', on: 'Integration::slack' }] };
     expect(mayDo(p, 'send')).toBe(true);
     expect(mayDo(p, 'permissions')).toBe(false);
-    expect(withMay(p, 'send', false, false)).toEqual({ forbid: [...p.forbid!, { action: 'send' }] });
-    expect(withMay(withMay(p, 'send', false, false), 'send', true, false)).toEqual(p);
-    expect(withMay(p, 'permissions', true, false)).toEqual({ forbid: [p.forbid![1]] });
-    expect(withMay(p, 'permissions', false, false)).toEqual({ forbid: [{ action: 'permissions' }, p.forbid![1]] });
-    expect(withMay({ forbid: [...p.forbid!, { action: 'permissions' }] }, 'permissions', false, true)).toEqual({ forbid: [{ action: 'permissions', except: ['box'] }, p.forbid![1]] });
+    expect(withMay(p, 'send', false)).toEqual({ forbid: [...p.forbid!, { action: 'send' }] });
+    expect(withMay(withMay(p, 'send', false), 'send', true)).toEqual(p);
+    expect(withMay(p, 'permissions', true)).toEqual({ forbid: [p.forbid![1]] });
+    expect(withMay(p, 'permissions', false)).toEqual({ forbid: [{ action: 'permissions' }, p.forbid![1]] });
+    expect(withMay({ forbid: [...p.forbid!, { action: 'permissions' }] }, 'permissions', false)).toEqual({ forbid: [{ action: 'permissions' }, p.forbid![1]] });
   });
 
   it('an allow list has no switches: one set before still takes away, and never adds', () => {
     expect(hasSwitches(ALLOWS)).toBe(false);
-    expect(withMay(ALLOWS, 'permissions', true, false)).toEqual(ALLOWS);
-    expect(withMay(ALLOWS, 'send', false, false)).toEqual({ allow: ALLOWS.allow, forbid: [...ALLOWS.forbid!, { action: 'send' }] });
+    expect(withMay(ALLOWS, 'permissions', true)).toEqual(ALLOWS);
+    expect(withMay(ALLOWS, 'send', false)).toEqual({ allow: ALLOWS.allow, forbid: [...ALLOWS.forbid!, { action: 'send' }] });
   });
 
   it('says what each line does that is not a whole level', () => {
@@ -299,9 +298,9 @@ describe('the lines, by themselves', () => {
   it('a typed text is the whole of the lines, and nothing is merged into it', () => {
     const typed = { text: '{"forbid": [{"action": "send"}]}', over: {} };
     const copy = { forbid: [...OLD_LINES] };
-    expect(linesNow({ typed, may: {} }, {}, false)).toMatchObject({ policy: { forbid: [{ action: 'send' }] }, moved: false });
-    expect(linesNow({ typed, may: {} }, copy, true)).toMatchObject({ policy: { forbid: [{ action: 'send' }] }, moved: true });
-    expect(linesNow({ typed: { ...typed, text: '{"forbid": [' }, may: {} }, copy, false)).toMatchObject({ why: 'This is not JSON yet.', moved: true });
+    expect(linesNow({ typed, may: {} }, {})).toMatchObject({ policy: { forbid: [{ action: 'send' }] }, moved: false });
+    expect(linesNow({ typed, may: {} }, copy)).toMatchObject({ policy: { forbid: [{ action: 'send' }] }, moved: true });
+    expect(linesNow({ typed: { ...typed, text: '{"forbid": [' }, may: {} }, copy)).toMatchObject({ why: 'This is not JSON yet.', moved: true });
   });
 });
 
@@ -321,7 +320,7 @@ describe('the findings of the first review', () => {
   it('a line that skips box stays, also in Copy', async () => {
     const policy = { forbid: [...OLD_LINES, { action: 'permissions', except: ['box'] }] };
     const api = keys({ policy });
-    const f = await form(api, { ...WRITER, mode: 'copy', box: 'none' });
+    const f = await form(api, { ...WRITER, mode: 'copy' });
     await f.save();
     expect(api.update).not.toHaveBeenCalled();
     expect(f.put).toHaveBeenCalledTimes(1);
@@ -336,7 +335,7 @@ describe('the findings of the first review', () => {
     expect(f.c.querySelector('.key-stale')).toBeNull();
     api.list.mockResolvedValue([ROOT, { ...OWN, version: 3, policy: { allow: [{ action: 'read' }] } }]);
     await f.save();
-    expect(f.foot('.key-stale')).toBe('The lines you typed are sent in place of these, version 3: Allows only: read. Use these');
+    expect(f.foot('.key-stale')).toBe('The policy you typed is sent in place of this one, version 3: Allows only: read. Use this one');
     expect(JSON.parse(f.text().value)).toEqual({ allow: READS.slice(0, 2) });
     await click(f.c.querySelector('.key-under'));
     expect(JSON.parse(f.text().value)).toEqual({ allow: [{ action: 'read' }] });
@@ -345,7 +344,7 @@ describe('the findings of the first review', () => {
     expect(f.put).toHaveBeenCalledTimes(1);
   });
 
-  it('Use these ends the notice of a 409', async () => {
+  it('Use this one ends the notice of a 409', async () => {
     const api = keys({ policy: {} });
     api.update.mockRejectedValueOnce(stale(3));
     const f = await form(api, { ...WRITER, mode: 'direct' });
@@ -386,7 +385,7 @@ describe('the findings of the first review', () => {
     await f.lines();
     await f.type('{"forbid": [{"action": "send"}]}');
     await choose(f.c, 'package', 'lead');
-    expect(f.c.querySelector('.key-stale')!.textContent).toBe('The lines you typed are sent in place of these: Keeps everything the keys above it allow. May not change permissions or apply workspace. Use these');
+    expect(f.c.querySelector('.key-stale')!.textContent).toBe('The policy you typed is sent in place of this one: Keeps everything the keys above it allow. May not change permissions or apply workspace. Use this one');
     await f.flip('write');
     expect(JSON.parse(f.text().value)).toEqual({ forbid: [{ action: 'send' }, { action: 'write' }] });
     await choose(f.c, 'package', 'claude');
@@ -423,7 +422,7 @@ describe('the findings of the first review', () => {
     await f.save();
     expect(api.update).toHaveBeenCalledTimes(1);
     expect(f.put).not.toHaveBeenCalled();
-    expect(f.foot('.key-stale')).toContain('Its lines now, version 3:');
+    expect(f.foot('.key-stale')).toContain('Its policy now, version 3:');
     await f.save();
     expect(api.update).toHaveBeenLastCalledWith(OWN.id, 3, { forbid: [{ action: 'delete' }, { action: 'write' }] });
     expect(f.put).toHaveBeenCalledTimes(1);
@@ -438,14 +437,14 @@ describe('the findings of the first review', () => {
     await f.save();
     await f.save();
     expect(f.put).not.toHaveBeenCalled();
-    expect(f.foot('.form-error')).toBe('Its lines cannot be read, so it allows nothing.');
+    expect(f.foot('.form-error')).toBe('Its policy cannot be read, so it allows nothing.');
   });
 
   it('starts a Direct agent with all four on; the switches and the lines take the same place', async () => {
     const f = await form(keys());
     expect(f.off()).toEqual([]);
     expect(f.c.querySelector('.agent-key .nd-lab')!.textContent).toBe('Its key may');
-    expect([...f.c.querySelectorAll('[data-view]')].map((x) => x.textContent)).toEqual(['Switches', 'Lines']);
+    expect([...f.c.querySelectorAll('[data-view]')].map((x) => x.textContent)).toEqual(['Switches', 'JSON']);
     expect(f.c.querySelector('.agent-key [title*="Never more than first key, the key above it."]')).not.toBeNull();
     expect(f.text()).toBeNull();
     await f.flip('send');

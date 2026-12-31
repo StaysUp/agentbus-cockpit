@@ -1866,7 +1866,7 @@ describe('Agents', () => {
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
-    expect(fieldNames()).toEqual(['Package', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Setup', 'Its key may']);
+    expect(fieldNames()).toEqual(['Package', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Its key may']);
     const form = r.container.querySelector('.agent-form')!;
     // An access the service marks not available is left out, not shown disabled.
     expect(form.querySelector('[data-access="api"]')).toBeNull();

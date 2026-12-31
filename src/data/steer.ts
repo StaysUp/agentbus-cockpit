@@ -11,6 +11,7 @@
 
 import { CockpitEvent } from '../types';
 import { harnessName } from '../words';
+import type { AgentNames } from './agentNames';
 import { goTrim } from '../utils/goSpace';
 import { Notice, readMessage, readNotice } from './notice';
 
@@ -206,10 +207,10 @@ export function fromPerson(from: Sender | undefined): boolean {
 }
 
 // Who sent a steer, for a screen: "you" for the person, AgentBus for its own,
-// else the sending agent's saved name, else its id or session.
-export function senderName(from: Sender | undefined, agents?: { id: string; name: string }[]): string {
+// else the sending agent by name (data/agentNames.ts), else its session.
+export function senderName(from: Sender | undefined, names: AgentNames): string {
   if (!from) return 'an unknown sender';
   if (from.kind === STEER_API.person) return 'you';
   if (from.kind === STEER_API.agentbus) return 'AgentBus';
-  return (from.agent && agents?.find((a) => a.id === from.agent)?.name) || from.agent || from.session || 'an agent';
+  return from.agent ? names.of(from.agent) : from.session || 'an agent';
 }

@@ -175,7 +175,7 @@ const Offers: React.FC<{ of: Integration; why?: string }> = ({ of: i, why }) => 
       'Git address',
       address && (
         <>
-          <code>{address}</code> <CopyButton text={address} />
+          <code>{address}</code> <CopyButton text={address} onScreen />
         </>
       ),
     ],

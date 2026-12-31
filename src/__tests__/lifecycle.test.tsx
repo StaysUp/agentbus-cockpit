@@ -84,7 +84,7 @@ describe('Archive', () => {
     await flush();
     expect(s.archiveSession).not.toHaveBeenCalled();
     const line = s.ask()!.querySelector('.nd-note')!.textContent!;
-    expect(line).toBe('It leaves the list. To bring it back, unarchive it.');
+    expect(line).toBe('Archiving hides this session. Its history stays, and you can unarchive it later. Your own folders are never touched.');
     await click(s.ask()!.querySelector('.confirm-go'));
     await flush();
     expect(s.archiveSession.mock.calls).toEqual([['c1', true]]);
@@ -113,11 +113,11 @@ describe('Archive', () => {
     s.r.unmount();
   });
 
-  it('says the same of a Copy session', async () => {
+  it('says that the folder of a Copy session is cleaned up', async () => {
     const s = await open({ row: { mode: 'copy' } });
     await click(s.btn());
     await flush();
-    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(archiveLine('direct'));
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(archiveLine('copy'));
     s.r.unmount();
   });
 });

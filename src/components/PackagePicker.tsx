@@ -49,12 +49,11 @@ export function usePackages(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
-  // null drops a read on its way.
-  const pick = (name: string | null) => {
+  const pick = (name: string) => {
     const mine = ++seq.current;
     setError(null);
     setReading(name);
-    if (!name || !read) return;
+    if (!read) return;
     read(name).then(
       (p) => {
         if (mine !== seq.current) return;

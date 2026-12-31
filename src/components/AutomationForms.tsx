@@ -200,9 +200,10 @@ export const NewAutomationDialog: React.FC<{
   pkg?: string;
   // What an automation is called here, by its name.
   titleOf: (automation: string) => string;
+  agentOf?: (agent: string) => string;
   onAdded: (a: AutomationView) => void;
   onClose: () => void;
-}> = ({ api, pkg, titleOf, onAdded, onClose }) => {
+}> = ({ api, pkg, titleOf, agentOf, onAdded, onClose }) => {
   // Without the packages a file can still be pasted.
   const readPackages = useCallback(() => api.packages().catch(() => []), [api]);
   const { value: packages } = useRead(readPackages);
@@ -340,7 +341,7 @@ export const NewAutomationDialog: React.FC<{
             {!!plan.package?.steps?.length && (
               <>
                 <FieldLabel name="Its steps" />
-                <AutomationSteps of={plan.package} given={givenInputs({ package: plan.package, with: inputValues(inputs, typed) })} titleOf={titleOf} />
+                <AutomationSteps of={plan.package} given={givenInputs({ package: plan.package, with: inputValues(inputs, typed) })} titleOf={titleOf} agentOf={agentOf} />
               </>
             )}
             {needWords(false) && <Notice kind="warn">{`Not here: ${needWords(false)}. It can be added, and a step that needs one fails.`}</Notice>}

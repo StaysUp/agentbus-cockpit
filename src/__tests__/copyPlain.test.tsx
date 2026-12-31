@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// An agent and a session of mode copy are plain records: each shows the word
-// Copy and is used as any other. What the service refuses is shown in its words.
+// An agent and a session of mode copy are plain records, used as any other. The
+// session shows the word Copy, as history; the agent shows no mode. What the service refuses is shown in its words.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -32,16 +32,17 @@ const submit = async (form: Element) => {
 };
 
 describe('a Copy agent', () => {
-  it('shows Copy in the list and on its page, with no mark and nothing more to press', async () => {
+  it('shows no mode in the list or on its page, no mark and nothing more to press', async () => {
     const { container: c } = await render(<AgentsColumn agents={[COPIER, CHIEF]} foot={FOOT} />);
     const row = c.querySelector('[data-agent="a_c"]')!;
-    expect(row.textContent).toContain('Copy · Subscription');
+    expect(row.querySelector('.row-line')!.textContent).toBe('Subscription');
     expect(row.querySelector('[data-state], button.link')).toBeNull();
     unmountAll();
     window.history.replaceState(null, '', '/agents#a_c');
     const page = (await render(<AgentsPage agents={[COPIER, CHIEF]} foot={FOOT} />)).container;
     const pane = page.querySelector('.info-panel')!;
-    expect(pane.textContent).toContain('Copy');
+    expect(pane.textContent).toContain('Copier');
+    expect(pane.textContent).not.toMatch(/Copy|Mode/);
     expect(pane.querySelector('.form-warn, .notice')).toBeNull();
     expect(page.textContent).not.toMatch(/retired|Switch/);
   });

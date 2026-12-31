@@ -59,16 +59,14 @@ describe('the box and the home of an agent', () => {
     expect(at.sent[0].body).not.toHaveProperty('home');
   });
 
-  it.each([
-    [undefined, 'person'], ['none', 'person'], ['asker', 'person'], [undefined, 'agent'], ['none', 'agent'], ['asker', 'agent'],
-  ] as const)('stay as they are when a saved one is saved: box %s, home %s', async (box, home) => {
-    const at = await form({ ...OLD, box, home });
+  it.each(['person', 'agent'] as const)('stay as they are when a saved one is saved: home %s', async (home) => {
+    const at = await form({ ...OLD, home });
     offersNeither();
     await save();
     expect(at.sent.map((x) => [x.method, x.path])).toEqual([['PUT', '/api/v0/agents/ag_old']]);
     expect(at.sent[0].body).not.toHaveProperty('box');
     expect(at.sent[0].body).not.toHaveProperty('home');
-    expect([at.agent!.box, at.agent!.home]).toEqual([box, home]);
+    expect(at.agent!.home).toEqual(home);
   });
 
   it('a home that is absent or unknown reads as the person’s', () => {

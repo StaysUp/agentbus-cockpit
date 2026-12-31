@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { AgentNames } from '../data/agentNames';
 import { CloseIcon } from './Icons';
 import { ColHead } from './PageFrame';
 import { Button, KindPill } from './Controls';
@@ -28,8 +29,8 @@ import { SESSIONS } from '../words';
 
 interface MapPageProps {
   tree: WorkTree;
-  // The saved agents, to name each node by its agent (Builder, Reviewer).
-  agents?: readonly { id: string; name: string }[];
+  // Names each node by its agent (Builder, Reviewer).
+  names?: AgentNames;
   // Archived sessions at the top show too (the list's Show archived).
   archived?: boolean;
   // The machines' names. Given when there is more than one: each line then says
@@ -45,7 +46,7 @@ interface MapPageProps {
 // root is always its own line, even when all under it is finished.
 const OPEN_DEPTH = 0;
 
-export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, machineName, onOpen, onClose }) => {
+export const MapPage: React.FC<MapPageProps> = ({ tree, names, archived, machineName, onOpen, onClose }) => {
   // Escape leaves the map, unless a dialog took the key first (Dialog.tsx
   // marks it on document, before this runs on window).
   const closeRef = useRef(onClose);
@@ -79,7 +80,7 @@ export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, machin
   const line = (n: TreeNode, root: boolean) => {
     const look = doingLook(n, now);
     const time = n.live && n.sinceMs !== undefined ? formatElapsed(now - n.sinceMs) : formatAgo(n.row.last, now);
-    const t = nodeTitle(n.row, agents);
+    const t = nodeTitle(n.row, names);
     const machine = n.machine && machineName?.(n.machine);
     const all = root && n.children.length > 0 ? treeCost(n) : undefined;
     // Every node has the one dot (data/tree.ts toneOf), finished ones too:

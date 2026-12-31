@@ -12,6 +12,7 @@ import { MapPage } from '../components/MapPage';
 import { SessionsColumn } from '../components/SessionsColumn';
 import { shownAskers } from '../data/breadcrumb';
 import { ApiTurn } from '../data/jobs';
+import { agentNames } from '../data/agentNames';
 import { askerOf, belowWord, doingLook, nodeTitle, sessionTitle, toneOf, runningAsks, startedByPerson, startedByYou, turnsBelow, workTree } from '../data/tree';
 import { createEmptyUsage } from '../data/turns';
 import { SessionDetail, SessionSummary } from '../types';
@@ -155,7 +156,7 @@ describe('a session a step of an automation opened', () => {
 
   it('is named by its step; its own title is on hover, and a command keeps its line', () => {
     expect(sessionTitle(row('b1', step()))).toBe('Step note of Morning note');
-    expect(nodeTitle(row('b1', { ...step(), agent_id: 'a_1' }), [{ id: 'a_1', name: 'Writer' }])).toEqual({
+    expect(nodeTitle(row('b1', { ...step(), agent_id: 'a_1' }), agentNames([{ id: 'a_1', name: 'Writer' }]))).toEqual({
       name: 'Writer',
       what: 'Step note of Morning note',
       whole: `Step note of Morning note: ${WORDS}`,

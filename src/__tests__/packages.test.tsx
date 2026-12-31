@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // A new agent is made from a package (issue 392): the form opens on Claude's, shows
-// its inputs, then the agent's own fields filled from it. Create sends from or file,
+// its inputs, then the agent's own fields filled from it. Create sends from,
 // with (the package's inputs) and only the fields the person changed. The replies are
 // AgentBus 0.7.8's, cut to what the form reads.
 import { act } from 'react';
@@ -10,9 +10,10 @@ import { MadeFrom } from '../components/PackagePicker';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { AgentPackage, PackageSummary } from '../data/packages';
 import { PackagesPage } from '../components/PackagesPage';
-import { ApiKey, ApiKeysApi } from '../data/apiKeys';
+import { ApiKey, ApiKeysApi, KeyPolicy } from '../data/apiKeys';
+import { NewKeyDialog } from '../components/ApiKeys';
 import { DataSource, Harness, SavedAgent } from '../types';
-import { choose, click, fieldNames, flush, flushTurns, optionsOf, render, selectIn, unmountAll, until } from './helpers';
+import { choose, click, fieldNames, flush, flushTurns, optionsOf, render, selectIn, unmountAll } from './helpers';
 
 const LINUX = 'No connected machine has Linux. Connect a Linux machine.';
 const BOX = { forbid: [{ action: 'permissions', except: ['box'] }] };
@@ -79,7 +80,7 @@ function live(over: (call: string, body?: string) => Response | Promise<Response
       const method = init?.method ?? 'GET';
       const text = init?.body === undefined ? undefined : String(init.body);
       const at = url.pathname.replace('/api/v0', '');
-      calls.push({ method, url: url.pathname + url.search, body: text === undefined ? undefined : at === '/packages/check' ? text : JSON.parse(text) });
+      calls.push({ method, url: url.pathname + url.search, body: text === undefined ? undefined : JSON.parse(text) });
       const own = over(`${method} ${at}`, text);
       if (own) return own;
       if (at === '/packages') return Response.json(LIST_REPLY);
@@ -93,9 +94,9 @@ function live(over: (call: string, body?: string) => Response | Promise<Response
 }
 
 const ROOT: ApiKey = { id: 'key_00000000000000aa', name: 'first key', policy: {}, version: 1, inherits: [] };
-const KEYS = { list: async () => [ROOT], me: async () => ROOT, create: vi.fn(), update: vi.fn(), made: vi.fn(), revoke: vi.fn() } as unknown as ApiKeysApi;
+const KEYS = { list: async () => [ROOT], me: async () => ROOT, create: vi.fn(), update: vi.fn(), made: vi.fn() } as unknown as ApiKeysApi;
 
-async function dialog(src: LiveDataSource, p: { agents?: SavedAgent[]; onClose?: () => void } = {}) {
+async function dialog(src: LiveDataSource, p: { agents?: SavedAgent[]; onClose?: () => void; edit?: SavedAgent } = {}) {
   const r = await render(
     <AgentsDialog
       loadHarnesses={async () => HARNESSES}
@@ -103,10 +104,10 @@ async function dialog(src: LiveDataSource, p: { agents?: SavedAgent[]; onClose?:
       updateAgent={vi.fn()}
       onClose={p.onClose ?? (() => undefined)}
       agents={p.agents}
+      edit={p.edit}
       keys={KEYS}
       loadPackages={() => src.listAgentPackages()}
       readPackage={(n) => src.getAgentPackage(n)}
-      checkPackage={(f) => src.checkAgentPackage(f)}
     />
   );
   await flushTurns(4);
@@ -148,11 +149,10 @@ describe('the live source reads packages', () => {
 });
 
 describe('New agent: Package', () => {
-  it('offers a file and each package by title, version and summary, no tool, and opens on Claude', async () => {
+  it('offers each package by title, version and summary, no tool, and opens on Claude', async () => {
     await dialog(live().src);
     expect(selectIn(document, 'package')?.textContent).toBe('Claude');
     expect(await optionsOf(document, 'package')).toEqual([
-      ['file:', 'A file', false],
       ['agy', 'AntigravityA general agent on the Antigravity CLI, with no special role.', false],
       ['builder', 'BuilderBuilds one scoped piece of work.', false],
       ['claude', 'ClaudeA general agent on Claude Code, with no special role.', false],
@@ -161,7 +161,7 @@ describe('New agent: Package', () => {
     await click(selectIn(document, 'package'));
     expect(document.querySelector('[role="option"][data-value="agy"] .tag')?.textContent).toBe('v3');
     expect(q('[name="harness"], [data-harness], [name="from"]')).toBeNull();
-    expect(fieldNames()).toEqual(['Package', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Setup', 'Its key may']);
+    expect(fieldNames()).toEqual(['Package', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Its key may']);
   });
 
   it('Create with nothing touched sends the package alone', async () => {
@@ -320,13 +320,61 @@ describe("the key's lines of a new agent", () => {
     await dialog(src);
     expect(off()).toEqual(['permissions']);
     await click(q('[data-view="lines"]'));
-    expect(JSON.parse(inputValue('lines'))).toEqual(BOX);
+    expect(JSON.parse(inputValue('lines'))).toEqual({ forbid: [{ action: 'permissions' }] });
     await click(q('[data-view="switches"]'));
     await choose(document, 'package', 'builder');
     expect(off().sort()).toEqual(['delete', 'permissions']);
     await click(q('[name="may-send"]'));
     await submit();
-    expect(posts(calls)[0].body).toEqual({ from: { package: 'builder' }, policy: { forbid: [{ action: 'delete' }, { action: 'permissions', except: ['box'] }, { action: 'send' }] } });
+    expect(posts(calls)[0].body).toEqual({ from: { package: 'builder' }, policy: { forbid: [{ action: 'delete' }, { action: 'permissions' }, { action: 'send' }] } });
+  });
+
+  // The packages of AgentBus 0.7.8 name the box in each place a line can. It is gone since 0.8.
+  it.each<[string, KeyPolicy | undefined, KeyPolicy]>([
+    ['claude', BOX, { forbid: [{ action: 'permissions' }] }],
+    ['builder', { forbid: [{ action: 'delete' }, { action: 'permissions', except: ['box', 'createAgent'] }] }, { forbid: [{ action: 'delete' }, { action: 'permissions', except: ['createAgent'] }] }],
+    ['steward', { allow: [{ action: 'mcp' }, { action: 'read', on: 'Integration::github' }, { action: 'box', on: 'Box::none' }] }, { allow: [{ action: 'mcp' }, { action: 'read', on: 'Integration::github' }] }],
+    ['writer', undefined, {}],
+  ])('nothing made here names the box, by the switches or as JSON: a new agent from %s', async (name, policy, clean) => {
+    const pkg = whole(name, { title: name, needs: policy && { policy }, spec: { access: 'subscription', harness: 'claude', mode: 'direct', name } });
+    const over = (call: string) => (call === 'GET /packages' ? Response.json({ packages: [lister(name, name, '', 3, {})] }) : call === `GET /packages/agent/${name}` ? Response.json(pkg) : undefined);
+    const first = live(over);
+    await dialog(first.src);
+    if (!clean.allow) {
+      for (const at of ['permissions', 'send', 'permissions', 'permissions']) await click(q(`[name="may-${at}"]`));
+      await submit();
+      expect(posts(first.calls)[0].body).toHaveProperty('policy');
+      expect(JSON.stringify(posts(first.calls)[0].body)).not.toMatch(/box/i);
+      await click(q('[data-view="lines"]'));
+      expect(inputValue('lines')).not.toMatch(/box/i);
+    }
+    unmountAll();
+    const { src, calls } = live(over);
+    await dialog(src);
+    if (q('[data-view="lines"]')) await click(q('[data-view="lines"]'));
+    expect(JSON.parse(inputValue('lines'))).toEqual(clean);
+    // Changed as text: what the person did not touch is sent as it stood there.
+    await type('lines', JSON.stringify({ ...JSON.parse(inputValue('lines')), forbid: [...(clean.forbid ?? []), { action: 'write' }] }));
+    await submit();
+    expect(posts(calls)[0].body).toMatchObject({ policy: { ...clean, forbid: [...(clean.forbid ?? []), { action: 'write' }] } });
+    expect(JSON.stringify(posts(calls)[0].body)).not.toMatch(/box/i);
+  });
+
+  it('nor does a new API key, whatever the key above it holds', async () => {
+    const create = vi.fn(async (_req: object) => ({ ...ROOT, key: 'x' }));
+    const api = { ...KEYS, me: async () => ({ ...ROOT, policy: BOX }), create } as unknown as ApiKeysApi;
+    await render(<NewKeyDialog api={api} onSent={() => {}} onClose={() => {}} />);
+    await flush();
+    await click(document.querySelector('.key-add-lines'));
+    expect(document.querySelector<HTMLTextAreaElement>('.key-new [name="lines"]')!.value).not.toMatch(/box/i);
+    await act(async () => {
+      const name = document.querySelector<HTMLInputElement>('[name="key-name"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'ci');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => void document.querySelector('form.key-new')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(create.mock.calls[0][0])).not.toMatch(/box/i);
   });
 
   it('all given back are sent as no lines, which is not the same as sending none', async () => {
@@ -359,103 +407,22 @@ describe('what a package needs of a machine', () => {
   });
 });
 
-describe('a package file', () => {
-  const FILE = 'package: mine\nkind: agent\nversion: 1\n';
-  const mine = (more: object = {}) => ({ ...whole('mine', { title: 'Mine', inputs: WRITER_INPUTS, needs: { policy: { forbid: [{ action: 'send' }] } }, spec: { name: 'Mine', harness: 'claude', access: 'subscription', mode: 'direct', description: '$inputs.tone' } }), ...more });
-  const checks = (calls: Call[]) => calls.filter((c) => c.url === '/api/v0/packages/check').map((c) => c.body);
-  const answers = (reply: object, status = 200) => live((call) => (call === 'POST /packages/check' ? Response.json(reply, { status }) : undefined));
-
-  it('is pasted and checked, then fills the form, and goes as file with no from', async () => {
-    const { src, calls } = answers({ valid: true, package: mine() });
+describe('a file of one’s own', () => {
+  it('is not asked for anywhere in the form, for a new agent or a saved one', async () => {
+    const none = () => {
+      expect(q('[name="description"]')).not.toBeNull();
+      expect(q('input[type="file"], [name="file"]')).toBeNull();
+      expect(q('')!.textContent).not.toMatch(/from file/i);
+    };
+    const { src } = live();
     await dialog(src);
-    await choose(document, 'package', 'file:');
-    // Nothing stands for the file yet: no field, and nothing to create.
-    expect([q('[name="name"]'), saveBtn().textContent, saveBtn().disabled]).toEqual([null, 'Check', true]);
-    await type('file', FILE);
-    await submit();
-    expect(checks(calls)).toEqual([FILE]);
-    expect(posts(calls)).toEqual([]);
-    expect([inputValue('name'), saveBtn().textContent]).toEqual(['Mine', 'Create agent']);
-    expect(q('[name="may-send"]')!.getAttribute('aria-checked')).toBe('false');
-    await choose(document, 'input-tone', 'calm');
-    await submit();
-    expect(posts(calls).map((c) => c.body)).toEqual([{ file: FILE, with: { tone: 'calm' } }]);
-  });
-
-  it('is picked from the disk', async () => {
-    const { src, calls } = answers({ valid: true, package: mine() });
-    await dialog(src);
-    await choose(document, 'package', 'file:');
-    const input = q<HTMLInputElement>('input[accept=".yaml,.yml,.json"]')!;
-    Object.defineProperty(input, 'files', { configurable: true, value: [new File([FILE], 'mine.yaml')] });
-    await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
-    await until(() => inputValue('file') === FILE, 'the text of the file');
-    await submit();
-    expect(checks(calls)).toEqual([FILE]);
-  });
-
-  it.each([
-    ['a refusal', { valid: false, field: 'spec.harness', error: 'spec.harness: harness must be claude, codex, agy or opencode' }, 200, 'spec.harness: harness must be claude, codex, agy or opencode'],
-    ['a failed check', { error: 'the body is over 64 KiB' }, 413, 'the body is over 64 KiB'],
-    ['a package of another kind', { valid: true, package: { ...mine(), kind: 'tool' } }, 200, 'kind: tool makes no agent'],
-  ])('%s shows as it is, by the file, and makes nothing', async (_what, reply, status, words) => {
-    const { src, calls } = answers(reply, status);
-    await dialog(src);
-    await choose(document, 'package', 'file:');
-    await type('file', FILE);
-    await submit();
-    expect(q('textarea[name="file"]')!.closest('.nd-field')!.querySelector('.form-error')?.textContent).toBe(words);
-    expect([q('[name="name"]'), saveBtn().textContent]).toEqual([null, 'Check']);
-    expect(posts(calls)).toEqual([]);
-    await type('file', `${FILE}#`);
-    expect(q('.form-error')).toBeNull();
-  });
-
-  it('changed after its check is checked again, and keeps what was typed for the inputs it still takes', async () => {
-    let now = mine();
-    const { src, calls } = live((call) => (call === 'POST /packages/check' ? Response.json({ valid: true, package: now }) : undefined));
-    await dialog(src);
-    await choose(document, 'package', 'file:');
-    await type('file', FILE);
-    await submit();
-    await choose(document, 'input-tone', 'calm');
-    await type('input-model', 'opus');
-    await type('file', `${FILE}#`);
-    expect([q('[name="name"]'), saveBtn().textContent]).toEqual([null, 'Check']);
-    now = mine({ inputs: { ...WRITER_INPUTS, properties: { ...WRITER_INPUTS.properties, tone: { ...WRITER_INPUTS.properties.tone, enum: ['loud'] } } } });
-    await submit();
-    await submit();
-    expect(posts(calls)[0].body).toEqual({ file: `${FILE}#`, with: { model: 'opus' } });
-  });
-
-  it('drops what was typed for an input it no longer has, also when the input comes back', async () => {
-    let now = mine();
-    const { src, calls } = live((call) => (call === 'POST /packages/check' ? Response.json({ valid: true, package: now }) : undefined));
-    await dialog(src);
-    await choose(document, 'package', 'file:');
-    await type('file', FILE);
-    await submit();
-    await type('input-model', 'opus');
-    now = mine({ inputs: { type: 'object', properties: { tone: WRITER_INPUTS.properties.tone } } });
-    await type('file', `${FILE}#`);
-    await submit();
-    now = mine();
-    await type('file', `${FILE}##`);
-    await submit();
-    await submit();
-    expect(posts(calls)[0].body).toEqual({ file: `${FILE}##` });
-  });
-
-  it('and back to a listed package sends no file', async () => {
-    const { src, calls } = answers({ valid: true, package: mine() });
-    await dialog(src);
-    await choose(document, 'package', 'file:');
-    await type('file', FILE);
-    await submit();
-    await choose(document, 'package', 'claude');
-    expect(q('textarea[name="file"]')).toBeNull();
-    await submit();
-    expect(posts(calls)[0].body).toEqual({ from: { package: 'claude' } });
+    none();
+    expect((await optionsOf(document, 'package')).map((o) => o[1]).join()).not.toMatch(/file/i);
+    unmountAll();
+    await dialog(src, { edit: { id: 'ag_1', name: 'x', harness: 'claude', access: 'subscription', from: { package: 'mine', version: 1, source: 'file' } } as SavedAgent });
+    none();
+    // One made from a file still says what it was made from.
+    expect(q('.ad-from')!.textContent).toBe('Made from mine v1');
   });
 });
 
@@ -473,18 +440,6 @@ describe('a package on its way', () => {
     };
     return { ...l, answer };
   };
-
-  it('does not take the place of a file picked before the list came', async () => {
-    let list: (r: Response) => void = () => undefined;
-    const { src, calls } = live((call) => (call === 'GET /packages' ? new Promise<Response>((go) => (list = go)) : undefined));
-    await dialog(src);
-    await choose(document, 'package', 'file:');
-    await type('file', 'package: mine');
-    await act(async () => list(Response.json(LIST_REPLY)));
-    await flushTurns(4);
-    expect(inputValue('file')).toBe('package: mine');
-    expect(calls.some((c) => c.url === '/api/v0/packages/agent/claude')).toBe(false);
-  });
 
   it('holds Create until it is read, and never sends the one before', async () => {
     const { src, calls, answer } = held();
@@ -512,6 +467,16 @@ describe('a package on its way', () => {
     expect([saveBtn().disabled, selectIn(document, 'package')!.textContent]).toEqual([false, 'Claude']);
     await submit();
     expect(posts(calls).map((c) => c.body)).toEqual([{ from: { package: 'claude' } }]);
+  });
+
+  it('changes nothing in a form opened after the one that asked was closed', async () => {
+    const { src, answer } = held();
+    await dialog(src);
+    await choose(document, 'package', 'builder');
+    unmountAll();
+    await dialog(src);
+    await answer('builder');
+    expect(inputValue('name')).toBe('claude');
   });
 });
 

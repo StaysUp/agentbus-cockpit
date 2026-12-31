@@ -656,7 +656,7 @@ function renderBlocks(blocks: Block[], key: string, tight = false, tail?: React.
           <div key={k} dir="ltr" className="md-code">
             <div className="md-code-h">
               <span className="md-lang">{b.lang}</span>
-              <CopyButton text={b.code} />
+              <CopyButton text={b.code} onScreen />
             </div>
             <pre>
               <code>{b.code}</code>

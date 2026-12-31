@@ -11,6 +11,7 @@ import { SessionSummary } from '../types';
 import { compareApiTime } from './apiTime';
 import { stepTitle } from './automations';
 import { ApiTurn } from './jobs';
+import { AgentNames, REMOVED_AGENT } from './agentNames';
 import { sessionAgent } from './sessionAgent';
 import { clip } from '../utils/format';
 import { TurnWait, waitOf, waitWord } from './waitWord';
@@ -270,8 +271,7 @@ export function treeCost(nodes: TreeNode | readonly TreeNode[]): TreeCost {
 
 // The visible title of a node, in Waiting on and on the map: its saved
 // agent's name, then what it was asked, cut short. A command keeps its line.
-// A session whose saved agent the cockpit does not know shows what it was
-// asked alone. Turn ids and API paths never show: the text is cut where the
+// Until the agents are read, one not known shows what it was asked alone. Turn ids and API paths never show: the text is cut where the
 // first one starts. whole is the full title, for hover.
 export interface NodeTitle {
   name?: string;
@@ -297,11 +297,11 @@ export function sessionTitle(row: Pick<SessionSummary, 'id'> & Partial<Pick<Sess
   return isCommand({ agent: row.agent ?? '', first_agent: row.first_agent }) ? own : (stepTitle(row.origin) ?? own);
 }
 
-export function nodeTitle(row: SessionSummary, agents?: readonly { id: string; name: string }[]): NodeTitle {
+export function nodeTitle(row: SessionSummary, names?: AgentNames): NodeTitle {
   const whole = row.title || row.id;
   if (isCommand(row)) return { what: cutShort(whole, WHAT_MAX), whole };
   const id = sessionAgent(row).id;
-  const name = id ? agents?.find((a) => a.id === id)?.name : undefined;
+  const name = names?.known(id) ?? (names?.gone(id) ? REMOVED_AGENT : undefined);
   // No title, or nothing left once ids and paths are out, and no name:
   // "Untitled session", never an empty title.
   const step = stepTitle(row.origin);
