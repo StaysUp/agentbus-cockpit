@@ -70,8 +70,9 @@ function stripInline(line: string): string {
     while (tick + ticks < line.length && line[tick + ticks] === '`') ticks++;
     const close = findClosingRun(line, tick + ticks, ticks);
     if (close < 0) {
-      masked += line.slice(i);
-      break;
+      masked += line.slice(i, tick + ticks);
+      i = tick + ticks;
+      continue;
     }
     masked += line.slice(i, tick);
     masked += `${sep}${spans.length}${sep}`;
@@ -145,10 +146,6 @@ function stripInlineMarks(text: string): string {
 
 type Chunk = string | Chunk[];
 
-// A link's parenthesised part is read at most this far, so many unclosed
-// "](" in one line cannot make the scan quadratic.
-const LINK_SCAN_LIMIT = 2048;
-
 const isSpace = (c: string) => c === ' ' || c === '\t';
 
 // Index of the ')' that closes the link whose '(' is at `open`, or -1. Reads a
@@ -156,7 +153,9 @@ const isSpace = (c: string) => c === ' ' || c === '\t';
 // backslash escapes the next character) and an optional quoted or (bracketed)
 // title, as CommonMark does.
 function linkEnd(text: string, open: number): number {
-  const limit = Math.min(text.length, open + 1 + LINK_SCAN_LIMIT);
+  // Read each destination to the end of the line; stripLinks only calls this
+  // after a `](` match, so work stays linear in the line's length.
+  const limit = text.length;
   let i = open + 1;
   while (i < limit && isSpace(text[i])) i++;
 

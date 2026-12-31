@@ -85,6 +85,14 @@ describe('plainSessionTitle', () => {
     expect(plainSessionTitle(unclosed)).toBe(unclosed);
   });
 
+  it('strips a link whose destination is longer than the old scan cap', () => {
+    expect(plainSessionTitle(`[doc](https://x.test/${'a'.repeat(2033)})`)).toBe('doc');
+  });
+
+  it('masks a later code span after an unmatched backtick run', () => {
+    expect(plainSessionTitle('a ` b ``__init__``')).toBe('a ` b __init__');
+  });
+
   it('returns empty when there is no text', () => {
     expect(plainSessionTitle('')).toBe('');
     expect(plainSessionTitle('\n  \n')).toBe('');
