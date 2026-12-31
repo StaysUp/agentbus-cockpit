@@ -82,6 +82,19 @@ describe('an agent that is not in the list', () => {
     expect(await named({ listAgents: async () => [HERE] })).toEqual({ header: r, turn: r, result: r, box: 'Message the agent…', map: r, key: r });
   });
 
+  // The list leaves out an agent this key may not read, and its sessions then carry no
+  // name (AgentBus api/agentname.go). GET /agents/{id} is refused with 403, not 404.
+  it('is not called removed when it is there and this key may not read it', async () => {
+    const got = await named({ listAgents: async () => [HERE], agentMissing: () => Promise.reject(new Error('403')) });
+    expect(Object.values(got).join()).not.toMatch(/removed/);
+    expect(got).toMatchObject({ header: 'Claude Code', turn: 'Claude Code', result: 'an agent', key: 'an agent' });
+  });
+
+  it('is a removed agent when the service says there is none', async () => {
+    const r = 'removed agent';
+    expect(await named({ listAgents: async () => [HERE], agentMissing: async () => true })).toMatchObject({ header: r, turn: r, result: r, map: r, key: r });
+  });
+
   it.each<[string, () => Promise<SavedAgent[]>]>([
     ['is not read yet', () => new Promise(() => undefined)],
     ['could not be read', () => Promise.reject(new Error('no'))],
