@@ -101,8 +101,10 @@ stop it.
 
 **Machines** lists each machine, whether it is online, and which harnesses are logged in there. To add
 one, press **New** and run the line it shows on that machine. The code in the line works once, for 10
-minutes. The window says when the machine has joined. An offline machine can be removed. **Turns**,
-beside it, lists what runs and what waits, and on which machine.
+minutes. The window says when the machine has joined, and when it is online. The machine stays
+connected while that terminal is open. An offline machine's page says what to run on it, and an
+offline machine can be removed. **Turns**, beside it, lists what runs and what waits, and on which
+machine.
 
 **API keys** lists every key in use, with each agent's own, and under a key the browsers signed in
 with it, each with **Sign out**. A key's policy says what it may do. A few rules hold whatever it says: the

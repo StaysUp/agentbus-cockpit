@@ -752,7 +752,7 @@ describe('the app opened on Machines', () => {
     await pass(1000);
     svc.s.runners = [machine('con_c')];
     await pass(5000);
-    expect(r.container.querySelector('.am-state')!.textContent).toBe('c has joined.');
+    expect(r.container.querySelector('.am-state')!.textContent).toBe('c has joined and is online.');
   });
 
   it('a reconnect reads the machines once', async () => {

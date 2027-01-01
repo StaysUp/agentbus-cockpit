@@ -4,7 +4,7 @@
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { AddMachineDialog, CODE_MS } from '../components/AddMachineDialog';
+import { AddMachineDialog, CODE_MS, START_MS } from '../components/AddMachineDialog';
 import { joinLine, onlyHere } from '../data/joinLine';
 import { SETTLE_MS } from '../data/listEvents';
 import { LiveDataSource } from '../data/LiveDataSource';
@@ -107,7 +107,7 @@ describe('the window', () => {
   it('says by itself which machine joined, and then offers Done and another', async () => {
     const { now, makeCode, onClose } = await open();
     await now([MAC, BOX]);
-    expect(state()).toBe('box has joined.');
+    expect(state()).toBe('box has joined and is online.');
     // The code is used: it is no longer on the screen.
     expect(lines()).toEqual([]);
     expect(document.activeElement).toBe(button('Done'));
@@ -117,9 +117,51 @@ describe('the window', () => {
     expect(state()).toBe('Waiting for the machine…');
     expect(lines()[0]).toContain(code(2));
     await now([MAC, BOX, machine('con_00000000000000cc', 'third')]);
-    expect(state()).toBe('third has joined.');
+    expect(state()).toBe('third has joined and is online.');
     await click(button('Done'));
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('says the machine has joined, and that it is online only once it is', async () => {
+    const said = { ...BOX, online: false, never_connected: true, not_running: 'box has joined, but its runner is not running. Run on it: `agentbus runner`.' };
+    const { now } = await open();
+    await now([MAC, said]);
+    // It starts a moment after it joins: too early to say that it does not run.
+    expect(state()).toBe('box has joined. It is not online yet.');
+    await now([MAC, BOX]);
+    expect(state()).toBe('box has joined and is online.');
+    // Its terminal was closed.
+    await now([MAC, { ...said, never_connected: undefined, not_running: 'box was connected and went away. Run on it: `agentbus runner`.' }]);
+    expect(state()).toBe('box was connected and went away. Run on it: agentbus runner.');
+  });
+
+  it('a machine that was only added stays offline, and after a while the window has what to run on it', async () => {
+    const said = { ...BOX, online: false, never_connected: true, not_running: 'box has joined, but its runner is not running. Run on it: `agentbus runner`.' };
+    const { now } = await open();
+    await now([MAC, said]);
+    await act(async () => void vi.advanceTimersByTime(START_MS - 1));
+    expect(state()).toBe('box has joined. It is not online yet.');
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(state()).toBe('box has joined, but its runner is not running. Run on it: agentbus runner.');
+    expect(box().querySelector('.am-state code')!.textContent).toBe('agentbus runner');
+    expect(box().querySelector('.am-state .copy')).not.toBeNull();
+    // Another one starts its own wait.
+    await click(button('Add another'));
+    await flush();
+    await now([MAC, said, { ...said, id: 'con_00000000000000cc', name: 'third' }]);
+    expect(state()).toBe('third has joined. It is not online yet.');
+  });
+
+  it('from a service that does not say why, one that stays offline is only not online yet', async () => {
+    const { now } = await open();
+    await now([MAC, { ...BOX, online: false }]);
+    await act(async () => void vi.advanceTimersByTime(START_MS));
+    expect(state()).toBe('box has joined. It is not online yet.');
+  });
+
+  it('says that the terminal the line runs in has to stay open', async () => {
+    await open();
+    expect(box().textContent).toContain('Keep that terminal open: closing it disconnects the machine.');
   });
 
   it('a machine there before is not one that joined, though the list came after the window', async () => {
@@ -127,7 +169,7 @@ describe('the window', () => {
     await now([MAC]);
     expect(state()).toBe('Waiting for the machine…');
     await now([MAC, BOX]);
-    expect(state()).toBe('box has joined.');
+    expect(state()).toBe('box has joined and is online.');
   });
 
   it('a machine AgentBus knows gets a code of its own, and only that machine ends the wait', async () => {
@@ -138,7 +180,7 @@ describe('the window', () => {
     await now([MAC, gone, machine('con_00000000000000cc', 'third')]);
     expect(state()).toBe('Waiting for the machine…');
     await now([MAC, { ...gone, enrolled: '2026-12-30T10:00:00Z' }]);
-    expect(state()).toBe('box has joined.');
+    expect(state()).toBe('box has joined. It is not online yet.');
     expect(button('Add another')).toBeUndefined();
   });
 
@@ -200,7 +242,7 @@ describe('in the cockpit', () => {
     await flush();
     expect(lines()[0]).toContain(code(1));
     await join([MAC, BOX]);
-    expect(state()).toBe('box has joined.');
+    expect(state()).toBe('box has joined and is online.');
     expect(c.querySelector(`[data-runner="${BOX.id}"]`)).not.toBeNull();
   });
 
