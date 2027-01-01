@@ -440,6 +440,20 @@ describe('the map', () => {
     r.unmount();
   });
 
+  it('shows the map button only once the first session arrives', async () => {
+    window.history.replaceState(null, '', '/');
+    const lr = liveReplay([]);
+    const r = await render(<App dataSource={lr.source} />);
+    const map = () => r.container.querySelector('#sessions .list-map');
+    await until(() => !!r.container.querySelector('#sessions .empty'), 'the empty list');
+    expect(map()).toBeNull();
+
+    lr.push(ev({ session: 'p', kind: 'turn.started', turn: 'T1', text: 'coordinate', agent: 'claude', folder: '/w' }));
+    await until(() => !!r.container.querySelector('#sessions [data-session="p"]'), 'the first session');
+    expect(map()).not.toBeNull();
+    r.unmount();
+  });
+
   it('the X at the top right leaves it, back to the session he came from', async () => {
     const lr = liveReplay([ev({ session: 'p', kind: 'turn.started', turn: 'T1', text: 'coordinate', agent: 'claude', folder: '/w' }), ev({ session: 'p', kind: 'run.ended', turn: 'T1' })]);
     window.history.replaceState(null, '', '/');

@@ -2494,7 +2494,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       <SessionsColumn
         sessions={personSessions}
         nodeOf={tree.node}
-        onMap={() => goPage('map')}
+        onMap={tree.roots.some((r) => showArchived || !r.row.archived) ? () => goPage('map') : undefined}
         listAgent={listAgent}
         onListAgent={savedAgents && savedAgents.length > 0 ? setListAgent : undefined}
         live={dataSource.subscribe ? liveTurns : undefined}
