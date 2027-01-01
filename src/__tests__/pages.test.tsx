@@ -233,6 +233,32 @@ describe('the picked machine', () => {
     expect(side().textContent).toContain('not reported yet');
   });
 
+  it('shows reported default turns and folder-job slots, not the edited capacity', async () => {
+    const set = vi.fn(async () => undefined);
+    const machines = [
+      { ...full, capacity: 7, capacity_set: true, inventory: { cpus: 6, turns: { total: 3 }, folder_jobs: { total: 4 } } },
+      { ...runners[1], inventory: { turns: { total: 0 } } },
+      { ...runners[2], inventory: undefined },
+    ];
+    const r = await render(<MachinesView runners={machines} error={null} setTurnsAtOnce={set} />);
+    const fact = (name: string) => {
+      const label = [...r.container.querySelectorAll('.pg-side .kvs > span')].find((n) => n.textContent === name);
+      return label?.nextElementSibling?.textContent;
+    };
+    expect((r.container.querySelector('[data-runner="run_a"] input') as HTMLInputElement).value).toBe('7');
+    expect(fact('Default turns at once')).toBe('3');
+    expect(fact('Folder jobs at once')).toBe('4');
+
+    await click(r.container.querySelector('[data-runner="run_b"]'));
+    expect(fact('Default turns at once')).toBe('0');
+    expect(fact('Folder jobs at once')).toBeUndefined();
+
+    await click(r.container.querySelector('[data-runner="run_c"]'));
+    expect(fact('Default turns at once')).toBeUndefined();
+    expect(fact('Folder jobs at once')).toBeUndefined();
+    expect(set).not.toHaveBeenCalled();
+  });
+
   it('lists no folders of a machine: they show where a session is started', async () => {
     const folders = [{ ref: 'fld_0000000000000001', name: 'shop-front', machine: full.id, used: new Date().toISOString() }];
     const listFolders = vi.fn(async () => folders);
