@@ -145,7 +145,7 @@ const MachinesTable: React.FC<{
         <ConfirmDialog
           className="rn-remove-ask"
           title={`Remove ${removing.name}?`}
-          line={"It gets no work and its sessions stop. It cannot be added again from here."}
+          line="It gets no work and its sessions stop. To bring it back, run the line from Add machine on it again."
           action="Remove"
           busyAction="Removing…"
           onConfirm={async () => {

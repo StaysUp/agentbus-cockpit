@@ -465,7 +465,7 @@ describe('removing a machine', () => {
     const ask = r.container.querySelector('.rn-remove-ask')!;
     expect(ask.getAttribute('role')).toBe('alertdialog');
     expect(ask.querySelector('.nd-title')!.textContent).toBe('Remove box?');
-    expect(ask.querySelector('.nd-note')!.textContent).toBe('It gets no work and its sessions stop. It cannot be added again from here.');
+    expect(ask.querySelector('.nd-note')!.textContent).toBe('It gets no work and its sessions stop. To bring it back, run the line from Add machine on it again.');
     await click(ask.querySelector('.confirm-go'));
     await flush();
     expect(remove).toHaveBeenCalledWith('run_c');
