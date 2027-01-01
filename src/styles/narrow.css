@@ -63,6 +63,9 @@
   #app button, #app .tb.pick, #app [role="button"], #app [role="tab"] { min-height: 40px; }
   /* A link inside a line of text keeps the line's height. */
   #app .form-error .link-btn, #app .form-warn .link-btn, #app .nd-note .link-btn { min-height: 0; }
+  /* A copy button in a sentence too; its tap area reaches past it. */
+  #app .said > .copy { position: relative; min-height: 1.25rem; }
+  #app .said > .copy::before { content: ''; position: absolute; inset: -0.625rem; }
   /* A row picks as a whole, so its name need not be a target of its own. Once
      picked the name renames: a whole target, over the row's line, that takes no
      more of the row. */

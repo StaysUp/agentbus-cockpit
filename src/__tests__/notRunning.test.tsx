@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
 import { folderRefusal, NewSessionDialog } from '../components/NewSessionDialog';
 import { Status } from '../components/Icons';
+import { Said } from '../components/Said';
 import { Harness, RunnerInfo, SavedAgent } from '../types';
 import { click, flush, MachinesView, packagesFor, render, unmountAll } from './helpers';
 
@@ -120,6 +121,12 @@ describe('New agent', () => {
       unmountAll();
     }
   });
+});
+
+it('the full stop stays with the command, before its copy button', async () => {
+  const { container } = await render(<Said text={NEVER} />);
+  const after = [...container.querySelector('.said')!.childNodes].slice(1).map((n) => (n instanceof HTMLElement ? n.className || n.tagName : n.textContent));
+  expect(after).toEqual(['CODE', '.', 'copy']);
 });
 
 it('hover text shows a command without its backticks', async () => {
