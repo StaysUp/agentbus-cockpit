@@ -7,6 +7,11 @@
 
 .col-back, .agents-menu, .agents-scrim, .panel-scrim { display: none; }
 
+/* A touch user cannot hover over a clipped name to tell two agents apart. */
+@media (hover: none) {
+  #agents span.row-name { white-space: normal; overflow-wrap: anywhere; }
+}
+
 /* 900-1200px: the turn panel opens over the conversation from the right. */
 @media (min-width: 901px) and (max-width: 1200px) {
   #app { position: relative; }

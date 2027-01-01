@@ -275,6 +275,15 @@ describe('Connect checks that are overtaken', () => {
 });
 
 describe('AgentsColumn', () => {
+  it('keeps the full agent name available on hover in the narrow column', async () => {
+    const name = 'Release checklist reviewer for the payments service';
+    const agents = [{ id: 'reviewer', name, harness: 'claude', access: 'subscription' }];
+    const r = await render(<AgentsColumn foot={{ nav: {} }} agents={agents} />);
+    const label = r.container.querySelector('.agent .row-name')!;
+    expect(label.getAttribute('title')).toBe(name);
+    r.unmount();
+  });
+
   it('shows name and access, no sessions, and no quota text', async () => {
     const agents = [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription', model: 'haiku' }];
     const r = await render(<AgentsColumn foot={{ nav: {} }} agents={agents} />);

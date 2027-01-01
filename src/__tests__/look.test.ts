@@ -26,6 +26,12 @@ function rules(src: string): [string, string][] {
 describe('one look', () => {
   const all = rules(css);
 
+  it('lets a long agent name wrap in the sidebar without hover, even without spaces', () => {
+    const body = css.match(/@media\s*\(hover:\s*none\)\s*{\s*#agents span\.row-name\s*{([^}]*)}/)?.[1] ?? '';
+    expect(body).toMatch(/white-space:\s*normal/);
+    expect(body).toMatch(/overflow-wrap:\s*anywhere/);
+  });
+
   it('a picked row looks the same in every list and every table', () => {
     // A picked state that paints a background or a shadow: only the shared
     // rules, and the controls whose "on" is their own state (a Seg's chosen
