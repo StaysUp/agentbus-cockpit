@@ -25,7 +25,7 @@ import {
 } from '../data/apiKeys';
 import { AgentNames, agentNames } from '../data/agentNames';
 import type { ListFeed } from '../data/listEvents';
-import { setLeaveGuard } from '../page';
+import { setLeaveGuard, useHash } from '../page';
 import { formatWhen } from '../utils/format';
 import { isHarness } from '../words';
 import type { FootProps } from './ColumnFoot';
@@ -203,8 +203,6 @@ const flat = (nodes: KeyNode[], depth = 0): { k: ApiKey; depth: number }[] => no
 
 const TAG = 'This cockpit';
 
-const keyInHash = () => KEY_ID.exec(window.location.hash)?.[0] ?? null;
-
 // The browsers signed in with a key, under its row: which one is this one, when
 // each was last used, and Sign out. The id is the one "Set by" names.
 const SignIns: React.FC<{ of: KeySignIn[]; mine?: string; onSignOut: (s: KeySignIn) => void }> = ({ of, mine, onSignOut }) => (
@@ -250,17 +248,11 @@ export const ApiKeysPage: React.FC<
   const [error, setError] = useState<string | null>(null);
   // The keys whose lines are open: one with lines not saved opens with them.
   const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set(drafts.keys()));
-  // The key the address names (/keys#key_…) is shown when the page opens on it.
-  const [asked, setAsked] = useState(keyInHash);
-  const [info, setInfo] = useState(asked);
-  useEffect(() => {
-    const onHash = () => {
-      setAsked(keyInHash());
-      setInfo(keyInHash());
-    };
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
+  // The key open is the one the address names (/keys#key_…). The address
+  // follows what is picked, and the page follows the address, Back and Forward too.
+  const [hash, setHash] = useHash();
+  const info = KEY_ID.exec(hash)?.[0] ?? null;
+  const pick = (id: string | null) => setHash(id ? `#${id}` : '');
   const [making, setMaking] = useState(false);
   const [signingOut, setSigningOut] = useState<KeySignIn | null>(null);
   // Only the newest read is kept.
@@ -316,15 +308,15 @@ export const ApiKeysPage: React.FC<
 
   const read = !!list;
   useEffect(() => {
-    if (asked && read) document.querySelector(`[data-key="${asked}"]`)?.scrollIntoView?.({ block: 'center' });
-  }, [asked, read]);
+    if (info && read) document.querySelector(`[data-key="${info}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [info, read]);
 
   const main = (
     <>
       <ReadError error={error} onAgain={reload} />
       {!list && !error && <Loading />}
       {list?.length === 0 && <p className="empty">No API keys.</p>}
-      {asked && list && !list.some((k) => k.id === asked) && <Notice kind="warn">{notListed(asked)}</Notice>}
+      {info && list && !list.some((k) => k.id === info) && <Notice kind="warn">{notListed(info)}</Notice>}
       {!!list?.length && (
         <Rows label="API keys" columns={['May', 'May not', 'Cost, 7 days', 'Calls, 7 days', 'Last used']}>
           {flat(keyTree(list)).map(({ k, depth }) => {
@@ -346,7 +338,7 @@ export const ApiKeysPage: React.FC<
                 }
                 name={name}
                 on={info === k.id}
-                onSelect={() => setInfo((x) => (x === k.id ? null : k.id))}
+                onSelect={() => pick(info === k.id ? null : k.id)}
                 status={!k.policy && <Status state="refused" reason="Its policy cannot be read, so it allows nothing." />}
                 line={me?.id === k.id ? TAG : undefined}
                 data={[
@@ -384,7 +376,7 @@ export const ApiKeysPage: React.FC<
         main={main}
         side={
           shown && (
-            <InfoPanel key={shown.id} title={keyName(shown, names)} onClose={() => setInfo(null)}>
+            <InfoPanel key={shown.id} title={keyName(shown, names)} onClose={() => pick(null)}>
               <KeyFacts k={shown} all={list!} cost={costs.get(shown.id)} names={names} onOpenAgent={onOpenAgent} />
             </InfoPanel>
           )

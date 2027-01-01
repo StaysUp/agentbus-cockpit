@@ -81,8 +81,8 @@ function service(keys: ApiKey[] = ALL, on: (method: string, path: string, body?:
   return { calls, kept, signins };
 }
 
-async function open() {
-  window.history.replaceState(null, '', '/keys');
+async function open(path = '/keys') {
+  window.history.replaceState(null, '', path);
   const r = await render(<App dataSource={new LiveDataSource({ baseUrl: BASE, token: 't' })} />);
   await flushTurns();
   return r.container;
@@ -510,6 +510,52 @@ describe('changing lines', () => {
     await flushTurns();
     expect(s.calls.filter((x) => x.method === 'PATCH').map((x) => x.body!.version)).toEqual([3, 4]);
     expect(row(c, CHILD.id).querySelector('.key-stale')).toBeNull();
+  });
+});
+
+describe('the key the address names (#248)', () => {
+  const panel = (c: HTMLElement) => c.querySelector('.info-panel');
+  const warn = (c: HTMLElement) => c.querySelector('.form-warn');
+  // Back or Forward to path.
+  const go = async (path: string) => {
+    await act(async () => {
+      window.history.replaceState(null, '', path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await flushTurns();
+  };
+
+  it('follows the key picked, and is cleared when its panel closes', async () => {
+    service();
+    const c = await open();
+    await click(row(c, CHILD.id));
+    expect(window.location.hash).toBe(`#${CHILD.id}`);
+    expect(panel(c)).not.toBeNull();
+    await click(panel(c)!.querySelector('.info-close'));
+    expect(window.location.hash).toBe('');
+    expect(panel(c)).toBeNull();
+  });
+
+  it('a key not in the list warns until another is picked', async () => {
+    service();
+    const c = await open('/keys#key_00000000000000ff');
+    expect(warn(c)?.textContent).toContain('key_00000000000000ff is not in the list');
+    await click(row(c, CHILD.id));
+    expect(window.location.hash).toBe(`#${CHILD.id}`);
+    expect(warn(c)).toBeNull();
+  });
+
+  it('Back and Forward open and close the key the address names', async () => {
+    service();
+    const c = await open();
+    await go(`/keys#${CHILD.id}`);
+    expect(panel(c)).not.toBeNull();
+    await go('/keys');
+    expect(panel(c)).toBeNull();
+    await go('/keys#key_00000000000000ff');
+    expect(warn(c)).not.toBeNull();
+    await go('/keys');
+    expect(warn(c)).toBeNull();
   });
 });
 
