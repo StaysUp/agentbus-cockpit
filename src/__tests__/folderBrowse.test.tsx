@@ -3,7 +3,7 @@
 // form. It only picks a folder: the field gets it, everything else typed in
 // the form stays, and the session starts from the form's own Start.
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { pathParts } from '../components/FolderBrowser';
 import { badFolderName, FOLDER_BROWSE_API, FolderListing, listFolder, makeFolder } from '../data/folderBrowse';
@@ -71,7 +71,6 @@ async function open(opts: { machines?: RunnerInfo[]; refuseMake?: string; refuse
       loadAgents={async () => AGENTS}
       onStart={onStart}
       onClose={() => {}}
-      recentFolders={() => []}
       machines={opts.machines}
       browseFolder={browse}
       makeFolder={make}
@@ -87,6 +86,10 @@ async function browse() {
 }
 
 describe('the data module', () => {
+  // The clock the time limit is read from is the test's: it stands still, so
+  // a slow run never reaches the limit. The zero wait between reads is real.
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => vi.useRealTimers());
   const http = { baseUrl: BASE, headers: { Authorization: 'Bearer t' }, pollMs: 0, timeoutMs: 1000 };
 
   // A POST of a machine action of kind (folder.list or folder.make), as the
@@ -215,7 +218,7 @@ describe('Choose a folder', () => {
   });
 
   it('opens at the folder already in the field, on the machine the dialog targets', async () => {
-    const machines = [{ id: 'run_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo];
+    const machines = [{ id: 'con_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo];
     const { browse: b } = await open({ machines });
     await type(field(), '/w/app');
     await browse();
@@ -373,6 +376,7 @@ describe('Choose a folder', () => {
   });
 
   it('makes nothing while a listing loads: Make and Enter do nothing, and the box and button are greyed out', async () => {
+    vi.useFakeTimers();
     // The real data module behind the dialog: the listing of home by its
     // path (a path part's click) never answers, so it stays loading.
     const urls: string[] = [];
@@ -397,7 +401,6 @@ describe('Choose a folder', () => {
         loadAgents={async () => AGENTS}
         onStart={async () => {}}
         onClose={() => {}}
-        recentFolders={() => []}
         browseFolder={(machine, path) => src.browseFolder({ machine, path })}
         makeFolder={(machine, path, name) => src.makeFolder({ machine, path, name })}
       />
@@ -428,7 +431,6 @@ describe('Choose a folder', () => {
         loadAgents={async () => AGENTS}
         onStart={async () => {}}
         onClose={() => {}}
-        recentFolders={() => []}
         machines={machines}
         browseFolder={browseFn}
       />
@@ -439,7 +441,7 @@ describe('Choose a folder', () => {
     expect(browseFn).toHaveBeenCalledWith(undefined, undefined);
     // The machines load while the picker is open, and the dialog takes one.
     await act(async () => {
-      r.root.render(dialog([{ id: 'run_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo]));
+      r.root.render(dialog([{ id: 'con_1', name: 'mac', machine: 'con_1', online: true, role: 'runner' } as RunnerInfo]));
     });
     await flush();
     expect(picker()).toBeNull();
@@ -513,6 +515,9 @@ describe('Choose a folder: keyboard focus', () => {
     await browse();
     await click(picker()!.querySelector('.fd-new'));
     const box = picker()!.querySelector('input[name="new-folder"]');
+    expect(focused()).toBe(box);
+    // One that ends an input method's candidates is not the box's.
+    await act(async () => void box!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true })));
     expect(focused()).toBe(box);
     await press(box, 'Escape');
     expect(picker()!.querySelector('input[name="new-folder"]')).toBeNull();

@@ -2,7 +2,7 @@
 // session goes to its running turn as a note when the same agent runs that
 // turn; otherwise it queues. The service decides, and the cockpit sends as
 // always. A message offered as a note is pending until a model call takes it;
-// then it is delivered, and stays a message that names the turn that got it.
+// then it is delivered, and shows only inside the turn that got it (SessionNotes).
 // It makes no turn of its own and is never called canceled. If the running
 // turn ends first, the message runs as an ordinary turn.
 //
@@ -11,14 +11,14 @@
 
 import { CockpitEvent } from '../types';
 import { harnessName } from '../words';
+import type { AgentNames } from './agentNames';
+import { goTrim } from '../utils/goSpace';
+import { Notice, readMessage, readNotice } from './notice';
 
 export const STEER_API = {
   // GET /api/v0/sessions/{id}/messages/{message}: one message. Its fields.
   messagePath: (session: string, message: string) =>
     `/api/v0/sessions/${encodeURIComponent(session)}/messages/${encodeURIComponent(message)}`,
-  // The same route as the OpenAPI description lists it, any parameter names:
-  // a service that has it steers.
-  messageRoute: /^\/api\/v0\/sessions\/\{[^}]+\}\/messages\/\{[^}]+\}$/,
   state: 'state',
   turn: 'turn',
   deliveredTo: 'delivered_to',
@@ -47,18 +47,18 @@ export const STEER_API = {
 } as const;
 
 // The longest message a note carries, in bytes (queue/notes.go). A longer
-// one runs from its queued copy.
+// one runs from its queued copy. The service counts them after it trims the
+// space around the message (noteText), so the cockpit does too.
 export const NOTE_BYTES = 2048;
+
+// A message as the service measures it for a note: trimmed as noteText trims it.
+export function noteBytes(text: string): number {
+  return new TextEncoder().encode(goTrim(text)).length;
+}
 
 // The harnesses steer does not reach: the gateway has no note for their
 // format yet, so a message to their busy turn queues.
 const NO_STEER = new Set(['agy']);
-
-// Whether a service steers: its OpenAPI description lists the message route.
-export function takesSteer(openapi: unknown): boolean {
-  const paths = (openapi as { paths?: Record<string, unknown> })?.paths;
-  return !!paths && Object.keys(paths).some((p) => STEER_API.messageRoute.test(p));
-}
 
 // What a message typed into a session's box does while a turn runs, by the
 // rule (DESIGN_steer step 1): it goes to the running turn as a note when that
@@ -66,18 +66,17 @@ export function takesSteer(openapi: unknown): boolean {
 // a note, and the message fits one. Otherwise it queues. why: one line when it
 // will wait because the harness takes no note (agy) or it is too long.
 export function steerOf(m: {
-  steers: boolean;
   running?: { agent?: string; agentId?: string };
   agent: string;
   command: boolean;
   text: string;
 }): { steer: boolean; why?: string } {
   const r = m.running;
-  if (!m.steers || !r || m.command) return { steer: false };
+  if (!r || m.command) return { steer: false };
   const runOn = r.agentId ?? r.agent;
   if (!runOn || runOn !== m.agent) return { steer: false };
   if (r.agent && NO_STEER.has(r.agent)) return { steer: false, why: notSteeredLine(STEER_API.notSupported, r.agent) };
-  if (new TextEncoder().encode(m.text).length > NOTE_BYTES) return { steer: false, why: notSteeredLine(STEER_API.tooLong) };
+  if (noteBytes(m.text) > NOTE_BYTES) return { steer: false, why: notSteeredLine(STEER_API.tooLong) };
   return { steer: true };
 }
 
@@ -101,13 +100,18 @@ export interface Sent {
   message?: string;
   steer?: string;
   pending: boolean;
+  // A turn has it already: one sent again under its key.
+  given?: boolean;
 }
 
 export function sentOf(answer: unknown): Sent {
   return {
     message: str(answer, STEER_API.sentMessage),
     steer: str(answer, STEER_API.sentSteer),
-    pending: str(answer, STEER_API.state) === STEER_API.pending,
+    // One sent again under its key may be delivered already: it waits, as one
+    // offered does, until its turn shows it.
+    pending: [STEER_API.pending, STEER_API.delivered].some((s) => s === str(answer, STEER_API.state)),
+    given: str(answer, STEER_API.state) === STEER_API.delivered || undefined,
   };
 }
 
@@ -134,19 +138,26 @@ export interface Sender {
   agent?: string;
 }
 
-// One steer note in a turn's record: a note piece that carries a message.
+// One note in a turn's record. message: the id of the message it carries (a
+// steer); absent on AgentBus's own, such as "your folder changed".
 export interface SteerNote {
-  message: string;
+  message?: string;
   from?: Sender;
+  // What it says, without the words AgentBus puts around it.
   text: string;
+  // What AgentBus itself sent as the message: a result, say.
+  notice?: Notice;
   // The model call that first carried it.
   exchange?: string;
   time: string;
+  // The event that holds it, and its place in the record.
+  event: string;
+  seq?: number;
 }
 
-// The turn's steer notes, in the order its calls took them. A note with no
-// message (such as "your folder changed") is AgentBus's own, not a steer.
-export function steerNotes(events: CockpitEvent[] | undefined): SteerNote[] {
+// The notes the turn was given while it worked, in the order its calls took
+// them. A piece of its context is none: the Context tab shows that.
+export function givenNotes(events: CockpitEvent[] | undefined): SteerNote[] {
   const out: SteerNote[] = [];
   for (const e of events ?? []) {
     if (e.kind !== 'context.added') continue;
@@ -155,25 +166,54 @@ export function steerNotes(events: CockpitEvent[] | undefined): SteerNote[] {
     for (const p of added) {
       if (str(p, 'kind') !== STEER_API.noteKind) continue;
       const message = str(p, STEER_API.noteMessage);
-      if (!message) continue;
+      const text = str(p, 'text') ?? '';
+      const n = readNotice(text);
+      if (!message && n?.kind === 'context') continue;
       const f = (p as Record<string, unknown>)[STEER_API.noteFrom];
       const kind = str(f, 'kind');
       const from = kind ? { kind, session: str(f, 'session'), turn: str(f, 'turn'), agent: str(f, 'agent') } : undefined;
-      out.push({ message, from, text: str(p, 'text') ?? '', exchange: e.exchange, time: e.time });
+      // A message is what its sender wrote, whatever it looks like.
+      const said = (n && (message ? readMessage(n)?.text : n.body)) ?? text;
+      // Only the record says AgentBus sent it: anyone's words can look so.
+      const notice = (from?.kind === STEER_API.agentbus && readNotice(said)) || undefined;
+      out.push({ message, from, text: notice?.body ?? said, notice, exchange: e.exchange, time: e.time, event: e.id, seq: e.seq });
     }
   }
   return out;
 }
+
+// The notes held for a session's turns, by turn id, in the record's order. This
+// alone says what a turn shows it was given: the conversation draws a turn's
+// notes from here, and asks here whether a sent message has left the queue.
+export type SessionNotes = Readonly<Record<string, SteerNote[]>>;
+
+// Joins the notes in events to those held, each once. A turn with none new
+// keeps its list, and with none at all the whole is the same object.
+export function addNotes(held: SessionNotes, events: CockpitEvent[]): SessionNotes {
+  let out = held;
+  for (const e of events) {
+    const notes = e.turn ? givenNotes([e]) : [];
+    if (notes.length === 0 || out[e.turn!]?.some((n) => n.event === e.id)) continue;
+    const all = [...(out[e.turn!] ?? []), ...notes];
+    all.sort((a, b) => (a.seq !== undefined && b.seq !== undefined ? a.seq - b.seq : 0) || Date.parse(a.time) - Date.parse(b.time));
+    out = { ...out, [e.turn!]: all };
+  }
+  return out;
+}
+
+// Those that carry a message sent to the session: the steers.
+export const steerNotes = (events: CockpitEvent[] | undefined) =>
+  givenNotes(events).filter((n): n is SteerNote & { message: string } => !!n.message);
 
 export function fromPerson(from: Sender | undefined): boolean {
   return from?.kind === STEER_API.person;
 }
 
 // Who sent a steer, for a screen: "you" for the person, AgentBus for its own,
-// else the sending agent's saved name, else its id or session.
-export function senderName(from: Sender | undefined, agents?: { id: string; name: string }[]): string {
+// else the sending agent by name (data/agentNames.ts), else its session.
+export function senderName(from: Sender | undefined, names: AgentNames): string {
   if (!from) return 'an unknown sender';
   if (from.kind === STEER_API.person) return 'you';
   if (from.kind === STEER_API.agentbus) return 'AgentBus';
-  return (from.agent && agents?.find((a) => a.id === from.agent)?.name) || from.agent || from.session || 'an agent';
+  return from.agent ? names.of(from.agent) : from.session || 'an agent';
 }

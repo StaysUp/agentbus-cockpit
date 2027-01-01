@@ -79,6 +79,23 @@ describe('Select', () => {
     expect(outer).toHaveBeenCalledTimes(1);
   });
 
+  it('names its open menu and the active option, while the focus stays on the trigger', async () => {
+    const r = await render(<Picker />);
+    const sel = selectIn(r.container, 'x')!;
+    const target = (attr: string) => document.getElementById(sel.getAttribute(attr) ?? '');
+    const active = () => target('aria-activedescendant')?.getAttribute('data-value');
+    expect(sel.hasAttribute('aria-controls')).toBe(false);
+    await key(sel, 'ArrowDown'); // opens on the value
+    expect(target('aria-controls')).toBe(menu());
+    expect(active()).toBe('a');
+    await key(sel, 'ArrowDown'); // Beta is disabled: Gamma
+    expect(active()).toBe('c');
+    expect(document.activeElement).toBe(sel);
+    await key(sel, 'Escape');
+    expect(sel.hasAttribute('aria-controls')).toBe(false);
+    expect(sel.hasAttribute('aria-activedescendant')).toBe(false);
+  });
+
   it('a letter moves to the next option it starts, past a disabled one, and wraps', async () => {
     const r = await render(
       <Select
@@ -104,6 +121,13 @@ describe('Select', () => {
     // No option starts with q: the active one stays.
     await key(sel, 'q');
     expect(act_()).toContain('beta two');
+  });
+
+  it('a title that says the label again is not its description', async () => {
+    const pick = (title: string) => <Select name="t" label="Agent" title={title} value="a" options={OPTIONS} onChange={() => {}} />;
+    const said = async (title: string) => selectIn((await render(pick(title))).container, 't')!.getAttribute('aria-description');
+    expect(await said('Agent')).toBeNull();
+    expect(await said('Who works on it')).toBe('Who works on it');
   });
 
   it('closes on a click outside, and a disabled one does not open', async () => {
@@ -141,6 +165,45 @@ describe('Combo, Switch and Button', () => {
     await click(menu()!.querySelector('[data-value="opus"]'));
     expect(input.value).toBe('opus');
     expect(menu()).toBeNull();
+  });
+
+  it('Combo keeps the row moved to when the list changes, and has none once that row left', async () => {
+    const pick = vi.fn();
+    const all = ['one', 'two', 'three'].map((v) => ({ value: v, label: v }));
+    let set: (c: typeof all) => void = () => {};
+    const Box: React.FC = () => {
+      const [choices, setChoices] = useState(all);
+      set = setChoices;
+      return <Combo name="m" label="Folder" value="" onChange={() => {}} suggestions={[]} choices={choices} onPick={pick} max={5} />;
+    };
+    const r = await render(<Box />);
+    const input = r.container.querySelector('input[name="m"]')!;
+    const at = () => document.querySelector('.ctl-menu .act')?.textContent;
+    await key(input, 'ArrowDown');
+    await key(input, 'ArrowDown');
+    expect(at()).toBe('two');
+    await act(async () => set([{ value: 'new', label: 'new' }, ...all]));
+    expect(at()).toBe('two');
+    await act(async () => set([all[1], all[2]]));
+    expect(at()).toBe('two');
+    await act(async () => set([all[0], all[2]]));
+    expect(at()).toBeUndefined();
+    await key(input, 'Enter');
+    expect(pick).not.toHaveBeenCalled();
+  });
+
+  it('Combo leaves every key to an input method that composes', async () => {
+    const r = await render(<Combo name="m" label="Model" value="" onChange={() => {}} suggestions={['one', 'two']} />);
+    const input = r.container.querySelector('input[name="m"]')!;
+    await key(input, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    for (const k of ['ArrowDown', 'ArrowUp', 'Escape', 'Enter', 'Tab']) {
+      const e = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, isComposing: true });
+      await act(async () => void input.dispatchEvent(e));
+      expect(e.defaultPrevented).toBe(false);
+      expect(menu()).not.toBeNull();
+      expect(document.querySelector('.ctl-menu .act')?.textContent).toBe('one');
+    }
   });
 
   it('Combo closes on Tab, and ArrowUp from no suggestion goes to the last', async () => {
@@ -379,6 +442,39 @@ describe('Combo, Switch and Button', () => {
     expect(menu()).toBeNull();
     await click(input);
     expect([...menu()!.querySelectorAll('[role="option"]')].map((o) => o.getAttribute('data-value'))).toEqual(['sonnet', 'opus', 'haiku']);
+  });
+
+  it('Combo opens again with no option active, so Enter keeps the value picked before', async () => {
+    const Box: React.FC = () => {
+      const [v, setV] = useState('');
+      return <Combo name="m" label="Model" value={v} onChange={setV} suggestions={['sonnet', 'opus', 'haiku']} />;
+    };
+    const r = await render(<Box />);
+    const input = r.container.querySelector('input[name="m"]') as HTMLInputElement;
+    const active = () => menu()!.querySelector('.act')?.getAttribute('data-value');
+    await act(async () => input.focus());
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(input, 'op');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await key(input, 'ArrowDown');
+    expect(active()).toBe('opus');
+    await key(input, 'Enter');
+    expect(input.value).toBe('opus');
+    // The first row was opus while "op" filtered the list. Now it is sonnet.
+    await click(input);
+    expect(active()).toBeUndefined();
+    await key(input, 'Enter');
+    expect(input.value).toBe('opus');
+    // Focus that leaves and comes back, as on a switch of windows, does the same.
+    await key(input, 'ArrowDown');
+    expect(active()).toBe('sonnet');
+    await act(async () => input.blur());
+    await act(async () => input.focus());
+    expect(active()).toBeUndefined();
+    await key(input, 'Enter');
+    expect(input.value).toBe('opus');
   });
 
   it.each([

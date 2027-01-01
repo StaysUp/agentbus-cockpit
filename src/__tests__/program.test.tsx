@@ -32,6 +32,27 @@ describe('the program a line runs', () => {
     expect(programOf('constructor')).toEqual({ name: 'constructor', verb: 'running' });
     expect(programOf('toString --x')).toEqual({ name: 'toString', verb: 'running' });
   });
+  it('skips env flags that take a separate argument', () => {
+    expect(programOf('env -u FOO npm test').name).toBe('npm');
+    expect(programOf('env -u FOO -C /repo coderabbit review')).toEqual({ name: 'coderabbit', verb: 'reviewing' });
+    expect(programOf('env --unset FOO --chdir /tmp go test ./...').name).toBe('go');
+    expect(programOf('env -i -a custom ./scripts/check.sh').name).toBe('check.sh');
+    expect(programOf('env -iu FOO npm test').name).toBe('npm');
+    expect(programOf('env -uS npm test').name).toBe('npm');
+    expect(programOf('env -uFOO --unset=BAR make gate').name).toBe('make');
+    expect(programOf('env -- ./scripts/check.sh').name).toBe('check.sh');
+    expect(programOf('env -u').name).toBe('command');
+  });
+  it('expands env split-string options instead of discarding them', () => {
+    expect(programOf('env -S npm test').name).toBe('npm');
+    expect(programOf("env -S 'npm test'").name).toBe('npm');
+    expect(programOf('env -Snpm test').name).toBe('npm');
+    expect(programOf("env -S'npm test'").name).toBe('npm');
+    expect(programOf("env -iS 'FOO=1 -u BAR coderabbit review'")).toEqual({ name: 'coderabbit', verb: 'reviewing' });
+    expect(programOf("env --split-string 'npm test'").name).toBe('npm');
+    expect(programOf("env --split-string='FOO=1 go test ./...'").name).toBe('go');
+    expect(programOf('env -S').name).toBe('command');
+  });
   it('skips leading cd segments joined by && or ;', () => {
     expect(programOf('cd /x && make gate > log; tail log')).toEqual({ name: 'make', verb: 'running' });
     expect(programOf('cd "/a b/c"; cd sub && CI=1 npm test').name).toBe('npm');
@@ -39,6 +60,20 @@ describe('the program a line runs', () => {
     // Only leading cds: a cd later in the line, or a cd with nothing after it, is itself.
     expect(programOf('make gate && cd /x').name).toBe('make');
     expect(programOf('cd /x').name).toBe('cd');
+  });
+  it('skips blank lines and comments before the command', () => {
+    expect(programOf('# run the tests\nnpm test')).toEqual({ name: 'npm', verb: 'running' });
+    expect(programOf('\n  \n\tnpm test').name).toBe('npm');
+    expect(programOf('#!/bin/sh\n\n  # what changed\n  coderabbit review')).toEqual({ name: 'coderabbit', verb: 'reviewing' });
+    expect(programOf('# the gate\r\n\r\nmake gate\r\n').name).toBe('make');
+    expect(programOf('# the gate\ncd /x && CI=1 env -u FOO make gate').name).toBe('make');
+    // Nothing but comments runs nothing.
+    expect(programOf('# npm test').name).toBe('command');
+    expect(programOf('# npm test\n\n#make gate\n').name).toBe('command');
+    // Only leading ones: the first command names the row, whatever follows it.
+    expect(programOf('npm test # all of them\nmake gate').name).toBe('npm');
+    expect(programOf('npm test\n# then the gate\nmake gate').name).toBe('npm');
+    expect(programOf('"#tool" --x').name).toBe('#tool');
   });
   it('is the program’s own word, "running" unless a better verb is clearly known', () => {
     expect(programOf('./scripts/check.sh --fast')).toEqual({ name: 'check.sh', verb: 'running' });
@@ -56,35 +91,33 @@ describe('a running shell turn is not "starting shell"', () => {
     expect(st.line).toBe('coderabbit · reviewing · 5s');
     expect(st.line.toLowerCase()).not.toContain('starting');
     expect(liveStatus(started('npm test'), t0 + 5000, 'shell').line).toMatch(/^npm · running/);
+    expect(liveStatus(started('# run the tests\nnpm test'), t0 + 5000, 'shell').line).toMatch(/^npm · running/);
   });
 });
 
-describe('a command row has one shape, from an asked shell turn or a run_command row', () => {
+describe('a command row has one shape', () => {
   const session = { id: 'p', title: 'p', agent: 'claude', turns: 0, turnsList: [], usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
   const line = 'coderabbit review --agent --uncommitted';
-  it('in Waiting on, for a shell turn and for a run_command row', async () => {
-    // An asked session that runs a command, and a run_command row.
+  it('in Waiting on', async () => {
+    // An asked session that runs a command.
     const tree = workTree([
       { id: 'p', title: 'p' } as never,
       { id: 'sh1', title: line, agent: 'shell', state: 'working', origin: { kind: 'asked', session: 'p', turn: 'T1' } } as never,
     ]);
     const waits = tree.node('p')!.children;
-    const cmd = { id: 'c_1', line, state: 'working', session: 'p', turn: 'T1', workspace: 'w', timeout_minutes: 30, created: new Date(Date.now() - 5000).toISOString() } as never;
-    for (const props of [{ waits }, { agentCommands: [cmd] }]) {
-      const r = await render(<ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={[]} onSend={async () => undefined} pending={[]} onPending={() => {}} keyed {...props} />);
-      const row = r.container.querySelector('.waiting-on .wait-row')!;
-      // One line: the line (whole on hover), its state, Stop's place; no
-      // type badge and no harness.
-      expect(row.querySelector('.wait-title')!.getAttribute('title')).toBe(line);
-      expect(row.querySelector('.wait-state')!.textContent).toBe('working');
-      expect(row.querySelector('.wait-type, .row-who')).toBeNull();
-      expect(row.querySelector('.wait-stop-slot')).not.toBeNull();
-      r.unmount();
-    }
+    const r = await render(<ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} agents={[]} onSend={async () => undefined} pending={[]} onPending={() => {}} keyed waits={waits} />);
+    const row = r.container.querySelector('.waiting-on .wait-row')!;
+    // One line: the line (whole on hover), its state, Stop's place; no
+    // type badge and no harness.
+    expect(row.querySelector('.wait-title')!.getAttribute('title')).toBe(line);
+    expect(row.querySelector('.wait-state')!.textContent).toBe('working');
+    expect(row.querySelector('.wait-type, .row-who')).toBeNull();
+    expect(row.querySelector('.wait-stop-slot')).not.toBeNull();
+    r.unmount();
   });
   it('in the conversation', async () => {
     const { CommandLine } = await import('../components/CommandLine');
-    const c = { id: 'c_1', line, state: 'working', session: 'p', turn: 'T1', workspace: 'w', timeout_minutes: 30, created: new Date(Date.now() - 5000).toISOString() } as never;
+    const c = { id: 'c_1', line, state: 'working', created: new Date(Date.now() - 5000).toISOString() } as never;
     const r = await render(<CommandLine c={c} />);
     expect(r.container.querySelector('.cmd-agent')!.textContent).toBe('coderabbit · reviewing');
     expect(r.container.querySelector('.cmd-agent')!.getAttribute('title')).toBe(line);

@@ -1,14 +1,13 @@
-import { readOutcome, WorkspaceOutcome } from './outcome';
-import { messageOf, MessageState, sentOf, STEER_API, takesSteer } from './steer';
-import { tellsLists, tellsMachines, Told } from './listEvents';
-import { ARCHIVE_KINDS, archiveRemoves } from './lifecycle';
-import { sessionAgentBody, takesSessionAgent } from './sessionAgent';
-import { hasIntegrations, IntegrationsApi, integrationsApi } from './integrations';
-import { AgentCreate, AgentPackage, packageOf, packagesOf, PackageSummary } from './packages';
-import { opensOwnWorkspace, sessionStartBody } from './sessionStart';
+import { messageOf, MessageState, sentOf, STEER_API } from './steer';
+import { ARCHIVE_KINDS } from './lifecycle';
+import { sessionAgentBody } from './sessionAgent';
+import { type AutomationsApi, automationsApi } from './automations';
+import { type Ask, IntegrationsApi, integrationsApi } from './integrations';
+import { ApiKey, apiKeysOf, CostRow, KeyMade, KeyPolicy, KeyRequest, KeySignIn, MadeKey } from './apiKeys';
+import { AgentCreate, AgentPackage, CatalogPackage, catalogOf, packageOf, packagesOf, PackageSummary } from './packages';
+import { sessionStartBody } from './sessionStart';
 import {
   QueuedTurn,
-  ConnectView,
   SecretStatus,
   SubscriptionList,
   SubscriptionState,
@@ -26,23 +25,11 @@ import {
   RunnerInfo,
   RunnersRead,
   VersionInfo,
-  HeldApproval,
-  ApprovalGone,
-  ApprovalDecision,
   SessionList,
   SessionSummary,
   ShellRun,
   Started,
-  ApplyPreview,
-  ApplyState,
-  DiscardState,
-  UpdateState,
-  WorkspaceInfo,
-  WorkspaceRow,
-  CloseState,
   Turn,
-  TurnDiff,
-  TurnChangesPage,
   TurnContext,
   SessionContext,
   TurnDetail,
@@ -53,12 +40,12 @@ import {
 } from '../types';
 import { FolderInfo } from './folders';
 import { BrowseHttp, FolderListing, listFolder, makeFolder } from './folderBrowse';
-import { Compaction, Policy, SettingsInfo, Versioned } from './settings';
 import { COMMAND_KINDS, shellRun } from './shell';
 import { ApiTurn } from './jobs';
 import { extractCleanPrompt, turnDetail, turnOrigin } from './turns';
-import { stateWordOf, turnOver, turnState, withTurnState } from './turnState';
-import { statusError } from './turnNotReady';
+import { turnOver, turnState } from './turnState';
+import { AuthSession, createAuthSession, isUnauthorized, stopIfEnded } from './connection';
+import { apiError, statusError } from './apiError';
 
 export interface LiveDataSourceConfig {
   baseUrl?: string; // defaults to http://127.0.0.1:8787
@@ -73,6 +60,11 @@ export interface LiveDataSourceConfig {
   // again, and how long before the cockpit gives up. Defaults 500 and 30000.
   folderCheckPollMs?: number;
   folderCheckTimeoutMs?: number;
+  // Called once if any authenticated request answers 401 (key revoked or
+  // invalid). auth lets Cockpit share one gate across LiveDataSource and
+  // TurnsClient.
+  onUnauthorized?: (words?: string) => void;
+  auth?: AuthSession;
 }
 
 // A folder.check machine action, as a typed folder's 202 and GET
@@ -120,16 +112,16 @@ interface TurnPage {
 // The rows of a session's turns read so far, newest first, with the newest
 // page's cursor, and the before of the next older page (null: none is left).
 interface KeptTurns {
+  read: number;
   store: string;
   seq: number;
   rows: ApiTurn[];
   next: number | null;
 }
 
-// A page's rows without the turns still submitted, each state under its A2A
-// name.
+// A page's rows without the turns still submitted.
 function started(rows: ApiTurn[] | undefined): ApiTurn[] {
-  return (rows ?? []).map(withTurnState).filter((t) => t.state !== 'submitted');
+  return (rows ?? []).filter((t) => t.state !== 'submitted');
 }
 
 function turnRow(t: ApiTurn, n: number): Turn {
@@ -153,33 +145,20 @@ function turnRow(t: ApiTurn, n: number): Turn {
     key: t.idempotency_key || undefined,
     folder: t.folder || undefined,
     folderRef: t.folder_ref || undefined,
+    machine: t.machine || undefined,
     origin: turnOrigin(t.origin),
     retry: t.origin?.kind === 'retry' || undefined,
     state: t.state,
     error: turnError((t as { error?: unknown }).error),
+    errorTail: turnError(t.error_tail),
     exitCode: typeof t.exit_code === 'number' ? t.exit_code : undefined,
     outputBytes: typeof t.output_bytes === 'number' ? t.output_bytes : undefined,
     stopped: t.stopped === true || t.state === 'canceled' || undefined,
-    discarded: t.discarded === true || undefined,
     outcome: t.outcome,
     usage: t.usage ?? null,
     costUsd: typeof t.cost_usd === 'number' ? t.cost_usd : null,
     costComplete: t.cost_complete !== false,
     startedSeq: t.started_seq,
-  };
-}
-
-// A connect as the API answers it, its output always a list.
-export function connectView(data: Partial<ConnectView>): ConnectView {
-  return {
-    harness: data.harness ?? '',
-    state: data.state ?? 'failed',
-    output: Array.isArray(data.output) ? data.output : [],
-    code: data.code,
-    paste: data.paste === true,
-    rejected: data.rejected === true,
-    cancelled: data.cancelled === true,
-    error: data.error,
   };
 }
 
@@ -198,6 +177,7 @@ export class LiveDataSource implements DataSource {
   // The session-list read in flight, and the one read queued after it.
   private listRunning: Promise<Snapshot> | null = null;
   private listNext: Promise<Snapshot> | null = null;
+  private auth: AuthSession;
 
   constructor(config: LiveDataSourceConfig = {}) {
     this.baseUrl = config.baseUrl || 'http://127.0.0.1:8787';
@@ -207,12 +187,27 @@ export class LiveDataSource implements DataSource {
     this.idleMs = config.idleMs ?? 45000;
     this.folderCheckPollMs = config.folderCheckPollMs ?? FOLDER_CHECK_POLL_MS;
     this.folderCheckTimeoutMs = config.folderCheckTimeoutMs ?? 30000;
+    this.auth = config.auth ?? createAuthSession(config.onUnauthorized);
   }
 
   private headers(accept = 'application/json'): Record<string, string> {
     const headers: Record<string, string> = { Accept: accept };
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
     return headers;
+  }
+
+  // Every authenticated API call goes through here so the first 401 marks the
+  // session unauthorized, aborts active subscriptions, and blocks any new
+  // request from starting. A 403 that ends the sign-in does the same
+  // (stopIfEnded). needed: the cockpit cannot run without this read.
+  private async request(url: string, init?: RequestInit, needed = false): Promise<Response> {
+    if (this.auth.stopped) throw statusError('Unauthorized', 401);
+    const res = await fetch(url, init);
+    if (res.status === 401) {
+      this.auth.stop();
+    }
+    await stopIfEnded(this.auth, res, needed);
+    return res;
   }
 
   // GET /api/v0/sessions: the sessions and the store and seq they were taken at.
@@ -239,14 +234,14 @@ export class LiveDataSource implements DataSource {
         }
         if (before !== null) params.set('before', String(before));
         const q = params.toString();
-        const res = await fetch(`${this.baseUrl}/api/v0/sessions${q ? `?${q}` : ''}`, { headers: this.headers() });
+        const res = await this.request(`${this.baseUrl}/api/v0/sessions${q ? `?${q}` : ''}`, { headers: this.headers() }, true);
         // The pinned store changed: the service answers 409, so read again from
         // the new store's first page rather than failing the whole read.
         if (res.status === 409 && first !== null) {
           restart = true;
           break;
         }
-        if (!res.ok) throw new Error(`Failed to fetch sessions: ${res.status} ${res.statusText}`);
+        if (!res.ok) throw statusError(`Failed to fetch sessions: ${res.status} ${res.statusText}`, res.status);
         const data = await res.json();
         if (first === null) first = { store: data.store, seq: data.seq };
         else if (data.store !== first.store) {
@@ -256,9 +251,12 @@ export class LiveDataSource implements DataSource {
         for (const s of (data.sessions || []) as SessionSummary[]) {
           sessions.push({
             ...s,
+            // The service names a workspace and its mode on every session but
+            // one with no folder, whose folder is then its scratch (0.7.5).
+            ...(s.workspace || s.mode ? {} : { noFolder: true, folder: undefined }),
             title: s.title || s.id,
             archived: isArchived((s as { archived?: unknown }).archived) || undefined,
-            // The latest turn's state, for display only, under its A2A name.
+            // The latest turn's state, for display only.
             state: turnState(s.state),
           });
         }
@@ -325,26 +323,45 @@ export class LiveDataSource implements DataSource {
   //
   // The kept rows are dropped, and the list starts over from the newest page,
   // when that page does not reach them (more than a page of turns started
-  // since) or comes from another store. A service whose rows carry no number
+  // since) or comes from another store. A list with a row that carries no number
   // is read whole, every page, as before paging: the cockpit could not
   // number a part of the list.
+  private turnRead = 0;
   private kept = new Map<string, KeptTurns>();
 
   private async turnPage(sessionId: string, before: number | null): Promise<TurnPage> {
     const params = new URLSearchParams({ session: sessionId, limit: String(TURN_PAGE) });
     if (before !== null) params.set('before', String(before));
-    const res = await fetch(`${this.baseUrl}/api/v0/turns?${params}`, { headers: this.headers() });
-    if (!res.ok) throw new Error(`Failed to fetch turns: ${await apiError(res)}`);
+    const res = await this.request(`${this.baseUrl}/api/v0/turns?${params}`, { headers: this.headers() });
+    if (!res.ok) throw statusError(`Failed to fetch turns: ${await apiError(res)}`, res.status);
     return res.json() as Promise<TurnPage>;
   }
 
   private turnList(sessionId: string, k: KeptTurns): TurnList {
+    // A refresh can await several pages. Compare at publication, after its last await.
+    const held = this.kept.get(sessionId);
+    if (held?.store === k.store) {
+      const sameHead = held.seq === k.seq &&
+        held.rows.find((row) => row.started_seq)?.id === k.rows.find((row) => row.started_seq)?.id;
+      // For the same head, a smaller before reaches farther back. Null means
+      // the full history is loaded. Keep the rows and their cursor together.
+      const heldReachesFurther = held.next === null || (k.next !== null && held.next < k.next);
+      const keepHeld = held.seq > k.seq || (held.seq === k.seq &&
+        (sameHead && held.next !== k.next ? heldReachesFurther : held.read > k.read));
+      const read = Math.max(k.read, held.read);
+      if (keepHeld) k = held;
+      k.read = read;
+    } else if (held && held.read > k.read) {
+      // Store sequences are independent. Use read order across stores.
+      k = held;
+    }
     this.kept.set(sessionId, k);
     const rows = [...k.rows].reverse().map((t, i) => turnRow(t, i + 1));
     return { store: k.store, seq: k.seq, turns: rows, older: k.next !== null };
   }
 
   async getTurns(sessionId: string): Promise<TurnList> {
+    const read = ++this.turnRead;
     for (let attempt = 0; attempt < 2; attempt++) {
       const first = await this.turnPage(sessionId, null);
       // Two reads can be in flight at once. One that answers after a newer
@@ -353,7 +370,7 @@ export class LiveDataSource implements DataSource {
       if (held && held.store === first.store && held.seq > first.seq) return this.turnList(sessionId, held);
       const rows = started(first.turns);
       let next = first.next_before ?? null;
-      const base = { store: first.store, seq: first.seq };
+      const base = { read, store: first.store, seq: first.seq };
       // A newest page of queued turns only: read on until a turn that started,
       // so the running turn is in the list.
       let restart = false;
@@ -366,10 +383,7 @@ export class LiveDataSource implements DataSource {
         rows.push(...started(data.turns));
         next = data.next_before ?? null;
       }
-      if (restart) {
-        this.kept.delete(sessionId);
-        continue;
-      }
+      if (restart) continue;
       if (next === null) return this.turnList(sessionId, { ...base, rows, next: null });
       const kept = this.kept.get(sessionId);
       const onFirst = new Set(rows.map((t) => t.id));
@@ -388,10 +402,7 @@ export class LiveDataSource implements DataSource {
         rows.push(...started(data.turns));
         before = data.next_before ?? null;
       }
-      if (restart) {
-        this.kept.delete(sessionId);
-        continue;
-      }
+      if (restart) continue;
       return this.turnList(sessionId, { ...base, rows, next: null });
     }
     throw new Error(`Store changed while reading the turns of ${sessionId}; try again`);
@@ -402,16 +413,18 @@ export class LiveDataSource implements DataSource {
     if (!kept) return this.getTurns(sessionId);
     if (kept.next === null) return this.turnList(sessionId, kept);
     const data = await this.turnPage(sessionId, kept.next);
+    const now = this.kept.get(sessionId);
+    if (!now) return this.getTurns(sessionId);
+    if (now.store !== kept.store) return this.turnList(sessionId, now);
     if (data.store !== kept.store) {
       // The store changed: what is kept belongs to the old one.
-      this.kept.delete(sessionId);
+      if (now === kept) this.kept.delete(sessionId);
       throw new Error(`Store changed while reading the turns of ${sessionId}; try again`);
     }
     // A read of the newest page may have changed what is kept meanwhile. The
     // page joins what is kept now only if that still ends where the page
     // starts; otherwise what is kept now is the answer.
-    const now = this.kept.get(sessionId) ?? kept;
-    if (now.store !== kept.store || now.next !== kept.next) return this.turnList(sessionId, now);
+    if (now.next !== kept.next) return this.turnList(sessionId, now);
     const have = new Set(now.rows.map((t) => t.id));
     const rows = [...now.rows, ...started(data.turns).filter((t) => !have.has(t.id))];
     return this.turnList(sessionId, { ...now, rows, next: data.next_before ?? null });
@@ -433,7 +446,7 @@ export class LiveDataSource implements DataSource {
           params.set('store', cursor.store);
           params.set('after', String(cursor.after));
         }
-        const res = await fetch(`${path}?${params}`, { headers: this.headers() });
+        const res = await this.request(`${path}?${params}`, { headers: this.headers() });
         if (res.status === 404) return null;
         if (res.status === 409) {
           restart = true;
@@ -457,7 +470,7 @@ export class LiveDataSource implements DataSource {
   // turn. A 404 means no body is stored for it.
   async getCallContext(turn: string, exchange: string, full: boolean): Promise<CallContext> {
     const url = `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}/calls/${encodeURIComponent(exchange)}?full=${full}`;
-    const res = await fetch(url, { headers: this.headers() });
+    const res = await this.request(url, { headers: this.headers() });
     if (!res.ok) throw new Error(`${res.status}: ${await apiError(res)}`);
     const data = await res.json();
     return { ...data, pieces: Array.isArray(data.pieces) ? data.pieces : [] } as CallContext;
@@ -466,7 +479,7 @@ export class LiveDataSource implements DataSource {
   // GET /api/v0/harnesses: the harnesses the service can run an agent on,
   // whether it finds each, and the access and models each offers.
   async getHarnesses(): Promise<Harness[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/harnesses`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/harnesses`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
     return Array.isArray(data.harnesses) ? data.harnesses : [];
@@ -477,7 +490,7 @@ export class LiveDataSource implements DataSource {
   async getModels(harness: string, access: string, refresh = false): Promise<ModelList> {
     const params = new URLSearchParams({ access });
     if (refresh) params.set('refresh', 'true');
-    const res = await fetch(`${this.baseUrl}/api/v0/harnesses/${encodeURIComponent(harness)}/models?${params}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/harnesses/${encodeURIComponent(harness)}/models?${params}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
     const models: ModelOption[] = Array.isArray(data.models)
@@ -501,16 +514,15 @@ export class LiveDataSource implements DataSource {
   // in the session's list, which shows it.
   async queuedTurn(session: string, turn: string): Promise<QueuedTurn> {
     const params = new URLSearchParams({ session });
-    const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
-    if (!res.ok) throw new Error(await apiError(res));
-    const raw = ((await res.json()) as { turn?: ApiTurn }).turn;
-    if (!raw) return { ended: false, failed: false };
-    const t = withTurnState(raw);
+    const res = await this.request(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    const t = ((await res.json()) as { turn?: ApiTurn }).turn;
+    if (!t) return { ended: false, failed: false };
     const ended = turnOver(t.state);
     const started = !!t.started_seq;
     const failed = ended && !started && t.state !== 'completed';
-    const why = t.error || (t.state === 'canceled' ? 'stopped before it started' : `the turn ${stateWordOf(t.state)}`);
-    return { ended, failed, why: failed ? why : undefined };
+    const why = t.error || (t.state === 'canceled' ? 'stopped before it started' : `the turn ${t.state}`);
+    return { ended, failed, why: failed ? why : undefined, startedSeq: t.started_seq || undefined };
   }
 
   // GET /api/v0/turns/<id>?session=<id>: the whole prompt and reply of one
@@ -519,7 +531,7 @@ export class LiveDataSource implements DataSource {
   // taken out, as the former list preview did.
   async getTurnText(session: string, turn: string): Promise<TurnText> {
     const params = new URLSearchParams({ session });
-    const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turn)}?${params}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const t = ((await res.json()) as { turn?: ApiTurn }).turn;
     const replies = Array.isArray(t?.replies) ? t.replies.filter((r) => typeof r?.text === 'string' && r.text !== '') : [];
@@ -533,33 +545,47 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/agents: the saved agents, in the order they were made.
   async listAgents(): Promise<SavedAgent[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/agents`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/agents`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
     return Array.isArray(data.agents) ? data.agents : [];
   }
 
   // POST /api/v0/agents: 201 with the new agent; 400 with why a field is refused.
-  // With `from`, the agent starts from a package and the body's own fields
-  // lie over the package's (DESIGN_packages 5.2).
+  // It is made from a package, and the body's own fields lie over the package's
+  // (DESIGN_packages 5.2).
   async createAgent(f: AgentCreate): Promise<SavedAgent> {
     return this.send('POST', '/api/v0/agents', f);
   }
 
-  // GET /api/v0/packages?kind=agent: the agent packages. A service without
-  // packages answers 404: no packages, and the New agent form shows no picker.
+  // GET /api/v0/packages?kind=agent: the agent packages.
   async listAgentPackages(): Promise<PackageSummary[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/packages?kind=agent`, { headers: this.headers() });
-    if (res.status === 404) return [];
+    const res = await this.request(`${this.baseUrl}/api/v0/packages?kind=agent`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return packagesOf(await res.json());
   }
 
+  // GET /api/v0/packages: the catalog, each with what it needs.
+  async listPackages(): Promise<CatalogPackage[]> {
+    const res = await this.request(`${this.baseUrl}/api/v0/packages`, { headers: this.headers() });
+    if (!res.ok) throw new Error(await apiError(res));
+    return catalogOf(await res.json());
+  }
+
   // GET /api/v0/packages/agent/{name}: one agent package, whole.
   async getAgentPackage(name: string): Promise<AgentPackage> {
-    const res = await fetch(`${this.baseUrl}/api/v0/packages/agent/${encodeURIComponent(name)}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/packages/agent/${encodeURIComponent(name)}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return packageOf(await res.json());
+  }
+
+  // GET /api/v0/packages/{kind}/{name}: a package's whole description, the
+  // text agents read.
+  async packageText(kind: string, name: string): Promise<string> {
+    const res = await this.request(`${this.baseUrl}/api/v0/packages/${encodeURIComponent(kind)}/${encodeURIComponent(name)}`, { headers: this.headers() });
+    if (!res.ok) throw new Error(await apiError(res));
+    const d = ((await res.json()) as { description?: unknown }).description;
+    return typeof d === 'string' ? d : '';
   }
 
   // PUT /api/v0/agents/<id>: the agent's fields replaced, its id kept.
@@ -567,9 +593,9 @@ export class LiveDataSource implements DataSource {
     return this.send('PUT', `/api/v0/agents/${encodeURIComponent(id)}`, f);
   }
 
-  // DELETE /api/v0/agents/<id>: 204. Its sessions stay.
+  // DELETE /api/v0/agents/<id>: 204. Its sessions take no more turns.
   async removeAgent(id: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/agents/${encodeURIComponent(id)}`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/agents/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: this.headers(),
     });
@@ -579,20 +605,20 @@ export class LiveDataSource implements DataSource {
   // The apps control serves: the list as facts only, then one app's full
   // definition from the single tool route.
   async listApps(): Promise<AppSummary[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/tools`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/tools`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const body = (await res.json()) as { tools?: AppSummary[] };
     return body.tools ?? [];
   }
 
   async getApp(name: string): Promise<AppDef> {
-    const res = await fetch(`${this.baseUrl}/api/v0/tools/${encodeURIComponent(name)}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/tools/${encodeURIComponent(name)}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return (await res.json()) as AppDef;
   }
 
-  async addApp(def: AppDef): Promise<AppDef> {
-    const res = await fetch(`${this.baseUrl}/api/v0/tools`, {
+  async addApp(def: AppDef | { from: { package: string } }): Promise<AppDef> {
+    const res = await this.request(`${this.baseUrl}/api/v0/tools`, {
       method: 'POST',
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify(def),
@@ -601,29 +627,20 @@ export class LiveDataSource implements DataSource {
     return (await res.json()) as AppDef;
   }
 
-  async removeApp(name: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/tools/${encodeURIComponent(name)}`, {
-      method: 'DELETE',
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-  }
-
   // GET /api/v0/subscriptions: null when the service connects none (404).
   async listSubscriptions(): Promise<SubscriptionList | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/subscriptions`, { headers: this.headers() });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(await apiError(res));
     const data = await res.json();
     const subs: SubscriptionState[] = Array.isArray(data.subscriptions) ? data.subscriptions : [];
-    const out: SubscriptionList = { subscriptions: subs.map((s) => (s.connect ? { ...s, connect: connectView(s.connect) } : s)) };
-    return out;
+    return { subscriptions: subs };
   }
 
   // GET /api/v0/secrets: what is set, never a value. null when the service
   // keeps no secrets (404).
   async listSecrets(): Promise<SecretStatus[] | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/secrets`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/secrets`, { headers: this.headers() });
     if (res.status === 404) return null;
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
     const data = await res.json();
@@ -638,7 +655,7 @@ export class LiveDataSource implements DataSource {
     const headers: Record<string, string> = { ...this.headers(), 'Content-Type': 'application/json' };
     if (version === undefined) headers['If-None-Match'] = '*';
     else headers['If-Match'] = quoted(version);
-    const res = await fetch(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
       method: 'PUT',
       headers,
       body: JSON.stringify({ value }),
@@ -651,126 +668,127 @@ export class LiveDataSource implements DataSource {
 
   // DELETE /api/v0/secrets/<kind>/<name> with its version in If-Match: 204.
   async removeSecret(name: string, version: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/secrets/${secretPath(name)}`, {
       method: 'DELETE',
       headers: { ...this.headers(), 'If-Match': quoted(version) },
     });
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
   }
 
-  // The integrations (data/integrations.ts); null when the service does not
-  // have the routes in this form, by its OpenAPI description.
-  async integrations(): Promise<IntegrationsApi | null> {
-    if (!hasIntegrations((await this.describe()).openapi)) return null;
-    return integrationsApi(async (method, path, body) => {
-      const res = await fetch(`${this.baseUrl}${path}`, {
-        method,
-        headers: body === undefined ? this.headers() : { ...this.headers(), 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-      return res.status === 204 ? undefined : res.json();
-    });
+  // The integrations (data/integrations.ts).
+  integrations(): IntegrationsApi {
+    return integrationsApi(this.ask);
   }
 
-  // POST /api/v0/subscriptions/<harness>/connect: 202 with the login started
-  // on control, or the one already running.
-  async connectSubscription(harness: string): Promise<ConnectView> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-    return connectView(await res.json());
+  // The automations (data/automations.ts).
+  automations(): AutomationsApi {
+    return automationsApi(this.ask);
   }
 
-  // GET /api/v0/subscriptions/<harness>/connect: the login as it is now.
-  async getConnect(harness: string): Promise<ConnectView> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-    return connectView(await res.json());
-  }
-
-  // POST /api/v0/subscriptions/<harness>/connect/input: one line for the
-  // login, such as the code the browser showed. 204.
-  async connectInput(harness: string, line: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect/input`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ line }),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-  }
-
-  // DELETE /api/v0/subscriptions/<harness>/connect: stop the running login.
-  // 204; 409 when none runs.
-  async cancelConnect(harness: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/subscriptions/${encodeURIComponent(harness)}/connect`, {
-      method: 'DELETE',
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
-  }
-
-  // The settings routes, each with the ETag its answer carried. A write
-  // sends it back in If-Match: a change made elsewhere since is a 412.
-  private async versioned<T>(method: string, path: string, etag?: string, body?: unknown): Promise<Versioned<T>> {
-    const headers: Record<string, string> = { ...this.headers() };
-    if (etag !== undefined) headers['If-Match'] = etag;
-    if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const res = await fetch(`${this.baseUrl}${path}`, {
+  private ask: Ask = async (method, path, body) => {
+    const res = await this.request(`${this.baseUrl}${path}`, {
       method,
-      headers,
+      headers: body === undefined ? this.headers() : { ...this.headers(), 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-    // Never '*' in its place: that would overwrite a change made elsewhere.
-    const tag = res.headers.get('ETag');
-    if (!tag) throw new Error('agentbus sent no ETag (an older AgentBus, or a proxy that drops it)');
-    const v = Number(res.headers.get('Settings-Version') ?? '');
-    const version = res.headers.has('Settings-Version') && Number.isSafeInteger(v) ? v : undefined;
-    return { value: await res.json(), etag: tag, ...(version === undefined ? {} : { version }) };
+    return res.status === 204 ? undefined : res.json();
+  };
+
+  // GET /api/v0/keys: the keys not revoked, never a value.
+  async listApiKeys(): Promise<ApiKey[]> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    return apiKeysOf(await res.json());
   }
 
-  async getSettings(): Promise<Versioned<SettingsInfo>> {
-    return this.versioned('GET', '/api/v0/settings');
+  // GET /api/v0/keys/me: the key this cockpit calls with.
+  async ownApiKey(): Promise<ApiKey> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/me`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    return res.json();
   }
 
-  async getPolicy(): Promise<Versioned<Policy>> {
-    return this.versioned('GET', '/api/v0/settings/permissions');
+  // POST /api/v0/keys: 201 with the key's value, this once. A reply that
+  // cannot be read is never quoted: a parser's own error may hold part of it.
+  async createApiKey(req: KeyRequest): Promise<MadeKey> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys`, {
+      method: 'POST',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+    });
+    if (!res.ok) throw new Error(await apiError(res));
+    const made = (await res.json().catch(() => null)) as MadeKey | null;
+    if (typeof made?.key !== 'string' || !made.key) throw new Error('The key may have been made, but the reply could not be read. Look for it in the list.');
+    return made;
   }
 
-  async putPolicy(p: Policy, etag: string): Promise<Versioned<Policy>> {
-    return this.versioned('PUT', '/api/v0/settings/permissions', etag, p);
+  // PATCH /api/v0/keys/<id> {version, policy}: the key with its new version.
+  // 409: changed since that version; the error carries the one in force.
+  async updateApiKey(id: string, version: number, policy: KeyPolicy): Promise<ApiKey> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { ...this.headers(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version, policy }),
+    });
+    if (res.status === 409) {
+      const body = (await res.json().catch(() => null)) as { error?: unknown; version?: unknown } | null;
+      const words = typeof body?.error === 'string' ? body.error : 'The key changed since it was read.';
+      throw Object.assign(new Error(words), { status: 409, stale: { words, version: typeof body?.version === 'number' ? body.version : version } });
+    }
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    return res.json();
   }
 
-  async patchPolicy(change: Policy, etag: string): Promise<Versioned<Policy>> {
-    return this.versioned('PATCH', '/api/v0/settings/permissions', etag, change);
+  // GET /api/v0/keys/<id>/made: what a revoke would end, and what goes on.
+  async apiKeyMade(id: string): Promise<KeyMade> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}/made`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    const d = (await res.json()) as Partial<KeyMade>;
+    return {
+      ends: { keys: apiKeysOf(d.ends), agents: d.ends?.agents ?? [], automations: d.ends?.automations ?? [], ons: d.ends?.ons ?? [], signins: d.ends?.signins ?? 0 },
+      goes_on: { turns: d.goes_on?.turns ?? [], ons: d.goes_on?.ons ?? [] },
+    };
   }
 
-  async getInstructions(): Promise<Versioned<string>> {
-    const r = await this.versioned<{ text: string }>('GET', '/api/v0/settings/instructions');
-    return { ...r, value: r.value.text ?? '' };
+  // GET /api/v0/keys/<id>/signins: its cockpit sign-ins not ended, never a token.
+  async listKeySignIns(id: string): Promise<KeySignIn[]> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}/signins`, { headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
+    return ((await res.json()) as { signins?: KeySignIn[] }).signins ?? [];
   }
 
-  // GET and PUT /api/v0/settings/compaction: the compaction points and the
-  // history budget. A PUT sends every field as read with the one changed: a
-  // field left out goes back to its default.
-  async getCompaction(): Promise<Versioned<Compaction>> {
-    return this.versioned<Compaction>('GET', '/api/v0/settings/compaction');
+  // DELETE /api/v0/keys/<id>/signins/<signin>: 204. That browser is signed out;
+  // the key and all it made go on.
+  async endKeySignIn(id: string, signIn: string): Promise<void> {
+    const res = await this.request(`${this.baseUrl}/api/v0/keys/${encodeURIComponent(id)}/signins/${encodeURIComponent(signIn)}`, { method: 'DELETE', headers: this.headers() });
+    if (!res.ok) throw statusError(await apiError(res), res.status);
   }
 
-  async putCompaction(c: Compaction, etag: string): Promise<Versioned<Compaction>> {
-    return this.versioned<Compaction>('PUT', '/api/v0/settings/compaction', etag, c);
+  // GET /api/v0/costs?by=…&from=…: every page of rows, all summed at the first
+  // page's store and seq. A 409 says the store changed: read once more.
+  async listCosts(by: 'acting_key' | 'starting_key' | 'agent', from: string): Promise<CostRow[]> {
+    for (let attempt = 0; ; attempt++) {
+      const out: CostRow[] = [];
+      let q = new URLSearchParams({ by, from, limit: '1000' });
+      for (;;) {
+        const res = await this.request(`${this.baseUrl}/api/v0/costs?${q}`, { headers: this.headers() });
+        if (res.status === 409 && attempt === 0) break;
+        if (!res.ok) throw statusError(await apiError(res), res.status);
+        const d = (await res.json()) as { store: string; seq: number; costs?: CostRow[]; next_before?: number | null };
+        out.push(...(d.costs ?? []));
+        if (d.next_before === null || d.next_before === undefined) return out;
+        q = new URLSearchParams({ by, from, limit: '1000', before: String(d.next_before), store: d.store, after: String(d.seq) });
+      }
+    }
   }
 
-  async putInstructions(text: string, etag: string): Promise<Versioned<string>> {
-    const r = await this.versioned<{ text: string }>('PUT', '/api/v0/settings/instructions', etag, { text });
-    return { ...r, value: r.value.text ?? text };
+  // GET /api/v0/settings: the one settings route left. It changes nothing.
+  async getSettings(): Promise<{ created?: string }> {
+    const res = await this.request(`${this.baseUrl}/api/v0/settings`, { headers: this.headers() });
+    if (!res.ok) throw new Error(await apiError(res));
+    return res.json();
   }
-
 
   // PATCH /api/v0/sessions/<id>: a new name for the session. It answers with
   // the session.renamed it stored; the list names the session by it.
@@ -778,17 +796,10 @@ export class LiveDataSource implements DataSource {
     await this.send('PATCH', `/api/v0/sessions/${encodeURIComponent(sessionId)}`, { title });
   }
 
-  // PATCH /api/v0/sessions/<id> archived: true|false. 'running' when an older
-  // service has no finished turn of the session yet (409), so there is no
-  // record to carry the flag. Any other refusal rejects with the API's words.
-  async archiveSession(sessionId: string, archived: boolean): Promise<'ok' | 'running'> {
-    try {
-      await this.send('PATCH', `/api/v0/sessions/${encodeURIComponent(sessionId)}`, { archived });
-      return 'ok';
-    } catch (err) {
-      if ((err as { status?: number }).status === 409) return 'running';
-      throw err;
-    }
+  // PATCH /api/v0/sessions/<id> archived: true|false. A refusal rejects with
+  // the API's words.
+  async archiveSession(sessionId: string, archived: boolean): Promise<void> {
+    await this.send('PATCH', `/api/v0/sessions/${encodeURIComponent(sessionId)}`, { archived });
   }
 
   // GET /api/v0/sessions/<id>/events?kind=session.archived,files.removed:
@@ -816,7 +827,7 @@ export class LiveDataSource implements DataSource {
           params.set('store', cursor.store);
           params.set('after', String(cursor.after));
         }
-        const res = await fetch(`${path}?${params}`, { headers: this.headers(), signal });
+        const res = await this.request(`${path}?${params}`, { headers: this.headers(), signal });
         if (res.status === 409) break;
         if (!res.ok) throw new Error(await apiError(res));
         const data = await res.json();
@@ -838,28 +849,36 @@ export class LiveDataSource implements DataSource {
     return (await this.eventsOfKinds(sessionId, COMMAND_KINDS)).map(shellRun).filter((r): r is ShellRun => !!r);
   }
 
-  // Every event of the session of these kinds, oldest first.
-  private async eventsOfKinds(sessionId: string, kinds: readonly string[]): Promise<CockpitEvent[]> {
+  // GET /api/v0/sessions/<id>/events?kind=context.added
+  async getNotes(sessionId: string, range?: { store?: string; from?: number; before?: number }): Promise<CockpitEvent[]> {
+    return this.eventsOfKinds(sessionId, ['context.added'], range);
+  }
+
+  // Every event of the session of these kinds, oldest first; with a range, only
+  // those from its seq on, and no page after the one that reaches before.
+  private async eventsOfKinds(sessionId: string, kinds: readonly string[], range: { store?: string; from?: number; before?: number } = {}): Promise<CockpitEvent[]> {
+    const { store, from, before } = range;
     const out: CockpitEvent[] = [];
-    let cursor: { store: string; after: number } | null = null;
+    let cursor: { store: string; after: number } | null = store && from ? { store, after: from - 1 } : null;
     for (;;) {
       const params = new URLSearchParams({ kind: kinds.join(','), limit: '1000' });
       if (cursor) {
         params.set('store', cursor.store);
         params.set('after', String(cursor.after));
       }
-      const res = await fetch(`${this.baseUrl}/api/v0/sessions/${encodeURIComponent(sessionId)}/events?${params}`, {
+      const res = await this.request(`${this.baseUrl}/api/v0/sessions/${encodeURIComponent(sessionId)}/events?${params}`, {
         headers: this.headers(),
       });
       if (!res.ok) throw new Error(await apiError(res));
       const data = await res.json();
       out.push(...((data.events || []) as CockpitEvent[]));
-      if (data.next_after === null || data.next_after === undefined) return out;
+      if (data.next_after === null || data.next_after === undefined || (before !== undefined && data.next_after >= before)) return out;
       cursor = { store: data.store, after: data.next_after };
     }
   }
 
-  // POST /api/v0/workspaces: the folder (or folder_ref) and the mode. Returns
+  // POST /api/v0/workspaces: the folder (or folder_ref), as it is: mode direct,
+  // the only one the service makes. Returns
   // the workspace's id, once it exists.
   //
   // A typed path is checked by its machine's runner first. The service then
@@ -870,14 +889,11 @@ export class LiveDataSource implements DataSource {
   // answers 201 at once, as before.
   async createWorkspace(req: SessionSetup): Promise<string> {
     const wsBody: Record<string, unknown> = {};
-    if (req.folders && req.folders.length > 1) wsBody.folders = req.folders;
-    else if (req.folder_ref) wsBody.folder_ref = req.folder_ref;
+    if (req.folder_ref) wsBody.folder_ref = req.folder_ref;
     else if (req.folder) wsBody.folder = req.folder;
     if (req.machine) wsBody.machine = req.machine;
-    // The mode is sent explicitly, so the record carries the person's choice:
-    // direct, copy or sandbox (the older sandbox true/false is not sent).
-    wsBody.mode = req.mode ?? 'copy';
-    const typed = 'folder' in wsBody || 'folders' in wsBody;
+    wsBody.mode = 'direct';
+    const typed = 'folder' in wsBody;
     const key = req.idempotency_key || (typed ? newKey() : undefined);
     if (key) wsBody.idempotency_key = key;
     const ws = await this.postChecked<{ workspace?: string }>('/api/v0/workspaces', wsBody, req.onChecking);
@@ -904,7 +920,7 @@ export class LiveDataSource implements DataSource {
     let told = false;
     let action: CheckAction | undefined;
     for (;;) {
-      const res = await fetch(`${this.baseUrl}${path}`, {
+      const res = await this.request(`${this.baseUrl}${path}`, {
         method: 'POST',
         headers: { ...this.headers(), 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -935,7 +951,7 @@ export class LiveDataSource implements DataSource {
       if (Date.now() + this.folderCheckPollMs > deadline)
         throw new Error('the machine did not check the folder in time; send it again');
       await new Promise((r) => setTimeout(r, this.folderCheckPollMs));
-      const r = await fetch(`${this.baseUrl}/api/v0/machine-actions/${encodeURIComponent(a.id)}`, { headers: this.headers() });
+      const r = await this.request(`${this.baseUrl}/api/v0/machine-actions/${encodeURIComponent(a.id)}`, { headers: this.headers() });
       if (!r.ok) throw new Error(await apiError(r));
       cur = (await r.json()) as CheckAction;
     }
@@ -962,8 +978,8 @@ export class LiveDataSource implements DataSource {
     return this.post('/api/v0/turns', tBody);
   }
 
-  // A new session on a service that picks its workspace from the agent's
-  // mode (data/sessionStart.ts): POST /api/v0/sessions with the agent and the
+  // A new session of a Direct agent, in the folder itself
+  // (data/sessionStart.ts): POST /api/v0/sessions with the agent and the
   // folder, no workspace, then its first turn. A typed folder is checked by
   // its machine there (202 until done), so it always carries a key. One
   // idempotency_key covers the session and the turn, so a retry reuses them.
@@ -977,11 +993,6 @@ export class LiveDataSource implements DataSource {
     if (req.model) tBody.model = req.model;
     if (key) tBody.idempotency_key = key;
     return this.post('/api/v0/turns', tBody);
-  }
-
-  // Whether POST /api/v0/sessions picks the workspace (data/sessionStart.ts).
-  async opensOwnWorkspace(): Promise<boolean> {
-    return opensOwnWorkspace((await this.describe()).openapi);
   }
 
   // POST /api/v0/turns with session: the next turn of a session, in its own
@@ -1003,7 +1014,7 @@ export class LiveDataSource implements DataSource {
 
   // GET /api/v0/sessions/{id}/messages/{message}: where a message stands.
   async getMessage(session: string, message: string): Promise<MessageState | null> {
-    const res = await fetch(`${this.baseUrl}${STEER_API.messagePath(session, message)}`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}${STEER_API.messagePath(session, message)}`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return messageOf(await res.json());
   }
@@ -1012,7 +1023,7 @@ export class LiveDataSource implements DataSource {
   // queued one at once), or is stopping it already; 409 when the turn has
   // ended.
   async stopTurn(turnId: string): Promise<'stopping' | 'not-running'> {
-    const res = await fetch(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/stop`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/stop`, {
       method: 'POST',
       headers: this.headers(),
     });
@@ -1021,33 +1032,10 @@ export class LiveDataSource implements DataSource {
     return 'stopping';
   }
 
-  // GET /api/v0/turns/<id>/diff: the turn's summary (counts, cost, apply).
-  async getTurnDiff(sessionId: string, turnId: string): Promise<TurnDiff> {
-    const res = await fetch(
-      `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/diff?session=${encodeURIComponent(sessionId)}`,
-      { headers: this.headers() }
-    );
-    if (!res.ok) throw new Error(await apiError(res));
-    return res.json();
-  }
-
-  // GET /api/v0/turns/<id>/changes: a page of the turn's changed files. before
-  // is the previous page's next_before; absent for the newest page.
-  async getTurnChanges(sessionId: string, turnId: string, before?: number): Promise<TurnChangesPage> {
-    const q = new URLSearchParams({ session: sessionId });
-    if (before != null) q.set('before', String(before));
-    const res = await fetch(
-      `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/changes?${q.toString()}`,
-      { headers: this.headers() }
-    );
-    if (!res.ok) throw new Error(await apiError(res));
-    return res.json();
-  }
-
   // GET /api/v0/turns/<id>/context: the turn's context size, cache split and
   // what its largest prompt was made of. Read from the record, nothing stored.
   async getTurnContext(sessionId: string, turnId: string): Promise<TurnContext> {
-    const res = await fetch(
+    const res = await this.request(
       `${this.baseUrl}/api/v0/turns/${encodeURIComponent(turnId)}/context?session=${encodeURIComponent(sessionId)}`,
       { headers: this.headers() }
     );
@@ -1062,7 +1050,7 @@ export class LiveDataSource implements DataSource {
     const q = new URLSearchParams();
     if (before != null) q.set('before', String(before));
     const qs = q.toString();
-    const res = await fetch(
+    const res = await this.request(
       `${this.baseUrl}/api/v0/sessions/${encodeURIComponent(sessionId)}/context${qs ? `?${qs}` : ''}`,
       { headers: this.headers() }
     );
@@ -1070,136 +1058,9 @@ export class LiveDataSource implements DataSource {
     return res.json();
   }
 
-  // GET /api/v0/workspaces/<id>: the workspace's record, its folders.
-  async getWorkspace(workspace: string): Promise<WorkspaceInfo> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}`, { headers: this.headers() });
-    if (!res.ok) throw new Error(await apiError(res));
-    return res.json();
-  }
-
-  // GET /api/v0/workspaces: every workspace, newest first. null on a service
-  // without the route (404).
-  async listWorkspaces(): Promise<WorkspaceRow[] | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces`, { headers: this.headers() });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(await apiError(res));
-    const body = await res.json();
-    return Array.isArray(body?.workspaces) ? body.workspaces : [];
-  }
-
-  // POST /api/v0/workspaces/<id>/close: removes the workspace's copy. 202
-  // queued with the event to follow (workspace.closed says it ran); 200 closed
-  // with already. A 409 (another apply, discard, update or close in flight)
-  // and every other refusal reject with the API's words.
-  async closeWorkspace(workspace: string): Promise<CloseState> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/close`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
-    if (res.ok) return res.json().catch(() => ({}));
-    throw new Error(await apiError(res));
-  }
-
-  // GET /api/v0/workspaces/<id>/changes: the apply preview, on the session's
-  // workspace. The runner answers within 30 s. A machine that is offline or
-  // does not answer is said plainly; other refusals are in the API's words.
-  // 409 while the workspace's turn job has not ended (the turn is not ready).
-  async getWorkspaceChanges(workspace: string, fresh?: boolean): Promise<ApplyPreview> {
-    const path = `${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/changes`;
-    const q = new URLSearchParams({ limit: '1000' });
-    if (fresh) q.set('fresh', 'true');
-    const res = await fetch(`${path}?${q.toString()}`, { headers: this.headers() });
-    if (!res.ok) {
-      if (res.status === 503) throw new Error('The machine with this folder is offline.');
-      if (res.status === 504) throw new Error('The machine with this folder did not answer in 30 seconds.');
-      // A 409 keeps its status: the turn may not have ended yet (turnNotReady).
-      throw statusError(await apiError(res), res.status);
-    }
-    const preview: ApplyPreview = await res.json();
-    // Page the rest of the stored preview's files, pinned to its event so every
-    // page is of the same snapshot, until next_before is null. Without this the
-    // files after the first page -- which the record kept -- never reach the
-    // panel. A page that fails leaves what was read; the panel's "more not
-    // listed" line still names the remainder.
-    const files = [...(preview.files || [])];
-    let before = preview.next_before;
-    // A later page can report the preview stale (the session changed since it
-    // was taken, runner offline) even when the first did not: carry that status
-    // out, so the panel still shows the out-of-date warning.
-    let stale = preview.stale;
-    let why = preview.why;
-    while (before !== null && before !== undefined && preview.event) {
-      const pq = new URLSearchParams({ limit: '1000', event: preview.event, before: String(before) });
-      const pr = await fetch(`${path}?${pq.toString()}`, { headers: this.headers() });
-      if (!pr.ok) break;
-      const page: ApplyPreview = await pr.json();
-      files.push(...(page.files || []));
-      if (page.stale) {
-        stale = true;
-        why = page.why ?? why;
-      }
-      before = page.next_before;
-    }
-    return { ...preview, files, next_before: null, stale, why };
-  }
-
-  // POST /api/v0/workspaces/<id>/apply: writes the workspace's unapplied
-  // changes to the person's folder, up to `turn` when given. 202 queued with
-  // the event to follow on the outcome route, which says applied, refused (each
-  // file and why) or failed. Any other status is an error in the API's words;
-  // 409 while the workspace's turn job has not ended (the turn is not ready).
-  async applyWorkspace(workspace: string, turn?: string): Promise<ApplyState> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/apply`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify(turn ? { turn } : {}),
-    });
-    if (res.ok) return res.json();
-    // A 409 keeps its status: the turn may not have ended yet (turnNotReady).
-    throw statusError(await apiError(res), res.status);
-  }
-
-  // GET /api/v0/workspaces/<id>/outcome?event=<id>: how one action stands,
-  // the action whose 202 named the event. Waiting reads queued or running.
-  async getWorkspaceOutcome(workspace: string, event: string): Promise<WorkspaceOutcome> {
-    const q = new URLSearchParams({ event });
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/outcome?${q}`, { headers: this.headers() });
-    if (!res.ok) throw new Error(await apiError(res));
-    return readOutcome(await res.json());
-  }
-
-  // POST /api/v0/workspaces/<id>/discard: drops the workspace's unapplied
-  // changes. 202 queued with the event to follow; the outcome names the turns
-  // whose file changes went (dropped_turns). 409 when another action is in
-  // flight. The conversation stays.
-  async discardWorkspace(workspace: string): Promise<DiscardState> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/discard`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
-    if (res.ok) return res.json().catch(() => ({}));
-    throw new Error(await apiError(res));
-  }
-
-  // POST /api/v0/workspaces/<id>/update: merges the person's folder as it is
-  // now into the copy. 202 queued with the event to follow; the outcome says
-  // updated, conflict (the files changed on both sides; nothing changed),
-  // merged, or failed. 409 when another action is in flight.
-  // mode merge leaves both sides in conflicting files for the agent (merged).
-  async updateWorkspace(workspace: string, mode?: 'merge'): Promise<UpdateState> {
-    const res = await fetch(`${this.baseUrl}/api/v0/workspaces/${encodeURIComponent(workspace)}/update`, {
-      method: 'POST',
-      ...(mode
-        ? { headers: { ...this.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) }
-        : { headers: this.headers() }),
-    });
-    if (res.ok) return res.json().catch(() => ({}));
-    throw new Error(await apiError(res));
-  }
-
   // GET /api/v0/folders: the folders the runners own, by reference.
   async listFolders(): Promise<FolderInfo[]> {
-    const res = await fetch(`${this.baseUrl}/api/v0/folders`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/folders`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
     return Array.isArray(body?.folders) ? body.folders : [];
@@ -1207,7 +1068,13 @@ export class LiveDataSource implements DataSource {
 
   // Browse and New folder (data/folderBrowse.ts holds the routes).
   private browseHttp(): BrowseHttp {
-    return { baseUrl: this.baseUrl, headers: this.headers(), pollMs: this.folderCheckPollMs, timeoutMs: this.folderCheckTimeoutMs };
+    return {
+      baseUrl: this.baseUrl,
+      headers: this.headers(),
+      pollMs: this.folderCheckPollMs,
+      timeoutMs: this.folderCheckTimeoutMs,
+      fetch: (input, init) => this.request(String(input), init),
+    };
   }
 
   async browseFolder(req: { machine?: string; path?: string }): Promise<FolderListing> {
@@ -1218,53 +1085,39 @@ export class LiveDataSource implements DataSource {
     return makeFolder(this.browseHttp(), req);
   }
 
-  // GET /api/v0/runners: the machines control knows, one runner each. null
-  // on a service that has no such route (404).
-  async listRunners(): Promise<RunnerInfo[] | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
-    if (res.status === 404) return null;
+  // GET /api/v0/runners: the machines control knows, one runner each.
+  async listRunners(): Promise<RunnerInfo[]> {
+    const res = await this.request(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
     return Array.isArray(body?.runners) ? body.runners : [];
   }
 
-  // GET /api/v0/runners whole: the runners and the machines waiting for
-  // approval. null on a service that has no such route (404).
-  async readRunners(): Promise<RunnersRead | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
-    if (res.status === 404) return null;
+  // GET /api/v0/runners whole: the runners, and control's record.
+  async readRunners(): Promise<RunnersRead> {
+    const res = await this.request(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
     return {
       runners: Array.isArray(body?.runners) ? body.runners : [],
-      pending: Array.isArray(body?.pending) ? body.pending : [],
-      ...(body && 'record' in body ? { record: body.record ?? null } : {}),
+      record: body?.record ?? null,
     };
   }
 
-  // POST /api/v0/runners/pending/{id}/approve, with the code the machine shows.
-  async approveMachine(id: string, code: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners/pending/${encodeURIComponent(id)}/approve`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
+  get address(): string {
+    return this.baseUrl;
   }
 
-  // POST /api/v0/runners/pending/{id}/refuse
-  async refuseMachine(id: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners/pending/${encodeURIComponent(id)}/refuse`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
+  // POST /api/v0/runners/codes. The code lets a machine in: it is in the answer's body
+  // only, and nothing here keeps it.
+  async makeJoinCode(machine?: string): Promise<string> {
+    return (await this.send<{ code: string }>('POST', '/api/v0/runners/codes', machine ? { machine } : {})).code;
   }
 
   // POST /api/v0/runners/{id}/remove: an offline runner leaves the list, and
   // its token works no more.
   async removeRunner(id: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/runners/${encodeURIComponent(id)}/remove`, {
+    const res = await this.request(`${this.baseUrl}/api/v0/runners/${encodeURIComponent(id)}/remove`, {
       method: 'POST',
       headers: this.headers(),
     });
@@ -1278,103 +1131,18 @@ export class LiveDataSource implements DataSource {
     return this.send<RunnerInfo>('PUT', `/api/v0/runners/${encodeURIComponent(id)}/turns-at-once`, { turns_at_once: n });
   }
 
-  // GET /api/v0/approvals: the commands waiting for a person.
-  async listApprovals(): Promise<HeldApproval[] | null> {
-    const res = await fetch(`${this.baseUrl}/api/v0/approvals`, { headers: this.headers() });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(await apiError(res));
-    const data = await res.json();
-    return Array.isArray(data.approvals) ? (data.approvals as HeldApproval[]) : [];
-  }
-
-  // POST /api/v0/approvals/{id}: once, always or refuse. 409 or 404 means
-  // another answer already took it.
-  async decideApproval(id: string, decision: ApprovalDecision): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/api/v0/approvals/${encodeURIComponent(id)}`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision }),
-    });
-    if (res.status === 409 || res.status === 404) throw new Error(ApprovalGone);
-    if (!res.ok) throw new Error(await apiError(res));
-  }
-
-  // GET /api/v0/openapi.json, read once for every question asked of it, with
-  // the build it was read under: undefined when the version could not be read.
-  private described?: Promise<{ build?: string; openapi: unknown }>;
-  private describe(known?: string): Promise<{ build?: string; openapi: unknown }> {
-    if (!this.described) {
-      const read = (async () => {
-        const build = known ?? (await this.build().catch(() => undefined));
-        const res = await fetch(`${this.baseUrl}/api/v0/openapi.json`, { headers: this.headers() });
-        if (!res.ok) throw Object.assign(new Error(await apiError(res)), { status: res.status });
-        return { build, openapi: (await res.json()) as unknown };
-      })();
-      this.described = read;
-      // A failed read is tried again next time.
-      read.catch(() => {
-        if (this.described === read) this.described = undefined;
-      });
-    }
-    return this.described;
-  }
-
-  // Which build answers now, as one string to compare.
-  private async build(): Promise<string> {
-    return JSON.stringify(await this.getVersion());
-  }
-
-  // Whether the service steers (data/steer.ts).
-  async steers(): Promise<boolean> {
-    return takesSteer((await this.describe()).openapi);
-  }
-
-  // Whether POST /api/v0/sessions takes the session's agent (data/sessionAgent.ts).
-  async takesSessionAgent(): Promise<boolean> {
-    return takesSessionAgent((await this.describe()).openapi);
-  }
-
-  // Whether the stream says every change of the turn list, the ons and the runners
-  // (data/listEvents.ts). The service may have been replaced by another build
-  // since its description was read: one not read under the build that answers
-  // now is dropped and read again.
-  async tellsLists(): Promise<Told> {
-    const openapi = await this.describeNow(await this.build());
-    return { lists: tellsLists(openapi), machines: tellsMachines(openapi) };
-  }
-
-  // Whether an archive removes files (data/lifecycle.ts), checked against the
-  // build that answers now as tellsLists is. A service with no description is
-  // an older one: it only hides the session.
-  async archiveRemoves(): Promise<boolean> {
-    try {
-      return archiveRemoves(await this.describeNow(await this.build().catch(() => undefined)));
-    } catch (err) {
-      if ((err as { status?: number }).status === 404) return false;
-      throw err;
-    }
-  }
-
-  // The description of the build given, the one that answers now.
-  private async describeNow(build: string | undefined): Promise<unknown> {
-    const held = this.described;
-    const was = await held?.catch(() => undefined);
-    if (held && this.described === held && was?.build !== build) this.described = undefined;
-    return (await this.describe(build)).openapi;
-  }
-
   async getVersion(): Promise<VersionInfo> {
-    const res = await fetch(`${this.baseUrl}/api/v0/version`, { headers: this.headers() });
+    const res = await this.request(`${this.baseUrl}/api/v0/version`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     return res.json();
   }
 
   private async post(path: string, body: unknown): Promise<Started> {
-    return withTurnState(await this.send<Started>('POST', path, body));
+    return this.send<Started>('POST', path, body);
   }
 
   private async send<T>(method: string, path: string, body: unknown): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
+    const res = await this.request(`${this.baseUrl}${path}`, {
       method,
       headers: { ...this.headers(), 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -1396,6 +1164,10 @@ export class LiveDataSource implements DataSource {
   ): () => void {
     const controller = new AbortController();
     const signal = controller.signal;
+    const stopOnAuth = () => controller.abort();
+    if (this.auth.stopped) controller.abort();
+    else this.auth.signal.addEventListener('abort', stopOnAuth);
+    const cleanupAuth = () => this.auth.signal.removeEventListener('abort', stopOnAuth);
 
     const wait = (ms: number) =>
       new Promise<void>((resolve) => {
@@ -1410,81 +1182,91 @@ export class LiveDataSource implements DataSource {
       });
 
     const run = async () => {
-      let cursor: { store: string; after: number } | null = null;
-      let delay = this.retryBaseMs;
-      let resets = 0;
-      while (!signal.aborted) {
-        try {
-          if (!cursor) {
-            // One snapshot gives both the list the screen shows and the cursor.
-            const snap = await this.readList();
-            if (signal.aborted) return;
-            cursor = { store: snap.store, after: snap.seq };
-            onSnapshot?.(snap.sessions, { store: snap.store, seq: snap.seq });
-          }
-          const params = new URLSearchParams({ store: cursor.store, after: String(cursor.after) });
-          // Each connection has its own abort, so a silent one is closed and
-          // opened again without ending the subscription.
-          const conn = new AbortController();
-          const stopConn = () => conn.abort();
-          signal.addEventListener('abort', stopConn);
-          let idle: ReturnType<typeof setTimeout> | null = null;
-          let silent = false;
-          const heard = () => {
-            if (idle) clearTimeout(idle);
-            idle = setTimeout(() => {
-              silent = true;
-              conn.abort();
-            }, this.idleMs);
-          };
-          // A proxy can stall before fetch returns headers. Give the body
-          // a fresh idle interval once the headers arrive.
-          heard();
+      try {
+        let cursor: { store: string; after: number } | null = null;
+        let delay = this.retryBaseMs;
+        let resets = 0;
+        while (!signal.aborted) {
           try {
-            const res = await fetch(`${this.baseUrl}/api/v0/events?${params}`, {
-              headers: this.headers('text/event-stream'),
-              signal: conn.signal,
-            });
-            if (res.status === 409) {
-              cursor = null; // the next snapshot is handed over with onSnapshot
-              // Start over at once; a second 409 in a row waits like a failure.
-              resets++;
-              if (resets === 1) continue;
-              throw new Error('store changed again');
+            if (!cursor) {
+              // One snapshot gives both the list the screen shows and the cursor.
+              const snap = await this.readList();
+              if (signal.aborted) return;
+              cursor = { store: snap.store, after: snap.seq };
+              onSnapshot?.(snap.sessions, { store: snap.store, seq: snap.seq });
             }
-            if (!res.ok || !res.body) throw new Error(`Event stream failed: ${res.status}`);
+            const params = new URLSearchParams({ store: cursor.store, after: String(cursor.after) });
+            // Each connection has its own abort, so a silent one is closed and
+            // opened again without ending the subscription.
+            const conn = new AbortController();
+            const stopConn = () => conn.abort();
+            signal.addEventListener('abort', stopConn);
+            let idle: ReturnType<typeof setTimeout> | null = null;
+            let silent = false;
+            const heard = () => {
+              if (idle) clearTimeout(idle);
+              idle = setTimeout(() => {
+                silent = true;
+                conn.abort();
+              }, this.idleMs);
+            };
+            // A proxy can stall before fetch returns headers. Give the body
+            // a fresh idle interval once the headers arrive.
             heard();
-            onState?.(true);
-            const c: { store: string; after: number } = cursor;
-            await readStream(
-              res.body,
-              (e) => {
-                if (typeof e.seq === 'number') c.after = e.seq;
-                delay = this.retryBaseMs;
-                resets = 0;
-                onEvent(e);
-              },
-              heard,
-              conn.signal
-            );
-          } finally {
-            if (idle) clearTimeout(idle);
-            signal.removeEventListener('abort', stopConn);
+            try {
+              const res = await this.request(`${this.baseUrl}/api/v0/events?${params}`, {
+                headers: this.headers('text/event-stream'),
+                signal: conn.signal,
+              }, true);
+              // A 401 is terminal: request() has already marked the session
+              // unauthorized, so end the loop without reporting a reconnect.
+              if (res.status === 401) return;
+              if (res.status === 409) {
+                cursor = null; // the next snapshot is handed over with onSnapshot
+                // Start over at once; a second 409 in a row waits like a failure.
+                resets++;
+                if (resets === 1) continue;
+                throw new Error('store changed again');
+              }
+              if (!res.ok || !res.body) throw new Error(`Event stream failed: ${res.status}`);
+              heard();
+              onState?.(true);
+              const c: { store: string; after: number } = cursor;
+              await readStream(
+                res.body,
+                (e) => {
+                  if (typeof e.seq === 'number') c.after = e.seq;
+                  delay = this.retryBaseMs;
+                  resets = 0;
+                  onEvent(e);
+                },
+                heard,
+                conn.signal
+              );
+            } finally {
+              if (idle) clearTimeout(idle);
+              signal.removeEventListener('abort', stopConn);
+            }
+            if (silent) throw new Error(`no data for ${this.idleMs} ms`);
+          } catch (err) {
+            if (signal.aborted || this.auth.stopped || isUnauthorized(err)) return;
+            console.warn('Event stream interrupted, reconnecting:', err);
           }
-          if (silent) throw new Error(`no data for ${this.idleMs} ms`);
-        } catch (err) {
-          if (signal.aborted) return;
-          console.warn('Event stream interrupted, reconnecting:', err);
+          if (signal.aborted || this.auth.stopped) return;
+          onState?.(false);
+          await wait(delay);
+          delay = Math.min(delay * 2, this.retryMaxMs);
         }
-        if (signal.aborted) return;
-        onState?.(false);
-        await wait(delay);
-        delay = Math.min(delay * 2, this.retryMaxMs);
+      } finally {
+        cleanupAuth();
       }
     };
 
     run();
-    return () => controller.abort();
+    return () => {
+      cleanupAuth();
+      controller.abort();
+    };
   }
 }
 
@@ -1505,18 +1287,6 @@ function secretPath(name: string): string {
 // A version as If-Match takes it: in double quotes, once.
 function quoted(v: string): string {
   return v.startsWith('"') || v.startsWith('W/') ? v : `"${v}"`;
-}
-
-async function apiError(res: Response): Promise<string> {
-  const text = await res.text().catch(() => '');
-  try {
-    const body = JSON.parse(text);
-    const msg = body?.error ?? body?.message;
-    if (typeof msg === 'string' && msg) return msg;
-  } catch {
-    // Not JSON: use the text.
-  }
-  return text.trim() || `agentbus answered ${res.status}`;
 }
 
 // Reads a text/event-stream body and calls onEvent for each `data:` message.

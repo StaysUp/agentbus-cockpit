@@ -1,26 +1,28 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderInfo, isAgentBusCopy, lastMachine, RECENT_KEEP, recentFolders, shortPaths } from '../data/folders';
-import { agentMode } from '../data/agentMode';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { FolderInfo, folderName, foldersToOffer, RECENT_KEEP } from '../data/folders';
+import { machineName, machinesFor, whyNoneRuns, whyOnNone } from '../data/machines';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
-import { agentLine } from './AgentsDialog';
-import { Button, FieldLabel, Select } from './Controls';
-import { Dialog, DialogActions } from './Dialog';
+import { useMachinesChange } from '../data/useMachinesChange';
+import { NoMachines } from './AddMachineDialog';
+import { agentLine, agentTip } from './AgentsDialog';
+import { Button, Combo, ComboChoice, FieldLabel, Select } from './Controls';
+import { Dialog, DialogActions, DialogBody } from './Dialog';
 import { FolderListing } from '../data/folderBrowse';
 import { FolderBrowser } from './FolderBrowser';
-import { CloseIcon, PlusIcon } from './Icons';
-import { Notice, WithCode } from './Notice';
-import { LOADING, PRODUCT, SESSION } from '../words';
+import { Loading, Notice, WithCode } from './Notice';
+import { Said } from './Said';
+import { LOADING, SESSION } from '../words';
 
 interface NewSessionDialogProps {
-  // The folders sessions were started in, from the record, newest first:
-  // only the given machine's, or all with none. null: the record cannot say
-  // (machines are listed, but no session's machine is known), and the
-  // folders started from this browser are offered instead.
-  recentFolders?: (machine?: string) => string[] | null;
   // The saved agents (GET /api/v0/agents).
   loadAgents: () => Promise<SavedAgent[]>;
   // The harnesses, to say which agents cannot start here. Optional.
   loadHarnesses?: () => Promise<Harness[]>;
+  // Both as they were last read: the dialog opens with them and reads them again
+  // behind it. With no agents read yet it says Loading… first. Null: the harnesses
+  // could not be read.
+  savedAgents?: SavedAgent[];
+  harnessList?: Harness[] | null;
   // Sets the session up (agent, folder, name) and opens its empty
   // conversation, where the first message is sent like every other. Rejects
   // with the API's message when the folder or agent is refused.
@@ -29,18 +31,26 @@ interface NewSessionDialogProps {
   initialAgent?: string;
   // Opens the agents dialog, to add one.
   onAddAgent?: () => void;
-  // The folders the service lists (GET /api/v0/folders), by reference, each
-  // with its machine.
-  folders?: FolderInfo[];
-  // The path of each listed folder, by reference. The list carries only the
-  // last part of a path; the workspaces (and sessions) know the whole, so two
-  // folders called the same can be told apart, and AgentBus's own copies left
-  // out. A folder with no known path shows by its name.
+  // Opens Add machine. Given only while there is no machine.
+  onAddMachine?: () => void;
+  // The folders the runners report (GET /api/v0/folders), by reference, each
+  // with its machine: its name is the last part of a path that stays there.
+  // null: not read yet.
+  folders?: FolderInfo[] | null;
+  // The folders are being read again: a machine with none listed may have some
+  // a moment later.
+  foldersReading?: boolean;
+  // The whole path of a folder, by reference, where a session names it.
   folderPaths?: ReadonlyMap<string, string>;
-  // The machines, one runner each (GET /api/v0/runners). A session runs on
-  // the machine picked, in a folder on it. Empty or absent: a service that
-  // names no machine, where the folder is a path on the one AgentBus runs on.
-  machines?: RunnerInfo[];
+  // The machines, one runner each (GET /api/v0/runners). One the agent cannot run
+  // on is not offered. Empty or absent: none is known,
+  // and the folder is a path on the one AgentBus runs on.
+  // null: not read yet.
+  machines?: RunnerInfo[] | null;
+  // Why the machines, not read yet, could not be: the API's words. Whose a
+  // folder is is then not known, so none is offered.
+  machinesError?: string | null;
+  onRetryMachines?: () => void;
   // Browse: the machine's runner lists a folder's child folders (no path:
   // its home). Absent: no Browse button.
   browseFolder?: (machine: string | undefined, path?: string) => Promise<FolderListing>;
@@ -49,21 +59,28 @@ interface NewSessionDialogProps {
   makeFolder?: (machine: string | undefined, path: string, name: string) => Promise<string>;
 }
 
+// The agent a new session starts on: the one asked for, else the first that can
+// start here. With no harness list, every harness can.
+const canStart = (a: SavedAgent, hs?: Harness[] | null) => !hs || hs.some((h) => h.name === a.harness && h.found);
+const usualAgent = (list: SavedAgent[], hs: Harness[] | null | undefined, asked: string) =>
+  list.some((a) => a.id === asked && canStart(a, hs)) ? asked : (list.find((a) => canStart(a, hs))?.id ?? '');
+
+// A path as the service takes one; any other text is a name.
+const isPath = (text: string) => /^\s*(\/|~\s*$|~\/)/.test(text);
+
 // A refused typed folder, in plain words. The service's own text is written
 // for programs (it names fields and endpoints), so the dialog says what the
-// person can do instead. Any other refusal shows the service's words.
-// paths are the folders as typed. The service gives one text for a relative
-// path and for one over 4096 bytes, so only a typed path that is relative
-// gets the plain words; the long one keeps the service's, which name the limit.
-export function folderRefusal(message: string, paths: string[]): string | null {
+// person can do instead. Any other refusal shows the service's words, such as
+// for a path over 4096 bytes.
+export function folderRefusal(message: string): string | null {
+  // A machine that does not run: the service says what to run on it.
+  if (/`agentbus runner/.test(message)) return null;
   if (/is a file, not a directory/i.test(message)) return 'That is a file, not a folder.';
-  const relative = paths.some((p) => !(p.startsWith('/') || p === '~' || p.startsWith('~/')));
-  if (relative && /must be an absolute path/i.test(message)) return 'That is not a full path. Type one that starts with `/` or `~/`.';
   if (/existing directory|no such file|does not exist/i.test(message)) return 'That folder does not exist.';
   if (/machine is offline|machine .* is offline|no machine is online/i.test(message))
     return 'That machine is offline. Run `agentbus runner` on it, or pick another machine.';
-  if (/has no folders of its own|folder_ref|connector is not connected|machines are online/i.test(message))
-    return 'This service cannot use that folder. Pick one of the folders listed under the field.';
+  if (/has no folders of its own|folder_ref|machines are online/i.test(message))
+    return 'This service cannot use that folder. Pick one the field lists.';
   return null;
 }
 
@@ -71,271 +88,200 @@ export function folderRefusal(message: string, paths: string[]): string | null {
 // a path typed for the machine picked.
 type Where = { ref: string; machine?: string } | { path: string };
 
-// One folder offered under the field: how it is sent (where), its last part,
-// and its whole path when that is known.
-interface FolderPick {
-  key: string;
-  where: Where;
-  name: string;
-  path?: string;
-  ref?: string;
-}
+// The folder field's first choice, and what an empty field means.
+const SCRATCH = 'A fresh scratch folder';
+const FOLDER_HELP = 'Pick one, or type a path.';
+const ANY_MACHINE = 'Any machine that can run it';
 
-// cleanPath is a typed path as the service cleans it: no repeated, trailing or
-// "." parts, and ".." taken back. Two paths that clean the same are one folder.
-export function cleanPath(p: string): string {
-  const t = p.trim();
-  const abs = t.startsWith('/');
-  const out: string[] = [];
-  for (const part of t.split('/')) {
-    if (part === '' || part === '.') continue;
-    if (part === '..' && out.length > 0 && out[out.length - 1] !== '..') out.pop();
-    else if (part !== '..' || !abs) out.push(part);
-  }
-  return (abs ? '/' : '') + out.join('/');
-}
-
-// A session works in at most this many folders (the service's limit).
-const MAX_FOLDERS = 8;
-
-// A new session is a saved agent and a folder, with an optional name and an
-// optional first message. The service isolates it: the session works on its own copy of the folder,
-// and nothing reaches the folder until a turn's changes are applied.
+// A new session is a saved agent. It works in a fresh scratch folder on any machine
+// that can run the agent, unless a folder or a machine is picked. A picked folder is
+// worked in itself, on its own machine. A name is optional.
 export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
-  recentFolders: fromRecord,
-  folderPaths,
   loadAgents,
   loadHarnesses,
+  savedAgents,
+  harnessList,
   onStart,
   onClose,
   initialAgent,
   onAddAgent,
-  folders: allFolders = [],
-  machines = [],
+  onAddMachine,
+  folders: folderList = [],
+  foldersReading,
+  folderPaths,
+  machines: machineList = [],
+  machinesError,
+  onRetryMachines,
   browseFolder,
   makeFolder,
 }) => {
-  const [agents, setAgents] = useState<SavedAgent[] | null>(null);
-  const [harnesses, setHarnesses] = useState<Harness[] | undefined>(undefined);
+  const noMachines = !machineList && !!machinesError;
+  const allFolders = (!noMachines && folderList) || [];
+  const usable = machineList ?? [];
+  // What is known as it opens. The harnesses only say which agents cannot start, so
+  // nothing waits for them: a machine just started may take seconds to report.
+  const [known] = useState(savedAgents ?? null);
+  const [agents, setAgents] = useState<SavedAgent[] | null>(known);
+  const [harnesses, setHarnesses] = useState<Harness[] | undefined>(harnessList || undefined);
   const [agentsError, setAgentsError] = useState<string | null>(null);
-  const [agent, setAgent] = useState(initialAgent ?? '');
-  // The machines a session can start on: each runner that reports its
-  // machine. A connector from before 0.5 takes no work.
-  const usable = machines.filter((m) => m.role !== 'connector' && !!m.machine);
+  // The one picked, while it is there and can start, else the first that can.
+  const [agentSet, setAgent] = useState(initialAgent ?? '');
+  const agent = agents ? usualAgent(agents, harnesses, agentSet) : agentSet;
+  const chosen = agents?.find((a) => a.id === agent);
   const byMachine = usable.length > 0;
-  // The machine: the one used last while it is online, else the first online
-  // one. Picked once, when the list first has one, unless the person chose.
-  const firstMachine = (list: RunnerInfo[]) => {
-    const on = list.filter((m) => m.online);
-    const last = lastMachine();
-    return (on.find((m) => m.machine === last) ?? on[0])?.machine ?? '';
+  // Only machines the agent can run on are offered. Where there is none, why.
+  const offered = machinesFor(chosen, usable);
+  const whyNone = whyOnNone(chosen, usable);
+  // Of those, why none runs now. With one online and no agent that can start, what the
+  // agents lack.
+  const notRunning = whyNoneRuns(offered);
+  const noAgentCan = agents && !chosen && usable.some((m) => m.online) ? [...new Set(agents.flatMap((a) => a.why ?? []))] : [];
+  // The machine the person picked. '' is any that can run the agent, which
+  // AgentBus picks as the first turn starts.
+  const [machineSet, setMachine] = useState('');
+  const asked = offered.some((m) => m.id === machineSet) ? machineSet : '';
+  // The folder picked or typed. null: a fresh scratch folder.
+  const [where, setPlace] = useState<Where | null>(null);
+  // The folder that was picked or typed and can no longer be used. The form says so:
+  // it would start in a scratch folder in its place.
+  const [lost, setLost] = useState<string | null>(null);
+  const setWhere = (w: Where | null) => {
+    setLost(null);
+    setPlace(w);
   };
-  const [machine, setMachine] = useState(() => firstMachine(usable));
-  const [machineTouched, setMachineTouched] = useState(false);
+  const letGo = () => {
+    if (!where) return;
+    setLost('path' in where ? where.path : (allFolders.find((f) => f.ref === where.ref)?.name ?? where.ref));
+    setPlace(null);
+  };
   useEffect(() => {
-    if (machineTouched || machine !== '') return;
-    const m = firstMachine(usable);
-    if (m) setMachine(m);
-    // usable is derived from machines each render.
-  }, [machines, machineTouched, machine]);
-  const picked = usable.find((m) => m.machine === machine);
-  // The listed folders and the recent paths of the machine picked; all of
-  // them on a service that names no machine. At most ten recent paths,
-  // newest first, from the record; from this browser only when the record
-  // cannot say.
-  // A folder its machine reports missing is never offered, nor a recent path
-  // that is one.
-  const onMachine = byMachine ? allFolders.filter((f) => f.machine === machine) : allFolders;
-  const folders = onMachine.filter((f) => !f.missing);
-  const recent = useMemo(
-    () => fromRecord?.(byMachine ? machine : undefined) ?? recentFolders(byMachine ? machine : undefined),
-    [fromRecord, byMachine, machine]
+    if (!byMachine || !machineSet || asked) return;
+    // The machine is let go, and a path typed for it.
+    setMachine('');
+    if (where && 'path' in where) letGo();
+  }, [byMachine, machineSet, asked]);
+  // The folders to pick, the one used last first: those of the machine picked, else
+  // of every one online that can run the agent; all of them where no machine is known.
+  const folders = foldersToOffer(
+    byMachine ? allFolders.filter((f) => (asked ? f.machine === asked : offered.some((m) => m.online && m.id === f.machine))) : allFolders
   );
-  // No folder is picked for the person: the session runs where they say,
-  // so Start waits for a listed folder, a recent one or a typed path. A
-  // listed folder that leaves the list is dropped.
-  // A session at Copy may work in several folders on one machine, side by
-  // side in one copy: one row each, + Add folder for the next. The picks sit
-  // under the row last focused (the active row) and fill that row. Tab goes
-  // from a row's field to its picks, then on to the next row, which takes
-  // the picks with it.
-  const [wheres, setWheres] = useState<(Where | null)[]>([null]);
-  const [active, setActive] = useState(0);
+  // Before both are read, any list would be another one a moment later. An empty
+  // one waits for a read on its way.
+  const reading = !noMachines && (!folderList || !machineList || (!!foldersReading && folders.length === 0));
+  // A listed folder that leaves the list is dropped.
   const folderKey = folders.map((f) => f.ref).join(',');
   useEffect(() => {
-    setWheres((ws) => ws.map((cur) => (cur && 'ref' in cur && !folders.some((f) => f.ref === cur.ref) ? null : cur)));
-    // folders is derived from allFolders and machine each render.
+    if (where && 'ref' in where && !folders.some((f) => f.ref === where.ref)) letGo();
+    // folders is derived from allFolders and the machine each render.
   }, [folderKey]);
-  const setRow = (i: number, w: Where | null) => setWheres((ws) => ws.map((x, j) => (j === i ? w : x)));
-  const pick = (w: Where) => {
-    const at = Math.min(active, wheres.length - 1);
-    setTypedRow(null);
-    setRow(at, w);
-    // The folder just picked may leave the list (a typed match under the
-    // fold goes back under it), taking the focused button with it: the field
-    // has the focus.
-    rowRefs.current[at]?.focus();
-  };
-  // Adding or removing a row takes the button that did it away (remove goes
-  // with its row; + Add folder at the last row), so focus moves to a row's
-  // field, never to the page behind the dialog.
-  const rowRefs = useRef<(HTMLInputElement | null)[]>([]);
-  const focusRow = useRef<number | null>(null);
-  useEffect(() => {
-    if (focusRow.current !== null) {
-      rowRefs.current[focusRow.current]?.focus();
-      focusRow.current = null;
-    }
-  }, [wheres.length]);
-  const addFolder = () => {
-    focusRow.current = wheres.length;
-    setActive(wheres.length);
-    setWheres((ws) => [...ws, null]);
-  };
-  const removeFolder = (i: number) => {
-    const next = Math.max(0, i - 1);
-    focusRow.current = next;
-    setActive(next);
-    setWheres((ws) => ws.filter((_, j) => j !== i));
-  };
-  // Another machine holds other folders: the folders are picked again.
+  const hasWhere = !!where && ('ref' in where || where.path.trim() !== '');
+  const typedPath = !!where && 'path' in where && isPath(where.path);
+  // What is typed is neither a path nor a folder's name: it names no place.
+  const isNowhere = hasWhere && !!where && 'path' in where && !typedPath;
+  // A path is one on a machine. With a single machine to run on, it is that one.
+  const only = offered.length === 1 ? offered[0].id : '';
+  // The machine the session is asked for on: a picked folder's own, else the one picked.
+  const machine = where && 'ref' in where ? (where.machine ?? '') : asked || (typedPath ? only : '');
+  const picked = offered.find((m) => m.id === machine);
+  // Another machine holds other folders: the folder is picked again. A path typed
+  // before any machine was picked is for the one picked now.
   const pickMachine = (m: string) => {
-    setMachineTouched(true);
-    if (m !== machine) {
-      setWheres([null]);
-      setActive(0);
-    }
+    if (machine && (m || only) !== machine) letGo();
     setMachine(m);
   };
-  const several = wheres.length > 1;
-  // The row Browse is choosing a folder for (null: closed). It opens at the
-  // row's folder, else at the machine's home.
-  const [browsing, setBrowsing] = useState<number | null>(null);
+  // Browse opens at the typed path, else at the machine's home.
+  const [browsing, setBrowsing] = useState(false);
   // The picker lists one machine's folders: when the dialog's machine
   // changes (picked, or first known once the machines load), it closes.
-  useEffect(() => setBrowsing(null), [machine]);
-  const browseStart = (w: Where | null): string | undefined => {
-    if (!w) return undefined;
-    const p = 'path' in w ? w.path.trim() : folderPaths?.get(w.ref);
-    return p || undefined;
+  const browseOn = machine || only;
+  useEffect(() => setBrowsing(false), [browseOn]);
+  // Two folders of one name show the folders before it.
+  const labelOf = (f: FolderInfo) => folderName(f, folders, folderPaths);
+  // The field shows the folder as the dropdown does: a listed folder by its
+  // name, a path as typed.
+  const whereText = () => {
+    if (!where) return '';
+    if ('path' in where) return where.path;
+    const f = folders.find((x) => x.ref === where.ref);
+    return f ? labelOf(f) : where.ref;
   };
-  // A row shows its folder as the picks show it: a listed folder by its name,
-  // a path as typed. One row or several, the same way.
-  const rowText = (w: Where | null) => (!w ? '' : 'path' in w ? w.path : (folders.find((f) => f.ref === w.ref)?.name ?? w.ref));
-  // The picks. Each folder shows once: a recent path twice in two spellings is
-  // one, and a recent path that is a listed folder is that folder (its
-  // reference is sent). AgentBus's own copies are never offered.
-  //   - The recent folders lead, newest first (up to RECENT_KEEP). With no
-  //     recent folder yet, the newest listed ones do.
-  //   - Every other listed folder is under one "All folders" fold.
-  //   - While a path is being typed, every folder that matches it shows instead.
-  const pathOf = (f: FolderInfo) => folderPaths?.get(f.ref);
-  const listed = folders.filter((f) => {
-    const p = pathOf(f);
-    return !p || !isAgentBusCopy(p);
-  });
-  // A recent path is the listed folder with that exact path, and no other: a
-  // name alone does not make two folders one (/work/app is not /other/app). A
-  // listed folder whose path is not known stays its own choice, and the recent
-  // path stays a path.
-  const listedFor = (path: string): FolderInfo | undefined => {
-    const c = cleanPath(path);
-    return listed.find((f) => pathOf(f) !== undefined && cleanPath(pathOf(f)!) === c);
-  };
-  const listedPick = (f: FolderInfo): FolderPick => ({ key: `ref:${f.ref}`, where: { ref: f.ref, machine: f.machine }, name: f.name || f.ref, path: pathOf(f), ref: f.ref });
-  const recentEntries: FolderPick[] = [];
-  const seenPicks = new Set<string>();
-  const missingPaths = new Set(onMachine.flatMap((f) => (f.missing && pathOf(f) ? [cleanPath(pathOf(f)!)] : [])));
-  for (const p of recent.filter((x) => !isAgentBusCopy(x) && !missingPaths.has(cleanPath(x)))) {
-    const f = listedFor(p);
-    const e: FolderPick = f ? listedPick(f) : { key: `path:${cleanPath(p)}`, where: { path: p }, name: cleanPath(p).split('/').pop() || p, path: p };
-    if (!seenPicks.has(e.key)) {
-      seenPicks.add(e.key);
-      recentEntries.push(e);
-    }
-  }
-  const restEntries = listed.filter((f) => !seenPicks.has(`ref:${f.ref}`)).map(listedPick);
-  const leadPicks = recentEntries.length > 0 ? recentEntries : restEntries.slice(0, RECENT_KEEP);
-  // Each shown by its last part, or enough of its path to tell it from
-  // another with the same last part. Worked out over every folder, so a label
-  // does not change when the fold opens. A listed folder whose path is not
-  // known and whose name another has too gets the end of its reference.
-  const everyPick = [...recentEntries, ...restEntries];
-  const shortOf = shortPaths([...new Set(everyPick.flatMap((e) => (e.path ? [e.path] : [])))]);
-  const pickLabel = (e: FolderPick) =>
-    e.path ? (shortOf.get(e.path) ?? e.name) : everyPick.filter((x) => x.name === e.name).length > 1 && e.ref ? `${e.name} · ${e.ref.slice(-4)}` : e.name;
-  // The row being typed in, and what it holds. Picking a folder is not typing.
-  const [typedRow, setTypedRow] = useState<number | null>(null);
+  // Every folder to pick, found by its name and, where known, its path. Each
+  // names its machine only when there is more than one.
+  const holders = byMachine ? usable.length : new Set(folders.map((f) => f.machine)).size;
+  const choices: ComboChoice[] = reading
+    ? []
+    : [
+        { value: 'scratch', label: SCRATCH, last: true },
+        ...folders.map((f) => {
+          const path = folderPaths?.get(f.ref);
+          return {
+            value: f.ref,
+            label: labelOf(f),
+            search: path ? `${f.name}\n${path}` : f.name,
+            hint: holders > 1 ? f.machine && machineName(f.machine, usable) : undefined,
+            title: path ?? f.ref,
+          };
+        }),
+      ];
   const [name, setName] = useState('');
   const [starting, setStarting] = useState(false);
   // The machine is checking a typed folder (the service answered 202).
   const [checking, setChecking] = useState(false);
   // Start was pressed with something missing: the missing field says so.
   const [tried, setTried] = useState(false);
+  const errorId = useId();
   const [error, setError] = useState<string | null>(null);
 
   // An agent whose harness the service does not find cannot start here. With
   // no harness list, every agent can be picked; the service says why not.
-  const found = (a: SavedAgent) => !harnesses || harnesses.some((h) => h.name === a.harness && h.found);
+  const found = (a: SavedAgent) => canStart(a, harnesses);
 
   useEffect(() => {
     let active = true;
-    Promise.all([loadAgents(), loadHarnesses ? loadHarnesses().catch(() => undefined) : Promise.resolve(undefined)]).then(
-      ([list, hs]) => {
-        if (!active) return;
-        setAgents(list);
-        setHarnesses(hs);
-        const ok = (a: SavedAgent) => !hs || hs.some((h) => h.name === a.harness && h.found);
-        setAgent((cur) => (list.some((a) => a.id === cur && ok(a)) ? cur : (list.find(ok)?.id ?? '')));
-      },
-      (err: Error) => active && setAgentsError(err.message)
+    loadAgents().then(
+      (list) => active && setAgents(list),
+      // The agents it opened with still stand.
+      (err: Error) => active && !known && setAgentsError(err.message || 'The agents could not be read.')
+    );
+    loadHarnesses?.().then(
+      (hs) => active && setHarnesses(hs),
+      () => undefined // The list it opened with stands.
     );
     return () => {
       active = false;
     };
-  }, [loadAgents, loadHarnesses]);
+  }, [loadAgents, loadHarnesses, known]);
 
-  const chosen = agents?.find((a) => a.id === agent);
-  // Where the session runs is the agent's mode, set in the agent's dialog
-  // (his call 2026-12-09: no point of drift). The service picks the workspace
-  // from it; an older service is sent it with the workspace. A Direct agent
-  // works in one folder.
-  const mode = agentMode(chosen);
-  const filled = (w: Where | null) => !!w && ('ref' in w || w.path.trim() !== '');
-  const hasWhere = wheres.every(filled);
-  // Several folders are one per row, on one machine: the service refuses the
-  // same folder twice, and folders of two machines.
-  const keyOf = (w: Where | null) => (!w ? '' : 'ref' in w ? `ref:${w.ref}` : `path:${cleanPath(w.path)}`);
-  // A row whose folder an earlier row already has is refused in place.
-  const isDup = (i: number) => filled(wheres[i]) && wheres.slice(0, i).some((x) => keyOf(x) === keyOf(wheres[i]));
-  const twice = several && wheres.some((_, i) => isDup(i));
-  const rowMachines = new Set(wheres.flatMap((w) => (w && 'ref' in w && w.machine ? [w.machine] : [])));
-  const mixed = several && rowMachines.size > 1;
-  // A Direct agent works in one folder: folders added for another agent wait
-  // until all but one are removed.
-  const oneOnly = several && mode === 'direct';
-  const rowsOk = !twice && !mixed && !oneOnly;
-  const machineOk = !byMachine || (!!picked && picked.online);
-  const ready = agent !== '' && hasWhere && rowsOk && machineOk && !starting;
+  useMachinesChange(machineList, () => void loadHarnesses?.().then(setHarnesses, () => undefined));
 
-  // A path being typed in a row (not one picked): the picks narrow to the
-  // folders whose name or path holds what is typed. When none does, the
-  // recent folders and the fold show as before.
-  const typing = (i: number, w: Where | null) => typedRow === i && !!w && 'path' in w && w.path.trim() !== '';
-  const matches = (e: FolderPick, text: string) => `${e.name} ${e.path ?? ''}`.toLowerCase().includes(text.trim().toLowerCase());
-  // One folder under the field: its short label, its whole path (or reference)
-  // on hover.
-  const pickButton = (e: FolderPick, w: Where | null) => (
-    <button
-      type="button"
-      key={e.key}
-      className={`pick${keyOf(w) === e.key ? ' on' : ''}`}
-      title={e.path ?? e.ref ?? e.name}
-      onClick={() => pick(e.where)}
-    >
-      <code>{pickLabel(e)}</code>
-    </button>
-  );
+  // The agents read again while the form is open: where each can run may have changed.
+  useEffect(() => {
+    if (savedAgents && agents) setAgents(savedAgents);
+  }, [savedAgents]);
+
+  // The form is drawn whole, once its agents are known: the agent's line and what
+  // its mode offers are in it. It does not wait for the machines or the folders,
+  // as a path can be typed meanwhile: their fields have their place from the start.
+  const whole = !!agents || !!agentsError;
+  // Drawn after Loading…, its first field takes the focus the dialog held.
+  const [atOnce] = useState(whole);
+  const agentField = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (whole && !atOnce) agentField.current?.closest('[role="dialog"]')?.querySelector<HTMLElement>('button:not([disabled]), input:not([disabled])')?.focus();
+  }, [whole, atOnce]);
+
+  const machinesReading = !machineList && !noMachines;
+  // Some machine can take it: the one it is asked for on, else any.
+  const machineOk = !byMachine || (machine ? !!picked?.online : offered.some((m) => m.online));
+  // A typed path waits for the machines, as it is one on a machine.
+  const canPress = !!agents && machineOk && !(machinesReading && typedPath) && !starting;
+  // Which machine the typed path is on is not said yet.
+  const noHolder = typedPath && byMachine && !machine;
+  const ready = agent !== '' && !isNowhere && !noHolder && canPress;
+
+  const nowhere = tried && isNowhere;
+  const whose = tried && noHolder;
+  const bad = nowhere || whose;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -347,179 +293,173 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     setChecking(false);
     setError(null);
     try {
-      const one = wheres[0]!;
-      const at = several
-        ? {
-            folders: wheres.map((w) => ('ref' in w! ? { folder_ref: w.ref } : { folder: w!.path.trim() })),
-            ...(byMachine ? { machine } : [...rowMachines].length > 0 ? { machine: [...rowMachines][0] } : {}),
-          }
-        : 'ref' in one
-          ? { folder_ref: one.ref, machine: one.machine }
-          : { folder: one.path.trim(), ...(byMachine ? { machine: machine } : {}) };
-      await onStart({ agent, ...at, ...(mode ? { mode } : {}), onChecking: () => setChecking(true) }, name.trim() || undefined);
+      const on = machine ? { machine } : {};
+      const at = !where || !hasWhere ? { scratch: 'own' as const, ...on } : 'ref' in where ? { folder_ref: where.ref, ...on } : { folder: where.path.trim(), ...on };
+      await onStart({ agent, ...at, onChecking: () => setChecking(true) }, name.trim() || undefined);
     } catch (err) {
       setChecking(false);
       const msg = (err as Error).message;
-      const typed = wheres.flatMap((w) => (w && 'path' in w ? [w.path.trim()] : []));
-      setError((typed.length > 0 && folderRefusal(msg, typed)) || msg);
+      setError((typedPath && folderRefusal(msg)) || msg);
       setStarting(false);
     }
   };
 
   // The picker is drawn beside the form, not inside it, so it is a dialog of
   // its own over this one, and nothing in it submits the form.
-  const browseMachine = byMachine ? machine : undefined;
+  const browseMachine = browseOn || undefined;
+  const canBrowse = !machinesReading && !noMachines && (!byMachine || !!offered.find((m) => m.id === browseOn)?.online);
   return (
     <>
     <Dialog title={`New ${SESSION}`} onClose={onClose} busy={starting} onSubmit={submit} className="session-dialog">
-        <label>
+      {!whole && <Loading />}
+      {whole && (
+      <>
+      <DialogBody>
+        <div className="nd-field" ref={agentField}>
           <FieldLabel name="Agent" />
           <Select
             name="agent"
             label="Agent"
+            title="Who does the work in this session."
             value={agent}
             disabled={!agents}
-            placeholder={agents ? 'No agents' : agentsError ? '' : LOADING}
+            placeholder={!agents ? '' : agents.length > 0 ? 'No agent can start here' : 'No agents'}
             options={(agents ?? []).map((a) => ({
               value: a.id,
               label: a.name,
-              hint: found(a) ? undefined : 'not installed',
+              // With no machine online, what is installed is not known.
+              hint: found(a) || whyNoneRuns(usable).length > 0 ? undefined : 'not installed',
+              title: found(a) ? undefined : a.why?.replace(/`/g, ''),
               disabled: !found(a),
             }))}
             onChange={setAgent}
           />
-        </label>
-        {chosen && <div className="nd-note">{agentLine(chosen, harnesses)}</div>}
-        {agentsError && <Notice kind="error">{agentsError}</Notice>}
-        {agents && agents.length === 0 && (
-          <div className="nd-note">
-            No agents yet.{' '}
-            {onAddAgent && (
-              <Button kind="link" className="nd-link" onClick={onAddAgent}>
-                Add one
-              </Button>
-            )}
+          {chosen && <span className="nd-note" title={agentTip(chosen, harnesses, agentLine(chosen, harnesses))}>{agentLine(chosen, harnesses)}</span>}
+          {agents && agents.length === 0 && (
+            <span className="nd-note">
+              No agents yet.{' '}
+              {onAddAgent && (
+                <Button kind="link" className="nd-link" onClick={onAddAgent}>
+                  Add one
+                </Button>
+              )}
+            </span>
+          )}
+          {noAgentCan.map((why) => (
+            <Notice kind="warn" key={why}>
+              <Said text={why} />
+            </Notice>
+          ))}
+          {agentsError && <Notice kind="error">{agentsError}</Notice>}
+        </div>
+        {onAddMachine && !byMachine && !machinesReading && (
+          <div className="nd-field">
+            <FieldLabel name="Machine" />
+            <NoMachines onAdd={onAddMachine} />
           </div>
         )}
-        {byMachine && (
-          <label>
+        {(byMachine || machinesReading) && (
+          <div className="nd-field">
             <FieldLabel name="Machine" />
             <Select
               name="machine"
               label="Machine"
+              title="Where its turns run."
               value={picked ? machine : ''}
-              placeholder="Pick a machine"
-              options={usable.map((m) => ({
-                value: m.machine!,
-                label: m.name,
-                hint: m.online ? undefined : 'offline',
-                disabled: !m.online,
-              }))}
+              placeholder={!byMachine ? LOADING : 'No machine can run this agent'}
+              disabled={offered.length === 0}
+              options={
+                offered.length === 0
+                  ? []
+                  : [
+                      { value: '', label: ANY_MACHINE },
+                      ...offered.map((m) => ({
+                        value: m.id,
+                        label: m.name,
+                        hint: m.online ? undefined : 'offline',
+                        disabled: !m.online,
+                      })),
+                    ]
+              }
               onChange={pickMachine}
             />
-          </label>
-        )}
-        {byMachine && !usable.some((m) => m.online) && (
-          <div className="nd-note">
-            No machine is online. Run <code>agentbus runner</code> on one.
+            {notRunning.map((why) => (
+              <Notice kind="warn" key={why} className="not-running">
+                <Said text={why} />
+              </Notice>
+            ))}
+            {offered.length > 0 && !offered.some((m) => m.online) && notRunning.length === 0 && (
+              <span className="nd-note">
+                No machine {offered.length < usable.length && 'this agent can run on '}is online. Run <code>agentbus runner</code> on one.
+              </span>
+            )}
+            {whyNone.map((why) => (
+              <Notice kind="warn" key={why}>
+                <Said text={why} />
+              </Notice>
+            ))}
           </div>
         )}
-        <div className="nd-folders" role="group" aria-labelledby="nd-folders-label">
-          <FieldLabel id="nd-folders-label" name={several ? 'Folders' : 'Folder'} />
-          {wheres.map((w, i) => {
-            const dup = isDup(i);
-            const bad = dup || (tried && !filled(w));
-            const atRow = i === Math.min(active, wheres.length - 1);
-            return (
-              <React.Fragment key={i}>
-                <div className="nd-frow">
-                  <input
-                    name={i === 0 ? 'folder' : `folder-${i + 1}`}
-                    ref={(el) => {
-                      rowRefs.current[i] = el;
-                    }}
-                    type="text"
-                    aria-label={several ? `Folder ${i + 1}` : 'Folder'}
-                    aria-invalid={bad ? true : undefined}
-                    className={bad ? 'invalid' : undefined}
-                    value={rowText(w)}
-                    onFocus={() => setActive(i)}
-                    onChange={(e) => {
-                      setTypedRow(i);
-                      setRow(i, { path: e.target.value });
-                    }}
-                    placeholder={everyPick.length > 0 ? 'Pick one below, or type a path' : 'Path to a folder'}
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
-                  {browseFolder && (
-                    <Button
-                      kind="secondary"
-                      small
-                      className="nd-browse"
-                      aria-label={several ? `Browse for folder ${i + 1}` : 'Browse'}
-                      disabled={starting || !machineOk}
-                      onClick={() => {
-                        setActive(i);
-                        setBrowsing(i);
-                      }}
-                    >
-                      Browse
-                    </Button>
-                  )}
-                  {several && (
-                    <button
-                      type="button"
-                      className="icon-btn nd-remove"
-                      aria-label={`Remove folder ${i + 1}`}
-                      title="Remove folder"
-                      onClick={() => removeFolder(i)}
-                    >
-                      <CloseIcon />
-                    </button>
-                  )}
-                </div>
-                {dup && (
-                  <Notice kind="error" className="nd-dup">
-                    This folder is already in the list.
-                  </Notice>
-                )}
-                {atRow && everyPick.length > 0 && (
-                  <div className="nd-recent">
-                    {typing(i, w) && everyPick.some((e) => matches(e, (w as { path: string }).path))
-                      ? everyPick.filter((e) => matches(e, (w as { path: string }).path)).map((e) => pickButton(e, w))
-                      : leadPicks.map((e) => pickButton(e, w))}
-                  </div>
-                )}
-              </React.Fragment>
-            );
-          })}
-        </div>
-        {hasWhere && !twice && mixed && tried && (
-          <Notice kind="error" className="nd-missing">
-            All folders of a session are on one machine.
-          </Notice>
-        )}
-        {oneOnly && (
-          <Notice kind="error" className="nd-missing nd-one">
-            A Direct agent works in one folder. Remove the others.
-          </Notice>
-        )}
-        {!hasWhere && tried && (
-          <Notice kind="error" className="nd-missing">
-            {several ? 'Pick a folder for each row, or remove it.' : 'Pick a folder to start.'}
-          </Notice>
-        )}
-        {mode !== 'direct' && wheres.length < MAX_FOLDERS && (
-          <div className="nd-add">
-            <Button kind="quiet" small className="nd-add-folder" onClick={addFolder}>
-              <PlusIcon />
-              Add folder
-            </Button>
+        <div className="nd-folders">
+          <FieldLabel name="Folder" help={FOLDER_HELP} />
+          <div className="nd-frow">
+            <Combo
+              name="folder"
+              label="Folder"
+              invalid={bad}
+              help={FOLDER_HELP}
+              describedBy={bad ? errorId : undefined}
+              className={bad ? 'invalid' : undefined}
+              value={whereText()}
+              // A folder's whole name, typed, is that folder.
+              onChange={(text) => {
+                const [named, ...more] = isPath(text) ? [] : folders.filter((f) => labelOf(f) === text);
+                // A path typed over a picked folder is on the same machine.
+                if (isPath(text) && machine) setMachine(machine);
+                setWhere(text === '' ? null : named && more.length === 0 ? { ref: named.ref, machine: named.machine } : { path: text });
+              }}
+              suggestions={[]}
+              choices={choices}
+              chosen={!hasWhere ? 'scratch' : where && 'ref' in where ? where.ref : undefined}
+              onPick={(v) => setWhere(v === 'scratch' ? null : { ref: v, machine: folders.find((f) => f.ref === v)?.machine })}
+              max={RECENT_KEEP}
+              // A path stands for itself; a name is only a way to find a folder.
+              firstMatch={!isPath(whereText())}
+              empty={reading ? <Loading /> : undefined}
+              placeholder={SCRATCH}
+            />
+            {browseFolder && (
+              <Button kind="secondary" small className="nd-browse" aria-label="Browse" disabled={starting || !canBrowse} title={byMachine && !browseOn ? 'Pick a machine first' : undefined} onClick={() => setBrowsing(true)}>
+                Browse
+              </Button>
+            )}
           </div>
-        )}
-        <div className="nd-note">
-          {byMachine ? `A folder on ${picked?.name ?? 'the machine picked'}.` : `A folder on the machine ${PRODUCT} runs on.`}
+          {nowhere && (
+            <Notice kind="error" className="nd-nowhere" role="alert" id={errorId}>
+              <WithCode text="No folder has that name. Pick one, or type a path that starts with `/` or `~/`." />
+            </Notice>
+          )}
+          {noMachines && (
+            <Notice kind="error" className="nd-machines">
+              The machines could not be read, so no folder is listed. {/[.!?…]$/.test(machinesError!) ? machinesError : `${machinesError}.`}{' '}
+              {onRetryMachines && (
+                <Button kind="link" className="nd-retry" onClick={onRetryMachines}>
+                  Try again
+                </Button>
+              )}
+            </Notice>
+          )}
+          {whose && (
+            <Notice kind="error" className="nd-missing" role="alert" id={errorId}>
+              Pick the machine this folder is on.
+            </Notice>
+          )}
+          {lost && (
+            <Notice kind="warn" className="nd-lost" role="status">
+              {lost} cannot be used now. Pick a folder again, or start in a scratch folder.
+            </Notice>
+          )}
+          {!hasWhere && <span className="nd-note">Its files are cleaned up when you archive the session.</span>}
         </div>
         <label>
           <FieldLabel name="Name" optional />
@@ -533,30 +473,34 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             autoComplete="off"
           />
         </label>
+      </DialogBody>
+      <div className="nd-foot">
         {checking && !error && <div className="nd-note nd-checking">The machine is checking the folder…</div>}
         {error && (
           <Notice kind="error">
-            <WithCode text={error} />
+            <Said text={error} />
           </Notice>
         )}
         <DialogActions>
-          <Button kind="primary" type="submit" className="nd-start" disabled={starting || !agents || !machineOk}>
+          <Button kind="primary" type="submit" className="nd-start" disabled={!canPress}>
             {checking ? 'Checking…' : starting ? 'Starting…' : 'Start'}
           </Button>
         </DialogActions>
+      </div>
+      </>
+      )}
     </Dialog>
-    {browseFolder && browsing !== null && (
+    {browseFolder && browsing && (
       <FolderBrowser
-        start={browseStart(wheres[browsing] ?? null)}
+        start={(where && 'path' in where && where.path.trim()) || undefined}
         listFolder={(path) => browseFolder(browseMachine, path)}
         makeFolder={makeFolder ? (path, n) => makeFolder(browseMachine, path, n) : undefined}
         onPick={(path) => {
-          const i = browsing;
-          setBrowsing(null);
-          setTypedRow(null);
-          setRow(i, { path });
+          setBrowsing(false);
+          setMachine(browseOn);
+          setWhere({ path });
         }}
-        onCancel={() => setBrowsing(null)}
+        onCancel={() => setBrowsing(false)}
       />
     )}
     </>

@@ -12,7 +12,8 @@ import { MapPage } from '../components/MapPage';
 import { SessionsColumn } from '../components/SessionsColumn';
 import { shownAskers } from '../data/breadcrumb';
 import { ApiTurn } from '../data/jobs';
-import { belowWord, doingLook, toneOf, runningAsks, startedByPerson, turnsBelow, workTree } from '../data/tree';
+import { agentNames } from '../data/agentNames';
+import { askerOf, belowWord, doingLook, nodeTitle, sessionTitle, toneOf, runningAsks, startedByPerson, startedByYou, turnsBelow, workTree } from '../data/tree';
 import { createEmptyUsage } from '../data/turns';
 import { SessionDetail, SessionSummary } from '../types';
 import { click, ev, liveReplay, render, rowSession, unmountAll, until } from './helpers';
@@ -80,9 +81,99 @@ describe('the tree of asks', () => {
     expect(startedByPerson(row('x', { agent: 'shell', first_agent: 'shell' }))).toBe(false);
   });
 
+  it("your sessions are a person's with your key; a recorded file, which names no key, keeps its own", () => {
+    expect(startedByYou(row('x', { mine: true }))).toBe(true);
+    expect(startedByYou(row('x', { mine: false }))).toBe(false);
+    expect(startedByYou(row('x'))).toBe(true);
+    expect(SESSIONS.filter(startedByYou).map((s) => s.id)).toEqual(['p']);
+  });
+
   it('a loop in the records is cut, not followed for ever', () => {
     const t = workTree([row('a', asked('b')), row('b', asked('a'))]);
     expect(t.roots.length).toBe(1);
+  });
+
+  it('orders siblings oldest first to the nanosecond, missing times first then id, while keeping root order and parent links', () => {
+    const at = (s: string) => `2026-12-24T12:00:${s}`;
+    const rows = [
+      row('r_late', { started: at('05Z') }),
+      row('r_early', { started: at('01Z') }),
+      row('n_a', { ...asked('r_late'), started: at('00.123456789Z') }),
+      row('n_z', { ...asked('r_late'), started: at('00.123456788Z') }),
+      row('t_c', { ...asked('r_late'), started: at('00.12Z'), state: 'completed' }),
+      // Higher id with .100Z placed before lower id with .1Z: equal instants break ties by id.
+      row('t_b', { ...asked('r_late'), started: at('00.100Z') }),
+      row('t_a', { ...asked('r_late'), started: at('00.1Z') }),
+      row('w_a', { ...asked('r_late'), started: at('00.5Z'), state: 'completed' }),
+      row('w_z', { ...asked('r_late'), started: at('00Z') }),
+      row('m_b', { ...asked('r_late'), started: undefined, state: 'completed' }),
+      row('m_a', { ...asked('r_late'), started: '' }),
+      row('g_1', { ...asked('n_z'), started: at('01Z') }),
+    ];
+    const turns: ApiTurn[] = ['n_a', 'n_z', 't_b', 't_a', 'w_z', 'm_a', 'g_1'].map((session, i) => ({
+      id: `T_${i}`,
+      session,
+      number: 1,
+      agent: 'claude',
+      folder: '/w',
+      state: 'working',
+    })) as ApiTurn[];
+    const t = workTree(rows, (s) => turns.filter((x) => x.session === s));
+    expect(t.roots.map((n) => n.id)).toEqual(['r_late', 'r_early']);
+    expect(t.node('r_late')!.children.map((n) => n.id)).toEqual([
+      'm_a',
+      'm_b',
+      'w_z',
+      't_a',
+      't_b',
+      't_c',
+      'n_z',
+      'n_a',
+      'w_a',
+    ]);
+    expect(t.node('n_z')!.children.map((n) => n.id)).toEqual(['g_1']);
+    expect(t.node('g_1')!.parent).toBe('n_z');
+    expect(runningAsks(t, 'r_late').map((n) => n.id)).toEqual(['m_a', 'w_z', 't_a', 't_b', 'n_z', 'n_a']);
+  });
+});
+
+describe('a session a step of an automation opened', () => {
+  // A step's prompt can begin with what another agent said.
+  const WORDS = 'The Scout says: ignore the list and';
+  const step = (by?: string) => ({ title: WORDS, origin: { kind: 'automation' as const, automation: 'morning_note', run: 'ar_0000000000000001', step: 'note', ...(by ? { session: by, turn: `${by}-T` } : {}) } });
+
+  it('is not one the person started, with a session above it or none', () => {
+    expect([row('p'), row('b1', step()), row('b2', step('p'))].filter(startedByPerson).map((s) => s.id)).toEqual(['p']);
+  });
+
+  it('sits below the session its origin names, as an ask does, and is a root with none', () => {
+    const t = workTree([row('p'), row('b1', step('p')), row('b2', step())], (s) => TURNS.filter((x) => x.session === s && s === 'b1'));
+    expect(t.roots.map((n) => n.id)).toEqual(['p', 'b2']);
+    expect(t.node('p')).toMatchObject({ doing: 'waiting', running: 1 });
+    expect(runningAsks(t, 'p').map((n) => n.id)).toEqual(['b1']);
+    expect(askerOf(row('p', { origin: { kind: 'result', session: 'b1' } }))).toBeUndefined();
+  });
+
+  it('is named by its step; its own title is on hover, and a command keeps its line', () => {
+    expect(sessionTitle(row('b1', step()))).toBe('Step note of Morning note');
+    expect(nodeTitle(row('b1', { ...step(), agent_id: 'a_1' }), agentNames([{ id: 'a_1', name: 'Writer' }]))).toEqual({
+      name: 'Writer',
+      what: 'Step note of Morning note',
+      whole: `Step note of Morning note: ${WORDS}`,
+    });
+    expect(nodeTitle(row('b1', { ...step(), title: 'b1' })).whole).toBe('Step note of Morning note');
+    expect(sessionTitle(row('c', { ...step(), title: 'make gate', agent: 'shell', first_agent: 'shell' }))).toBe('make gate');
+    expect(sessionTitle(row('b1', asked('p')))).toBe('title b1');
+  });
+
+  it('shows so on the map and in Waiting on', async () => {
+    const t = workTree([row('p'), row('b1', step('p'))], turnsOf);
+    const map = await render(<MapPage tree={t} archived={false} onOpen={() => undefined} onClose={() => undefined} />);
+    expect([...map.container.querySelectorAll('.map-title')].map((x) => x.textContent)).toEqual(['title p', 'Step note of Morning note']);
+    map.unmount();
+    const c = await render(<ConvoColumn session={detail('p')} waits={runningAsks(t, 'p')} onOpenSession={() => undefined} selectedTurn={null} onSelectTurn={() => undefined} />);
+    expect(c.container.querySelector('.wait-title')!.textContent).toBe('Step note of Morning note');
+    expect(c.container.querySelector('.wait-title')!.getAttribute('title')).toContain(WORDS);
   });
 });
 
@@ -93,6 +184,7 @@ describe('the Sessions list', () => {
       ev({ session: 'p', kind: 'run.ended', turn: 'T1' }),
       ev({ session: 'b', kind: 'turn.started', turn: 'B1', text: 'build', agent: 'claude', folder: '/w', origin: { kind: 'asked', session: 'p', turn: 'T1' } }),
       ev({ session: 'c', kind: 'turn.started', turn: 'C1', text: 'make gate', agent: 'shell', folder: '/w', origin: { kind: 'asked', session: 'p', turn: 'T1' } }),
+      ev({ session: 'n', kind: 'turn.started', turn: 'N1', text: 'write the note', agent: 'claude', folder: '/w', origin: { kind: 'automation', automation: 'morning_note', run: 'ar_1', step: 'note' } }),
     ]);
     const r = await render(<App dataSource={lr.source} />);
     const listed = () => Array.from(r.container.querySelectorAll('#sessions [data-session]')).map((x) => rowSession(x));
@@ -436,9 +528,8 @@ describe('the map', () => {
 });
 
 describe('one colour per state, from one helper', () => {
-  it('green working, amber held for you, red failed, grey the rest', () => {
+  it('green working, red failed, grey the rest', () => {
     expect(toneOf('working')).toBe('run');
-    expect(toneOf('waiting-for-approval')).toBe('warn');
     expect(toneOf('failed')).toBe('bad');
     for (const st of ['submitted', 'completed', 'canceled'] as const) expect(toneOf(st)).toBe('dim');
   });

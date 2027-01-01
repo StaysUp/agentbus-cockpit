@@ -2,11 +2,36 @@
 import { act } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
-import { ConfirmDialog } from '../components/Dialog';
+import { Combo } from '../components/Controls';
+import { ConfirmDialog, Dialog, DialogBody } from '../components/Dialog';
 import { NewSessionDialog } from '../components/NewSessionDialog';
-import { recentFromSessions } from '../data/folders';
-import { Harness, SavedAgent, SessionSummary } from '../types';
-import { click, flush, render } from './helpers';
+import { FolderInfo, foldersToOffer } from '../data/folders';
+import { Harness, SavedAgent } from '../types';
+import { click, fieldNames, flush, flushTurns, packagesFor, render } from './helpers';
+
+it('an input method keeps its Escape: the form around the field stays open', async () => {
+  const onClose = vi.fn();
+  const r = await render(
+    <Dialog title="New" onClose={onClose}>
+      <Combo name="m" label="Folder" value="" onChange={() => {}} suggestions={[]} />
+    </Dialog>
+  );
+  try {
+    const input = r.container.querySelector('input[name="m"]')!;
+    const escape = async (init: KeyboardEventInit) => {
+      const e = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init });
+      await act(async () => void input.dispatchEvent(e));
+      return e.defaultPrevented;
+    };
+    expect(await escape({ isComposing: true })).toBe(false);
+    expect(await escape({ keyCode: 229 })).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await escape({})).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    r.unmount();
+  }
+});
 
 it('keeps Tab inside a confirmation while both actions are disabled', async () => {
   let finish!: () => void;
@@ -62,17 +87,35 @@ const HARNESSES: Harness[] = [
 const AGENTS = [{ id: 'claude', name: 'Claude Code', harness: 'claude' } as SavedAgent];
 
 const agentDialog = () =>
-  render(<AgentsDialog loadHarnesses={async () => HARNESSES} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} />);
+  render(<AgentsDialog loadHarnesses={async () => HARNESSES} {...packagesFor(HARNESSES)} createAgent={vi.fn()} updateAgent={vi.fn()} onClose={() => undefined} />);
 const sessionDialog = () =>
-  render(<NewSessionDialog loadAgents={async () => AGENTS} loadHarnesses={async () => HARNESSES} onStart={async () => {}} onClose={() => {}} recentFolders={() => ['/w/app']} />);
+  render(<NewSessionDialog loadAgents={async () => AGENTS} loadHarnesses={async () => HARNESSES} onStart={async () => {}} onClose={() => {}} folders={[{ ref: 'fld_1', name: 'app' }]} />);
 
 const textFields = () => [...document.querySelectorAll<HTMLInputElement>('.new-dialog input[type="text"]')];
+
+it('draws the line above the buttons only while there is more of the fields below', async () => {
+  let tell: (seen: { isIntersecting: boolean }[]) => void = () => undefined;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(f: typeof tell) { tell = f; }
+    observe() {}
+    disconnect() {}
+  });
+  const r = await render(<DialogBody>fields</DialogBody>);
+  const box = r.container.querySelector('.nd-scroll')!;
+  expect(box.className).toBe('nd-scroll');
+  await act(async () => tell([{ isIntersecting: false }]));
+  expect(box.className).toBe('nd-scroll more');
+  await act(async () => tell([{ isIntersecting: false }, { isIntersecting: true }]));
+  expect(box.className).toBe('nd-scroll');
+  r.unmount();
+  vi.unstubAllGlobals();
+});
 
 describe('both dialogs', () => {
   it('every text field has a placeholder', async () => {
     for (const open of [agentDialog, sessionDialog]) {
       const r = await open();
-      await flush();
+      await flushTurns(4);
       const fields = textFields();
       expect(fields.length).toBeGreaterThan(1);
       for (const f of fields) expect(f.placeholder, f.name).not.toBe('');
@@ -83,7 +126,7 @@ describe('both dialogs', () => {
   it('mark an optional field one way: a muted "(optional)" after its name, and nowhere else', async () => {
     for (const open of [agentDialog, sessionDialog]) {
       const r = await open();
-      await flush();
+      await flushTurns(4);
       const marks = [...document.querySelectorAll('.new-dialog .field-optional')];
       expect(marks.length).toBeGreaterThan(0);
       for (const m of marks) {
@@ -109,7 +152,7 @@ describe('both dialogs', () => {
 describe('New agent', () => {
   it('says Model’s default once, in its placeholder', async () => {
     const r = await agentDialog();
-    await flush();
+    await flushTurns(4);
     const model = document.querySelector<HTMLInputElement>('.new-dialog input[name="model"]')!;
     const said = [model.placeholder, document.querySelector('.new-dialog')!.textContent ?? ''].join(' ').match(/default/gi) ?? [];
     expect(said.length).toBe(1);
@@ -117,53 +160,33 @@ describe('New agent', () => {
     r.unmount();
   });
 
-  it('calls the mode Mode, with one muted line for the one chosen', async () => {
-    const r = await agentDialog();
-    await flush();
-    const field = document.querySelector('.new-dialog [data-mode]')!.closest('.nd-field')!;
-    expect(field.querySelector(':scope > span:first-child')!.textContent).toBe('Mode');
-    expect(field.querySelectorAll('.nd-note').length).toBe(1);
-    expect(document.querySelector('.new-dialog')!.textContent).not.toContain('Where it runs');
-    r.unmount();
-  });
-
-  it('has Harness, Access and Model as plain rows after Mode, no heading, and the sign-in block as a row', async () => {
+  it('has every field as a plain row, no heading, and a wrong sign-in under Access', async () => {
     const r = await render(
       <AgentsDialog
-        loadHarnesses={async () => HARNESSES}
+        loadHarnesses={async () => HARNESSES} {...packagesFor(HARNESSES)}
         createAgent={vi.fn()}
         updateAgent={vi.fn()}
         onClose={() => undefined}
-        machines={[{ id: 'r1', name: 'mac', machine: 'm1', online: true, harnesses: [{ name: 'claude', found: true, login: 'yes' }] } as never]}
+        machines={[{ id: 'r1', name: 'mac', machine: 'm1', online: true, harnesses: [{ name: 'claude', found: true, login: 'no' }] } as never]}
       />
     );
-    await flush();
-    // Every field a direct row of the form: no group, no heading.
-    const set = document.querySelector('.new-dialog .ad-set')!;
-    expect([...set.querySelectorAll(':scope > :is(label, .nd-field) > span:first-child')].map((s) => s.textContent)).toEqual(['Name', 'Description (optional)', 'Mode', 'Setup', 'Harness', 'Access', 'Model (optional)']);
-    expect(document.querySelector('.new-dialog .ad-run, .new-dialog .pg-ctl-h, .new-dialog h3')).toBeNull();
-    // The sign-in block: the tool's name, its state, where; a row among the fields.
-    const block = set.querySelector(':scope > .connect-step.own-signin')!;
-    expect(block.querySelector('.cs-name > b')!.textContent).toBe('Claude Code');
-    expect(block.querySelector('.cs-status')!.textContent).toBe('signed in');
-    expect(block.querySelector('.cs-until')!.textContent).toBe('on mac');
+    await flushTurns(4);
+    // Every field a direct row of the form: no group, no heading. One access is no
+    // choice, so it has no name: only what is wrong with it shows.
+    expect(fieldNames()).toEqual(['Package', 'Name', '', 'Model (optional)', 'Description (optional)']);
+    expect(document.querySelector('.new-dialog h3')).toBeNull();
+    expect(document.querySelector('.ad-access')!.textContent).toBe('Log in to Claude Code on mac.');
+    expect(document.querySelector('.ad-access [data-access]')).toBeNull();
     r.unmount();
   });
 });
 
-describe('recent folders', () => {
-  const s = (folder: string, started: string, extra: Partial<SessionSummary> = {}) => ({ folder, started, agent: 'claude', ...extra });
-
-  it('come only from sessions the person started: never an asked session’s or a command’s folder', () => {
-    const list = recentFromSessions(
-      [
-        s('/Users/me/app', '2026-12-09T10:00:00Z'),
-        s('/private/tmp/run/149', '2026-12-09T11:00:00Z', { origin: { kind: 'asked', session: 'p', turn: 't' } }),
-        s('/private/tmp/run/134', '2026-12-09T12:00:00Z', { agent: 'shell', first_agent: 'shell' }),
-        s('/Users/me/.local/share/agentbus-copies/ws_0123456789abcdef', '2026-12-09T13:00:00Z'),
-      ],
-      (p) => p
-    );
-    expect(list).toEqual(['/Users/me/app']);
+describe('the folders to offer', () => {
+  it('come newest used first to the nanosecond, one never used last, a missing one never, and the input as it was', () => {
+    const f = (name: string, used?: string, extra: Partial<FolderInfo> = {}): FolderInfo => ({ ref: `fld_${name}`, name, ...(used ? { used: `2026-12-24T12:00:${used}` } : {}), ...extra });
+    const input = [f('never'), f('whole', '00Z'), f('z', '00.100Z'), f('a', '00.1Z'), f('gone', '09Z', { missing: true }), f('ns_prev', '00.123456788Z'), f('ns_last', '00.123456789Z')];
+    const before = [...input];
+    expect(foldersToOffer(input).map((x) => x.name)).toEqual(['ns_last', 'ns_prev', 'z', 'a', 'whole', 'never']);
+    expect(input).toEqual(before);
   });
 });

@@ -9,7 +9,7 @@
 // slot into the places marked below; until then a model call reads "Waiting on
 // the model" and a codex script is shown as code.
 import { CockpitEvent, ToolCallPair, TurnDetail } from '../types';
-import { callFailed, pairModelCalls, pairToolCalls, turnCost } from './turns';
+import { CallRefusal, callFailed, callRefusal, pairModelCalls, pairToolCalls, turnCost } from './turns';
 import { formatCost, formatDuration } from '../utils/format';
 import { harnessName, STATE, TOOL_STATE } from '../words';
 import { programOf } from './program';
@@ -77,6 +77,8 @@ export interface ToolCard {
   startedMs: number;
   endedMs?: number;
   result?: ToolResult;
+  // What the box refused of it.
+  refusal?: CallRefusal;
 }
 
 export interface ToolResult {
@@ -301,6 +303,7 @@ export function toolGroups(detail: TurnDetail, folder?: string): ToolGroup[] {
       startedMs: ms(req.time),
       endedMs: pair.completed ? ms(pair.completed.time) : undefined,
       result: pair.completed ? toolResult(req, pair.completed) : undefined,
+      refusal: callRefusal(req, detail.events),
     };
     // Tools of one reply carry its exchange. Without one, a tool joins the
     // group before it only when they were asked for at the same moment.
@@ -467,8 +470,11 @@ function failure(closed: CockpitEvent, replies: (CockpitEvent | undefined)[]): s
       return r.status !== undefined && r.status !== 200 ? `call ${i + 1} returned ${r.status}` : `call ${i + 1} failed`;
     }
   }
-  if (typeof closed.exit_code === 'number') return `the agent exited ${closed.exit_code}`;
-  if (typeof closed.error === 'string' && closed.error) return closed.error.split('\n')[0];
+  if (typeof closed.error === 'string') {
+    const line = firstLine(closed.error);
+    if (line) return line;
+  }
+  if (typeof closed.exit_code === 'number' && closed.exit_code !== 0) return `the agent exited ${closed.exit_code}`;
   return undefined;
 }
 

@@ -1,27 +1,36 @@
-import React, { useEffect, useRef, useState } from "react";
-import { Button, buttonClass, Combo, ComboChoice, FieldLabel, Seg, Select } from "./Controls";
-import { Dialog, DialogActions } from "./Dialog";
-import { Loading, Notice } from "./Notice";
-import { accessLabel, harnessName, MODE_NOTE, PRODUCT } from "../words";
-import { agentMode, DEFAULT_AGENT_MODE } from "../data/agentMode";
-import { agentHome, DEFAULT_AGENT_HOME, HOME_WORD } from "../data/agentHome";
-import { AccessOption, AgentFields, AgentHome, Harness, ModelList, RunnerInfo, SavedAgent, SecretStatus, WorkspaceMode } from "../types";
-import { CardHead } from "./ConnectStep";
-import { MODEL_KEYS, modelSecret } from "./SecretsPage";
-import { follow, PAGE_PATHS } from "../page";
+import { anySet, ApiKey, ApiKeysApi, isStale, KeyPolicy, linesNow, NOTHING_SET, policyWords, samePolicy, SetLines, withoutBox } from '../data/apiKeys';
+import { AgentKey, notListed, useAgentKey } from './ApiKeys';
+import React, { useEffect, useId, useRef, useState } from "react";
+import { Button, Combo, ComboChoice, FieldLabel, Seg, Select } from "./Controls";
+import { Dialog, DialogActions, DialogBody } from "./Dialog";
+import { NoMachines } from "./AddMachineDialog";
+import { useMachinesChange } from "../data/useMachinesChange";
+import { Loading, Notice, WithCode } from "./Notice";
+import { Said } from "./Said";
+import { whyNoneRuns } from "../data/machines";
+import { accessHelp, accessLabel, AGENT_HELP, harnessName, KEPT, LOADING, PRODUCT } from "../words";
+import { loginToBe } from "../data/agentHome";
+import { AccessOption, AgentFields, Harness, ModelList, RunnerInfo, SavedAgent, SecretStatus } from "../types";
+import { Status } from "./Icons";
+import { MODEL_KEYS, modelKeyLabel, modelSecret } from "../data/modelKeys";
+import { CHANGED_ELSEWHERE, SecretField, SecretSave } from "./SecretField";
 import { ineligibleWords, ownSignIn, usesOwnLogin } from "./SignInDot";
 import { OPENROUTER_EMPTY, orderModels } from "../data/openRouterModels";
-import { AgentCreate, AgentPackage, fromPackageBody, given, modeOf, PackageSummary, startsOf } from "../data/packages";
-import { MadeFrom, PackagePicker } from "./PackagePicker";
+import { AgentCreate, AgentPackage, createBody, given, madeFromOf, PackageSummary } from "../data/packages";
+import { InputFields, Typed } from "./AutomationForms";
+import { MadeFrom, usePackages } from "./PackagePicker";
 
-// The "+ Agent" form, and the same form to edit a saved agent: Name (filled
-// from harness and model until the person types one) and Description first,
-// then Mode (data/agentMode.ts; Direct for a new agent), then Setup
-// (data/agentHome.ts; set on create, read-only on edit),
-// then Harness, then Access (only what that harness offers), then Model (what
-// that harness and access offer; any id for OpenRouter). Only what works is offered: a
-// harness or an access the service marks not available is left out. The agents themselves
-// are listed in the left column (AgentsColumn), which edits and removes them.
+// The New agent form, and the same form to edit a saved agent: one flat form, each
+// choice above what depends on it, and what it reveals right under it, so a choice
+// never changes what is above it. A new agent is made from a package of the
+// list, so the form starts with it and its inputs; on edit with the harness. Then
+// Name (the package's until the person types one), Access (only what the harness offers) with what is wrong with it, Model, Description and
+// what its key may. Its mode (data/agentMode.ts) and its home are no choice:
+// the form neither offers nor sends them on an edit, so a saved agent keeps its own.
+// Only what works is offered: an access the service marks not available is left out. Its
+// help follows the one rule of PRINCIPLES (words.ts AGENT_HELP). The agents themselves
+// are listed in the left column
+// (AgentsColumn), which edits and removes them.
 
 interface AgentsDialogProps {
   loadHarnesses: () => Promise<Harness[]>;
@@ -30,16 +39,23 @@ interface AgentsDialogProps {
   onClose: () => void;
   // The agent to edit; absent, the form makes a new one.
   edit?: SavedAgent;
-  // Called after a save, so other screens can list the agents again.
-  onChanged?: () => void;
+  // Called after a save, with the agent as the service answered it.
+  onChanged?: (a: SavedAgent) => void;
+  // What was typed, held for the form while another page is open (API keys, from
+  // a refusal's link): a form opened with one goes on from it.
+  kept?: React.RefObject<AgentDraft | null>;
+  // The saved agents: a name one of them has is not suggested.
+  agents?: SavedAgent[];
   // The secrets control keeps (GET /api/v0/secrets): whether the key of an
-  // agent on OpenRouter or a vendor's API key is set. onOpenSecrets opens
-  // the Secrets page, where it is set. Absent: no key card.
+  // agent on OpenRouter or a vendor's API key is set. Absent: nothing is said
+  // of it. saveSecret saves one that is not, as the Models page does.
   secrets?: SecretStatus[] | null;
-  onOpenSecrets?: () => void;
-  // The machines and what each reports of its CLIs' own sign-ins: an agent
-  // on a plan uses its tool's own sign-in on the machine that runs the turn.
+  saveSecret?: Pick<SecretSave, "put" | "onSaved" | "onStale">;
+  // The machines and what each reports of its CLIs' own logins, for an agent
+  // whose turns use the tool's own login on the machine.
   machines?: RunnerInfo[];
+  // Opens Add machine. Given only while there is no machine.
+  onAddMachine?: () => void;
   // The agent on edit was changed elsewhere since the form opened.
   stale?: boolean;
   // The models a harness's access can use now (GET /api/v0/harnesses/<h>/
@@ -47,10 +63,18 @@ interface AgentsDialogProps {
   // AgentBus catalogue (control fetches OpenRouter server-side). Absent: only
   // the harness's own model ids; typing an id still works.
   loadModels?: (harness: string, access: string, refresh?: boolean) => Promise<ModelList>;
-  // The agent packages a new agent can start from, and one read whole
-  // (PackagePicker). Absent: no Package field.
+  // The agent packages a new agent is made from, and one read whole (PackagePicker).
+  // Absent: from a source without them.
   loadPackages?: () => Promise<PackageSummary[]>;
   readPackage?: (name: string) => Promise<AgentPackage>;
+  // AgentBus's own keys: the agent's key's lines and what it inherits.
+  // Absent: from a source without them.
+  keys?: ApiKeysApi;
+}
+
+export interface AgentDraft {
+  form: FormState;
+  pkg: AgentPackage | null;
 }
 
 // What a harness, an access and a model are called on screen.
@@ -70,20 +94,45 @@ export function agentLine(a: SavedAgent, harnesses?: Harness[]): string {
   return [harnessName(a.harness, h?.label), a.model || "default model", accessText(a)].filter((x) => !!x).join(" · ");
 }
 
+// agentTip is what each part of an agent's line is, on hover over the line, one
+// part to a row. The line may be the agent's own name, which is often made of the
+// same parts ("Claude Code · opus · Subscription"); any other name is said first.
+export function agentTip(a: SavedAgent, harnesses?: Harness[], line = a.name): string {
+  const tool = harnessName(a.harness, harnesses?.find((x) => x.name === a.harness)?.label);
+  const access = accessText(a);
+  const parts = [tool, a.model, access, ...access.split(" · "), "default model"];
+  return [
+    !line.split(" · ").every((x) => parts.includes(x)) && `${line}: the agent`,
+    `${tool}: the tool that runs it`,
+    a.model ? `${a.model}: its model` : `default model: ${tool} picks it`,
+    access && a.access !== "none" && `${access}: ${accessHelp(a.access)}`,
+  ].filter(Boolean).join("\n");
+}
+
 interface FormState {
   harness: string;
   access: string;
   model: string;
   keyEnv: string;
+  // What was typed for the package's inputs.
+  inputs: Typed;
+  // The name the person typed, once they did (named). Until then it is the package's.
   name: string;
-  // The person typed a name: it no longer follows harness and model.
   named: boolean;
+  // Of the fields a package fills, those the person set: a change of the package
+  // keeps them, and gives the others the new one's own.
+  set: Partial<Record<"access" | "model" | "description", boolean>>;
   // What the agent is for, in a few words. Optional.
   description: string;
-  // Where it runs: Direct, Copy or Sandbox. Direct for a new agent.
-  mode: WorkspaceMode;
-  // Whose setup it uses: set when it is made, fixed after.
-  home: AgentHome;
+  // What the person did to its key's lines.
+  lines: SetLines;
+  // What a half-done save did to the key: its lines as they were, and as it left
+  // them. While the key holds the latter, the form works on from the former.
+  wrote?: { from: KeyPolicy; to: KeyPolicy };
+  // The key's save went through, and the agent's did not.
+  keySaved?: boolean;
+  // The key could not be read after it changed. The next save starts by reading it.
+  unread?: boolean;
 }
 
 // holdsModel is whether an agent can be made on a harness: some access
@@ -92,6 +141,9 @@ interface FormState {
 const holdsModel = (h: Harness) => !(h.access?.length && h.access.every((x) => x.kind === "none"));
 const usable = (h: Harness) =>
   holdsModel(h) && !h.disabled && (h.access ?? []).some((x) => !x.disabled);
+// Antigravity runs on Linux alone. Its package says so, so an agent gets it from its
+// package only: no edit switches one to it.
+const packageOnly = (h: Harness) => h.name === "agy";
 const accessesOf = (h?: Harness): AccessOption[] => h?.access ?? [];
 const firstAccess = (h?: Harness) => accessesOf(h).find((x) => !x.disabled);
 
@@ -107,9 +159,13 @@ const leftWords = (left: number) => {
   return `${n} ${n === 1 ? "byte" : "bytes"} ${left < 0 ? "too long" : "left"}`;
 };
 
-function autoName(f: FormState, harnesses: Harness[]): string {
-  const label = harnessName(f.harness, harnesses.find((h) => h.name === f.harness)?.label);
-  return f.model ? `${label} · ${f.model}` : label;
+// name, or where a saved agent has it already, the first free "name 2", "name 3".
+function freeName(name: string, agents: SavedAgent[]): string {
+  const taken = new Set(agents.map((a) => a.name.trim().toLowerCase()));
+  for (let n = 1; ; n++) {
+    const free = n === 1 ? name : `${name} ${n}`;
+    if (!taken.has(free.toLowerCase())) return free;
+  }
 }
 
 // startModel is a new agent's model on acc: none on a subscription, so the
@@ -121,68 +177,88 @@ function startModel(acc: AccessOption | undefined): string {
   return acc.models[0] ?? "";
 }
 
-function freshForm(harnesses: Harness[]): FormState {
-  const h = harnesses.find(usable);
-  const acc = firstAccess(h);
-  const f: FormState = {
-    harness: h?.name ?? "",
-    access: acc?.kind ?? "",
-    model: startModel(acc),
-    // No variable: the OpenRouter key is pasted in Settings only. Control
-    // still reads the variable an agent saved before names.
-    keyEnv: "",
-    name: "",
-    named: false,
-    description: "",
-    mode: DEFAULT_AGENT_MODE,
-    home: DEFAULT_AGENT_HOME,
-  };
-  f.name = autoName(f, harnesses);
-  return f;
-}
+const BLANK: FormState = {
+  harness: "",
+  access: "",
+  model: "",
+  // No variable: the OpenRouter key is set on Models only. Control
+  // still reads the variable an agent saved before names.
+  keyEnv: "",
+  inputs: {},
+  name: "",
+  named: false,
+  set: {},
+  description: "",
+  lines: NOTHING_SET,
+};
 
 function formOf(a: SavedAgent): FormState {
   return {
+    ...BLANK,
     harness: a.harness,
     access: a.access,
     model: a.model ?? "",
     keyEnv: a.key_env ?? "",
     name: a.name,
     named: true,
+    // All of a saved agent is as a person set it.
+    set: { access: true, model: true, description: true },
     description: a.description ?? "",
-    // An agent saved before modes opens on Copy, as it always has.
-    mode: agentMode(a) ?? "copy",
-    home: agentHome(a),
   };
 }
 
-// The vendor whose list-models call a key's list comes from, by the key's
-// vendor.
-const vendorOf: Record<string, string> = { anthropic: "Anthropic's", openai: "OpenAI's", gemini: "the Gemini API's" };
+// A model of a subscription or a vendor's API key is that harness's own: another
+// harness has another vendor there. OpenRouter's ids are the same on each.
+const ownVendor = (access?: string) => access === "subscription" || access === "api";
 
-// sourceText says where a list of models came from; keyName is the API key
-// of access "api" (anthropic, openai, gemini), absent for OpenRouter.
-function sourceText(source: string, label: string, keyName?: string): string {
-  switch (source) {
-    case "api":
-      return keyName ? `${vendorOf[keyName] ?? "the vendor's"} list, read with your API key` : "OpenRouter's list";
-    case "command":
-      return `${label} itself, where its sign-in is`;
-    case "runner":
-      return `${label}'s own list, after its last turn`;
-    case "fixed":
-      return keyName ? `the models ${PRODUCT} suggests; any other id works too` : `${label}'s aliases, always the newest of each`;
+// The fields a choice gives by itself: a package its own, with what was typed for its
+// inputs; with no package, on an edit, the harness picked and its first access.
+type Own = Pick<FormState, "harness" | "access" | "model" | "description">;
+function ownOf(p: AgentPackage | null, inputs: Typed, hs: Harness[], harness: string): Own {
+  if (p) {
+    const of = (k: "harness" | "access" | "model" | "description") => given(p, k, inputs) ?? "";
+    return { harness: of("harness"), access: of("access"), model: of("model"), description: of("description") };
   }
-  return "the service";
+  const acc = firstAccess(hs.find((x) => x.name === harness));
+  return { harness, access: acc?.kind ?? "", model: startModel(acc), description: "" };
 }
 
-// when is a time as the person's clock reads it, to the minute.
-const when = (iso: string) => {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  const today = d.toDateString() === new Date().toDateString();
-  return today ? d.toLocaleTimeString(undefined, { timeStyle: "short" }) : d.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
-};
+// moved is the form after a change of the package, of its inputs, of the harness or of
+// the access. What the person set stays, where the new choice can hold it. The rest is
+// the new choice's own, so nothing of the last package is left behind. A field put back
+// to what the last choice (was) gave is not one the person set.
+function moved(cur: FormState, was: AgentPackage | null, p: AgentPackage | null, hs: Harness[], to: { harness?: string; access?: string; inputs?: Typed }): FormState {
+  const inputs = to.inputs ?? cur.inputs;
+  const own = ownOf(p, inputs, hs, to.harness ?? cur.harness);
+  const old = ownOf(was, cur.inputs, hs, cur.harness);
+  const accessesAt = (harness: string) => accessesOf(hs.find((x) => x.name === harness));
+  const oldModel = cur.access === old.access ? old.model : startModel(accessesAt(cur.harness).find((x) => x.kind === cur.access));
+  const set = {
+    // A saved agent's access is its own, also where it is the harness's first.
+    access: !!cur.set.access && (!was || cur.access !== old.access),
+    model: !!cur.set.model && cur.model !== oldModel,
+    description: !!cur.set.description && cur.description !== old.description,
+  };
+  const find = (kind?: string) => accessesAt(own.harness).find((x) => x.kind === kind && !x.disabled);
+  const picked = find(to.access) ?? (set.access ? find(cur.access) : undefined);
+  // Not known yet what the harness offers: the access set before stays with it.
+  const stays = hs.length === 0 && set.access && cur.harness === own.harness;
+  const access = picked?.kind ?? (stays ? cur.access : own.access);
+  const acc = picked ?? find(access);
+  const same = cur.harness === own.harness && cur.access === access;
+  const keepModel =
+    set.model &&
+    (same || !!acc?.models.includes(cur.model) || (!!acc?.any_model && cur.access === access && cur.model !== "" && !ownVendor(access)));
+  return {
+    ...cur,
+    inputs,
+    harness: own.harness,
+    access,
+    model: keepModel ? cur.model : access === own.access ? own.model : startModel(acc),
+    description: set.description ? cur.description : own.description,
+    set: { ...cur.set, ...set, access: !!picked || stays, model: keepModel },
+  };
+}
 
 export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   loadHarnesses,
@@ -191,40 +267,58 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   onClose,
   edit,
   onChanged,
+  agents,
   secrets,
-  onOpenSecrets,
+  saveSecret,
   machines,
   stale,
   loadModels,
+  onAddMachine,
   loadPackages,
   readPackage,
+  keys,
+  kept,
 }) => {
   const [harnesses, setHarnesses] = useState<Harness[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  // The form, once the harnesses are known.
-  const [form, setForm] = useState<FormState | null>(null);
+  // It does not wait for the harnesses, which a machine just started may take seconds
+  // to report: what needs them, Harness, Access and Model, waits in its own place.
+  const [form, setForm] = useState<FormState>(() => kept?.current?.form ?? (edit ? formOf(edit) : BLANK));
   const editing = edit?.id ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The package the form was filled from; null starts blank, as before.
-  const [pkg, setPkg] = useState<AgentPackage | null>(null);
+  // What the form was filled from; null on an edit, and until a package is read.
+  const [pkg, setPkg] = useState<AgentPackage | null>(kept?.current?.pkg ?? null);
+  // The fields stand for what is chosen.
+  const filled = !!edit || !!pkg;
+  // A model key typed under Access and not saved, or on its way.
+  const [keyTyped, setKeyTyped] = useState<"typed" | "saving" | null>(null);
+  // Create was pressed with one typed.
+  const [keyFirst, setKeyFirst] = useState(false);
+  // The model key whose save was refused as changed elsewhere (412).
+  const [keyStale, setKeyStale] = useState<string | null>(null);
+  const accessRef = useRef<HTMLDivElement>(null);
+  const key = useAgentKey(keys, edit?.key_id);
+  // Someone changed the key's lines while the form was open.
+  const [keyMoved, setKeyMoved] = useState(false);
+  // What the service said of the key's new lines, for the reply to the save.
+  const keyWarnings = useRef<string[]>([]);
+  const descriptionId = useId();
 
   useEffect(() => {
     let active = true;
     loadHarnesses().then(
-      (hs) => {
-        if (!active) return;
-        setHarnesses(hs);
-        setForm(edit ? formOf(edit) : freshForm(hs));
-      },
+      (hs) => active && setHarnesses(hs),
       (err: Error) => active && setLoadError(err.message),
     );
     return () => {
       active = false;
     };
-    // The form is made once, for the agent the dialog opened on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadHarnesses]);
+
+  useEffect(() => {
+    if (kept) kept.current = { form, pkg };
+  }, [kept, form, pkg]);
 
   // The list of models for the form's harness and access, read when either
   // changes; a typed name is still taken, and none is the tool's default.
@@ -232,18 +326,19 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const [models, setModels] = useState<ModelList | null>(null);
   const [modelsBusy, setModelsBusy] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
-  const modelsFor = form ? `${form.harness} ${form.access}` : "";
+  const modelsFor = `${form.harness} ${form.access}`;
   // Ownership for every models request (effect load or Refresh). A later
   // harness/access change or a newer refresh takes the token so an outdated
   // reply cannot write the list, clear the current error, or drop Loading.
   const modelsSeq = useRef(0);
   const readModels = (refresh: boolean) => {
-    if (!loadModels || !form?.harness || !form.access) return () => undefined;
+    if (!loadModels || !form.harness || !form.access) return () => undefined;
     const [h, a] = [form.harness, form.access];
     const mine = ++modelsSeq.current;
     const stillMine = () => mine === modelsSeq.current;
     setModelsBusy(true);
-    setModelsError(null);
+    // What went wrong stays in place until the new answer.
+    if (!refresh) setModelsError(null);
     loadModels(h, a, refresh)
       .then(
         (l) => {
@@ -273,88 +368,80 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   }, [modelsFor, loadModels]);
 
   const hs = harnesses ?? [];
-  const harness = form ? hs.find((h) => h.name === form.harness) : undefined;
+  const harness = hs.find((h) => h.name === form.harness);
   // Its name on screen: the service's label, else the product name.
-  const hName = form ? harnessName(form.harness, harness?.label) : "";
-  const access = form
-    ? accessesOf(harness).find((x) => x.kind === form.access)
-    : undefined;
+  const hName = harnessName(form.harness, harness?.label);
+  const access = accessesOf(harness).find((x) => x.kind === form.access);
 
-  // Each change keeps the form valid: an access the harness lacks moves to
-  // its first, a model the access lacks moves to its first, and the name
-  // follows until the person types one.
-  const update = (patch: Partial<FormState>) =>
-    setForm((cur) => {
-      if (!cur) return cur;
-      const f = { ...cur, ...patch };
-      const h = hs.find((x) => x.name === f.harness);
-      let acc = accessesOf(h).find((x) => x.kind === f.access && !x.disabled);
-      if (!acc) {
-        acc = firstAccess(h);
-        f.access = acc?.kind ?? "";
-      }
-      if ("harness" in patch || "access" in patch) {
-        // A model typed for OpenRouter stays when only the harness changes.
-        const keep =
-          acc?.any_model && cur.access === f.access && f.model !== "";
-        if (acc && !keep && !acc.models.includes(f.model))
-          f.model = startModel(acc);
-      }
-      if (!f.named) f.name = autoName(f, hs);
-      return f;
-    });
+  const update = (patch: Partial<FormState>) => setForm((cur) => ({ ...cur, ...patch }));
+  // A field the person set, which a change of the package keeps.
+  const setOwn = (patch: Partial<Pick<FormState, "model" | "description">>) =>
+    setForm((cur) => ({ ...cur, ...patch, set: { ...cur.set, ...Object.fromEntries(Object.keys(patch).map((k) => [k, true])) } }));
+  const move = (to: { harness?: string; access?: string; inputs?: Typed }) => setForm((cur) => moved(cur, pkg, pkg, hs, to));
 
-  // fillFrom puts a package's fields over a blank form: each field the
-  // package gives (its own value, or its input's default or first choice),
-  // where the harness and access work here. What it leaves open keeps the
-  // blank form's value. Setup is not a package field, so the pick keeps the
-  // person's choice. The person can change all of it before Create.
-  const fillFrom = (p: AgentPackage | null) => {
-    setPkg(p);
-    const f = freshForm(hs);
-    if (form) f.home = form.home;
-    if (p) {
-      const h = startsOf(p, "harness").map((n) => hs.find((x) => x.name === n && usable(x))).find(Boolean);
-      if (h && h.name !== f.harness) {
-        f.harness = h.name;
-        f.access = firstAccess(h)?.kind ?? "";
-        f.model = startModel(firstAccess(h));
-      }
-      const accs = accessesOf(hs.find((x) => x.name === f.harness));
-      const acc = startsOf(p, "access").map((k) => accs.find((x) => x.kind === k && !x.disabled)).find(Boolean);
-      if (acc) {
-        f.access = acc.kind;
-        f.model = startModel(acc);
-      }
-      const model = given(p, "model");
-      if (model !== undefined) f.model = model;
-      f.mode = modeOf(given(p, "mode")) ?? f.mode;
-      f.description = given(p, "description") ?? "";
-      const name = given(p, "name");
-      if (name) {
-        f.name = name;
-        f.named = true;
-      } else f.name = autoName(f, hs);
-    }
-    setForm(f);
+  // The name and what was set of its key are not a package's to give, so a pick
+  // leaves them. Another package's inputs are its own.
+  const harnessesNow = useRef(hs);
+  harnessesNow.current = hs;
+  const fillFrom = (now: AgentPackage) => {
+    setPkg(now);
+    // The harnesses may have come since this package was asked for.
+    setForm((cur) => moved(cur, pkg, now, harnessesNow.current, { inputs: {} }));
+  };
+  const packages = usePackages(editing ? undefined : loadPackages, readPackage, fillFrom, !kept?.current?.pkg);
+  useMachinesChange(machines, () => {
+    packages.refresh();
+    loadHarnesses().then(
+      (hs) => {
+        setHarnesses(hs);
+        setLoadError(null);
+      },
+      () => undefined, // What was read before stands.
+    );
+  });
+  const readingPkg = packages.reading !== null;
+  const pickPackage = (v: string) => {
+    if (busy) return;
+    setError(null);
+    packages.pick(v);
   };
 
+  // The name: what the person typed, else the package's own, or a free one near it:
+  // the service takes no name twice. It holds still while a save is in flight: the new
+  // agent may be listed before it is answered.
+  const suggested = freeName((pkg && given(pkg, "name", form.inputs)) ?? "", agents ?? []);
+  const lastSuggested = useRef(suggested);
+  useEffect(() => {
+    if (!busy) lastSuggested.current = suggested;
+  }, [busy, suggested]);
+  const name = form.named ? form.name : busy ? lastSuggested.current : suggested;
+
+  // Its key's lines: what it holds, or for a new agent what it gets when none
+  // are sent, then what the person did.
+  // Where the form's lines start, for a key that holds these: as they were before
+  // its own half-done save, unless someone changed them since.
+  const startOf = (held: KeyPolicy): KeyPolicy => (form.wrote && samePolicy(held, form.wrote.to) ? form.wrote.from : held);
+  const base = editing ? startOf(key.k?.policy ?? {}) : withoutBox(pkg?.needs?.policy ?? {});
+  const set = form.lines;
+  const lines = linesNow(set, base);
+  // The lines it is to hold, when they are not what it would hold anyway.
+  const wanted: KeyPolicy | null = "policy" in lines && !samePolicy(lines.policy, base) ? lines.policy : null;
+  // What the person did changes the key's lines, so it takes a key that was read.
+  const needsKey = !!edit?.key_id && !!keys && anySet(set);
+  const keyWaits = needsKey && !key.read && !key.error;
+
+  // The body of an edit. The service keeps what a PUT leaves out: the mode and the
+  // home.
   const fields = (f: FormState): AgentFields => {
-    // Mode is always sent: POST /api/v0/agents requires it.
     const out: AgentFields = {
-      name: f.name.trim(),
+      name: name.trim(),
       harness: f.harness,
       access: f.access,
-      mode: f.mode,
+      // An empty description is sent, so it clears a stored one.
+      description: f.description.trim(),
     };
-    // Home is sent on create only: the service refuses a change on PUT.
-    if (!editing) out.home = f.home;
     if (f.model.trim()) out.model = f.model.trim();
-    // On an edit an empty description is sent, so it clears a stored one;
-    // a new agent sends one only when given.
-    const description = f.description.trim();
-    if (description || editing) out.description = description;
-    // An agent saved before keys were pasted in Settings keeps the variable
+    // An agent saved before keys were set on Models keeps the variable
     // it names; the form has no field for one.
     if (f.access === "openrouter" && f.keyEnv.trim())
       out.key_env = f.keyEnv.trim();
@@ -363,9 +450,16 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form || busy) return;
-    if (!form.name.trim()) {
+    if (!filled || busy || readingPkg || keyWaits || keyTyped === "saving") return;
+    // A package's own name may wait for an input: the service says which.
+    if (!name.trim() && (editing || form.named)) {
       setError("Give the agent a name.");
+      return;
+    }
+    // A key typed and not saved would be dropped without a word.
+    setKeyFirst(keyTyped === "typed");
+    if (keyTyped) {
+      setError(null);
       return;
     }
     const left = descriptionLeft(form.description);
@@ -373,36 +467,84 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       setError(`The description is ${leftWords(left)}.`);
       return;
     }
+    if ("why" in lines) {
+      setError(lines.why);
+      return;
+    }
+    if (needsKey && !key.k?.policy && !form.unread) {
+      setError(key.k ? policyWords(undefined).join(" ") : (key.error ?? notListed(edit!.key_id!)));
+      return;
+    }
     setBusy(true);
     setError(null);
-    let saved = false;
+    setKeyMoved(false);
+    let saved: SavedAgent | null = null;
+    // Reads the key as it is now. The form shows it, or that it could not be read,
+    // for the person to save again.
+    const readKey = async () => {
+      let why: string | undefined;
+      const k = await key.again().catch((e: Error) => {
+        why = e.message;
+        return undefined;
+      });
+      setForm((cur) => ({ ...cur, unread: !k?.policy }));
+      if (k?.policy) setKeyMoved(true);
+      else setError((cur) => cur ?? why ?? (k ? policyWords(undefined).join(" ") : notListed(edit!.key_id!)));
+    };
+    // Writes k as the form has its lines, worked out from where they start, if it
+    // does not hold them. What it did, or null.
+    const writeKey = async (k: ApiKey, from: KeyPolicy): Promise<FormState["wrote"] | null> => {
+      const next = linesNow(set, from);
+      if (!("policy" in next) || samePolicy(next.policy, k.policy!)) return null;
+      const put = await keys!.update(k.id, k.version ?? 1, next.policy);
+      keyWarnings.current = put.warnings ?? [];
+      key.setKey(put);
+      return { from, to: put.policy ?? next.policy };
+    };
     try {
-      if (editing) await updateAgent(editing, fields(form));
-      else await createAgent(pkg ? fromPackageBody(pkg, fields(form)) : fields(form));
-      saved = true;
+      const k = key.k;
+      if (form.unread) {
+        await readKey();
+        return;
+      }
+      if (!editing) {
+        const body = createBody(pkg!, form.inputs, { ...form, name });
+        // A sent policy takes the place of the package's lines, whole.
+        saved = await createAgent(wanted ? { ...body, policy: wanted } : body);
+      } else {
+        // The key first: a change it refuses leaves the agent as it was.
+        const wrote = k?.policy && (await writeKey(k, startOf(k.policy)));
+        if (wrote) setForm((cur) => ({ ...cur, keySaved: true, wrote }));
+        saved = await updateAgent(editing, fields(form));
+      }
     } catch (err) {
-      setError((err as Error).message);
+      if (isStale(err)) {
+        setError(err.stale.words);
+        setForm((cur) => ({ ...cur, keySaved: false }));
+        await readKey();
+      } else setError((err as Error).message);
     } finally {
       setBusy(false);
     }
+    if (saved && keyWarnings.current.length) saved = { ...saved, warnings: [...keyWarnings.current, ...(saved.warnings ?? [])] };
     if (saved) {
-      onChanged?.();
+      onChanged?.(saved);
       onClose();
     }
   };
 
   // What the Model field offers: the harness's own, then the list read now.
-  const listed = models && models.harness === form?.harness && models.access === form?.access ? models : null;
+  const listed = models && models.harness === form.harness && models.access === form.access ? models : null;
   const offered = [...(access?.models ?? [])];
   const modelLabels: Record<string, string> = {};
   for (const m of listed?.models ?? []) {
     if (!offered.includes(m.id)) offered.push(m.id);
     if (m.label) modelLabels[m.id] = m.label;
   }
-  const openRouter = form?.access === "openrouter";
-  // A key set in Secrets that the access uses: the vendor's (access "api")
+  const openRouter = form.access === "openrouter";
+  // A key set in Models that the access uses: the vendor's (access "api")
   // or a provider's, such as xAI's (access "xai"). The service names it.
-  const apiKey = form?.access === "api" || (!openRouter && !!access?.key_name);
+  const apiKey = form.access === "api" || (!openRouter && !!access?.key_name);
   // Suggested ids from the harness, then the rest of the AgentBus catalogue.
   const orChoices: ComboChoice[] | undefined =
     openRouter && loadModels
@@ -415,289 +557,358 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
         }))
       : undefined;
 
+  // The list has no model: what the menu says. An OpenRouter list is never empty,
+  // so there it is a fault. An empty model is the harness's default, unless this
+  // access needs one.
+  const none = !!listed && listed.models.length === 0 && listed.source !== "fixed";
+  const needsModel = !!access && !ownVendor(access.kind);
+  const listFault = modelsError ?? (none ? (openRouter ? listed.error || OPENROUTER_EMPTY : undefined) : listed?.error);
+  const noList = modelsBusy ? <Loading /> : none && !openRouter ? <span className="menu-none">No list of {hName}'s models yet.{needsModel && " Type a model id."}</span> : undefined;
+
+  // On edit the harness is a choice; where the agent came from is not.
+  const madeFrom = edit ? madeFromOf(edit) : null;
+  // An agent that is on a package's own harness already keeps it in sight.
+  // Until they are read, its own harness alone stands, and is no choice.
+  const offeredHarnesses: Pick<Harness, "name" | "label" | "found" | "access" | "disabled">[] = !harnesses
+    ? [{ name: form.harness, label: "", found: true }]
+    : hs.filter((h) => holdsModel(h) && (!h.disabled || h.name === form.harness) && (!packageOnly(h) || h.name === edit?.harness));
+  const notHere = `Not installed where ${PRODUCT} runs`;
+  // No machine has all the package needs. It is no reason not to make the agent.
+  const runnerWhy = pkg && packages.list?.find((p) => p.package === pkg.package)?.runnerWhy;
+  // While no machine is online, what is missing is not known: what helps is to start one.
+  const notRunning = whyNoneRuns(machines);
+  const notFound = notRunning.length > 0
+    ? notRunning.map((why) => <Notice kind="warn" className="not-running" key={why}><Said text={why} /></Notice>)
+    : harness && !harness.found && <Status state="needs" reason={notHere} />;
+  // Access, and what is wrong with it. One access is no choice, so only a fault shows.
+  const offers = accessesOf(harness).filter((x) => !x.disabled || x.kind === form.access);
+  // Advice about the tool's own login, only for an agent whose turns use it.
+  const signIn = usesOwnLogin(access) && loginToBe(form, edit) === "machine" ? signInFault(form.harness, hName, machines) : null;
+  const keyVendor = openRouter ? "openrouter" : apiKey ? access?.key_name : undefined;
+  const stored = secrets?.find((x) => keyVendor && x.name === modelSecret(keyVendor));
+  const noKey = !!secrets && !!keyVendor && !(stored?.set && !stored.unusable);
+  const keyChanged = !!keyVendor && keyStale === keyVendor;
+  // A text typed over lines that changed since: what it is sent in place of.
+  const typedOver = lines.moved && (
+    <Notice kind="warn" className="key-stale">
+      The policy you typed is sent in place of this one{keyMoved && key.k ? `, version ${key.k.version}` : ""}: {policyWords(lines.under).join(" ")}{" "}
+      <Button kind="link" className="key-under" onClick={() => {
+        setKeyMoved(false);
+        setForm((cur) => ({ ...cur, lines: NOTHING_SET }));
+      }}>
+        Use this one
+      </Button>
+    </Notice>
+  );
+
   // While a save is in flight nothing closes: its answer would land on
   // whatever came next.
   return (
     <Dialog
       title={editing ? `Edit ${edit?.name}` : "New agent"}
       label={editing ? "Edit agent" : "New agent"}
-      className="agents-dialog"
+      className="agents-dialog agent-form agent-new"
       onClose={onClose}
       busy={busy}
+      onSubmit={save}
     >
-        {loadError && <Notice kind="error">{loadError}</Notice>}
-        {!form && !loadError && <Loading />}
-        {!form && loadError && <DialogActions />}
-        {form && (
-          <form className="agent-form" onSubmit={save}>
+          <>
             {/* While a save is in flight nothing in the form changes: the
                 answer closes the form with what was sent. */}
-            <fieldset className="ad-set" disabled={busy}>
-              {edit && <MadeFrom agent={edit} />}
-              {!editing && loadPackages && readPackage && (
-                <PackagePicker load={loadPackages} read={readPackage} picked={pkg} onPick={fillFrom} disabled={busy} />
-              )}
-              <label>
-                <FieldLabel name="Name" />
-                <input
-                  name="name"
-                  type="text"
-                  value={form.name}
-                  onChange={(e) =>
-                    update({ name: e.target.value, named: true })
-                  }
-                  placeholder="A short name"
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-              </label>
-              <label>
-                <FieldLabel name="Description" optional />
-                {/* Several lines: a package's role is a first line, a blank
-                    line, then more. The service's limit is in bytes, which
-                    maxLength cannot count, so the box says what is left. */}
-                <textarea
-                  name="description"
-                  rows={4}
-                  value={form.description}
-                  onChange={(e) => update({ description: e.target.value })}
-                  placeholder="What it is for, in a few words"
-                  autoComplete="off"
-                />
-                {descriptionLeft(form.description) <= DESCRIPTION_CLOSE && (
-                  <span className="nd-note" role="status">{leftWords(descriptionLeft(form.description))}</span>
-                )}
-              </label>
-              <div className="nd-field">
-                <FieldLabel name="Mode" />
-                <Seg
-                  label="Mode"
-                  dataKey="mode"
-                  value={form.mode}
-                  options={[
-                    { value: "direct", label: "Direct" },
-                    { value: "copy", label: "Copy" },
-                    { value: "sandbox", label: "Sandbox" },
-                  ]}
-                  onChange={(v) => update({ mode: v as WorkspaceMode })}
-                />
-                <span className="nd-note">{MODE_NOTE[form.mode]}</span>
-              </div>
-              <div className="nd-field">
-                <FieldLabel name="Setup" />
-                <Seg
-                  label="Setup"
-                  dataKey="home"
-                  value={form.home}
-                  options={(["person", "agent"] as const).map((h) => ({
-                    value: h,
-                    label: HOME_WORD[h],
-                    disabled: !!editing,
-                  }))}
-                  onChange={(v) => update({ home: v as AgentHome })}
-                />
-                {editing && <span className="nd-note">Set when the agent was made.</span>}
-              </div>
-              <div className="nd-field">
-                <FieldLabel name="Harness" />
-                <Seg
-                  label="Harness"
-                  dataKey="harness"
-                  value={form.harness}
-                  options={hs
-                    .filter((h) => holdsModel(h) && (!h.disabled || h.name === form.harness))
-                    .map((h) => ({
-                      value: h.name,
-                      label: harnessName(h.name, h.label),
-                      disabled: !usable(h),
-                      title: !h.found ? `Not installed where ${PRODUCT} runs` : undefined,
-                    }))}
-                  onChange={(v) => update({ harness: v })}
-                />
-                {harness && !harness.found && <span className="nd-note">Not installed where {PRODUCT} runs.</span>}
-              </div>
-              <div className="nd-field">
-                <FieldLabel name="Access" />
-                <Seg
-                  label="Access"
-                  dataKey="access"
-                  value={form.access}
-                  options={accessesOf(harness)
-                    .filter((x) => !x.disabled || x.kind === form.access)
-                    .map((x) => ({
-                      value: x.kind,
-                      // One label per access kind, the same for every harness.
-                      label: accessLabel(x.kind, x.label),
-                      disabled: !!x.disabled,
-                    }))}
-                  onChange={(v) => update({ access: v })}
-                />
-                <span className="nd-note">
-                  {openRouter
-                    ? `${PRODUCT} adds your OpenRouter key to each call.`
-                    : apiKey
-                      ? `${PRODUCT} adds your ${MODEL_KEYS[access?.key_name ?? ""]?.label ?? access?.label ?? "API key"} to each call.`
-                      : `Uses ${hName}'s own sign-in on the machine that runs the turn.`}
-                </span>
-              </div>
-              {usesOwnLogin(access) && form.harness && (
-                <OwnSignInCard
-                  harness={form.harness}
-                  name={hName}
-                  machines={machines}
-                  keysOffered={accessesOf(harness).some((x) => x.kind !== "subscription" && !x.disabled)}
-                />
-              )}
-              {secrets && openRouter && <KeyCard vendor="openrouter" secrets={secrets} onOpen={onOpenSecrets} />}
-              {secrets && apiKey && access?.key_name && <KeyCard vendor={access.key_name} secrets={secrets} onOpen={onOpenSecrets} />}
-              <label>
-                <FieldLabel name="Model" optional />
-                {access?.any_model ? (
-                  <Combo
-                    name="model"
-                    label="Model"
-                    value={form.model}
-                    onChange={(v) => update({ model: v })}
-                    placeholder={
-                      access.kind === "openrouter"
-                        ? "an OpenRouter model id"
-                        : access.kind !== "api" && access.key_name
-                          ? "a model id"
-                          : `${hName}'s default`
-                    }
-                    suggestions={offered}
-                    labels={modelLabels}
-                    choices={orChoices}
-                  />
+            <DialogBody>
+              <fieldset className="ad-set" disabled={busy}>
+                {editing ? (
+                  <div className="nd-field ad-from-field">
+                    <FieldLabel name={madeFrom ? "Package" : "Harness"} />
+                    {madeFrom ? (
+                      <MadeFrom agent={edit!} />
+                    ) : (
+                      <Select
+                        name="harness"
+                        label="Harness"
+                        title={AGENT_HELP.harness}
+                        value={form.harness}
+                        onChange={(v) => move({ harness: v })}
+                        disabled={busy}
+                        options={offeredHarnesses.map((h) => ({
+                          value: h.name,
+                          label: harnessName(h.name, h.label),
+                          hint: h.found ? undefined : "not installed",
+                          disabled: !usable(h),
+                        }))}
+                      />
+                    )}
+                    {onAddMachine ? <NoMachines onAdd={onAddMachine} /> : notFound}
+                    {madeFrom && (
+                      <div className="under">
+                        <FieldLabel name="Harness" />
+                        <Seg
+                          label="Harness"
+                          title={AGENT_HELP.harness}
+                          dataKey="harness"
+                          value={form.harness}
+                          options={offeredHarnesses.map((h) => ({
+                            value: h.name,
+                            label: harnessName(h.name, h.label),
+                            disabled: !usable(h),
+                            title: !h.found ? notHere : undefined,
+                          }))}
+                          onChange={(v) => move({ harness: v })}
+                        />
+                      </div>
+                    )}
+                  </div>
                 ) : (
-                  <Select
-                    name="model"
-                    label="Model"
-                    value={form.model}
-                    onChange={(v) => update({ model: v })}
-                    options={[
-                      ...(access?.models ?? []).map((m) => ({ value: m, label: m })),
-                      ...(form.model && !(access?.models ?? []).includes(form.model)
-                        ? [{ value: form.model, label: form.model }]
-                        : []),
-                      { value: "", label: "Harness default" },
-                    ]}
-                  />
+                  <div className="nd-field ad-from-field">
+                    <FieldLabel name="Package" />
+                    <Select
+                      name="package"
+                      label="Package"
+                      value={packages.reading ?? pkg?.package ?? ""}
+                      placeholder="Pick one"
+                      disabled={busy}
+                      onChange={pickPackage}
+                      options={(packages.list ?? []).map((p) => ({
+                        value: p.package,
+                        label: p.title || p.package,
+                        hint: `v${p.version}`,
+                        detail: p.summary || undefined,
+                      }))}
+                    />
+                    {(readingPkg || (!!loadPackages && !packages.list && !packages.error)) && <Loading />}
+                    {packages.error && <Notice kind="error">{packages.error}</Notice>}
+                    {onAddMachine ? <NoMachines onAdd={onAddMachine} /> : runnerWhy && notRunning.length === 0 ? <Notice kind="warn" className="runner-why"><Said text={runnerWhy} /></Notice> : filled && notFound}
+                  </div>
                 )}
-                {loadModels && access?.any_model && (
-                  <span
-                    className="nd-note ad-models"
-                    data-source={listed?.source ?? ""}
-                    title={listed ? `From ${sourceText(listed.source, hName, apiKey ? access?.key_name : undefined)}` : undefined}
-                  >
-                    {modelsBusy
-                      ? "Loading…"
-                      : modelsError
-                        ? modelsError
-                        : listed && listed.models.length === 0 && listed.source !== "fixed"
-                          ? openRouter
-                            ? listed.error || OPENROUTER_EMPTY
-                            : access.kind !== "api" && access.key_name
-                              ? `No list of ${hName}'s models yet. Type a model id above.`
-                              : // The note below says an empty model is the tool's default.
-                                `No list of ${hName}'s models yet.`
-                          : listed?.error
-                            ? listed.error
-                            : openRouter && listed
-                              ? listed.fetched_at
-                                ? `${listed.models.length} ${listed.models.length === 1 ? "model" : "models"} · updated ${when(listed.fetched_at)}`
-                                : `${listed.models.length} ${listed.models.length === 1 ? "model" : "models"}`
-                              : listed?.fetched_at
-                                ? `List updated ${when(listed.fetched_at)}`
-                                : ""}{" "}
-                    {listed && listed.source !== "fixed" && (
-                      <Button kind="secondary" small className="ad-models-refresh" onClick={() => readModels(true)} disabled={modelsBusy}>
+                {filled && <>
+                {pkg && <InputFields inputs={pkg.inputs} given={{}} typed={form.inputs} onType={(inputs) => move({ inputs })} />}
+                <label>
+                  <FieldLabel name="Name" help={editing ? undefined : AGENT_HELP.nameFrom} />
+                  <input
+                    name="name"
+                    type="text"
+                    value={name}
+                    onChange={(e) => update({ name: e.target.value, named: true })}
+                    // The package's name is there to type over.
+                    onFocus={(e) => !form.named && e.currentTarget.select()}
+                    aria-description={editing ? AGENT_HELP.name : `${AGENT_HELP.name} ${AGENT_HELP.nameFrom}`}
+                    placeholder="A short name"
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                </label>
+                {!harnesses && (
+                  <div className="nd-field ad-access">
+                    <FieldLabel name="Access" />
+                    {loadError ? <Notice kind="error">{loadError}</Notice> : <Loading />}
+                  </div>
+                )}
+                {(offers.length > 1 || signIn || noKey || keyChanged) && (
+                  <div className="nd-field ad-access" ref={accessRef}>
+                    {offers.length > 1 && (
+                      <>
+                        <FieldLabel name="Access" />
+                        <Seg
+                          label="Access"
+                          help={AGENT_HELP.access}
+                          dataKey="access"
+                          value={form.access}
+                          options={offers.map((x) => ({
+                            value: x.kind,
+                            // One label per access kind, the same for every harness.
+                            label: accessLabel(x.kind, x.label),
+                            disabled: !!x.disabled,
+                            title: `It ${accessHelp(x.kind)}.`,
+                          }))}
+                          onChange={(v) => move({ access: v })}
+                        />
+                      </>
+                    )}
+                    {signIn && (signIn.fault ? <Notice kind="warn" className="sign-in-fault">{signIn.text}</Notice> : <span className="nd-note sign-in-fault">{signIn.text}</span>)}
+                    {noKey && (
+                      <MissingKey
+                        // Another vendor's key is another field: nothing typed goes over.
+                        key={keyVendor}
+                        vendor={keyVendor}
+                        status={stored}
+                        save={
+                          saveSecret && {
+                            ...saveSecret,
+                            onSaved: (now) => {
+                              setKeyStale(null);
+                              saveSecret.onSaved(now);
+                              // The field goes, so the focus goes back to the choice above it, or
+                              // to Model where there is no choice.
+                              const at = accessRef.current;
+                              (at?.querySelector<HTMLElement>('[data-access][aria-checked="true"]') ?? at?.closest('form')?.querySelector<HTMLElement>('[name="model"]'))?.focus();
+                            },
+                            onStale: () => {
+                              setKeyStale(keyVendor);
+                              saveSecret.onStale();
+                            },
+                          }
+                        }
+                        onPending={(now) => {
+                          setKeyTyped(now);
+                          if (!now) setKeyFirst(false);
+                        }}
+                      />
+                    )}
+                    {keyChanged && (
+                      <Notice kind="error" className="secrets-stale">
+                        {CHANGED_ELSEWHERE}
+                      </Notice>
+                    )}
+                  </div>
+                )}
+                <div className="nd-field">
+                  <label>
+                    <FieldLabel name="Model" optional={!!harnesses && !needsModel} help={access?.any_model ? "Pick one, or type a model id." : undefined} />
+                    {!harnesses && !loadError ? (
+                      <Select name="model" label="Model" value="" options={[]} placeholder={LOADING} disabled onChange={() => undefined} />
+                    ) : access?.any_model ? (
+                      <Combo
+                        name="model"
+                        label="Model"
+                        help={AGENT_HELP.model}
+                        value={form.model}
+                        onChange={(v) => setOwn({ model: v })}
+                        placeholder={openRouter ? "an OpenRouter model id" : needsModel ? "a model id" : `${hName}'s default`}
+                        suggestions={offered}
+                        labels={modelLabels}
+                        choices={orChoices}
+                        empty={noList}
+                      />
+                    ) : (
+                      <Select
+                        name="model"
+                        label="Model"
+                        title={AGENT_HELP.modelOf}
+                        value={form.model}
+                        onChange={(v) => setOwn({ model: v })}
+                        options={[
+                          ...(access?.models ?? []).map((m) => ({ value: m, label: m })),
+                          ...(form.model && !(access?.models ?? []).includes(form.model)
+                            ? [{ value: form.model, label: form.model }]
+                            : []),
+                          { value: "", label: "Harness default" },
+                        ]}
+                      />
+                    )}
+                  </label>
+                  {access?.any_model && listFault && (
+                    <Notice kind="warn" className="ad-models">
+                      {listFault}{" "}
+                      <Button kind="link" className="ad-models-refresh" onClick={() => readModels(true)} disabled={modelsBusy}>
                         Refresh
                       </Button>
-                    )}
-                  </span>
+                    </Notice>
+                  )}
+                </div>
+                <div className="nd-field ad-role">
+                  <label htmlFor={descriptionId}>
+                    <FieldLabel name="Description" optional />
+                  </label>
+                  {/* Several lines: a package's role is a first line, a blank
+                      line, then more. The service's limit is in bytes, which
+                      maxLength cannot count, so the box says what is left. */}
+                  <textarea
+                    id={descriptionId}
+                    name="description"
+                    rows={2}
+                    value={form.description}
+                    onChange={(e) => setOwn({ description: e.target.value })}
+                    placeholder="What it is for, in a few words"
+                    autoComplete="off"
+                  />
+                  {descriptionLeft(form.description) <= DESCRIPTION_CLOSE && (
+                    <span className="nd-note" role="status">{leftWords(descriptionLeft(form.description))}</span>
+                  )}
+                </div>
+                {keys && (!editing || edit?.key_id) && (
+                  <AgentKey
+                    at={key}
+                    keyId={edit?.key_id}
+                    lines={lines}
+                    onMay={(action, may) => setForm((cur) => ({ ...cur, lines: { ...cur.lines, may: { ...cur.lines.may, [action]: may } } }))}
+                    said={error}
+                    onText={(text) => setForm((cur) => ({ ...cur, lines: { typed: { text, over: cur.lines.typed?.over ?? base }, may: {} } }))}
+                  />
                 )}
-              </label>
+                {!keyMoved && typedOver}
+                </>}
+              </fieldset>
+            </DialogBody>
+            <div className="nd-foot">
+              {/* Not when what changed is this form's own save. */}
               {stale && !busy && (
                 <Notice kind="warn" className="ad-stale" role="status">
                   Changed elsewhere since you opened it. Saving writes what this form holds.
                 </Notice>
               )}
-              {error && <Notice kind="error">{error}</Notice>}
+              {error && (
+                <Notice kind="error">
+                  <WithCode text={error} />
+                </Notice>
+              )}
+              {keyFirst && keyTyped === "typed" && keyVendor && <Notice kind="error" className="key-first">Save the {modelKeyLabel(keyVendor)} first, or clear the field.</Notice>}
+              {!busy && form.keySaved && key.k && (
+                <Notice kind="warn" className="key-saved">
+                  Its key is saved, version {key.k.version}: {policyWords(key.k.policy).join(" ")} The agent is not.
+                </Notice>
+              )}
+              {keyMoved && key.k && (typedOver || (
+                <Notice kind="warn" className="key-stale">
+                  Its policy now, version {key.k.version}: {policyWords(key.k.policy).join(" ")}{" "}
+                  {form.lines.typed ? "The policy you typed takes its place." : anySet(form.lines) && "The switches you set go on top."}
+                </Notice>
+              ))}
               <DialogActions>
-                <Button kind="primary" type="submit" className="ad-save" disabled={busy || !form.harness || !form.access}>
+                <Button kind="primary" type="submit" className="ad-save" disabled={busy || readingPkg || keyWaits || keyTyped === "saving" || (editing ? !form.harness || !form.access : !filled)}>
                   {busy ? "Saving…" : editing ? "Save" : "Create agent"}
                 </Button>
               </DialogActions>
-            </fieldset>
-          </form>
-        )}
+            </div>
+          </>
     </Dialog>
   );
 };
 
-// OwnSignInCard is an agent on a plan's sign-in, as the machines report it:
-// its tool's own sign-in on each machine that runs turns. Nothing to connect
-// here: the person signs in to the tool on that machine. Where no machine
-// reports a sign-in and the harness offers a key, the line says so.
-const OwnSignInCard: React.FC<{
-  harness: string;
-  name: string;
-  machines?: RunnerInfo[];
-  keysOffered: boolean;
-}> = ({ harness, name, machines, keysOffered }) => {
+// What is wrong with the tool's own login, for an agent whose turns use it, as the
+// machines report it, with how to put it right. Nothing while it is logged in on one, or a machine has not said yet. fault:
+// false where nothing can check it, which is not the same as not logged in.
+function signInFault(harness: string, name: string, machines?: RunnerInfo[]): { text: string; fault: boolean } | null {
   const own = ownSignIn(harness, machines);
-  if (!own) return null;
-  const ok = own.yes.length > 0;
-  // Signed in, with an account the vendor says cannot use the tool (agy):
-  // its own words, on the machines that report it.
-  const ineligible = !ok && own.no.length === 0 && own.ineligible.length > 0;
-  // A machine that has not reported the tool yet: checking. Else no machine
-  // reports the tool's sign-in: it has no status command the runner reads,
-  // so the cockpit can't check it.
-  const checking = !ok && own.no.length === 0 && !ineligible && own.checking.length > 0;
-  const offline = !ok && own.no.length === 0 && !ineligible && !checking && own.unknown.length === 0 && own.offline.length > 0;
-  const state = ok ? "signed in" : own.no.length > 0 ? "not signed in" : checking ? "checking" : offline ? "machine offline" : "can't check";
-  const on = ok ? own.yes : own.no.length > 0 ? own.no : offline ? own.offline : [];
-  // Advice only once a machine has said the tool is not signed in, or not
-  // eligible: before that nothing is known to be wrong.
-  const advise = own.no.length > 0 || ineligible || offline;
-  return (
-    <div className="connect-step own-signin" data-harness={harness} data-phase={ok ? "signed-in" : checking ? "checking" : "not-signed-in"}>
-      <CardHead
-        name={name}
-        ok={ok}
-        state={ineligible ? ineligibleWords(harness) : state}
-        detail={(ineligible ? own.ineligible : on).length > 0 ? `on ${(ineligible ? own.ineligible : on).join(", ")}` : undefined}
-      />
-      {!ok && advise && (
-        <span className="nd-note">
-          {offline
-            ? `Bring ${own.offline.join(", ")} online, or sign in to ${name} on another machine${keysOffered ? ", or pick a key under Access" : ""}.`
-            : `Sign in to ${name}${ineligible ? " with an eligible account" : ""} on the machine that runs the turn${keysOffered ? ", or pick a key under Access" : ""}.`}
-        </span>
-      )}
-    </div>
-  );
-};
+  // With no machine there is no login to speak of, and with none that runs the first
+  // thing is to start one: the form says so.
+  if (!own || !machines?.length || whyNoneRuns(machines).length > 0 || own.yes.length > 0) return null;
+  const on = (l: string[]) => l.join(", ");
+  if (own.no.length > 0) return { fault: true, text: `Log in to ${name} on ${on(own.no)}.` };
+  // Logged in, with an account the vendor says cannot use the tool.
+  if (own.ineligible.length > 0) return { fault: true, text: `On ${on(own.ineligible)}, ${ineligibleWords(harness)}.` };
+  if (own.checking.length > 0) return null;
+  // No status command the runner reads.
+  if (own.unknown.length > 0) return { fault: false, text: `Can't check ${name}'s login on ${on(own.unknown)}.` };
+  if (own.offline.length > 0) return { fault: true, text: `Bring ${on(own.offline)} online, or log in to ${name} on another machine.` };
+  return { fault: false, text: `Can't check ${name}'s login.` };
+}
 
-// KeyCard is the key an agent on a key uses, laid out as the sign-in card:
-// set or not, and a link to Secrets, where it is set. The value is never
-// typed here.
-const KeyCard: React.FC<{ vendor: string; secrets: SecretStatus[]; onOpen?: () => void }> = ({ vendor, secrets, onOpen }) => {
-  const label = MODEL_KEYS[vendor]?.label ?? `${vendor} API key`;
-  const st = secrets.find((x) => x.name === modelSecret(vendor));
-  const ok = !!st?.set && !st.unusable;
+// MissingKey is the model key an agent on a key needs, when none is stored or the
+// one stored cannot be used: the field that sets it on the Models page.
+const MissingKey: React.FC<{
+  vendor: string;
+  status?: SecretStatus;
+  save?: AgentsDialogProps["saveSecret"];
+  onPending: React.ComponentProps<typeof SecretField>["onPending"];
+}> = ({ vendor, status, save, onPending }) => {
+  const label = modelKeyLabel(vendor);
+  const help = `${status?.set ? "" : "None is stored yet. "}${KEPT} It is listed in Keys, where you can change it.`;
+  const fault = status?.set ? "It cannot be used. Set it again." : !save && "Not set.";
   return (
-    <div className="connect-step key-row" data-harness={vendor} data-phase={ok ? "connected" : "not-connected"}>
-      <CardHead name={label} ok={ok} state={st?.set && st.unusable ? "set it again" : st?.set ? "set" : "not set"}>
-        {onOpen && (
-          <a className={buttonClass("secondary", true, "key-open")} href={PAGE_PATHS.secrets} onClick={follow(onOpen)}>
-            Open Secrets
-          </a>
-        )}
-      </CardHead>
-      {!ok && <span className="nd-note">Set it in Secrets.</span>}
+    <div className="under ad-key" data-secret={modelSecret(vendor)}>
+      <FieldLabel name={label} help={help} />
+      {fault && <Notice kind="warn">{fault}</Notice>}
+      {save && <SecretField name={modelSecret(vendor)} label={label} help={help} placeholder={MODEL_KEYS[vendor]?.placeholder} status={status} {...save} onPending={onPending} />}
     </div>
   );
 };

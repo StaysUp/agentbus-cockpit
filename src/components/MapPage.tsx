@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { AgentNames } from '../data/agentNames';
 import { CloseIcon } from './Icons';
 import { ColHead } from './PageFrame';
 import { Button, KindPill } from './Controls';
@@ -6,6 +7,7 @@ import { Cost } from './Cost';
 import { belowWord, doingLook, endedState, kindOf, nodeTitle, TreeNode, treeCost, WorkTree } from '../data/tree';
 import { formatElapsed } from '../data/liveStatus';
 import { formatAgo, formatCost } from '../utils/format';
+import { composing } from '../utils/composing';
 import { useNow } from '../utils/useNow';
 import { SESSIONS } from '../words';
 
@@ -27,10 +29,13 @@ import { SESSIONS } from '../words';
 
 interface MapPageProps {
   tree: WorkTree;
-  // The saved agents, to name each node by its agent (Builder, Reviewer).
-  agents?: readonly { id: string; name: string }[];
+  // Names each node by its agent (Builder, Reviewer).
+  names?: AgentNames;
   // Archived sessions at the top show too (the list's Show archived).
   archived?: boolean;
+  // The machines' names. Given when there is more than one: each line then says
+  // its machine.
+  machineName?: (id: string) => string;
   // Opens a session in the cockpit.
   onOpen: (id: string) => void;
   // Leaves the map: the X at the top right, or Escape.
@@ -41,14 +46,14 @@ interface MapPageProps {
 // root is always its own line, even when all under it is finished.
 const OPEN_DEPTH = 0;
 
-export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, onOpen, onClose }) => {
+export const MapPage: React.FC<MapPageProps> = ({ tree, names, archived, machineName, onOpen, onClose }) => {
   // Escape leaves the map, unless a dialog took the key first (Dialog.tsx
   // marks it on document, before this runs on window).
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || composing(e)) return;
       e.preventDefault();
       closeRef.current();
     };
@@ -70,12 +75,13 @@ export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, onOpen
 
   // A node's line: its state as colour (the word on hover), its agent's name
   // and what it was asked, which open it, how long its work has run (or when
-  // it was last active), and its cost. A root that asked others also shows
+  // it was last active), its machine where there are several, and its cost. A root that asked others also shows
   // the cost of its whole tree.
   const line = (n: TreeNode, root: boolean) => {
     const look = doingLook(n, now);
     const time = n.live && n.sinceMs !== undefined ? formatElapsed(now - n.sinceMs) : formatAgo(n.row.last, now);
-    const t = nodeTitle(n.row, agents);
+    const t = nodeTitle(n.row, names);
+    const machine = n.machine && machineName?.(n.machine);
     const all = root && n.children.length > 0 ? treeCost(n) : undefined;
     // Every node has the one dot (data/tree.ts toneOf), finished ones too:
     // its colour and hover word say how its latest turn ended.
@@ -87,6 +93,11 @@ export const MapPage: React.FC<MapPageProps> = ({ tree, agents, archived, onOpen
           {t.name ?? t.what}
           {t.name && t.what && <span className="map-what">{t.what}</span>}
         </Button>
+        {machine && (
+          <span className="map-machine" title={machine}>
+            {machine}
+          </span>
+        )}
         {n.running > 0 && <span className="map-below">{belowWord(n.running)}</span>}
         {time && <span className="map-time">{time}</span>}
         {formatCost(n.row.cost_usd) && <Cost className="map-cost" usd={n.row.cost_usd} complete={n.row.cost_complete} />}

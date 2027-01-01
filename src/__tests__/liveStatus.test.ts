@@ -243,6 +243,38 @@ describe('liveStatus, how a run ends', () => {
     );
     expect(s.line).toBe('failed · call 1 returned 529 · 6.0s');
   });
+  it('failed with an error names the error over its exit code, and never says exited 0', () => {
+    expect(
+      liveStatus(
+        base([{ kind: 'run.ended', time: '2026-11-07T10:00:14Z', exit_code: 1, error: 'error: invalid model selection\ndetails' }]),
+        now
+      ).line
+    ).toBe('failed · error: invalid model selection · 14.0s');
+    expect(
+      liveStatus(
+        base([{ kind: 'run.ended', time: '2026-11-07T10:00:14Z', exit_code: 0, error: '\n  workspace could not be saved\nmore' }]),
+        now
+      ).line
+    ).toBe('failed · workspace could not be saved · 14.0s');
+    expect(
+      liveStatus(base([{ kind: 'run.ended', time: '2026-11-07T10:00:14Z', exit_code: 0, error: '   ' }]), now).line
+    ).toBe('failed · 14.0s');
+    expect(
+      liveStatus(base([{ kind: 'run.ended', time: '2026-11-07T10:00:14Z', exit_code: 2, error: '   ' }]), now).line
+    ).toBe('failed · the agent exited 2 · 14.0s');
+    expect(
+      liveStatus(base([{ kind: 'run.ended', time: '2026-11-07T10:00:14Z', error: 'the agent could not be started' }]), now).line
+    ).toBe('failed · the agent could not be started · 14.0s');
+    expect(
+      liveStatus(
+        base([
+          { kind: 'model.responded', time: '2026-11-07T10:00:05Z', exchange: 'x1', status: 529 },
+          { kind: 'run.ended', time: '2026-11-07T10:00:06Z', exit_code: 1, error: 'overloaded' },
+        ]),
+        now
+      ).line
+    ).toBe('failed · call 1 returned 529 · 6.0s');
+  });
   it('a probe call is never a step', () => {
     const s = liveStatus(base([{ kind: 'model.requested', time: '2026-11-07T10:00:04Z', exchange: 'p', probe: true }]), Date.parse('2026-11-07T10:00:05Z'));
     expect(s.line).toBe('waiting on the model · call 1 · 2s');

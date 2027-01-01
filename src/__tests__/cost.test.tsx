@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App, LIST_REFRESH_MS } from '../App';
 import { SessionsColumn } from '../components/SessionsColumn';
 import { ReplayDataSource } from '../data/ReplayDataSource';
@@ -293,11 +293,11 @@ describe('live rows in the app', () => {
     expect(rowText('b')).toContain('$0.35');
     // The list the stream started from lands again (seq 10): the call at 11 is kept on top.
     lists.push({ store: 'st', seq: 10, sessions: rowsAt(0.3) });
-    await send({ seq: 12, session: 'b', kind: 'approval.requested', approval: 'ap' });
+    await send({ seq: 12, session: 'b', kind: 'session.agent' });
     await refresh();
     expect(rowText('b')).toContain('$0.35');
     // An older list (seq 8) is ignored.
-    await send({ seq: 13, session: 'b', kind: 'approval.decided', approval: 'ap' });
+    await send({ seq: 13, session: 'b', kind: 'session.agent' });
     lists.push({ store: 'st', seq: 8, sessions: rowsAt(0.1) });
     await refresh();
     expect(rowText('b')).toContain('$0.35');
@@ -307,7 +307,7 @@ describe('live rows in the app', () => {
   it('a list that already counts a call, then that call streamed, counts it once', async () => {
     const { r, rowText, send, refresh, lists, rowsAt } = await setup();
     lists.push({ store: 'st', seq: 12, sessions: rowsAt(0.35) });
-    await send({ seq: 11, session: 'b', kind: 'approval.decided', approval: 'ap' });
+    await send({ seq: 11, session: 'b', kind: 'session.agent' });
     await refresh();
     expect(rowText('b')).toContain('$0.35');
     await send({ seq: 12, session: 'b', kind: 'model.responded', cost_usd: 0.05, cost_complete: true });
@@ -321,7 +321,7 @@ describe('live rows in the app', () => {
     await send({ seq: 11, session: 'b', kind: 'model.responded', cost_usd: 0.05, cost_complete: true });
     expect(rowText('b')).toContain('$0.35');
     lists.push({ store: 'st', seq: 15, sessions: rowsAt(1) });
-    await send({ seq: 12, session: 'b', kind: 'approval.decided', approval: 'ap' });
+    await send({ seq: 12, session: 'b', kind: 'session.agent' });
     await refresh();
     expect(rowText('b')).toContain('$1.00');
     r.unmount();
@@ -337,7 +337,7 @@ describe('live rows in the app', () => {
     expect(rowText('a')).toContain('2 turns');
     // A list computed before it (seq 9, 1 turn) lands afterwards and is ignored.
     lists.push({ store: 'st', seq: 9, sessions: rowsAt(0.3, 1) });
-    await send({ seq: 12, session: 'b', kind: 'approval.decided', approval: 'ap' });
+    await send({ seq: 12, session: 'b', kind: 'session.agent' });
     await refresh();
     expect(rowText('a')).toContain('2 turns');
     r.unmount();
@@ -406,6 +406,11 @@ describe('switching sessions', () => {
 });
 
 describe('the switch window', () => {
+  // The clock is the test's: A does not give way to the loading line, however
+  // slow the run.
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
   it('while B loads, the conversation and the panel still show A in every value; then B', async () => {
     const reply = (session: string, turn: string, x: string, usd: number, tokens: number) =>
       ev({ session, kind: 'model.responded', turn, exchange: x, status: 200, text: `${session} answer`, cost_usd: usd, cost_complete: true, usage: { input_tokens: tokens, output_tokens: 0 } });
@@ -485,7 +490,8 @@ describe('the switch window', () => {
 
     await click(rowOf('b'));
     expect(rowOf('b')?.classList.contains('on')).toBe(true);
-    expectShowing('a', 'session');
+    // The panel too: it stays on the turn that was open in A.
+    expectShowing('a');
 
     // A message sent from A's conversation goes to A.
     const ta = q('#input') as HTMLTextAreaElement;
@@ -529,4 +535,19 @@ describe('cost rendering', () => {
     r.unmount();
   });
 
+  // The session and call strips read "—" for a cost no event carries. The
+  // turn strip read an empty box under "Cost" instead.
+  it('the turn strip reads — when no call carries a cost', async () => {
+    const events = oneTurn([{ usage: { input_tokens: 10, output_tokens: 5 } }]);
+    const r = await render(<App dataSource={new ReplayDataSource(jsonl(events))} />);
+    await flush();
+    await flush();
+    await click(r.container.querySelector('#convo .tb'));
+    await flush();
+    const cell = Array.from(r.container.querySelectorAll('#d-head .strip > div')).find(
+      (d) => d.querySelector('span')?.textContent === 'Cost'
+    );
+    expect(cell?.querySelector('b')?.textContent).toBe('—');
+    r.unmount();
+  });
 });

@@ -557,6 +557,8 @@ function blockPartText(b: unknown): string {
 }
 
 function toolResultText(content: unknown): string {
+  // A tool_result may have no content: the tool gave nothing back.
+  if (content === undefined) return '';
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) return content.map(blockPartText).join('\n\n');
   return pretty(content);

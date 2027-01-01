@@ -5,7 +5,7 @@
 // still hold show read-only, as shell entries between the turns. Against a
 // fake client API.
 import { act } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { ReplayDataSource } from '../data/ReplayDataSource';
@@ -147,7 +147,11 @@ const goBtn = (r: { container: HTMLElement }) => r.container.querySelector('#c-r
 const shells = (r: { container: HTMLElement }) => [...r.container.querySelectorAll('#convo .shell')] as HTMLElement[];
 const posts = (svc: ReturnType<typeof fakeService>, path: string) => svc.reqs.filter((q) => q.method === 'POST' && q.path === path);
 
+// The clock is the test's: a poll of the lists or the stream's idle limit
+// does not come however slow the run.
+beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -361,17 +365,8 @@ describe('The event stream', () => {
     r.unmount();
   });
 
-  it('stays open on the Settings page, where a settings change reads the tab again', async () => {
+  it('closes on a page that needs no stream, and starts again on the cockpit', async () => {
     const svc = fakeService({ events: finishedTurn() });
-    // The settings routes, so the page shows.
-    const base = svc.fn.getMockImplementation()!;
-    svc.fn.mockImplementation(async (input: string, init?: RequestInit) => {
-      const p = new URL(input).pathname;
-      if (p === '/api/v0/settings') return tagged({ version: 1, created: '2026-11-01T00:00:00Z', imported_files: [] });
-      if (p === '/api/v0/settings/permissions') return tagged({ sandbox: { mode: 'off' }, home_files: [] });
-      if (p === '/api/v0/settings/instructions') return tagged({ text: '' });
-      return base(input, init);
-    });
     const r = await mount(svc);
     expect(svc.openStreams()).toBe(1);
     const follow = async (text: string) => {
@@ -381,10 +376,13 @@ describe('The event stream', () => {
       });
       await settle();
     };
-    await follow('Settings');
-    expect(r.container.querySelector('#page[aria-label="Settings"]')).not.toBeNull();
-    expect(r.container.querySelector('[data-part="agents"][aria-current="true"]')).not.toBeNull();
-    expect(svc.openStreams()).toBe(1);
+    await act(async () => {
+      window.history.replaceState(null, '', '/models');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await settle();
+    expect(r.container.querySelector('#page[aria-label="Models"]')).not.toBeNull();
+    expect(svc.openStreams()).toBe(0);
     await follow('Cockpit');
     expect(svc.openStreams()).toBe(1);
     r.unmount();

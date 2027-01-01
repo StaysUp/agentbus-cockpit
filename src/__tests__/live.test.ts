@@ -58,7 +58,7 @@ describe('LiveDataSource', () => {
     prompt: `prompt ${id}`,
     started_seq,
     started: '2026-11-05T09:00:00Z',
-    state: 'finished',
+    state: 'completed',
     usage: { input_tokens: 10, output_tokens: 5 },
     cost_usd: 0.1,
     cost_complete: true,
@@ -81,8 +81,8 @@ describe('LiveDataSource', () => {
             turns: [
               // The first page starts with the queued turns: the chat shows
               // a queued message as its own pending copy instead.
-              apiTurn('Q4', 0, { state: 'queued', started: undefined, started_seq: undefined, number: 4, asked: '2026-11-05T09:01:00Z' }),
-              apiTurn('T3', 30, { state: 'running', usage: null, cost_usd: 0, prompt: 'x'.repeat(500), prompt_truncated: true }),
+              apiTurn('Q4', 0, { state: 'submitted', started: undefined, started_seq: undefined, number: 4, asked: '2026-11-05T09:01:00Z' }),
+              apiTurn('T3', 30, { state: 'working', usage: null, cost_usd: 0, prompt: 'x'.repeat(500), prompt_truncated: true }),
               apiTurn('T2', 20, { ended: '2026-11-05T09:00:07Z', outcome: 'finished', cost_complete: false }),
             ],
             next_before: 20,
@@ -182,8 +182,8 @@ describe('LiveDataSource', () => {
 
   it('getTurns reads past a newest page of queued turns only, to the running turn', async () => {
     const turns = [
-      apiTurn('Q3', 0, { state: 'queued', started_seq: undefined, number: 3 }),
-      apiTurn('T2', 20, { state: 'running', number: 2 }),
+      apiTurn('Q3', 0, { state: 'submitted', started_seq: undefined, number: 3 }),
+      apiTurn('T2', 20, { state: 'working', number: 2 }),
       apiTurn('T1', 10, { number: 1 }),
     ];
     vi.stubGlobal(
@@ -221,6 +221,111 @@ describe('LiveDataSource', () => {
     const late = await src.getTurns('abc');
     expect(late.seq).toBe(95);
     expect(late.turns.map((t) => t.id)).toEqual(['T2', 'T3']);
+  });
+
+  it.each([
+    ['st_1', 95],
+    ['replacement', 1],
+  ] as const)('keeps a concurrent refresh and its pagination cursor (%s, seq %i)', async (store, seq) => {
+    let answer!: (response: Response) => void;
+    const olderPage = new Promise<Response>((resolve) => { answer = resolve; });
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce(json({ store: 'st_1', seq: 90, turns: [apiTurn('stopped', 0, { state: 'canceled' })], next_before: 20 }))
+      .mockReturnValueOnce(olderPage)
+      .mockResolvedValueOnce(json({ store, seq, turns: [apiTurn('new', 30, { number: 3 })], next_before: 30 }))
+      .mockResolvedValueOnce(json({ store, seq, turns: [apiTurn('earlier', 10, { number: 1 })], next_before: null }));
+    vi.stubGlobal('fetch', fetchPage);
+    const src = new LiveDataSource({ baseUrl: BASE });
+    const late = src.getTurns('abc');
+    await until(() => fetchPage.mock.calls.length === 2, 'older page requested');
+    const fresh = await src.getTurns('abc');
+    answer(json({ store: 'st_1', seq: 90, turns: [], next_before: null }));
+    expect(await late).toEqual(fresh);
+    const older = await src.getOlderTurns('abc');
+    expect(older.turns.map((t) => t.id)).toEqual(['earlier', 'new']);
+    expect(fetchPage.mock.calls[3][0]).toContain('before=30');
+  });
+
+  it('keeps the full history when a read with the same head finishes after a partial refresh', async () => {
+    let sendSeed!: (response: Response) => void;
+    const seedPage = new Promise<Response>((resolve) => { sendSeed = resolve; });
+    let sendTail!: (response: Response) => void;
+    const tailPage = new Promise<Response>((resolve) => { sendTail = resolve; });
+    const t2 = apiTurn('T2', 2, { number: 2 });
+    const canceled = { id: 'stopped', session: 'abc', state: 'canceled' };
+    const head = () => json({ store: 'S', seq: 200, turns: [canceled, t2], next_before: 2 });
+    const fetchPage = vi.fn()
+      .mockReturnValueOnce(seedPage)
+      .mockResolvedValueOnce(head())
+      .mockReturnValueOnce(tailPage)
+      .mockResolvedValueOnce(head());
+    vi.stubGlobal('fetch', fetchPage);
+    const src = new LiveDataSource({ baseUrl: BASE });
+
+    const seed = src.getTurns('abc');
+    const full = src.getTurns('abc');
+    await until(() => fetchPage.mock.calls.length === 3, 'the full read waiting at before=2');
+    sendSeed(json({ store: 'S', seq: 199, turns: [t2], next_before: 2 }));
+    await seed;
+    const partial = await src.getTurns('abc');
+    expect(partial.turns.map((t) => t.id)).toEqual(['T2', 'stopped']);
+    expect(partial.older).toBe(true);
+
+    const tail = () => json({ store: 'S', seq: 200, turns: [apiTurn('T1', 1, { number: 1 })], next_before: null });
+    fetchPage.mockImplementation(async () => tail());
+    sendTail(tail());
+    const finished = await full;
+    const cached = await src.getOlderTurns('abc');
+    const beforeTwo = fetchPage.mock.calls.filter(([url]) => new URL(url).searchParams.get('before') === '2');
+    expect({
+      ids: finished.turns.map((t) => t.id),
+      older: finished.older,
+      tailRequests: beforeTwo.length,
+      requests: fetchPage.mock.calls.length,
+    }).toEqual({ ids: ['T1', 'T2', 'stopped'], older: false, tailRequests: 1, requests: 4 });
+    expect(cached).toEqual(finished);
+  });
+
+  it('keeps the end of history when a same-head refresh finishes after loading older turns', async () => {
+    const t2 = apiTurn('T2', 2, { number: 2 });
+    const head = () => json({ store: 'S', seq: 200, turns: [t2], next_before: 2 });
+    let sendHead!: (response: Response) => void;
+    const pendingHead = new Promise<Response>((resolve) => { sendHead = resolve; });
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce(head())
+      .mockReturnValueOnce(pendingHead)
+      .mockResolvedValueOnce(json({ store: 'S', seq: 200, turns: [apiTurn('T1', 1, { number: 1 })], next_before: null }));
+    vi.stubGlobal('fetch', fetchPage);
+    const src = new LiveDataSource({ baseUrl: BASE });
+
+    await src.getTurns('abc');
+    const refresh = src.getTurns('abc');
+    const full = await src.getOlderTurns('abc');
+    sendHead(head());
+
+    expect(full.turns.map((t) => t.id)).toEqual(['T1', 'T2']);
+    expect(full.older).toBe(false);
+    expect(await refresh).toEqual(full);
+    expect(await src.getOlderTurns('abc')).toEqual(full);
+    expect(fetchPage).toHaveBeenCalledTimes(3);
+  });
+
+  it('an older-page request finishing after a store change leaves the replacement history intact', async () => {
+    let answer!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { answer = resolve; });
+    const fetchPage = vi.fn()
+      .mockResolvedValueOnce(json({ store: 'first', seq: 100, turns: [apiTurn('old', 10, { number: 2 })], next_before: 10 }))
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(json({ store: 'second', seq: 1, turns: [apiTurn('new', 1, { number: 1 })], next_before: null }));
+    vi.stubGlobal('fetch', fetchPage);
+    const src = new LiveDataSource({ baseUrl: BASE });
+    await src.getTurns('abc');
+    const older = src.getOlderTurns('abc');
+    const replacement = await src.getTurns('abc');
+    answer(json({ store: 'second', seq: 1, turns: [], next_before: null }));
+    expect(await older).toEqual(replacement);
+    expect(await src.getOlderTurns('abc')).toEqual(replacement);
+    expect(fetchPage).toHaveBeenCalledTimes(3);
   });
 
   it('getTurns reads the list again when a page comes from another store, and fails on a second change', async () => {
@@ -337,25 +442,6 @@ describe('LiveDataSource', () => {
     expect(paths[0]).toBe('/api/v0/turns/T1?session=abc');
   });
 
-  it('getTurnChanges pages a turn\'s file changes, sending before only when given', async () => {
-    const paths: string[] = [];
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string) => {
-        const u = new URL(input);
-        paths.push(u.pathname + u.search);
-        return json({ count: 2, changes: [{ path: 'a.txt', change: 'modified', size: 1 }], next_before: 1 });
-      })
-    );
-    const src = new LiveDataSource({ baseUrl: BASE });
-    const p = await src.getTurnChanges('abc', 'T1');
-    expect(p.count).toBe(2);
-    expect(p.changes[0].path).toBe('a.txt');
-    await src.getTurnChanges('abc', 'T1', 1);
-    expect(paths[0]).toBe('/api/v0/turns/T1/changes?session=abc');
-    expect(paths[1]).toBe('/api/v0/turns/T1/changes?session=abc&before=1');
-  });
-
   it('getTurn starts over once on 409, and is null for a turn with no events', async () => {
     let reads = 0;
     vi.stubGlobal(
@@ -463,6 +549,23 @@ describe('LiveDataSource', () => {
     expect(streams.length).toBe(count);
   });
 
+  // The AgentBus card says nothing until the stream does, so a stream that
+  // fails to open the first time has to be said.
+  it('a stream that fails to open the first time is said to be down', async () => {
+    vi.useFakeTimers();
+    let tries = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      if (new URL(input).pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 20, sessions: [summary] });
+      tries++;
+      throw new TypeError('Failed to fetch');
+    }));
+    const states: boolean[] = [];
+    const stop = new LiveDataSource({ baseUrl: BASE, retryBaseMs: 5 }).subscribe(() => {}, undefined, (up) => states.push(up));
+    await untilAdvanced(() => tries > 1, 'the second try', 5);
+    stop();
+    expect(states[0]).toBe(false);
+  });
+
   it('R4#2 subscribe hands over the sessions of the snapshot it streams from', async () => {
     let seq = 10;
     const streams: string[] = [];
@@ -520,24 +623,24 @@ describe('LiveDataSource', () => {
   it('follows a queued message by its turn id: only a turn that ended without starting failed it', async () => {
     const urls: string[] = [];
     const rows: Record<string, Record<string, unknown>> = {
-      q: { state: 'queued', ahead: 1 },
-      gone: { state: 'stopped', stopped: true },
+      q: { state: 'submitted', ahead: 1 },
+      gone: { state: 'canceled', stopped: true },
       refused: { state: 'failed', error: 'the session is closed' },
-      ran: { state: 'stopped', stopped: true, started_seq: 12 },
-      done: { state: 'finished', started_seq: 13 },
+      ran: { state: 'canceled', stopped: true, started_seq: 12 },
+      done: { state: 'completed', started_seq: 13 },
     };
     vi.stubGlobal('fetch', async (url: string) => {
       urls.push(url);
       const id = new URL(url).pathname.split('/').pop()!;
-      return json({ store: 'st', seq: 1, turn: { id, session: 's1', agent: '', folder: '', prompt: 'p', state: 'queued', ...rows[id] } });
+      return json({ store: 'st', seq: 1, turn: { id, session: 's1', agent: '', folder: '', prompt: 'p', state: 'submitted', ...rows[id] } });
     });
     const src = new LiveDataSource({ baseUrl: BASE });
     expect(await src.queuedTurn('s1', 'q')).toEqual({ ended: false, failed: false, why: undefined });
     expect(urls[0]).toBe(`${BASE}/api/v0/turns/q?session=s1`);
     expect(await src.queuedTurn('s1', 'gone')).toEqual({ ended: true, failed: true, why: 'stopped before it started' });
     expect(await src.queuedTurn('s1', 'refused')).toEqual({ ended: true, failed: true, why: 'the session is closed' });
-    expect(await src.queuedTurn('s1', 'ran')).toEqual({ ended: true, failed: false, why: undefined });
-    expect(await src.queuedTurn('s1', 'done')).toEqual({ ended: true, failed: false, why: undefined });
+    expect(await src.queuedTurn('s1', 'ran')).toEqual({ ended: true, failed: false, why: undefined, startedSeq: 12 });
+    expect(await src.queuedTurn('s1', 'done')).toEqual({ ended: true, failed: false, why: undefined, startedSeq: 13 });
   });
 });
 
@@ -705,5 +808,95 @@ describe('a stream that goes silent', () => {
     expect(streams).toHaveLength(1);
     expect(states).toEqual([true]);
     stop();
+  });
+});
+
+describe('revoked key (401) in LiveDataSource.subscribe', () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  it('a 401 on /events ends the loop, reports unauthorized once, never sets down, and stops retrying', async () => {
+    let eventCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        if (url.pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 20, sessions: [summary] });
+        eventCalls++;
+        return json({ error: 'a valid bearer token is required' }, 401);
+      })
+    );
+    const states: boolean[] = [];
+    const onUnauthorized = vi.fn();
+    const src = new LiveDataSource({ baseUrl: BASE, token: 'revoked', retryBaseMs: 5, retryMaxMs: 20, onUnauthorized });
+    const stop = src.subscribe(() => {}, undefined, (up) => states.push(up));
+    try {
+      await until(() => onUnauthorized.mock.calls.length === 1, 'unauthorized callback');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(eventCalls).toBe(1);
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+      expect(states).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('a 401 on /sessions during snapshot ends the loop and reports unauthorized once', async () => {
+    let sessionCalls = 0;
+    let eventCalls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        if (url.pathname === '/api/v0/sessions') {
+          sessionCalls++;
+          return json({ error: 'a valid bearer token is required' }, 401);
+        }
+        eventCalls++;
+        return json({}, 200);
+      })
+    );
+    const states: boolean[] = [];
+    const onUnauthorized = vi.fn();
+    const src = new LiveDataSource({ baseUrl: BASE, token: 'revoked', retryBaseMs: 5, retryMaxMs: 20, onUnauthorized });
+    const stop = src.subscribe(() => {}, undefined, (up) => states.push(up));
+    try {
+      await until(() => onUnauthorized.mock.calls.length === 1, 'unauthorized callback');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(sessionCalls).toBe(1);
+      expect(eventCalls).toBe(0);
+      expect(onUnauthorized).toHaveBeenCalledTimes(1);
+      expect(states).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('a network error, a 403, and a 503 still retry and report down without triggering unauthorized', async () => {
+    let attempt = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = new URL(input);
+        if (url.pathname === '/api/v0/sessions') return json({ store: 'st_1', seq: 20, sessions: [summary] });
+        attempt++;
+        if (attempt === 1) throw new TypeError('Failed to fetch');
+        if (attempt === 2) return json({ error: 'service unavailable' }, 503);
+        if (attempt === 3) return json({ error: 'forbidden' }, 403);
+        return sse([ev({ seq: 21, session: 'abc', kind: 'turn.started', turn: 'T1' })], init?.signal);
+      })
+    );
+    const got: CockpitEvent[] = [];
+    const states: boolean[] = [];
+    const onUnauthorized = vi.fn();
+    const src = new LiveDataSource({ baseUrl: BASE, token: 'ok', retryBaseMs: 5, retryMaxMs: 20, onUnauthorized });
+    const stop = src.subscribe((e) => got.push(e), undefined, (up) => states.push(up));
+    try {
+      await untilAdvanced(() => got.length === 1, 'recovered after retries', 5);
+      expect(attempt).toBe(4);
+      expect(onUnauthorized).not.toHaveBeenCalled();
+      expect(states).toEqual([false, false, false, true]);
+    } finally {
+      stop();
+    }
   });
 });

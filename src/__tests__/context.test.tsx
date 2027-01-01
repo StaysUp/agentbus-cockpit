@@ -206,6 +206,19 @@ describe('Context tab', () => {
     r.unmount();
   });
 
+  it('a tool result with no content is empty, not the word "undefined"', async () => {
+    // The Messages API lets a tool_result leave content out.
+    const call = ctx([user([{ type: 'tool_result', tool_use_id: 't' }])]);
+    const { load } = loader({ x: call });
+    const r = await render(<ContextTab turn="T1" exchange="x" load={load} />);
+    await flush();
+    await flush();
+    const fresh = r.container.querySelector('.ctx-fold.msg-new')!;
+    expect(fresh.querySelector('.ctx-blocks .ctx-meta')!.textContent).toBe('0 chars');
+    expect(fresh.textContent).not.toContain('undefined');
+    r.unmount();
+  });
+
   it('a large block opens cut, and shows the rest in pages', async () => {
     const big = 'line of output\n'.repeat(20_000); // 300,000 chars
     const call = ctx([user([{ type: 'tool_result', tool_use_id: 't', content: big }])]);

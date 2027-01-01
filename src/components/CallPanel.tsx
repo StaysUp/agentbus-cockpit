@@ -1,13 +1,16 @@
 import React from 'react';
-import { turnAtWork } from '../data/turnState';
-import { addedContext, CallGroup, callFailed, turnNotes } from '../data/turns';
-import { Level, Turn, TurnDetail } from '../types';
+import { toolResult } from '../data/liveStatus';
+import { turnAtWork, turnOver } from '../data/turnState';
+import { promptLabel } from '../data/notice';
+import { addedContext, CallGroup, callFailed, callRefusal, turnNotes } from '../data/turns';
+import { Level, ToolCallPair, Turn, TurnDetail } from '../types';
 import { clip, formatDuration, formatTime, toolInputSummary, toolStateClass, toolStateLabel } from '../utils/format';
 import { Markdown } from './Markdown';
 import { Session, STATE } from '../words';
 import { ContextTab, LoadContext } from './ContextTab';
 import { Cost } from './Cost';
 import { PanelHead } from './PanelHead';
+import { Refused } from './Refused';
 
 export type CallTab = 'reply' | 'sent' | 'context';
 
@@ -30,6 +33,18 @@ interface CallPanelProps {
 
 const n = (v: number | undefined) => (v ?? 0).toLocaleString();
 
+function toolOutcome({ requested, completed }: ToolCallPair, turn: Turn) {
+  const running = turnAtWork(turn.state);
+  const state = completed && { tool_error: toolResult(requested, completed).failed };
+  const refusal = callRefusal(requested, turn.detail?.events ?? []);
+  return (
+    <>
+      <span className={toolStateClass(state, running)}>{toolStateLabel(state, running)}</span>
+      {refusal && <Refused refusal={refusal} />}
+    </>
+  );
+}
+
 // The model call level: one request and its reply, from the call's
 // model.requested and model.responded pair.
 export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, onLevel, onOpenEvent, loadContext, turns, loadTurn, onClose }) => {
@@ -37,8 +52,11 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
   const res = call.pair.responded;
   const usage = res?.usage;
   const failed = callFailed(res);
+  // Nothing more comes for a call of a turn that ended.
+  const over = turnOver(turn.state);
   const notes = turnNotes(turn.detail);
-  const prompt = turn.prompt.length > 40 ? `${clip(turn.prompt, 40)}…` : turn.prompt;
+  const label = promptLabel(turn);
+  const prompt = label.length > 40 ? `${clip(label, 40)}…` : label;
 
   return (
     <section id="right">
@@ -100,7 +118,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
         {tab === 'reply' && (
           <div>
             {!res ? (
-              <p className="dim">No reply yet.</p>
+              <p className="dim">{over ? 'No reply.' : 'No reply yet.'}</p>
             ) : (
               <>
                 {failed && (
@@ -118,17 +136,17 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                 <div className="sub-h first">Text</div>
                 {typeof res.text === 'string' && res.text !== '' ? (
                   <div className="m-agent md-reply result-md">
-                    <Markdown text={res.text} files={{ session: turn.sessionId, folder: turn.folder }} />
+                    <Markdown text={res.text} files={{ folder: turn.folder }} />
                   </div>
                 ) : (
-                  <p className="dim">No text yet.</p>
+                  <p className="dim">No text.</p>
                 )}
               </>
             )}
 
             <div className="sub-h">Tool calls it asked for</div>
             {call.tools.length === 0 ? (
-              <p className="dim">No tool calls yet.</p>
+              <p className="dim">{over ? 'No tool calls.' : 'No tool calls yet.'}</p>
             ) : (
               <div className="grid-scroll">
               <table className="grid events asked">
@@ -141,7 +159,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                 </thead>
                 <tbody>
                   {call.tools.map((tc) => (
-                    <tr key={tc.requested.id} className="ev" onClick={() => onOpenEvent?.(turn, tc.requested.id)}>
+                    <tr key={tc.requested.id} className="ev pick" onClick={() => onOpenEvent?.(turn, tc.requested.id)}>
                       <td>
                         <button
                           type="button"
@@ -158,11 +176,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                       <td className="sm">
                         <code>{toolInputSummary(tc.requested.tool_input, 80)}</code>
                       </td>
-                      <td>
-                        <span className={toolStateClass(tc.completed, turnAtWork(turn.state))}>
-                          {toolStateLabel(tc.completed, turnAtWork(turn.state))}
-                        </span>
-                      </td>
+                      <td>{toolOutcome(tc, turn)}</td>
                     </tr>
                   ))}
                 </tbody>

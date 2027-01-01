@@ -39,6 +39,23 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('ends a table before a list or quote containing a pipeline', async () => {
+    for (const [marker, selector] of [['-', 'li'], ['2.', 'li'], ['>', 'blockquote']]) {
+      const r = await md('| Status |\n| --- |\n| Ready |\n' + marker + ' Run `npm test | tee test.log`');
+      expect(r.container.querySelectorAll('tbody tr')).toHaveLength(1);
+      expect(r.container.querySelector(selector + ' code')?.textContent).toBe('npm test | tee test.log');
+      r.unmount();
+    }
+  });
+
+  it('keeps a row that only looks like a code block in its table', async () => {
+    for (const row of ['```x``` | keep', '    ~~~ | keep']) {
+      const r = await md('H | V\n--- | ---\n' + row + '\nnext | row');
+      expect([...r.container.querySelectorAll('tbody td:last-child')].map((c) => c.textContent)).toEqual(['keep', 'row']);
+      r.unmount();
+    }
+  });
+
   it('renders a GitHub table with its alignment, and a row short of cells is filled', async () => {
     const r = await md('| Name | Cost | Note |\n|:-----|-----:|:----:|\n| `a` | 1 | **x** |\n| b \\| c | 2 |\n\nafter');
     const table = r.container.querySelector('.md-table > table')!;
@@ -70,6 +87,20 @@ describe('Markdown: the agent reply in the chat', () => {
     // A different bullet starts a new list.
     const ul = r.container.querySelectorAll(':scope > ul');
     expect(Array.from(ul).map((u) => u.textContent)).toEqual(['x', 'y']);
+    r.unmount();
+  });
+
+  it('shows task-list status marks and leaves ordinary items alone', async () => {
+    const r = await md('- [x] **Done**\n- [ ] Next\n  - [X] Nested\n- [x]\n- [ ]\n- [ ]\n  Continued\n- [label] Ordinary\n- \\[x] Literal');
+    const marks = Array.from(r.container.querySelectorAll('.md-task-mark'));
+    expect(marks.map((mark) => [mark.getAttribute('aria-label'), !!mark.querySelector('svg')])).toEqual([
+      ['Completed task', true], ['Incomplete task', false], ['Completed task', true], ['Completed task', true],
+      ['Incomplete task', false], ['Incomplete task', false],
+    ]);
+    expect(r.container.querySelector('li strong')?.textContent).toBe('Done');
+    expect(r.container.textContent).toContain('[label] Ordinary');
+    expect(r.container.textContent).toContain('[x] Literal');
+    expect(r.container.textContent).toContain('Continued');
     r.unmount();
   });
 
@@ -163,11 +194,11 @@ describe('Markdown: the agent reply in the chat', () => {
   });
 
   it('a link to a local file is a file reference, never a browser link: its words, the path from the session folder with its line, the full path on hover', async () => {
-    const full = '/Users/test/.local/share/agentbus-mac/sessions/14b92fbf510e8dce/cmd/agentbus/main.go:69';
+    const full = '/home/me/proj/cmd/agentbus/main.go:69';
     const r = await render(
       <Markdown
         text={`See [current CLI source](${full}) and [a.ts](/home/me/proj/src/a.ts#L12) and [./file](./file) and [x](file:///tmp/x%20y.txt).`}
-        files={{ session: '14b92fbf510e8dce', folder: '/home/me/proj/' }}
+        files={{ folder: '/home/me/proj/' }}
       />,
     );
     expect(r.container.querySelector('a')).toBeNull();
@@ -188,6 +219,93 @@ describe('Markdown: the agent reply in the chat', () => {
     const refs = Array.from(r.container.querySelectorAll('.md-file'));
     expect(refs.map((f) => f.textContent)).toEqual(['other /Users/test/.local/share/agentbus-mac/sessions/aaaaaaaaaaaaaaaa/x.go', 'main.go:3']);
     expect(r.container.querySelector('a')).toBeNull();
+    r.unmount();
+  });
+
+  it('a link outside the folder keeps its whole path', async () => {
+    const path = '/data/agentbus-runner/work/copies/ws_0123456789abcdef/main.go';
+    const r = await render(<Markdown text={`[x](${path})`} files={{ folder: '/home/me/proj' }} />);
+    expect(r.container.querySelector('.md-file')!.textContent).toBe(`x ${path}`);
+    r.unmount();
+  });
+
+  it('the chat, the Result tab and a model call all show a file link from the session\'s folder', async () => {
+    const full = '/home/me/proj/src/a.ts:3';
+    const text = `See [the fix](${full}).`;
+    const src = new ReplayDataSource(
+      jsonl([
+        ev({ kind: 'turn.started', session: 's1', exchange: 'x1', text: 'fix it' }),
+        ev({ kind: 'model.requested', session: 's1', exchange: 'x1', model: 'm' }),
+        ev({ kind: 'model.responded', session: 's1', exchange: 'x1', status: 200, stop_reason: 'end_turn', text }),
+        ev({ kind: 'turn.completed', session: 's1', exchange: 'x1', text }),
+      ]),
+    );
+    const opened = (await openSession(src, 's1'))!;
+    const turn = { ...opened.turnsList[0], folder: '/home/me/proj' };
+    const session = { ...opened, folder: '/home/me/proj', turnsList: [turn] };
+    const panel = { turn, session, totalTurns: 1, selection: null, onSelectEvent: () => {} };
+    const views = [
+      <ConvoColumn session={session} selectedTurn={null} onSelectTurn={() => {}} />,
+      <RightPanel {...panel} />,
+      <RightPanel {...panel} level="call" callId={turn.detail!.modelCalls[0].requested.id} />,
+    ];
+    for (const view of views) {
+      const r = await render(view);
+      // A model call opens on what was sent; its reply is the Reply tab.
+      const reply = Array.from(r.container.querySelectorAll('.tab')).find((t) => t.textContent === 'Reply');
+      if (reply) await click(reply);
+      const ref = r.container.querySelector('.md-file')!;
+      expect(ref.textContent).toBe('the fix src/a.ts:3');
+      expect(ref.getAttribute('title')).toBe(full);
+      r.unmount();
+    }
+  });
+
+  it('a backslash escape in a web link address is dropped, and an escaped parenthesis need not balance', async () => {
+    const r = await md(
+      '[wiki](https://en.wikipedia.org/wiki/Foo_\\(bar\\)) [open](https://e.com/a\\(b) [close](https://e.com/a\\)b) [angle](<https://e.com/a\\(b\\)>)',
+    );
+    const links = Array.from(r.container.querySelectorAll('a'));
+    expect(links.map((a) => a.getAttribute('href'))).toEqual([
+      'https://en.wikipedia.org/wiki/Foo_(bar)',
+      'https://e.com/a(b',
+      'https://e.com/a)b',
+      'https://e.com/a(b)',
+    ]);
+    expect(r.container.textContent).toBe('wiki open close angle');
+    r.unmount();
+  });
+
+  it('a file link drops the escapes of a parenthesis pair, and keeps the backslashes of a Windows path', async () => {
+    const r = await md(
+      '[page](src/app/\\(shop\\)/page.tsx) [angle](<src/app/\\(shop\\)/page.tsx>) [win](src\\app\\page.tsx) [hidden](src\\.hidden\\a.ts) [group](src\\app\\(shop)\\page.tsx)',
+    );
+    const refs = Array.from(r.container.querySelectorAll('.md-file'));
+    expect(refs.map((f) => f.getAttribute('title'))).toEqual([
+      'src/app/(shop)/page.tsx',
+      'src/app/(shop)/page.tsx',
+      'src\\app\\page.tsx',
+      'src\\.hidden\\a.ts',
+      'src\\app\\(shop)\\page.tsx',
+    ]);
+    r.unmount();
+  });
+
+  it('a file link whose label is its own path shows the path once, escaped or not', async () => {
+    for (const [src, shown] of [
+      ['[src/app/\\(shop\\)/page.tsx](src/app/\\(shop\\)/page.tsx)', 'src/app/(shop)/page.tsx'],
+      ['[src/app/\\(shop\\)/page.tsx](<src/app/\\(shop\\)/page.tsx>)', 'src/app/(shop)/page.tsx'],
+      ['[src\\.hidden\\a.ts](src\\.hidden\\a.ts)', 'src\\.hidden\\a.ts'],
+    ]) {
+      const r = await md(src);
+      expect(r.container.textContent).toBe(shown);
+      r.unmount();
+    }
+  });
+
+  it('an address that is neither web nor local stays text when its punctuation is escaped', async () => {
+    const r = await md('[a](javascript\\:alert) [b](data\\:text/html,x) [c](\\/\\/evil.com)');
+    expect(r.container.querySelectorAll('a, .md-file')).toHaveLength(0);
     r.unmount();
   });
 
@@ -258,6 +376,32 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a bare url leaves out the sentence marks of other scripts at its end, and a "）" it did not open', async () => {
+    for (const mark of ['።', '፡፡', '፣', '،', '؟', '۔', '।', '。', '，', '！', '？', '）。']) {
+      const r = await md(`（https://example.com/docs${mark} https://example.com/a${mark}\nnext`);
+      expect(Array.from(r.container.querySelectorAll('a')).map((a) => a.getAttribute('href'))).toEqual([
+        'https://example.com/docs',
+        'https://example.com/a',
+      ]);
+      expect(r.container.textContent).toBe(`（https://example.com/docs${mark} https://example.com/a${mark}next`);
+      r.unmount();
+    }
+  });
+
+  it('a bare url keeps such a mark inside it', async () => {
+    for (const url of [
+      'https://ja.wikipedia.org/wiki/モーニング娘。の楽曲一覧',
+      'https://zh.wikipedia.org/wiki/你好，李焕英',
+      'https://example.com/a?q=何？&x=1',
+      'https://example.com/東京（駅）',
+    ]) {
+      const r = await md(`${url}。`);
+      expect(r.container.querySelector('a')?.textContent).toBe(url);
+      expect(r.container.textContent).toBe(`${url}。`);
+      r.unmount();
+    }
+  });
+
   it('a single newline is a line break, a blank line a new paragraph, and escapes keep marks', async () => {
     const r = await md('one\ntwo\n\nthree \\*not\\* em');
     const ps = r.container.querySelectorAll('p');
@@ -266,6 +410,21 @@ describe('Markdown: the agent reply in the chat', () => {
     expect(ps[0].innerHTML).toBe('one<br>two');
     expect(ps[1].textContent).toBe('three *not* em');
     expect(r.container.querySelector('em')).toBeNull();
+    r.unmount();
+  });
+
+  it('a block at the top takes its direction from its own text, what is inside it follows, and code stays left to right', async () => {
+    const r = await md(
+      '# عنوان\n\nشغّل `git push` الآن\n\nEnglish text\n\n- أول\n\n  ```sh\n  npm test\n  ```\n\n> اقتباس\n\n| الملف |\n| --- |\n| `a.py` |\n\n[الملف](/Users/test/a.txt)',
+    );
+    for (const block of ['h1', 'p', 'ul', 'blockquote', '.md-table']) expect(r.container.querySelector(block)!.getAttribute('dir')).toBe('auto');
+    // dir="auto" does not look inside an element that has its own dir, so a
+    // paragraph in a quote or a list has none.
+    expect(r.container.querySelectorAll('blockquote [dir="auto"], ul [dir="auto"], .md-table [dir="auto"]')).toHaveLength(0);
+    const inline = Array.from(r.container.querySelectorAll(':not(pre) > code'));
+    expect(inline.map((c) => c.textContent)).toEqual(['git push', 'a.py', '/Users/test/a.txt']);
+    expect(inline.every((c) => c.getAttribute('dir') === 'ltr')).toBe(true);
+    expect(r.container.querySelector('ul .md-code')!.getAttribute('dir')).toBe('ltr');
     r.unmount();
   });
 });
@@ -293,6 +452,14 @@ describe('Markdown in the chat and raw in the turn panel', () => {
     const bubble = r.container.querySelector('#convo .m-user .bubble')!;
     expect(bubble.textContent).toBe('list **files** `x`');
     expect(bubble.querySelector('strong, code')).toBeNull();
+    r.unmount();
+  });
+
+  it('the person message and the message box take their direction from their text', async () => {
+    const s = await session();
+    const r = await render(<ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} onSend={async () => undefined} />);
+    expect(r.container.querySelector('#convo .m-user .bubble')!.getAttribute('dir')).toBe('auto');
+    expect(r.container.querySelector('textarea#input')!.getAttribute('dir')).toBe('auto');
     r.unmount();
   });
 

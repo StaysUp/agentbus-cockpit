@@ -11,25 +11,21 @@
 [![Latest release](https://img.shields.io/github/v/release/staysup/agentbus-cockpit)](https://github.com/staysup/agentbus-cockpit/releases)
 [![CI](https://github.com/StaysUp/agentbus-cockpit/actions/workflows/ci.yml/badge.svg)](https://github.com/StaysUp/agentbus-cockpit/actions/workflows/ci.yml)
 
-[Quickstart](https://github.com/staysup/agentbus#quickstart) &nbsp;&bull;&nbsp; [Demo](#demo) &nbsp;&bull;&nbsp; [Releases](https://github.com/staysup/agentbus-cockpit/releases)
+[Quickstart](https://github.com/staysup/agentbus#quickstart) &nbsp;&bull;&nbsp; [Demo](https://github.com/StaysUp/agentbus/releases/tag/v0.6.16) &nbsp;&bull;&nbsp; [Releases](https://github.com/staysup/agentbus-cockpit/releases)
 
 </div>
 
-![AgentBus cockpit: a session, and one turn's model calls](docs/assets/cockpit-session.png)
+![AgentBus cockpit: a session, and one turn's result, from the recorded sample](docs/assets/cockpit-session.png)
 
 It shows your agents' sessions, every turn, every model call and its cost. It uses only the public
-AgentBus API, so anything it shows, your own program can read too.
+AgentBus API, so anything it shows, your own code or agent can read too.
 
-**The cockpit ships inside AgentBus.** `agentbus up` serves it on its own address and opens it
-signed in. To use it, follow the
+**The cockpit ships inside AgentBus.** `agentbus up -open` serves it on its own address and opens
+it signed in. To use it, follow the
 [AgentBus Quickstart](https://github.com/staysup/agentbus#quickstart). You do not need this
 repository for that.
 
 This repository is for working on the cockpit itself, with its dev server.
-
-## Demo
-
-[![AgentBus 0.5.9: Codex reviews Claude Code's change and finds a P1; every model call with its cost. Click to watch the 2-minute demo.](docs/assets/cockpit-059.png)](https://github.com/StaysUp/agentbus-cockpit/releases/tag/v0.5.9)
 
 ## Work on the cockpit
 
@@ -55,15 +51,16 @@ running AgentBus (`agentbus up`) of the same version.
 
 3. Open `http://localhost:5173`.
 
-4. Connect. The address is filled in as `http://127.0.0.1:8787`. For the token, copy the file
+4. Connect. **AgentBus address** is filled in as `http://127.0.0.1:8787`. For the token, copy the file
    `token` from the data folder `agentbus up` printed (by default `~/.local/share/agentbus`):
 
    ```sh
    pbcopy < ~/.local/share/agentbus/token   # macOS; on Linux, cat it and copy it
    ```
 
-   Paste it into the Token field and press Connect. The dev server never uses the sign-in link;
-   only the cockpit that `agentbus up` serves does.
+   Paste it into **Token** and press **Connect**, then **Use the key itself**: the tab keeps the
+   key until you sign out or close it. Only the cockpit that `agentbus up` serves gets a sign-in,
+   from the sign-in link or from a pasted key.
 
 To work on the cockpit with no service, add `?recorded` to the address
 (`http://localhost:5173/?recorded`). It opens a recorded sample. The connect screen has no
@@ -71,52 +68,60 @@ button for it, so people using the cockpit never land there.
 
 ## Using it
 
-- **An agent is a saved setup**: a harness (Claude Code, Codex or Antigravity), how it reaches a
-  model (a subscription connected in Settings, or the OpenRouter key set in Settings), the
-  model and a name. "+ Agent" makes one. A subscription agent starts with no model,
-  so the tool picks its own; type a model name to pin one.
-- **+ Session** picks a machine, then a folder on it, and the first message. The session works on
-  its own copy of the folder. Your folder does not change until a turn is applied.
-- **Sessions lists every conversation, newest first.** A conversation is a list of turns, and each
-  turn names its agent, so a row shows the agent of its first turn, and the agent of its latest turn
-  when that is another one. The Agents column lists only the saved agents.
-- **Any message may go to any agent.** Pick it beside Send. Messages sent while a turn runs wait
-  and run next.
-- **Other agents answer in the conversation.** Ask in the chat, for example "ask codex to add a
-  test". The answer comes back as the next turn.
-- **Click a turn** to see its result, prompt, events, every model call with its cost, and its tools.
+- **An agent is a saved setup:** a harness (Claude Code, Codex, Antigravity or OpenCode), how it
+  reaches a model, the model, and a key that says what it may do. Each is made from a package.
+  Press **+ New** beside **Agents** to pick one, and change what you like. Or
+  press **Add** in **Packages**, which has general agents and ones with a role.
+- **+ New beside Sessions** starts a session: pick the agent, press **Start** and send the
+  first message. It works in a fresh scratch folder, on any machine that can run the agent. Its
+  files are cleaned up when you archive the session.
+- **To work on your own files, pick a folder.** The agent works in the folder itself, on the
+  machine that holds it, and its edits land there at once.
+- **Sessions lists the sessions you started, newest first.** The map also shows the ones your agents
+  opened.
+- **Each session has one agent.** While it works, a message reaches it at its next step. A long
+  message, or one to Antigravity, runs as the next turn, and the button then says **Queue**.
+- **Other agents answer in the same session.** Ask for one in your message, for example "ask Codex
+  to add a test". The answer comes back as the next turn.
+- **Click a turn** to see its result, its changes, the prompt, the events, every model call with its
+  cost, the context and the tools.
 
-## Runners and Settings
+## Library and Packages
 
-**Runners** (at the foot of the Agents column) lists each machine, whether it is online, and whether
-it can build a session's sandbox. A machine that ran `agentbus login` waits there: type the code it
-shows and press Approve. An offline machine can be removed. The steps are in
-[docs/RUNNER_PROTOCOL.md](https://github.com/staysup/agentbus/blob/main/docs/RUNNER_PROTOCOL.md).
+**Packages** is what you can add: agents, automations, tools and integrations. Press a name to read
+what it does and what it needs. **Library** is what you have, on one page for each of the four.
 
-![The Runners page: a machine waiting for approval](docs/assets/cockpit-runners.png)
+**Automations** are files of steps that run on a schedule, when a turn ends, when an agent runs
+them, or when you press **Run**. To add one, press **Check** first. It shows the steps and what your
+key must allow, and adds nothing. Then press **Add**. From then on, one with a schedule, or one that
+waits for a turn to end, starts by itself. Each run says what started it and how each step went, and you can
+stop it.
 
-**Settings** holds what every turn may do and the instructions every turn gets, the same on every
-machine. Each setting has its own control, in groups: Permissions, Config, Isolation and
-Limits. A save sends only what you changed. The policy as JSON is under **Advanced**.
+## Machines and keys
 
-![The Settings page](docs/assets/cockpit-settings.png)
+**Machines** lists each machine, whether it is online, and which harnesses are logged in there. To add
+one, press **New** and run the line it shows on that machine. The code in the line works once, for 10
+minutes. The window says when the machine has joined, and when it is online. The machine stays
+connected while that terminal is open. An offline machine's page says what to run on it, and an
+offline machine can be removed. To bring a removed one back, run the line from **New** on it again.
+**Turns**, beside it, lists what runs and what waits, and on which machine.
 
-Connect each subscription once, in **Settings** under Subscriptions (or in a subscription agent's
-form), before its first turn. **Connect** runs the harness's own login on control. The token stays
-on control and is never shown. Every turn uses it, on one machine (`agentbus up`) as on many: a
-tool's own sign-in on the machine is not used. A code the login rejects says so at once, and
-**Cancel** stops a connect that is running.
+**API keys** lists every key in use, with each agent's own, and under a key the browsers signed in
+with it, each with **Sign out**. A key's policy says what it may do. A few rules hold whatever it says: the
+[AgentBus README](https://github.com/staysup/agentbus#agents-can-run-agentbus-too) lists them. Nothing waits for a person: a call runs or is refused at once. A refusal names the key and the line,
+and links to that key.
 
-For OpenRouter agents, paste your OpenRouter key once in the same place (**OpenRouter key**,
-**Save**). It is a password field: the key is sent once and never shown again. The row then says
-"set", with **Replace** and **Remove**. Control adds the key to each OpenRouter call; no runner or
-agent holds it. The agent form has no field for a key: Settings is the one place. An agent saved
-before this may still name an environment variable for its key, and control still reads it; a key
-set in Settings wins.
+**Models** keeps the keys of OpenRouter and of each vendor, and **Tokens** those of integrations. A
+key is sent once and never shown again. An agent on a subscription uses its harness's own login on
+the machine that runs it.
 
-The agent form's **Model** offers the models the agent's access can use now, with their names where
-the source gives one. It says where the list came from and when, and **Refresh** reads it again. You
-can still type any name, and an empty one uses the tool's own default.
+The agent form is one flat list. **Package** fills it in, and what you change goes over that. A missing
+model key is pasted right under **Access**, and is kept in Keys. **Its key may** says what the agent
+may do: four switches, or **JSON** for the key's policy itself.
+
+The agent form's **Model** offers the models the agent's access can use. If that list cannot be
+read, **Refresh** tries again. Left empty, the harness picks its own model. OpenRouter and xAI need
+one named.
 
 ## Build
 

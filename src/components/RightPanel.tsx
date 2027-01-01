@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { turnAtWork } from '../data/turnState';
+import { turnAtWork, turnOver } from '../data/turnState';
 import { callFailed, callGroups, continuityLabel, turnNotes } from '../data/turns';
 import { CockpitEvent, EventSelection, Level, SessionDetail, Turn, TurnDetail } from '../types';
 import {
@@ -17,20 +17,21 @@ import {
 } from '../utils/format';
 import { Markdown } from './Markdown';
 import { Loading } from './Notice';
-import { Session, STATE } from '../words';
+import { SCRATCH_FOLDER, Session, STATE } from '../words';
 import { Cost } from './Cost';
 import { CallPanel, CallTab } from './CallPanel';
 import { LoadContext } from './ContextTab';
 import { ChevIcon, CopyButton, DownIcon } from './Icons';
 import { PanelHead } from './PanelHead';
+import { hasError, TurnError } from './TurnError';
 import { ToolsTab } from './ToolsTab';
-import { formatElapsed, liveStatus } from '../data/liveStatus';
+import { formatElapsed, liveStatus, toolResult } from '../data/liveStatus';
 import { useNow } from '../utils/useNow';
 import { SessionPanel } from './SessionPanel';
+import { promptLabel } from '../data/notice';
 import { folderLabel, useFolders } from '../data/folders';
-import { TurnChangesTab } from './Changes';
 import { ContextView } from './ContextView';
-import { SessionContext, TurnChangesPage, TurnContext, TurnDiff } from '../types';
+import { SessionContext, TurnContext } from '../types';
 
 interface RightPanelProps {
   turn: Turn | null;
@@ -48,6 +49,9 @@ interface RightPanelProps {
   sessionCostUsd?: number | null;
   sessionCostComplete?: boolean;
   agentName?: string;
+  agentTip?: string;
+  // A machine's name by its id.
+  machineName?: (id: string) => string;
   // The call level: the model.requested id of the call, in `turn`.
   callId?: string | null;
   onLevel?: (level: Level) => void;
@@ -67,9 +71,6 @@ interface RightPanelProps {
   // panel. The turn level puts a function here that collapses its open row
   // and says whether there was one; App calls it before closing the panel.
   escRef?: React.MutableRefObject<(() => boolean) | null>;
-  // Given when the source keeps each turn's diff: the Changes tab reads it.
-  loadDiff?: (sessionId: string, turnId: string) => Promise<TurnDiff>;
-  loadChanges?: (sessionId: string, turnId: string, before?: number) => Promise<TurnChangesPage>;
   // Given when the source serves the context view: the Context tab reads a
   // turn's context size and parts, and the session's growth.
   loadTurnContext?: (sessionId: string, turnId: string) => Promise<TurnContext>;
@@ -77,24 +78,15 @@ interface RightPanelProps {
   // Whether the right panel is open; the Context tab re-reads when it reopens.
   panelOpen?: boolean;
   // The shown turn's data revision: it bumps when the turn gets a streamed
-  // event that changes what its fetching tabs (Changes, Context) would read
-  // (the turn ended, its changes were recorded, an apply or a discard). Those
-  // tabs re-read on a change, so they follow the turn's live events, no timer.
+  // event that changes what its Context tab would read (the turn ended). The
+  // tab re-reads on a change, so it follows the turn's live events, no timer.
   rev?: number;
-  // The session's apply preview said its copy is too big to track: a turn's
-  // cut changes say so instead of a count.
-  tooBig?: boolean;
-  // The chosen tabs and open row, from usePanelTabs in the caller, so they
-  // outlive this panel while the apply preview takes its place. Absent:
-  // kept here.
+  // The chosen tabs and open row, from usePanelTabs in the caller. Absent: kept
+  // here.
   tabs?: PanelTabs;
 }
 
-type TabKey = 'result' | 'changes' | 'events' | 'model' | 'context' | 'tools' | 'prompt';
-
-// The Changes tab of a Direct session's turn: its changes went into the folder
-// as they were made, and AgentBus keeps no record of them.
-export const DIRECT_CHANGES = 'Direct: this turn changed your folder itself. AgentBus keeps no record of its changes.';
+type TabKey = 'result' | 'events' | 'model' | 'context' | 'tools' | 'prompt';
 
 // Follows the selected level: the session, one turn, or one model call. The
 // turn and call tabs are kept here, so stepping down and back keeps them.
@@ -122,6 +114,7 @@ export const RightPanel: React.FC<RightPanelProps> = (props) => {
         costUsd={props.sessionCostUsd}
         costComplete={props.sessionCostComplete}
         agentName={props.agentName ?? session.agent}
+        agentTip={props.agentTip}
         onSelectTurn={(t) => props.onSelectTurn?.(t)}
         totalTurns={props.totalTurns}
         older={props.older}
@@ -186,18 +179,16 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   onClose,
   escRef,
   session,
+  machineName = (id) => id,
   activeTab,
   setActiveTab,
   openRow,
   setOpenRow,
   live,
-  loadDiff,
-  loadChanges,
   loadTurnContext,
   loadSessionContext,
   loadContext,
   panelOpen,
-  tooBig,
   rev,
 }) => {
   // A running turn's status from its events, read each second while it runs.
@@ -266,17 +257,18 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   // its latest run's, so it is not offered for an earlier turn.
   // The name shown: the folder's, when the service lists its reference.
   // Tool paths are shortened by the path the turn ran in (turn.folder).
-  const folder = folderLabel(turn.folder, turn.folderRef, folders);
+  // A session with no folder has its scratch there, which is not shown.
+  const folder = session?.noFolder ? SCRATCH_FOLDER : folderLabel(turn.folder, turn.folderRef, folders);
+  const machine = turn.machine && machineName(turn.machine);
+  const prompt = promptLabel(turn);
 
   // How the turn continued, from its turn.started: the chat no longer shows it.
   const continued = continuedLine(turn.detail, session?.turnsList ?? []);
 
   const hasContext = !!loadTurnContext && !!loadSessionContext;
-  let baseTabs = loadDiff ? TURN_TABS : TURN_TABS.filter(([k]) => k !== 'changes');
-  if (!hasContext) baseTabs = baseTabs.filter(([k]) => k !== 'context');
-  const tabs = baseTabs;
+  const tabs = hasContext ? TURN_TABS : TURN_TABS.filter(([k]) => k !== 'context');
   const tab: TabKey =
-    (activeTab === 'changes' && !loadDiff) || (activeTab === 'context' && !hasContext) ? 'result' : activeTab;
+    activeTab === 'context' && !hasContext ? 'result' : activeTab;
 
   // The head reads the turn's own facts, so it shows while the events load.
   const head = (
@@ -286,12 +278,12 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           Turn {turn.turnNumber} of {totalTurns}
         </span>
         <span className="ch-sub ph-t">
-          {turn.prompt.length > 50 || turn.promptTruncated ? `${clip(turn.prompt, 50)}…` : turn.prompt}
+          {prompt.length > 50 || (prompt === turn.prompt && turn.promptTruncated) ? `${clip(prompt, 50)}…` : prompt}
         </span>
       </PanelHead>
 
       <div id="d-head">
-        <div className="strip first">
+        <div className="strip first full">
           <div>
             <span>Cost</span>
             <b className="cost-live">
@@ -305,6 +297,8 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                     </span>
                   ) : null}
                 </>
+              ) : turn.costUsd === null || turn.costUsd === undefined ? (
+                '—'
               ) : (
                 <Cost usd={turn.costUsd} complete={turn.costComplete} />
               )}
@@ -323,14 +317,25 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             <span>Turn</span>
             <b>
               {turn.id}
-              <CopyButton text={turn.id} />
+              <CopyButton text={turn.id} onScreen />
             </b>
           </div>
-          {/* The folder the turn ran in, cut with an ellipsis; the full path is its tooltip. */}
-          {folder && (
-            <div className="fold">
-              <span>Folder</span>
-              <b title={folder}>{folder}</b>
+          {/* The folder the turn ran in, cut with an ellipsis; the full path is its tooltip.
+              Its machine stays beside it. */}
+          {(folder || machine) && (
+            <div className="places">
+              {folder && (
+                <div className="fold">
+                  <span>Folder</span>
+                  <b title={folder}>{folder}</b>
+                </div>
+              )}
+              {machine && (
+                <div className="mach">
+                  <span>Machine</span>
+                  <b title={machine}>{machine}</b>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -346,6 +351,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
       <section id="right">
         {head}
         <div id="d-body">
+          <TurnError turn={turn} />
           <Loading />
         </div>
       </section>
@@ -360,7 +366,15 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
     onSelectEvent?.(next);
   };
 
-  const renderEventSummary = (e: CockpitEvent) => {
+  // Use the turn's pairs: a result can arrive in a later exchange.
+  const toolFailures = new Map<CockpitEvent, boolean>();
+  if (tab === 'events') {
+    for (const { requested, completed } of detail.toolCalls) {
+      if (completed) toolFailures.set(completed, toolResult(requested, completed).failed);
+    }
+  }
+
+  const renderEventSummary = (e: CockpitEvent, toolError?: boolean) => {
     switch (e.kind) {
       case 'turn.started':
         return <span>{STATE.starting}</span>;
@@ -375,7 +389,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           <span>
             {callFailed(e) && <span className="bad">{STATE.failed} · </span>}
             <code>{e.stop_reason || 'stop'}</code>
-            {e.usage?.output_tokens ? ` · ${e.usage.output_tokens} out` : ''}
+            {typeof e.usage?.output_tokens === 'number' ? ` · ${e.usage.output_tokens} out` : ''}
           </span>
         );
       case 'tool.requested':
@@ -384,14 +398,16 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             <code>{e.tool_name}</code> {toolInputSummary(e.tool_input, 80)}
           </span>
         );
-      case 'tool.completed':
+      case 'tool.completed': {
+        const state = { tool_error: toolError };
         return (
           <span>
-            <span className={toolStateClass(e)}>{toolStateLabel(e)}</span>
+            <span className={toolStateClass(state)}>{toolStateLabel(state)}</span>
             {' · '}
             {clip(e.tool_output || '', 80).replace(/\n/g, ' ')}
           </span>
         );
+      }
       case 'turn.completed':
         return (
           <span className="ok">{e.outcome || STATE.completed}</span>
@@ -582,28 +598,11 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
       </div>
 
       <div id="d-body">
-        {tab !== 'changes' && tab !== 'context' && <TabSum tab={tab} turn={turn} detail={detail} />}
-
-        {/* A Direct session works in the folder itself, and AgentBus keeps no
-            record of what its turns change (0.6.5), so the tab says so plainly
-            in place of a file list. */}
-        {tab === 'changes' && loadDiff && session?.sandbox === false && (
-          <div className="turn-changes">
-            <div className="tab-sum">{DIRECT_CHANGES}</div>
-          </div>
-        )}
-        {tab === 'changes' && loadDiff && session?.sandbox !== false && (
-          <TurnChangesTab
-            turnId={turn.id}
-            rev={rev}
-            loadDiff={() => loadDiff(turn.sessionId, turn.id)}
-            loadChanges={loadChanges ? (before?: number) => loadChanges(turn.sessionId, turn.id, before) : undefined}
-            tooBig={tooBig}
-          />
-        )}
+        {tab !== 'context' && <TabSum tab={tab} turn={turn} detail={detail} />}
 
         {tab === 'result' && (
           <div>
+            <TurnError turn={turn} />
             {/* turn.reply is the one source of the turn's text: App fills it
                 from the single turn (its whole reply) first, then the events.
                 Prefer it so a turn's whole reply is not replaced by the events'
@@ -612,7 +611,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             {(turn.answers ?? detail.answers ?? []).slice(0, -1).map((a, i) => (
               <React.Fragment key={i}>
                 <div className="m-agent md-reply result-md earlier">
-                  <Markdown text={a.text} files={{ session: turn.sessionId, folder: turn.folder }} />
+                  <Markdown text={a.text} files={{ folder: turn.folder }} />
                 </div>
                 <div className="tb-foot">
                   <span className="tb-stat">
@@ -626,10 +625,11 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             {(turn.reply ?? detail.agentResponse) ? (
               // Formatted as the chat shows it.
               <div className="m-agent md-reply result-md">
-                <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ session: turn.sessionId, folder: turn.folder }} />
+                <Markdown text={turn.reply ?? detail.agentResponse ?? ''} files={{ folder: turn.folder }} />
               </div>
             ) : (
-              <p className="dim">No reply yet.</p>
+              // An error above already says why there is none.
+              !hasError(turn) && <p className="dim">{turnOver(turn.state) ? 'No reply.' : 'No reply yet.'}</p>
             )}
           </div>
         )}
@@ -649,13 +649,13 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
             <tbody>
               {detail.events.map((e) => {
                 const isOpen = expandedEventId === e.id;
-                const isDenied = e.tool_error;
+                const isDenied = toolFailures.get(e) ?? e.tool_error;
                 const time = formatTime(e.time);
                 const label = e.tool_name ? `${e.kind} ${e.tool_name}` : e.kind;
                 return (
                   <React.Fragment key={e.id}>
                     <tr
-                      className={`ev ${isOpen ? 'sel' : ''} ${isDenied ? 'denied' : ''}`}
+                      className={`ev pick ${isOpen ? 'on' : ''} ${isDenied ? 'denied' : ''}`}
                       onClick={() => toggleEventDetail(e.id)}
                     >
                       <td className="c">
@@ -676,7 +676,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                       <td>
                         <code className="ty">{e.kind}</code>
                       </td>
-                      <td className="sm">{renderEventSummary(e)}</td>
+                      <td className="sm">{renderEventSummary(e, isDenied)}</td>
                       <td className="r">{renderEventDuration(e)}</td>
                     </tr>
                     {isOpen && (
@@ -720,7 +720,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                   return (
                     <React.Fragment key={req.id}>
                       <tr
-                        className={`ev ${isOpen ? 'sel' : ''}`}
+                        className={`ev pick ${isOpen ? 'on' : ''}`}
                         onClick={() => toggleEventDetail(req.id, isOpen)}
                       >
                         <td className="c">
@@ -859,7 +859,6 @@ export function continuedLine(detail: TurnDetail | undefined, turns: { id: strin
 // no data for it yet.
 const TURN_TABS: [TabKey, string][] = [
   ['result', 'Result'],
-  ['changes', 'Changes'],
   ['prompt', 'Prompt'],
   ['events', 'Events'],
   ['model', 'Model calls'],
@@ -901,12 +900,10 @@ export const TabSum: React.FC<{ tab: TabKey; turn: Turn; detail: TurnDetail }> =
     }
     case 'tools': {
       head = plural(detail.toolCalls.length, 'tool call');
-      const failed = detail.toolCalls.filter((p) => p.completed?.tool_error).length;
+      const failed = detail.toolCalls.filter((p) => p.completed && toolResult(p.requested, p.completed).failed).length;
       if (failed) facts.push(<span className="bad">{failed} failed</span>);
       break;
     }
-    case 'changes':
-      return null;
   }
   return (
     <div className="tab-sum">

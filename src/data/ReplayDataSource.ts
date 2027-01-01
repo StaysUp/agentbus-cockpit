@@ -51,4 +51,8 @@ export class ReplayDataSource implements DataSource {
   async getTurn(sessionId: string, turnId: string): Promise<TurnDetail | null> {
     return this.turns.get(sessionId)?.find((t) => t.id === turnId)?.detail ?? null;
   }
+
+  async getNotes(sessionId: string): Promise<CockpitEvent[]> {
+    return (this.turns.get(sessionId) ?? []).flatMap((t) => t.detail?.events.filter((e) => e.kind === 'context.added') ?? []);
+  }
 }

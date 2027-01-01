@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ReplayDataSource } from '../data/ReplayDataSource';
 import { callGroups } from '../data/turns';
@@ -70,6 +70,16 @@ async function esc(target: EventTarget = window) {
 }
 
 describe('selection levels', () => {
+  it("the session's panel names its saved agent, and says on hover what each part is", async () => {
+    const named = events().map((e) => (e.kind === 'turn.started' || e.kind === 'session.registered' ? { ...e, agent_id: 'a_1' } : e));
+    const { r, q, crumb } = await app(withSaved(new ReplayDataSource(jsonl(named))));
+    await click(crumb('Session') ?? r.container.querySelector('#p-head .crumb'));
+    await flush();
+    const agent = q('.sess-kvs [title^="Claude Code: the tool"]');
+    expect(agent?.textContent).toBe('Claude Code · haiku');
+    r.unmount();
+  });
+
   it('starts with the panel closed and nothing marked; a click on a turn opens it there', async () => {
     const r = await render(<App dataSource={new ReplayDataSource(jsonl(events()))} />);
     await flush();
@@ -126,18 +136,25 @@ describe('selection levels', () => {
     r.unmount();
   });
 
-  it('picking an agent or a session leaves a closed panel closed', async () => {
+  it('a click on an agent does nothing, and a click on a session opens the session, not a detail', async () => {
     const both = [...events(), ...events().map((e) => ({ ...e, id: `o-${e.id}`, seq: (e.seq ?? 0) + 100, session: 'other' }))];
     const r = await render(<App dataSource={withSaved(new ReplayDataSource(jsonl(both)))} />);
     await flush();
     await flush();
-    expect(r.container.querySelector('#agents .agent')).not.toBeNull();
-    await click(r.container.querySelector('#agents .agent'));
+    const agent = () => r.container.querySelector('#agents .agent')!;
+    const row = agent().outerHTML;
+    // No pick: not a button, so the keyboard has none either.
+    expect(agent().querySelector('button.row-name')).toBeNull();
+    await click(agent());
     await flush();
     expect(panelOpen(r.container)).toBe(false);
-    await click(r.container.querySelector('#sessions button.sess'));
+    expect(agent().outerHTML).toBe(row);
+    const other = r.container.querySelector('#sessions [data-session]:not(.on)')!;
+    const id = other.getAttribute('data-session');
+    await click(other);
     await flush();
     await flush();
+    expect(r.container.querySelector('#sessions .sess.on')!.getAttribute('data-session')).toBe(id);
     expect(panelOpen(r.container)).toBe(false);
     expect(r.container.querySelectorAll('#convo .lvl-sel')).toHaveLength(0);
     r.unmount();
@@ -162,12 +179,12 @@ describe('selection levels', () => {
     a.r.unmount();
   });
 
-  it('picking an agent leaves the panel, the level and the session as they were', async () => {
+  it('a click on an agent leaves an open turn as it is', async () => {
     const a = await app(withSaved(new ReplayDataSource(jsonl(events()))));
-    expect(a.q('#agents .agent')).not.toBeNull();
-    const before = { open: a.open(), marks: a.marks().length, head: a.head(), on: a.q('#sessions .sess.on code')?.textContent };
+    await click(a.turnBlock(1));
     await click(a.q('#agents .agent'));
-    expect({ open: a.open(), marks: a.marks().length, head: a.head(), on: a.q('#sessions .sess.on code')?.textContent }).toEqual(before);
+    expect(a.open()).toBe(true);
+    expect(a.head()).toContain('Turn 1 of 2');
     a.r.unmount();
   });
 
@@ -325,14 +342,14 @@ describe('the turn panel', () => {
 
   it('the strip ends with the folder, the full path in its tooltip', async () => {
     const a = await app();
-    const names = a.qa('#d-head .strip > div > span').map((x) => x.textContent);
+    const names = a.qa('#d-head .strip div > span').map((x) => x.textContent);
     expect(names).toEqual(['Cost', 'Tokens', 'Time', 'Turn', 'Folder']);
     const fold = a.q('#d-head .strip .fold b') as HTMLElement;
     expect(fold.textContent).toBe('/work/levels');
     expect(fold.title).toBe('/work/levels');
     // Turn 2 names no folder; the session's is not offered for it.
     await click(a.turnBlock(2));
-    expect(a.qa('#d-head .strip > div > span').map((x) => x.textContent)).toEqual(['Cost', 'Tokens', 'Time', 'Turn']);
+    expect(a.qa('#d-head .strip div > span').map((x) => x.textContent)).toEqual(['Cost', 'Tokens', 'Time', 'Turn']);
     a.r.unmount();
   });
 
@@ -346,6 +363,24 @@ describe('the turn panel', () => {
     const a = await app(new ReplayDataSource(jsonl(record)));
     await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Tools'));
     expect(a.q('#d-body .tcall')!.textContent).toBe(expected);
+    a.r.unmount();
+  });
+
+  // 0 output tokens is a count, not a missing one: the Model calls table already shows 0.
+  it.each([
+    [40, 'call 1 · 40 out · $0.25 · 2.1s', ' · 40 out'],
+    [0, 'call 1 · 0 out · $0.25 · 2.1s', ' · 0 out'],
+    [null, 'call 1 · $0.25 · 2.1s', null],
+  ])('a reply with %s output tokens says so in the Tools call line and the Events row', async (out, line, row) => {
+    // null: the reply carries no usage at all, so there is no count to show.
+    const record = events().map((e) => e.seq === 4 ? { ...e, usage: out === null ? undefined : { input_tokens: 1200, output_tokens: out } } : e);
+    const a = await app(new ReplayDataSource(jsonl(record)));
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Tools'));
+    expect(a.q('#d-body .tcall')!.textContent).toBe(line);
+    await click(a.qa('#d-tabs .tab').find((t) => t.textContent === 'Events'));
+    const replied = a.qa('#d-body tr.ev').find((r) => r.textContent!.includes('tool_use'))!;
+    if (row === null) expect(replied.textContent).not.toContain(' out');
+    else expect(replied.textContent).toContain(row);
     a.r.unmount();
   });
 });
@@ -451,6 +486,8 @@ describe('the conversation column', () => {
 });
 
 describe('selection edge cases', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('a tool call whose exchange matches no model call is never put under another call', async () => {
     const evs = [
       ev({ seq: 1, session: 'ux', kind: 'turn.started', turn: 'U', exchange: 'x1', text: 'go' }),
@@ -481,6 +518,9 @@ describe('selection edge cases', () => {
   // The new session's history can be empty when it loads, or already hold its
   // first turn. Either way the session panel shows.
   it.each([0, 1])('starting a new session while a call is selected shows the new session panel (%i turns loaded)', async (turns) => {
+    // The clock is the test's: the next poll of the list, which does not hold
+    // the new session, does not come however slow the run.
+    vi.useFakeTimers();
     const replay = new ReplayDataSource(jsonl(events()));
     const freshEvents = [
       ev({ seq: 50, session: 'fresh', kind: 'turn.started', turn: 'F1', exchange: 'f1', text: 'hello' }),
@@ -578,7 +618,7 @@ describe('the turn panel keeps its open row across levels', () => {
     expect(a.head()).toContain('Call 2 of 2');
     await click(a.qa('#p-head .crumb').find((c) => c.textContent === 'Turn 1'));
     expect(a.q('#d-tabs .tab.on')!.textContent).toMatch(/^Model calls/);
-    const open = a.qa('#d-body tr.ev.sel');
+    const open = a.qa('#d-body tr.ev.on');
     expect(open).toHaveLength(1);
     expect(open[0].querySelectorAll('td')[1].textContent).toBe('2');
     a.r.unmount();
@@ -596,7 +636,7 @@ describe('the turn panel keeps its open row across levels', () => {
     expect(a.head()).toContain('Turn 1 of 2');
     expect(a.qa('#d-body tr.ev-open')).toHaveLength(1);
     // A collapsed row stays collapsed.
-    await click(a.q('#d-body tr.ev.sel'));
+    await click(a.q('#d-body tr.ev.on'));
     expect(a.qa('#d-body tr.ev-open')).toHaveLength(0);
     a.r.unmount();
   });
@@ -612,6 +652,8 @@ describe('the turn panel keeps its open row across levels', () => {
 });
 
 describe('failed calls and hidden details', () => {
+  afterEach(() => vi.useRealTimers());
+
   // A stream cut off mid-reply: status 200, a stop reason, and an error.
   function cutEvents() {
     return [
@@ -633,7 +675,7 @@ describe('failed calls and hidden details', () => {
     await click(qa('#d-tabs .tab').find((t) => t.textContent === 'Events'));
     const replyRow = qa('#d-body tr.ev').find((tr) => tr.textContent!.includes('model.responded'))!;
     // It is the turn's default open row; open it only if it is not.
-    if (!replyRow.classList.contains('sel')) await click(replyRow);
+    if (!replyRow.classList.contains('on')) await click(replyRow);
     expect(q('#d-body tr.ev-open')!.textContent).toContain('stream interrupted');
     await click(qa('#d-tabs .tab').find((t) => t.textContent!.startsWith('Model calls')));
     expect(q('#d-body tr.ev')!.textContent).toContain('failed');
@@ -646,6 +688,9 @@ describe('failed calls and hidden details', () => {
   });
 
   it('a call clicked in A while B loads acts on A; B still opens on its session panel', async () => {
+    // The clock is the test's: A does not give way to the loading line, however
+    // slow the run.
+    vi.useFakeTimers();
     const both = [...events(), ...events().map((e) => ({ ...e, id: `b-${e.id}`, seq: (e.seq ?? 0) + 100, session: 'bee' }))];
     const replay = new ReplayDataSource(jsonl(both));
     let release: () => void = () => {};

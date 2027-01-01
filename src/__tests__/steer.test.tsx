@@ -2,18 +2,18 @@
 // Steer (DESIGN_steer.md, 0.6.15): a message to the agent of a working turn
 // goes to that turn as a note. The cockpit sends as always. It shows Send
 // rather than Queue where the message steers; a message offered to the turn
-// with a small "sent to the running turn" mark; a delivered one as "delivered
-// to turn N" with a link and no turn of its own; the steer note inside the
-// turn that took it, with its sender and message id; and why a message
-// waits (agy, too long).
+// with a small line that says the running turn gets it next, until the turn that took it
+// shows it; the steer note inside that turn, where it was given, with its
+// sender and message id; and why a message waits (agy, too long).
 import { act } from 'react';
+import { flushSync } from 'react-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConvoColumn, Pending, QUEUED_POLL_MS } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { createEmptyUsage, turnDetail } from '../data/turns';
-import { MessageState, STEER_API, steerOf, takesSteer } from '../data/steer';
+import { addNotes, MessageState, noteBytes, sentOf, SessionNotes, steerOf } from '../data/steer';
 import { SavedAgent, SessionDetail, Started, Turn } from '../types';
-import { click, ev, render } from './helpers';
+import { ev, render } from './helpers';
 
 const AGENTS: SavedAgent[] = [
   { id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' },
@@ -37,7 +37,7 @@ function turn(n: number, fields: Partial<Turn> = {}): Turn {
 }
 
 function session(turns: Turn[]): SessionDetail {
-  return { id: 's', title: 's', agent: turns[0]?.agent ?? 'claude', turns: turns.length, turnsList: turns, usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
+  return { id: 's', title: 's', agent: turns[0]?.agent ?? 'claude', agent_id: turns[0]?.agentId ?? 'claude', turns: turns.length, turnsList: turns, usage: createEmptyUsage(), resumable: true } as unknown as SessionDetail;
 }
 
 async function type(container: HTMLElement, text: string): Promise<void> {
@@ -62,7 +62,6 @@ function column(turns: Turn[], send: () => Promise<Started>, getMessage?: (s: st
       onSelectTurn={onSelect}
       agents={AGENTS}
       onSend={send}
-      steers
       getMessage={getMessage}
       pending={pending}
       onPending={(u) => {
@@ -92,98 +91,195 @@ describe('steer', () => {
 
   it('the button says Send where the message goes to the working turn, Queue where it waits', async () => {
     const working = [turn(1), turn(2, { state: 'working' })];
-    const at = async (turns: Turn[], steers: boolean, text: string) => {
-      const r = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers={steers} />);
+    const at = async (turns: Turn[], text: string) => {
+      const r = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} />);
       await type(r.container, text);
       const label = goLabel(r.container);
       r.unmount();
       return label;
     };
-    expect(await at(working, true, 'also check the tests')).toBe('Send');
-    expect(await at(working, true, '!ls')).toBe('Queue');
-    expect(await at(working, false, 'also check the tests')).toBe('Queue');
-    expect(await at([turn(1), turn(2, { state: 'working', agent: 'shell', agentId: undefined })], true, 'next')).toBe('Queue');
-    expect(await at([turn(1)], true, 'next')).toBe('Send');
+    expect(await at(working, 'also check the tests')).toBe('Send');
+    expect(await at(working, '!ls')).toBe('Queue');
+    expect(await at([turn(1), turn(2, { state: 'working', agent: 'shell', agentId: undefined })], 'next')).toBe('Queue');
+    expect(await at([turn(1)], 'next')).toBe('Send');
   });
 
   it('a message too long for a note, or for another agent, queues', () => {
     const running = { agent: 'claude', agentId: 'claude' };
-    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: 'x'.repeat(2048) }).steer).toBe(true);
-    expect(steerOf({ steers: true, running, agent: 'claude', command: false, text: 'x'.repeat(2049) }).steer).toBe(false);
-    expect(steerOf({ steers: true, running, agent: 'a_rev', command: false, text: 'hi' }).steer).toBe(false);
+    expect(steerOf({ running, agent: 'claude', command: false, text: 'x'.repeat(2048) }).steer).toBe(true);
+    expect(steerOf({ running, agent: 'claude', command: false, text: 'x'.repeat(2049) }).steer).toBe(false);
+    expect(steerOf({ running, agent: 'a_rev', command: false, text: 'hi' }).steer).toBe(false);
   });
 
-  it('a busy agy turn takes no note: the box queues and says why in one line, only on a service that steers', async () => {
+  it('the space around a message does not count toward a note, as the service trims it first', async () => {
+    // queue/notes.go noteText trims the message before it counts its bytes,
+    // so 2048 bytes and the newline a paste leaves after them make a note.
+    const running = { agent: 'claude', agentId: 'claude' };
+    const text = `${'x'.repeat(2048)}\n`;
+    expect(steerOf({ running, agent: 'claude', command: false, text }).steer).toBe(true);
+    expect(steerOf({ running, agent: 'claude', command: false, text: `  ${'x'.repeat(2048)}  \n\n` }).steer).toBe(true);
+    expect(steerOf({ running, agent: 'claude', command: false, text: `${'x'.repeat(2049)}\n` }).steer).toBe(false);
+    const r = await render(<ConvoColumn session={session([turn(1), turn(2, { state: 'working' })])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} />);
+    await type(r.container, text);
+    expect(goLabel(r.container)).toBe('Send');
+    expect(whyLine(r.container)).toBeNull();
+    r.unmount();
+  });
+
+  it('the space trimmed is the service\'s (Go unicode.IsSpace), not JavaScript trim()', () => {
+    // Go's strings.TrimSpace keeps U+FEFF and takes U+0085; trim() does the
+    // opposite. The cockpit sends the draft as typed, so it measures it as
+    // noteText will.
+    const running = { agent: 'claude', agentId: 'claude' };
+    const x = 'x'.repeat(2048);
+    expect(noteBytes(`\uFEFF${x}`)).toBe(2051);
+    expect(steerOf({ running, agent: 'claude', command: false, text: `\uFEFF${x}` }).steer).toBe(false);
+    expect(noteBytes(`\u0085${x}\u0085`)).toBe(2048);
+    expect(steerOf({ running, agent: 'claude', command: false, text: `\u0085${x}\u0085` }).steer).toBe(true);
+    expect(noteBytes(`\u00a0\u3000\t${x}\u2028\r\n`)).toBe(2048);
+    expect(noteBytes(`a \u00a0b`)).toBe(5);
+  });
+
+  it('a busy agy turn takes no note: the box queues and says why in one line', async () => {
     const turns = [turn(1, { agent: 'agy', agentId: 'agy' }), turn(2, { state: 'working', agent: 'agy', agentId: 'agy' })];
-    const r = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers />);
+    const r = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} />);
     expect(whyLine(r.container)).toBeNull();
     await type(r.container, 'also check the tests');
     expect(goLabel(r.container)).toBe('Queue');
     expect(whyLine(r.container)).toBe('Antigravity takes no message mid-turn, so this one runs after the turn.');
     r.unmount();
-    const old = await render(<ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} steers={false} />);
-    await type(old.container, 'also check the tests');
-    expect(whyLine(old.container)).toBeNull();
-    old.unmount();
   });
 
-  it('a message offered to the working turn shows as the person’s message, marked sent to the running turn', async () => {
+  it('a message offered to the working turn shows as the person’s message, and says the running turn gets it next', async () => {
     const Column = column([turn(1), turn(2, { state: 'working' })], async () => STEERED('offered', 'pending'));
     const r = await render(<Column />);
     await sendText(r, Column, 'also check the tests');
     const row = r.container.querySelector('.tb.pending');
     expect(row?.querySelector('.bubble')?.textContent).toBe('also check the tests');
-    expect(row?.querySelector('.tb-state')?.textContent).toBe('sent to the running turn');
+    expect(row?.querySelector('.tb-state')?.textContent).toBe('waiting · the running turn gets it at its next step');
     r.unmount();
   });
 
-  it('once delivered it reads delivered to turn N, a link, with no turn of its own and never canceled', async () => {
-    vi.useFakeTimers();
-    const receiver = turn(2, { state: 'working' });
-    const onSelect = vi.fn();
-    const getMessage = vi.fn(async (): Promise<MessageState> => ({ state: 'delivered', deliveredTo: 'T2' }));
-    const Column = column([turn(1), receiver], async () => STEERED('offered', 'pending'), getMessage, onSelect);
+  // A message offered to the working turn, in a list the test holds.
+  const offeredRow = async (stop: (turn: string) => Promise<'stopping' | 'not-running'>, getMessage?: () => Promise<MessageState>) => {
+    let pending: Pending[] = [{ key: 'k', prompt: 'also check the tests', state: 'pending', message: 'm_abc', turn: 'T3', turnsAtSend: 2 }];
+    const Column = () => (
+      <ConvoColumn session={session([turn(1), turn(2, { state: 'working' })])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} onCancelQueued={stop} getMessage={getMessage} onDelivered={async () => false} pending={pending} onPending={(u) => void (pending = u(pending))} keyed />
+    );
     const r = await render(<Column />);
-    await sendText(r, Column, 'also check the tests');
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(QUEUED_POLL_MS);
+    const again = () => act(async () => r.root.render(<Column />));
+    const press = async (cls: string) => {
+      await act(async () => r.container.querySelector<HTMLButtonElement>(`.tb.pending .${cls}`)!.click());
+      await again();
+    };
+    const row = () => r.container.querySelector('.tb.pending');
+    return { r, again, press, row, left: () => pending };
+  };
+
+  it.each([['pend-cancel', ''], ['pend-edit', 'also check the tests']])('until the running turn is given it, %s takes it back', async (button, box) => {
+    const stop = vi.fn(async () => 'stopping' as const);
+    const o = await offeredRow(stop);
+    await o.press(button);
+    expect(stop).toHaveBeenCalledWith('T3');
+    expect(o.left()).toEqual([]);
+    expect(o.r.container.querySelector('textarea')!.value).toBe(box);
+    o.r.unmount();
+  });
+
+  it('one the turn is taking at that moment stays, and says so', async () => {
+    const o = await offeredRow(async () => 'not-running');
+    await o.press('pend-edit');
+    expect(o.row()!.textContent).toContain('The running turn is taking it, so it was not cancelled.');
+    expect(o.left()).toHaveLength(1);
+    expect(o.r.container.querySelector('textarea')!.value).toBe('');
+    o.r.unmount();
+  });
+
+  it('once given to the running turn it says so, with no Edit and no Cancel', async () => {
+    vi.useFakeTimers();
+    const o = await offeredRow(async () => 'stopping', async () => ({ state: 'delivered', deliveredTo: 'T2' }));
+    expect(o.row()!.querySelectorAll('button')).toHaveLength(2);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(QUEUED_POLL_MS)));
+    await o.again();
+    expect(o.row()!.querySelector('.tb-state')!.textContent).toBe('given to the running turn');
+    expect(o.row()!.querySelectorAll('button')).toHaveLength(0);
+    o.r.unmount();
+  });
+
+  // The event that says a turn was given a message, as the record holds it.
+  const noteEvent = (t: string, message: string, text: string, time?: string) =>
+    ev({ session: 's', kind: 'context.added', turn: t, added: [{ kind: 'note', bytes: 1, text, message, from: { kind: 'person' } }], ...(time ? { time } : {}) } as never);
+
+  it('once delivered it leaves the end in the same render that its turn shows it', async () => {
+    vi.useFakeTimers();
+    let pending: Pending[] = [];
+    let notes: SessionNotes = {};
+    const turns = [turn(1), turn(2, { state: 'working' })];
+    const getMessage = async (): Promise<MessageState> => ({ state: 'delivered', deliveredTo: 'T2' });
+    // The first ask fails.
+    const onDelivered = vi.fn(async (_s: string, t: string): Promise<boolean> => {
+      if (onDelivered.mock.calls.length === 1) throw new Error('busy');
+      notes = addNotes(notes, [noteEvent(t, 'm_abc', 'also check the tests')]);
+      return false;
     });
-    await act(async () => r.root.render(<Column />));
-    expect(getMessage).toHaveBeenCalledWith('s', 'm_abc');
-    const row = r.container.querySelector('.tb.pending.delivered');
-    expect(row?.querySelector('.tb-state')?.textContent).toBe('delivered to turn 2');
-    expect(r.container.textContent).not.toMatch(/cancel(l)?ed/i);
-    expect(r.container.querySelectorAll('.tb:not(.pending)').length).toBe(2);
-    await click(row?.querySelector('.delivered-to'));
-    expect(onSelect).toHaveBeenCalledWith(receiver);
+    const Column = () => (
+      <ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => STEERED('offered', 'pending')} getMessage={getMessage} notes={notes} onDelivered={onDelivered} pending={pending} onPending={(u) => void (pending = u(pending))} keyed />
+    );
+    const r = await render(<Column />);
+    const places = () => [...r.container.querySelectorAll('.bubble')].filter((b) => b.textContent === 'also check the tests').map((b) => (b.closest('.m-steer') ? 'turn' : 'end'));
+    await sendText(r, Column, 'also check the tests');
+    expect(places()).toEqual(['end']);
+    const step = async () => {
+      await act(async () => void (await vi.advanceTimersByTimeAsync(QUEUED_POLL_MS)));
+      // The first commit alone, before any effect has settled the list.
+      await act(async () => {
+        flushSync(() => r.root.render(<Column />));
+        expect(places()).toHaveLength(1);
+      });
+    };
+    await step();
+    expect(onDelivered).toHaveBeenLastCalledWith('s', 'T2');
+    expect(places()).toEqual(['end']);
+    await step();
+    expect(places()).toEqual(['turn']);
+    expect(pending).toEqual([]);
+    expect(r.container.textContent).not.toMatch(/cancel(l)?ed|delivered to/i);
     r.unmount();
   });
 
-  it('a delivered or still-offered message stays when later turns are listed, from a source that keeps no keys', async () => {
-    // Neither has a turn of its own yet, so a newer turn is never its turn,
-    // not even one listed with the id a delivered one would have taken.
-    let pending: Pending[] = [
-      { key: 'k1', prompt: 'also check the tests', state: 'delivered', deliveredTo: 'T2', turn: 'T3', turnsAtSend: 2 } as Pending,
-      { key: 'k2', prompt: 'and the docs', state: 'pending', turn: 'T4', turnsAtSend: 2 } as Pending,
-    ];
+  it('a still-offered message stays when later turns are listed, from a source that keeps no keys', async () => {
+    let pending: Pending[] = [{ key: 'k2', prompt: 'and the docs', state: 'pending', turn: 'T4', turnsAtSend: 2 }];
     const Column: React.FC<{ turns: Turn[] }> = ({ turns }) => (
-      <ConvoColumn
-        session={session(turns)}
-        selectedTurn={null}
-        onSelectTurn={vi.fn()}
-        agents={AGENTS}
-        steers
-        pending={pending}
-        onPending={(u) => {
-          pending = u(pending);
-        }}
-      />
+      <ConvoColumn session={session(turns)} selectedTurn={null} onSelectTurn={vi.fn()} agents={AGENTS} pending={pending} onPending={(u) => void (pending = u(pending))} />
     );
     const r = await render(<Column turns={[turn(1), turn(2)]} />);
     await act(async () => r.root.render(<Column turns={[turn(1), turn(2), turn(3)]} />));
     await act(async () => r.root.render(<Column turns={[turn(1), turn(2), turn(3)]} />));
-    expect(pending.map((p) => p.state)).toEqual(['delivered', 'pending']);
-    expect(r.container.querySelector('.tb.pending.delivered .tb-state')?.textContent).toBe('delivered to turn 2');
+    expect(pending.map((p) => p.state)).toEqual(['pending']);
+    r.unmount();
+  });
+
+  it.each([[true, []], [false, ['pending']]])('a delivered message leaves the end only when its turn is an earlier one (%s)', async (earlier, left) => {
+    vi.useFakeTimers();
+    let pending: Pending[] = [{ key: 'k', prompt: 'and the docs', state: 'pending', message: 'm_abc', turn: 'T4', turnsAtSend: 2 }];
+    const onDelivered = vi.fn(async () => earlier);
+    const Column = () => (
+      <ConvoColumn session={session([turn(60)])} older selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} getMessage={async () => ({ state: 'delivered', deliveredTo: 'T2' })} onDelivered={onDelivered} pending={pending} onPending={(u) => void (pending = u(pending))} keyed />
+    );
+    const r = await render(<Column />);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(QUEUED_POLL_MS)));
+    expect(pending.map((p) => p.state)).toEqual(left);
+    expect(onDelivered).toHaveBeenCalledWith('s', 'T2');
+    r.unmount();
+  });
+
+  it('a message shows where it was delivered: after the answers its turn had given by then', async () => {
+    const at = (s: number) => `2026-12-08T10:00:0${s}Z`;
+    const t = turn(2, { reply: 'last', answers: [{ text: 'first', time: at(2) }, { text: 'second', time: at(5) }, { text: 'last', time: at(8) }] });
+    const notes = addNotes({}, [noteEvent('T2', 'm_1', 'before', at(1)), noteEvent('T2', 'm_2', 'between', at(4))]);
+    const r = await render(<ConvoColumn session={session([t])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} notes={notes} />);
+    const said = [...r.container.querySelectorAll('.m-steer .bubble, .md-reply .md, .m-agent')].map((e) => e.textContent!.replace(/Copy$/, '').trim());
+    expect(said.filter((x, i) => x !== said[i - 1])).toEqual(['before', 'first', 'between', 'second', 'last']);
     r.unmount();
   });
 
@@ -198,7 +294,6 @@ describe('steer', () => {
     });
     await act(async () => r.root.render(<Column />));
     expect(r.container.querySelector('.tb.pending.queued')).not.toBeNull();
-    expect(r.container.querySelector('.tb.pending.delivered')).toBeNull();
     r.unmount();
   });
 
@@ -216,13 +311,16 @@ describe('steer', () => {
     r2.unmount();
   });
 
-  it('the live source reads the send answer, the message route, and whether the service steers', async () => {
+  it('a message sent again that was delivered already waits for its turn to show it', () => {
+    expect(sentOf({ state: 'delivered', message: 'm_abc', delivered_to: 'T2' })).toEqual({ message: 'm_abc', steer: undefined, pending: true, given: true });
+  });
+
+  it('the live source reads the send answer and the message route', async () => {
     const urls: string[] = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
         urls.push(url);
-        if (url.includes('/openapi.json')) return new Response(JSON.stringify({ paths: { '/api/v0/turns': {}, '/api/v0/sessions/{id}/messages/{message}': {} } }));
         if (url.includes('/messages/')) return new Response(JSON.stringify({ id: 'm_abc', session: 's', state: 'delivered', delivered_to: 'T2', steer: 'offered' }));
         return new Response(JSON.stringify({ session: 's', turn: 'T3', state: 'pending', message: 'm_abc', steer: 'offered' }), { status: 202 });
       })
@@ -231,9 +329,6 @@ describe('steer', () => {
     expect((await src.sendMessage('s', { prompt: 'hi' })).sent).toEqual({ message: 'm_abc', steer: 'offered', pending: true });
     expect(await src.getMessage('s', 'm_abc')).toEqual({ state: 'delivered', deliveredTo: 'T2' });
     expect(urls[1]).toBe('http://x/api/v0/sessions/s/messages/m_abc');
-    expect(await src.steers()).toBe(true);
-    expect(takesSteer({ paths: { '/api/v0/turns/{id}': {} } })).toBe(false);
-    expect(STEER_API.messageRoute.test('/api/v0/sessions/{id}/messages/{message}')).toBe(true);
   });
 
   it('a steer note in a turn shows with its sender and message id', async () => {
@@ -252,12 +347,15 @@ describe('steer', () => {
       } as never),
     ];
     const t = turn(2, { detail: turnDetail(events) });
-    const r = await render(<ConvoColumn session={session([turn(1), t])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} />);
+    const r = await render(<ConvoColumn session={session([turn(1), t])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} notes={addNotes({}, events)} />);
     const notes = Array.from(r.container.querySelectorAll('.m-steer'));
-    expect(notes.map((n) => n.getAttribute('data-message'))).toEqual(['m_abc', 'm_def']);
+    expect(notes.map((n) => n.getAttribute('data-message'))).toEqual(['m_abc', null, 'm_def']);
     expect(notes[0].querySelector('.m-origin')?.textContent).toBe('Steer from you · message m_abc');
     expect(notes[0].querySelector('.bubble')?.textContent).toBe('also check the tests');
-    expect(notes[1].querySelector('.m-origin')?.textContent).toBe('Steer from Reviewer · message m_def');
+    // One of AgentBus's own names no message.
+    expect(notes[1].querySelector('.m-origin')?.textContent).toBe('Note, sent by AgentBus');
+    expect(notes[1].querySelector('.bubble')?.textContent).toBe('your folder changed');
+    expect(notes[2].querySelector('.m-origin')?.textContent).toBe('Steer from Reviewer · message m_def');
     r.unmount();
   });
 });

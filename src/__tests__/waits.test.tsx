@@ -122,15 +122,31 @@ describe('a turn whose reply is in, waiting on one long tool call', () => {
 
 describe('a stream that drops', () => {
   it('the AgentBus card says so in words while it reconnects', async () => {
-    const up = await render(<ColumnFoot current="cockpit" streamUp sourceLabel="http://127.0.0.1:8787" />);
+    const up = await render(<ColumnFoot current="cockpit" nav={{}} streamUp sourceLabel="http://127.0.0.1:8787" />);
     expect(up.container.querySelector('.bc-addr')!.textContent).toBe('http://127.0.0.1:8787');
     expect(up.container.querySelector('.bc-down')).toBeNull();
     up.unmount();
-    const down = await render(<ColumnFoot current="cockpit" streamUp={false} sourceLabel="http://127.0.0.1:8787" />);
+    const down = await render(<ColumnFoot current="cockpit" nav={{}} streamUp={false} sourceLabel="http://127.0.0.1:8787" />);
     const note = down.container.querySelector('.bc-down[role="status"]')!;
     expect(note.textContent).toBe('Disconnected · reconnecting…');
     expect(note.getAttribute('title')).toBe('http://127.0.0.1:8787');
     down.unmount();
+  });
+
+  it('the cockpit shows the address alone until its stream first says', async () => {
+    const { source } = liveReplay([]);
+    let setUp: ((up: boolean) => void) | undefined;
+    const subscribe: DataSource['subscribe'] = (cb, onSnapshot, onState) => {
+      setUp = onState;
+      return source.subscribe!(cb, onSnapshot);
+    };
+    const r = await render(<App dataSource={{ ...source, subscribe }} sourceLabel="127.0.0.1:8787" />);
+    await flush();
+    const card = () => r.container.querySelector('.bc-addr')?.textContent;
+    expect(card()).toBe('127.0.0.1:8787');
+    await act(async () => setUp!(false));
+    expect(card()).toBe('Disconnected · reconnecting…');
+    r.unmount();
   });
 
   it('back after a drop, the list and the shown session are read again', async () => {

@@ -1,5 +1,5 @@
 // The tree of asks (his rule, 2026-12-09 18:20): a session another session
-// asked for (origin kind asked) sits under its asker, to any depth. Every
+// asked for (askerOf) sits under its asker, to any depth. Every
 // view shows one level of it plus counts; the map is the one place the whole
 // tree is drawn. The Sessions list, Waiting on and the map all read this one
 // tree, so they cannot disagree.
@@ -8,7 +8,10 @@
 // (GET /api/v0/sessions, kept live by the event stream) and the turn list
 // (GET /api/v0/turns, read again when it changes). It asks nothing of its own.
 import { SessionSummary } from '../types';
+import { compareApiTime } from './apiTime';
+import { stepTitle } from './automations';
 import { ApiTurn } from './jobs';
+import { AgentNames, REMOVED_AGENT } from './agentNames';
 import { sessionAgent } from './sessionAgent';
 import { clip } from '../utils/format';
 import { TurnWait, waitOf, waitWord } from './waitWord';
@@ -19,10 +22,10 @@ export const SHELL_HARNESS = 'shell';
 const SHELL = SHELL_HARNESS;
 
 // What a session does now:
-//   working / waiting-for-approval / submitted  its own turn, at work or queued
+//   working / submitted  its own turn, at work or queued
 //   waiting    its own turns are done, but a session it asked is not
 //   done       nothing under way; state is its latest turn's
-export type Doing = 'working' | 'waiting-for-approval' | 'submitted' | 'waiting' | 'done';
+export type Doing = 'working' | 'submitted' | 'waiting' | 'done';
 
 export interface TreeNode {
   id: string;
@@ -42,6 +45,8 @@ export interface TreeNode {
   sinceMs?: number;
   // The queued turn it waits for, when submitted: it may have a start time.
   wait?: TurnWait;
+  // The machine it is on (con_), from the turn list. Absent when not known.
+  machine?: string;
   // Its queued and running turns, as the turn list has them: what Stop stops.
   turns: string[];
   // When nothing is under way: how its latest turn ended, from the turn list
@@ -53,13 +58,34 @@ export interface WorkTree {
   // The sessions nobody in the list asked for, in the list's own order.
   roots: TreeNode[];
   node: (id: string) => TreeNode | undefined;
+  // The machines its sessions are on, by id.
+  machines: ReadonlySet<string>;
 }
 
-// A session the person started: not asked for by another session, and not a
-// command. The Sessions list shows only these.
+// A session started for something else: an agent asked for it, or a step of an
+// automation did. It is reached from what started it. This is the one rule: the
+// list, the tree, the breadcrumb and a copy's task all read it.
+export function startedForOther(s: Pick<SessionSummary, 'origin'>): boolean {
+  return s.origin?.kind === 'asked' || s.origin?.kind === 'automation';
+}
+
+// The session it sits under: the one that asked, or whose turn the step's run is
+// below. undefined for the person's own, and for a step with no session above it.
+export function askerOf(s: Pick<SessionSummary, 'origin'>): string | undefined {
+  return startedForOther(s) ? s.origin!.session || undefined : undefined;
+}
+
+// A session a person started: not for something else, and not a command.
 export function startedByPerson(s: Pick<SessionSummary, 'origin' | 'agent' | 'first_agent'>): boolean {
-  if (s.origin?.kind === 'asked') return false;
+  if (startedForOther(s)) return false;
   return (s.first_agent || s.agent) !== SHELL;
+}
+
+// A session you started: a person did, and it was with your key. The Sessions
+// list shows only these. The service says whose it is (mine); a recorded file
+// has one person and says nothing.
+export function startedByYou(s: Pick<SessionSummary, 'origin' | 'agent' | 'first_agent' | 'mine'>): boolean {
+  return startedByPerson(s) && s.mine !== false;
 }
 
 // A session that runs a command (its agent is the shell).
@@ -67,35 +93,40 @@ export function isCommand(s: Pick<SessionSummary, 'agent' | 'first_agent'>): boo
   return (s.first_agent || s.agent) === SHELL;
 }
 
-function own(s: SessionSummary, turns: ApiTurn[]): Pick<TreeNode, 'doing' | 'sinceMs' | 'turns' | 'ended' | 'wait'> {
+// Where a session is: the machine of its turn at work, else of its next one,
+// else of the last turn that ran. A queued turn with none may still go to any
+// machine, so an earlier turn's does not stand in for it.
+function machineOf(s: SessionSummary, turns: ApiTurn[], now?: ApiTurn): string | undefined {
+  const ran = [...turns].sort((a, b) => (b.number ?? 0) - (a.number ?? 0)).find((t) => t.machine);
+  return (now ?? ran)?.machine || s.runner || undefined;
+}
+
+function own(s: SessionSummary, turns: ApiTurn[]): Pick<TreeNode, 'machine' | 'doing' | 'sinceMs' | 'turns' | 'ended' | 'wait'> {
   const atWork = turns.find((t) => turnAtWork(turnState(t.state)));
   // Its next turn: one that may start now runs before one with a start time.
   const allQueued = turns.filter((t) => turnState(t.state) === 'submitted');
   const queued = allQueued.find((t) => !t.not_before) ?? allQueued[0];
   const stop = turns.filter((t) => turnAtWork(turnState(t.state)) || turnState(t.state) === 'submitted').map((t) => t.id);
+  const machine = machineOf(s, turns, atWork ?? queued);
   const at = (v?: string) => {
     const ms = v ? Date.parse(v) : NaN;
     return isNaN(ms) ? undefined : ms;
   };
-  if (atWork) {
-    const st = turnState(atWork.state) as TurnState;
-    return { doing: st === 'waiting-for-approval' ? st : 'working', sinceMs: at(atWork.started), turns: stop };
-  }
-  if (queued) return { doing: 'submitted', sinceMs: at(queued.asked), turns: stop, wait: waitOf(queued) };
+  if (atWork) return { machine, doing: 'working', sinceMs: at(atWork.started), turns: stop };
+  if (queued) return { machine, doing: 'submitted', sinceMs: at(queued.asked), turns: stop, wait: waitOf(queued) };
   // The turn list holds the session's latest turn, and it is over.
   const newest = Math.max(0, ...turns.map((t) => t.number ?? 0));
   if (newest > 0 && newest >= (s.turns ?? 0)) {
     const last = turnState(turns.find((t) => t.number === newest)?.state);
-    return { doing: 'done', turns: stop, ...(last ? { ended: last } : {}) };
+    return { machine, doing: 'done', turns: stop, ...(last ? { ended: last } : {}) };
   }
   // Otherwise the turn list does not hold the latest turn yet (it holds the
   // newest turns only, read a moment after an event): the row's own state, kept
   // current by the stream.
   const row = turnState(s.state);
-  if (row === 'working' || row === 'waiting-for-approval') return { doing: row, turns: stop };
-  if (s.open) return { doing: 'working', turns: stop };
-  if (row === 'submitted') return { doing: 'submitted', turns: stop };
-  return { doing: 'done', turns: stop };
+  if (row === 'working' || s.open) return { machine, doing: 'working', turns: stop };
+  if (row === 'submitted') return { machine, doing: 'submitted', turns: stop };
+  return { machine, doing: 'done', turns: stop };
 }
 
 // The tree of every session in sessions. turnsOf gives a session's turns from
@@ -109,7 +140,7 @@ export function workTree(sessions: SessionSummary[], turnsOf?: (session: string)
   }
   const roots: TreeNode[] = [];
   for (const n of byId.values()) {
-    const up = n.row.origin?.kind === 'asked' ? n.row.origin.session : undefined;
+    const up = askerOf(n.row);
     // Linking n under up must not close a loop: walk up from up.
     let loop = false;
     for (let p = up ? byId.get(up) : undefined, steps = 0; p && steps <= byId.size; p = p.parent ? byId.get(p.parent) : undefined, steps++) {
@@ -124,10 +155,9 @@ export function workTree(sessions: SessionSummary[], turnsOf?: (session: string)
       parent.children.push(n);
     } else roots.push(n);
   }
-  const started = (n: TreeNode) => n.row.started ?? '';
   // live and running, from the leaves up.
   const settle = (n: TreeNode): boolean => {
-    n.children.sort((a, b) => started(a).localeCompare(started(b)) || a.id.localeCompare(b.id));
+    n.children.sort((a, b) => compareApiTime(a.row.started, b.row.started) || a.id.localeCompare(b.id));
     let running = 0;
     for (const c of n.children) if (settle(c)) running++;
     n.running = running;
@@ -136,13 +166,30 @@ export function workTree(sessions: SessionSummary[], turnsOf?: (session: string)
     return n.live;
   };
   for (const r of roots) settle(r);
-  return { roots, node: (id) => byId.get(id) };
+  const machines = new Set([...byId.values()].flatMap((n) => n.machine ?? []));
+  return { roots, node: (id) => byId.get(id), machines };
 }
 
 // The sessions a session asked that are still under way: one level, for its
 // Waiting on.
 export function runningAsks(tree: WorkTree, session: string): TreeNode[] {
   return tree.node(session)?.children.filter((c) => c.live) ?? [];
+}
+
+// What an archive of session takes with it, as the service picks them: every
+// session it opened that is not archived, at any depth, below an archived one
+// too, whatever its turns do.
+export function goesWith(sessions: readonly SessionSummary[], session: string): string[] {
+  const opener = new Map(sessions.map((s) => [s.id, s.opened_by]));
+  const below = (id: string) => {
+    const seen = new Set<string>();
+    for (let up = opener.get(id); up && !seen.has(up); up = opener.get(up)) {
+      if (up === session) return true;
+      seen.add(up);
+    }
+    return false;
+  };
+  return sessions.filter((s) => !s.archived && s.id !== session && below(s.id)).map((s) => s.id);
 }
 
 // Every queued or running turn at a node and below it: what its Stop stops.
@@ -152,11 +199,10 @@ export function turnsBelow(n: TreeNode): string[] {
 
 // A dot's colour class, one meaning each, from the theme's own state
 // colours (app.css .live): run is the cockpit's green running dot
-// (--green-dot), warn amber for a call held for you (--amber-dot), bad red
-// for failed (--bad), dim grey for the rest (--ink3): queued, waiting on its
+// (--green-dot), bad red for failed (--bad), dim grey for the rest (--ink3): queued, waiting on its
 // asks, completed, canceled. The list, Waiting on and the map all take it
 // from here.
-export type Tone = 'run' | 'warn' | 'bad' | 'dim';
+export type Tone = 'run' | 'bad' | 'dim';
 
 export function toneOf(st: TurnState): Tone {
   return TONE[st];
@@ -165,7 +211,6 @@ export function toneOf(st: TurnState): Tone {
 const TONE: Record<TurnState, Tone> = {
   submitted: 'dim',
   working: 'run',
-  'waiting-for-approval': 'warn',
   completed: 'dim',
   failed: 'bad',
   canceled: 'dim',
@@ -174,11 +219,12 @@ const TONE: Record<TurnState, Tone> = {
 // A node's state as its word (words.ts STATE, the one word table) and its
 // dot's colour (toneOf). A node whose own turn is done while its asks run
 // waits: grey, "waiting on N". A queued turn with its start time ahead of now
-// says that time (waitWord.ts).
+// says that time (waitWord.ts); why its machine does not take it yet is a
+// sentence, too long for these places.
 export function doingLook(n: Pick<TreeNode, 'doing' | 'running' | 'row' | 'ended' | 'wait'>, now: number): { word: string; cls: Tone } {
   if (n.doing === 'waiting') return { word: `waiting on ${n.running}`, cls: 'dim' };
   const st: TurnState = n.doing === 'done' ? endedState(n) : n.doing;
-  return { word: (n.doing === 'submitted' && n.wait && waitWord(n.wait, now)) || stateWord(st), cls: toneOf(st) };
+  return { word: (n.doing === 'submitted' && n.wait && waitWord({ ...n.wait, waitWhy: undefined }, now)) || stateWord(st), cls: toneOf(st) };
 }
 
 // The count of a node's asks under way, the same words in the list and on
@@ -225,8 +271,7 @@ export function treeCost(nodes: TreeNode | readonly TreeNode[]): TreeCost {
 
 // The visible title of a node, in Waiting on and on the map: its saved
 // agent's name, then what it was asked, cut short. A command keeps its line.
-// A session whose saved agent the cockpit does not know shows what it was
-// asked alone. Turn ids and API paths never show: the text is cut where the
+// Until the agents are read, one not known shows what it was asked alone. Turn ids and API paths never show: the text is cut where the
 // first one starts. whole is the full title, for hover.
 export interface NodeTitle {
   name?: string;
@@ -244,15 +289,24 @@ const ID_OR_PATH = /(?:\b(?:GET|POST|PUT|PATCH|DELETE)\s+)?(?:https?:\/\/[^\s/]+
 // The words that lead up to an id or a path, dropped with it.
 const LEAD_IN = /[\s:,(]*\b(?:in|at|see|of|from|the|turn|session|workspace|read|by)\s*$/i;
 
-export function nodeTitle(row: SessionSummary, agents?: readonly { id: string; name: string }[]): NodeTitle {
+// A session's name where others are listed with it: a step's says which step, as
+// its own title is the start of a prompt that can hold another agent's words. A
+// command keeps its line. Its header keeps its title, which a rename changes.
+export function sessionTitle(row: Pick<SessionSummary, 'id'> & Partial<Pick<SessionSummary, 'title' | 'origin' | 'agent' | 'first_agent'>>): string {
+  const own = row.title?.trim() || row.id;
+  return isCommand({ agent: row.agent ?? '', first_agent: row.first_agent }) ? own : (stepTitle(row.origin) ?? own);
+}
+
+export function nodeTitle(row: SessionSummary, names?: AgentNames): NodeTitle {
   const whole = row.title || row.id;
   if (isCommand(row)) return { what: cutShort(whole, WHAT_MAX), whole };
   const id = sessionAgent(row).id;
-  const name = id ? agents?.find((a) => a.id === id)?.name : undefined;
+  const name = names?.known(id) ?? (names?.gone(id) ? REMOVED_AGENT : undefined);
   // No title, or nothing left once ids and paths are out, and no name:
   // "Untitled session", never an empty title.
-  const what = row.title ? cutShort(askedText(row.title), WHAT_MAX) : '';
-  return { ...(name ? { name } : {}), what: what || (name ? '' : UNTITLED), whole };
+  const step = stepTitle(row.origin);
+  const what = step ? cutShort(step, WHAT_MAX) : row.title ? cutShort(askedText(row.title), WHAT_MAX) : '';
+  return { ...(name ? { name } : {}), what: what || (name ? '' : UNTITLED), whole: step ? [step, ...(row.title && row.title !== row.id ? [row.title] : [])].join(': ') : whole };
 }
 
 // The title of a session with none, where no agent's name stands in for it.

@@ -45,14 +45,35 @@ describe('narrow.css', () => {
     expect(topLevel).toMatch(/#right \.grid-scroll\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*auto/);
   });
 
+  it('a phone: the name that renames is a 40px target, and the hidden icon in the header takes no room', () => {
+    const narrow = block('@media (max-width: 900px)');
+    expect(narrow).toMatch(/button\.s-tt-edit\s*\{\s*position:\s*relative;[^}]*min-width:\s*40px;[^}]*min-height:\s*40px/);
+    expect(narrow).not.toMatch(/\.s-tt-edit[^{}]*\{[^}]*min-height:\s*1\.25rem/);
+    // The margin takes back the header's gap.
+    expect(narrow).toMatch(/#c-head, #p-head\s*\{[^}]*gap:\s*0\.5rem/);
+    expect(narrow).toMatch(/\.c-rename:not\(:focus-visible\)\s*\{\s*width:\s*0;\s*margin-left:\s*-0\.5rem/);
+    expect(narrow).not.toMatch(/\.c-rename\s*\{[^}]*min-width/);
+    // A copy button in a sentence keeps the line's height, and is a whole tap target.
+    expect(narrow).toMatch(/#app \.said > \.copy\s*\{[^}]*min-height:\s*1\.25rem/);
+    expect(narrow).toMatch(/#app \.said > \.copy::before\s*\{[^}]*inset:\s*-0\.625rem/);
+    expect(narrow).toMatch(/\.c-crumb ~ \.colhead-title\s*\{\s*min-width:\s*2rem/);
+  });
+
   it('no rule above 1200px', () => {
     expect(css).not.toMatch(/min-width:\s*(1[2-9]\d\d|[2-9]\d\d\d)px/);
   });
 
   it('session titles truncate to one line with an ellipsis and stay within their row', () => {
     const appCss = readFileSync(new URL('../styles/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-    expect(appCss).toMatch(/\.sess-row\s*\{[^}]*min-width:\s*0/);
-    expect(appCss).toMatch(/\.sess\s*\{[^}]*min-width:\s*0[^}]*box-sizing:\s*border-box/);
-    expect(appCss).toMatch(/#sessions \.s-tt\s*\{[^}]*min-width:\s*0[^}]*white-space:\s*nowrap[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis/);
+    expect(appCss).toMatch(/\.row\s*\{[^}]*min-width:\s*0/);
+    expect(appCss).toMatch(/\.row-name\s*\{[^}]*min-width:\s*0[^}]*white-space:\s*nowrap[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis/);
+  });
+});
+
+describe('app.css', () => {
+  it("a row's Edit and Remove take a place of their own on a touch screen, off its status", () => {
+    const css = readFileSync(new URL('../styles/app.css', import.meta.url), 'utf8');
+    const touch = css.slice(css.indexOf('@media (hover: none), (max-width: 900px)')).split('\n}')[0];
+    expect(touch).toMatch(/#agents \.row-acts \{ position: static;/);
   });
 });
