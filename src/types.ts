@@ -409,7 +409,13 @@ export interface RunnerInfo {
   key_id?: string;
   // It asked control for work in the last minute.
   online: boolean;
+  // When it last asked for work, or when it joined, for one that never did.
   last_seen: string;
+  // It joined, and its runner has not run since (0.8.1). Absent when false.
+  never_connected?: boolean;
+  // While it is offline: why, and the command to run on it, in the service's words
+  // (0.8.1). Absent while it is online.
+  not_running?: string;
   // When it first enrolled, and how many turns it runs at once.
   enrolled?: string;
   capacity?: number;
@@ -444,28 +450,9 @@ export interface RunnerInfo {
   generation?: number;
 }
 
-// A machine that ran agentbus join and waits for the person, from pending
-// in GET /api/v0/runners. Its code is never in the list: the person types
-// the one the machine shows.
-export interface PendingMachine {
-  // The sign-in's id (lgn_): approve or refuse it by this.
-  id: string;
-  // The machine's id it asks to sign in as (con_). When a listed runner has
-  // it, approving moves that machine to this sign-in. Absent when the
-  // request named none.
-  machine?: string;
-  name: string;
-  os?: string;
-  arch?: string;
-  labels: string[];
-  asked: string;
-  expires: string;
-}
-
-// GET /api/v0/runners whole: the runners and the machines waiting.
+// GET /api/v0/runners whole: the runners, and control's record.
 export interface RunnersRead {
   runners: RunnerInfo[];
-  pending: PendingMachine[];
   // Control's record: its size on disk and the free space beside it. null
   // when control cannot read it.
   record: RecordSize | null;
@@ -560,6 +547,8 @@ export interface RunRequest {
   folder?: string;
   folder_ref?: string;
   machine?: string;
+  // own: no folder, a fresh scratch one, on machine where one is named.
+  scratch?: 'own';
   // The session's name, set on POST /api/v0/sessions. Absent leaves the first
   // message as its title.
   title?: string;
@@ -874,14 +863,15 @@ export interface DataSource {
   // The machines control knows, one runner each (GET /api/v0/runners). null
   // when the service has no such route.
   listRunners?(): Promise<RunnerInfo[] | null>;
-  // The same read with the machines waiting for approval, and the person's
-  // decisions on the Runners page: approve a waiting machine with the code
-  // it shows, refuse it, or remove an offline runner. Each rejects with the
+  // The same read whole. removeRunner removes an offline runner; it rejects with the
   // API's own words.
   readRunners?(): Promise<RunnersRead | null>;
-  approveMachine?(id: string, code: string): Promise<void>;
-  refuseMachine?(id: string): Promise<void>;
   removeRunner?(id: string): Promise<void>;
+  // POST /api/v0/runners/codes: a code that lets one machine join, once, within 10
+  // minutes. machine: one AgentBus knows; absent, a new one. address is where AgentBus
+  // is, as this browser reaches it, for the line that uses the code.
+  makeJoinCode?(machine?: string): Promise<string>;
+  address?: string;
   // PUT /api/v0/runners/{id}/turns-at-once: a machine's turns at once, 1 to
   // 64, or null for its own default. Answers the runner as it is now.
   setTurnsAtOnce?(id: string, n: number | null): Promise<RunnerInfo>;

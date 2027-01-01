@@ -17,7 +17,7 @@ import {
 } from '../utils/format';
 import { Markdown } from './Markdown';
 import { Loading } from './Notice';
-import { NO_FOLDER, Session, STATE } from '../words';
+import { SCRATCH_FOLDER, Session, STATE } from '../words';
 import { Cost } from './Cost';
 import { CallPanel, CallTab } from './CallPanel';
 import { LoadContext } from './ContextTab';
@@ -258,7 +258,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
   // The name shown: the folder's, when the service lists its reference.
   // Tool paths are shortened by the path the turn ran in (turn.folder).
   // A session with no folder has its scratch there, which is not shown.
-  const folder = session?.noFolder ? NO_FOLDER : folderLabel(turn.folder, turn.folderRef, folders);
+  const folder = session?.noFolder ? SCRATCH_FOLDER : folderLabel(turn.folder, turn.folderRef, folders);
   const machine = turn.machine && machineName(turn.machine);
   const prompt = promptLabel(turn);
 

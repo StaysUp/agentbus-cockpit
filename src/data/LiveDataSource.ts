@@ -1093,36 +1093,25 @@ export class LiveDataSource implements DataSource {
     return Array.isArray(body?.runners) ? body.runners : [];
   }
 
-  // GET /api/v0/runners whole: the runners and the machines waiting for
-  // approval.
+  // GET /api/v0/runners whole: the runners, and control's record.
   async readRunners(): Promise<RunnersRead> {
     const res = await this.request(`${this.baseUrl}/api/v0/runners`, { headers: this.headers() });
     if (!res.ok) throw new Error(await apiError(res));
     const body = await res.json();
     return {
       runners: Array.isArray(body?.runners) ? body.runners : [],
-      pending: Array.isArray(body?.pending) ? body.pending : [],
       record: body?.record ?? null,
     };
   }
 
-  // POST /api/v0/runners/pending/{id}/approve, with the code the machine shows.
-  async approveMachine(id: string, code: string): Promise<void> {
-    const res = await this.request(`${this.baseUrl}/api/v0/runners/pending/${encodeURIComponent(id)}/approve`, {
-      method: 'POST',
-      headers: { ...this.headers(), 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
+  get address(): string {
+    return this.baseUrl;
   }
 
-  // POST /api/v0/runners/pending/{id}/refuse
-  async refuseMachine(id: string): Promise<void> {
-    const res = await this.request(`${this.baseUrl}/api/v0/runners/pending/${encodeURIComponent(id)}/refuse`, {
-      method: 'POST',
-      headers: this.headers(),
-    });
-    if (!res.ok) throw new Error(await apiError(res));
+  // POST /api/v0/runners/codes. The code lets a machine in: it is in the answer's body
+  // only, and nothing here keeps it.
+  async makeJoinCode(machine?: string): Promise<string> {
+    return (await this.send<{ code: string }>('POST', '/api/v0/runners/codes', machine ? { machine } : {})).code;
   }
 
   // POST /api/v0/runners/{id}/remove: an offline runner leaves the list, and

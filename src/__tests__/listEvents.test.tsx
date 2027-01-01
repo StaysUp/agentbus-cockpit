@@ -12,14 +12,14 @@ import { listsOf } from '../data/listEvents';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { QUEUE_SLOW_MS } from '../data/useJobs';
 import { resetClock } from '../data/liveStatus';
-import { CockpitEvent, PendingMachine, RunnerInfo } from '../types';
+import { CockpitEvent, RunnerInfo } from '../types';
 import { resetAttention } from '../utils/tabAttention';
 import { click, flush, render, Rendered, unmountAll } from './helpers';
 
 const BASE = 'http://svc.test';
 const START = Date.parse('2026-12-23T10:00:00Z');
 const RUNNER_KINDS = ['runner.enrolled', 'runner.gone', 'runner.reported', 'runner.removed'];
-const PAGE_KINDS = ['runner.asked', 'runner.declined', 'runner.back'];
+const PAGE_KINDS = ['runner.back'];
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -58,7 +58,6 @@ function fakeService() {
     turns: [{ id: 't_1', session: 's1', number: 1, agent: 'claude', state: 'completed', asked: '2026-12-23T09:00:00Z' }] as Row[],
     // The machines, and those waiting to join.
     runners: [machine('con_a'), machine('con_b')],
-    pending: [] as PendingMachine[],
     failRunners: false,
     // The sessions listed beside s1.
     others: [] as string[],
@@ -130,7 +129,8 @@ function fakeService() {
         sessions: ['s1', ...s.others].map((id) => ({ id, agent: 'claude', first_agent_id: 'a1', title: `Session ${id}`, started: '2026-12-23T09:00:00Z', last: '2026-12-23T09:00:00Z', open: false, turns: 1, resumable: true, state: s.rowState })),
         next_before: null,
       });
-    if (p === '/runners') return s.failRunners ? json({ error: 'busy' }, 500) : json({ runners: s.runners, pending: s.pending });
+    if (p === '/runners') return s.failRunners ? json({ error: 'busy' }, 500) : json({ runners: s.runners });
+    if (p === '/runners/codes') return json({ code: 'c' });
     if (p === '/agents') return json({ agents: [{ id: 'a1', name: 'Claude', harness: 'claude', access: 'subscription' }] });
     if (p === '/version') return json({ version: s.version, modified: false });
     if (p.startsWith('/turns/')) return json({ turn: [...s.older, ...s.turns].find((t) => p === `/turns/${t.id}`) ?? null });
@@ -740,6 +740,21 @@ describe('the app opened on Machines', () => {
     expect(svc.n('/runners')).toBe(0);
   });
 
+  it('with the stream down, Add machine over a form hears of the machine within seconds', async () => {
+    svc.s.runners = [];
+    window.history.replaceState(null, '', '/');
+    const r = await open();
+    svc.s.eventsDown = true;
+    svc.drop();
+    await click(r.container.querySelector('button.new-session'));
+    await pass(1000);
+    await click(r.container.querySelector('.no-machines button'));
+    await pass(1000);
+    svc.s.runners = [machine('con_c')];
+    await pass(5000);
+    expect(r.container.querySelector('.am-state')!.textContent).toBe('c has joined and is online.');
+  });
+
   it('a reconnect reads the machines once', async () => {
     await openMachines();
     svc.drop();
@@ -795,16 +810,15 @@ describe('the app opened on Machines', () => {
     expect(r.container.querySelector('.rn-harnesses [data-harness="claude"]')!.textContent).toContain('unknown · stale');
   });
 
-  it('a machine that asks to join shows within a minute, and at once on coming back to the window', async () => {
+  it('a machine that joined shows within a minute though its event was lost, and at once on coming back to the window', async () => {
     const r = await openMachines();
-    const ask = (id: string) => ({ id, name: id, labels: [], asked: new Date().toISOString(), expires: new Date(Date.now() + 900_000).toISOString() });
-    svc.s.pending = [ask('lgn_1')];
+    svc.s.runners = [machine('con_a'), machine('con_b'), machine('con_c')];
     await pass(RUNNERS_SLOW_MS + 1000, 5000);
-    expect(r.container.querySelector('[data-pending="lgn_1"]')).not.toBeNull();
-    svc.s.pending = [ask('lgn_1'), ask('lgn_2')];
+    expect(machineRow(r, 'con_c')).not.toBeNull();
+    svc.s.runners = [...svc.s.runners, machine('con_d')];
     act(() => void window.dispatchEvent(new Event('focus')));
     await pass(500);
-    expect(r.container.querySelector('[data-pending="lgn_2"]')).not.toBeNull();
+    expect(machineRow(r, 'con_d')).not.toBeNull();
   });
 
   // A turn queued in a session made after the last read of the session list.

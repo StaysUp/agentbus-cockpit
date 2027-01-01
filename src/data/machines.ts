@@ -31,6 +31,11 @@ export const whyOnNone = (agent: SavedAgent | undefined, machines: readonly Pick
     ? machines.flatMap((m) => agent?.cannot_run_on?.find((c) => c.machine === m.id)?.why ?? [])
     : [];
 
+// Why nothing can run now, in the service's words: what it says of each machine, while
+// none is online. Empty while one is, and from a service before 0.8.1.
+export const whyNoneRuns = (machines: readonly RunnerInfo[] | null | undefined): string[] =>
+  machines?.some((m) => m.online) ? [] : (machines ?? []).flatMap((m) => m.not_running ?? []);
+
 // Whether there is more than one machine to tell apart: those listed, and those
 // the turns name, as one that was removed.
 export function manyMachines(runners: Listed, named: ReadonlySet<string>): boolean {

@@ -244,7 +244,8 @@ const STATUS: Record<StatusState, { Icon: Glyph; tone: string; word: string }> =
 export const Status: React.FC<{ state?: StatusState; reason?: string; onOpen?: () => void }> = ({ state, reason, onOpen }) => {
   if (!state) return null;
   const { Icon, tone, word } = STATUS[state];
-  const words = reason || word;
+  // Hover text shows no code, so a command in it stands without its backticks.
+  const words = reason?.replace(/`/g, '') || word;
   const open = (e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();

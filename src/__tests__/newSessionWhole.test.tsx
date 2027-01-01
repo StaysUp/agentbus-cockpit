@@ -7,7 +7,7 @@ import { App } from '../App';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { Harness, RunnerInfo, SavedAgent } from '../types';
-import { click, flush, render, selectIn, unmountAll } from './helpers';
+import { click, flush, folderInput, render, selectIn, unmountAll } from './helpers';
 import { openService } from './openService';
 
 const AGENTS = [{ id: 'a_1', name: 'Lead', harness: 'claude', access: 'subscription', mode: 'direct' }] as SavedAgent[];
@@ -71,16 +71,34 @@ describe('New session opens whole', () => {
     expect(dialog().innerHTML).toBe(first);
   });
 
-  it('before the harnesses are read it says Loading… alone, then is drawn whole with the focus in it', async () => {
+  it('does not wait for the harnesses, and an agent that turns out not installed gives way', async () => {
     const slow = held();
     const { r } = await cockpit({ until: slow.until }, 'harnesses');
     await click(r.container.querySelector('#sessions button.new-session'));
+    expect(dialog().querySelector('.loading')).toBeNull();
+    expect(selectIn(dialog(), 'agent')!.textContent).toContain('Lead');
+    expect(dialog().querySelector('.nd-note')!.textContent).toContain('Claude Code');
+    expect(dialog().querySelector<HTMLButtonElement>('.nd-start')!.disabled).toBe(false);
+    expect(document.activeElement).toBe(selectIn(dialog(), 'agent'));
+    await slow.letGo();
+    expect(selectIn(dialog(), 'agent')!.textContent).toContain('Lead');
+    unmountAll();
+    const gate = held();
+    const two = [{ ...AGENTS[0], id: 'a_2', name: 'Cody', harness: 'codex' }, ...AGENTS] as SavedAgent[];
+    await render(<NewSessionDialog onStart={async () => {}} onClose={() => {}} folders={[]} machines={[]} savedAgents={two} loadAgents={async () => two} loadHarnesses={async () => (await gate.until, HARNESSES)} />);
+    expect(selectIn(dialog(), 'agent')!.textContent).toContain('Cody');
+    await gate.letGo();
+    expect(selectIn(dialog(), 'agent')!.textContent).toContain('Lead');
+  });
+
+  it('before the agents are read it says Loading… alone, then is drawn whole with the focus in it', async () => {
+    const slow = held();
+    await render(<NewSessionDialog onStart={async () => {}} onClose={() => {}} folders={[]} machines={[]} loadAgents={async () => (await slow.until, AGENTS)} />);
     expect(dialog().querySelector('.loading')).not.toBeNull();
     expect(dialog().querySelector('input, .nd-field')).toBeNull();
     expect(document.activeElement).toBe(dialog()); // not the button behind it
     await slow.letGo();
     expect(dialog().querySelector('.loading')).toBeNull();
-    expect(dialog().querySelector('.nd-note')!.textContent).toContain('Claude Code');
     expect(document.activeElement).toBe(selectIn(dialog(), 'agent'));
   });
 
@@ -92,8 +110,14 @@ describe('New session opens whole', () => {
     const n = fields();
     expect(selectIn(dialog(), 'machine')!.disabled).toBe(true);
     expect(selectIn(dialog(), 'machine')!.textContent).toContain('Loading');
-    // A typed path is one on the machine picked, and none is yet.
+    // A scratch folder needs no machine named, so it can start already. A typed path
+    // is one on a machine, and none is known yet.
     const start = () => dialog().querySelector<HTMLButtonElement>('.nd-start')!;
+    expect(start().disabled).toBe(false);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(folderInput(dialog()), '/work');
+      folderInput(dialog()).dispatchEvent(new Event('input', { bubbles: true }));
+    });
     expect(start().disabled).toBe(true);
     await act(async () => r.root.render(<NewSessionDialog {...props} machines={machines} folders={[]} />));
     expect(selectIn(dialog(), 'machine')!.textContent).toContain('mac');

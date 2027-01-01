@@ -41,6 +41,9 @@ describe('narrow.css', () => {
     expect(narrow).toMatch(/#c-head, #p-head\s*\{[^}]*gap:\s*0\.5rem/);
     expect(narrow).toMatch(/\.c-rename:not\(:focus-visible\)\s*\{\s*width:\s*0;\s*margin-left:\s*-0\.5rem/);
     expect(narrow).not.toMatch(/\.c-rename\s*\{[^}]*min-width/);
+    // A copy button in a sentence keeps the line's height, and is a whole tap target.
+    expect(narrow).toMatch(/#app \.said > \.copy\s*\{[^}]*min-height:\s*1\.25rem/);
+    expect(narrow).toMatch(/#app \.said > \.copy::before\s*\{[^}]*inset:\s*-0\.625rem/);
     expect(narrow).toMatch(/\.c-crumb ~ \.colhead-title\s*\{\s*min-width:\s*2rem/);
   });
 

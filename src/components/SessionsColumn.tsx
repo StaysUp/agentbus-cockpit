@@ -23,7 +23,7 @@ interface SessionsColumnProps {
   // latest turn ended. A row shows no count of its asks: those are in Waiting
   // on and on the map.
   nodeOf?: (id: string) => TreeNode | undefined;
-  // Opens the map, the whole tree on its own page.
+  // Opens the map, the whole tree on its own page. Absent while it would be empty.
   onMap?: () => void;
   // Given only when the source can start sessions.
   onNewSession?: () => void;
@@ -152,7 +152,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         {empty && (emptyState ?? (
           <p className="empty">
             {onNewSession
-              ? `No ${SESSIONS} yet. Press New and pick a folder to start one.`
+              ? `No ${SESSIONS} yet. Press New to start one.`
               : noAgentYet
                 ? `No ${SESSIONS} yet. Add an agent first.`
                 : `No ${SESSIONS} yet.`}

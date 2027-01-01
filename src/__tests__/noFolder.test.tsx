@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // A session started with no folder (0.7.5): every place that shows a session's
-// folder says "No folder", never its scratch path, and nothing that needs a
+// folder says "Scratch folder", as New session does, never its scratch path, and nothing that needs a
 // folder or a copy is offered.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -39,16 +39,16 @@ describe('a session with no folder', () => {
   it('says so in the header and the right panel, and shows no scratch path', async () => {
     const { r, c } = await open({ noFolder: true, folder: undefined, runner: NEON });
     const where = c.querySelector('#c-head .c-where')!;
-    expect(where.textContent).toBe('No folder');
-    await until(() => where.getAttribute('title') === 'Works in scratch files on neon', 'the machine by name');
+    expect(where.textContent).toBe('Scratch folder');
+    await until(() => where.getAttribute('title') === 'Works in a scratch folder on neon', 'the machine by name');
     expect(c.querySelector('#sessions')!.textContent).not.toContain(SCRATCH);
     expect(c.querySelector('#convo')!.textContent).not.toContain(SCRATCH);
     // The turn's panel, then the session's.
     await click(c.querySelector('#convo .tb'));
     await flush();
-    expect(c.querySelector('#d-head .fold b')!.textContent).toBe('No folder');
+    expect(c.querySelector('#d-head .fold b')!.textContent).toBe('Scratch folder');
     await click(c.querySelector('#p-head .crumb[data-level="session"]'));
-    expect(c.querySelector('.sess-kvs')!.textContent).toMatch(/FolderNo folder$/);
+    expect(c.querySelector('.sess-kvs')!.textContent).toMatch(/FolderScratch folder$/);
     expect(c.querySelector('#right')!.textContent).not.toContain(SCRATCH);
     expect(c.textContent).not.toMatch(/undefined/);
     r.unmount();
@@ -82,7 +82,7 @@ describe('a session with no folder', () => {
     expect(removedWords(facts.machines[0])).toBe('removed its home and its scratch files (2 KB)');
   });
 
-  it('says on hover that it works in scratch files', () => {
-    expect(sessionWhere('none', undefined)!.tip).toBe('Works in scratch files');
+  it('says on hover that it works in a scratch folder', () => {
+    expect(sessionWhere('none', undefined)!.tip).toBe('Works in a scratch folder');
   });
 });

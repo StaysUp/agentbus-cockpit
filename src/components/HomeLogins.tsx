@@ -5,6 +5,7 @@ import { machinesFor, reasonWords, whyOnNone } from '../data/machines';
 import type { RunnerHomeLogin, RunnerInfo, SavedAgent } from '../types';
 import { harnessName } from '../words';
 import { CopyButton } from './Icons';
+import { Said } from './Said';
 import { InfoPart } from './InfoPanel';
 
 type Props =
@@ -34,7 +35,7 @@ export const HomeLogins: React.FC<Props> = (props) => {
   return (
     <InfoPart title={title}>
       {whyNone.length > 0 ? (
-        whyNone.map((why) => <div key={why}>{why}</div>)
+        whyNone.map((why) => <div key={why}><Said text={why} /></div>)
       ) : byMachine && !machines?.length ? (
         <span className="dim">Login not known{machines && ' · no machines reported'}</span>
       ) : (
