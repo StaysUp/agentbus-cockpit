@@ -201,6 +201,17 @@ describe('4. the person’s sessions are listed, by agent', () => {
     r.unmount();
   });
 
+  it('keeps the map available when the selected agent has no sessions', async () => {
+    const lr = liveReplay([started('p', 'T1', 'ag_builder')], { listAgents: async () => AGENTS });
+    const r = await render(<App dataSource={lr.source} />);
+    const list = r.container.querySelector('#sessions')!;
+    await until(() => !!list.querySelector('[data-session="p"]'), 'the builder session');
+    await choose(list, 'list_agent', 'ag_reviewer');
+    await until(() => !list.querySelector('[data-session]'), 'the filtered list');
+    expect(list.querySelector('.list-map')).not.toBeNull();
+    r.unmount();
+  });
+
   it('an asked thread’s header links back to its asker', async () => {
     const onOpen = vi.fn();
     const r = await render(
