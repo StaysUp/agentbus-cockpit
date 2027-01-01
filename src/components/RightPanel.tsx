@@ -715,6 +715,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                 {detail.modelCalls.map((pair, idx) => {
                   const req = pair.requested;
                   const res = pair.responded;
+                  const usage = res?.usage;
                   const isOpen = expandedEventId === req.id || expandedEventId === res?.id;
                   return (
                     <React.Fragment key={req.id}>
@@ -737,9 +738,9 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
                           </button>
                         </td>
                         <td>{idx + 1}</td>
-                        <td className="r">{res?.usage?.input_tokens ?? 0}</td>
-                        <td className="r">{res?.usage?.cache_read_tokens ?? 0}</td>
-                        <td className="r">{res?.usage?.output_tokens ?? 0}</td>
+                        <td className="r">{usage ? (usage.input_tokens ?? 0) : '—'}</td>
+                        <td className="r">{usage ? (usage.cache_read_tokens ?? 0) : '—'}</td>
+                        <td className="r">{usage ? (usage.output_tokens ?? 0) : '—'}</td>
                         <td>
                           {callFailed(res) && <span className="bad">{STATE.failed} </span>}
                           <code>{res?.stop_reason || (callFailed(res) ? '' : '—')}</code>
