@@ -7,6 +7,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cockpit } from '../Cockpit';
 import { AutomationsPage } from '../components/AutomationsPage';
+import { Markdown } from '../components/Markdown';
 import { type AutomationsApi, cronWords, endedStarts, endedWords, inputsOfFile, inputValues, skipWords, startsWords, stepWords, waitWords } from '../data/automations';
 import { type ListFeed, SETTLE_MS } from '../data/listEvents';
 import { formatWhen } from '../utils/format';
@@ -625,6 +626,35 @@ describe('Add', () => {
     return c;
   };
   const go = (c: HTMLElement) => c.querySelector<HTMLButtonElement>('.auto-new-go')!;
+
+  it('checks a draft copied from the agent reply without adding or running it', async () => {
+    const s = service();
+    s.plan = PLAN;
+    const file = FILE.trimEnd();
+    let copied = '';
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText: async (text: string) => { copied = text; } } }));
+    const reply = await render(<Markdown text={`Here is a draft. Check it first.\n\n\`\`\`yaml\n${file}\n\`\`\`\n\nNothing was added.`} />);
+    await click(reply.container.querySelector('.md-code button[aria-label="Copy"]'));
+    expect(copied).toBe(file);
+    expect(writes(s)).toEqual([]);
+    reply.unmount();
+
+    const c = await start(s);
+    await type(c.querySelector('[name="file"]'), copied);
+    await settle();
+    await type(c.querySelector('[name="input-session"]'), 's_caller');
+    expect(writes(s)).toEqual([]);
+    expect(go(c).textContent).toBe('Check');
+    await submit(c);
+    const checked = [{ method: 'POST', path: '/automations', body: { file, with: { session: 's_caller' }, dry_run: true } }];
+    expect(writes(s)).toEqual(checked);
+    expect(c.querySelector('.auto-plan [data-step="scan"]')).not.toBeNull();
+    expect(go(c).textContent).toBe('Add');
+    await press(c.querySelector('.dlg-cancel'));
+    expect(c.querySelector('.new-dialog')).toBeNull();
+    expect(writes(s)).toEqual(checked);
+    expect(s.files.gap_scan).toBeUndefined();
+  });
 
   it('shows the dry run of a pasted file first, and adds on a second press', async () => {
     const s = service();
