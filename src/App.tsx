@@ -1054,16 +1054,19 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const tree = useMemo(() => workTree(sessions, queueView?.ofSession), [sessions, queueView]);
   const liveTurnsRef = useRef<LiveTurns>({});
   const liveReads = useRef<Map<string, Promise<void>>>(new Map());
-  // Read a turn's earlier events once, for a turn the stream joined late.
+  // Read a turn's earlier events once, for a turn the stream joined late. A
+  // read begun before the latest snapshot is older than the stream: its answer
+  // is dropped, and it does not hold up the read the snapshot starts.
   const backfillLive = useRef<(session: string, turn: string) => Promise<void>>(async () => {});
   backfillLive.current = (session: string, turn: string) => {
-    const key = `${session}/${turn}`;
+    const gen = snapshotGen.current;
+    const key = `${gen}/${session}/${turn}`;
     const running = liveReads.current.get(key);
     if (running) return running;
     const read = dataSource
       .getTurn(session, turn)
       .then((d) => {
-        if (!d) return;
+        if (!d || gen !== snapshotGen.current) return;
         liveTurnsRef.current = mergeLive(liveTurnsRef.current, session, turn, d.events);
         setLiveTurns(liveTurnsRef.current);
       })
@@ -1075,11 +1078,13 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // A session a run holds open has a running turn: read its last running turn.
   const loadOpenTurns = useRef<(sessions: SessionSummary[]) => void>(() => {});
   loadOpenTurns.current = (rows: SessionSummary[]) => {
+    const gen = snapshotGen.current;
     for (const row of rows) {
       if (!row.open || liveTurnsRef.current[row.id]) continue;
       dataSource
         .getTurns(row.id)
         .then((list) => {
+          if (gen !== snapshotGen.current) return;
           const running = list.turns.filter((t) => turnAtWork(t.state)).pop();
           if (running && !liveTurnsRef.current[row.id]) backfillLive.current(row.id, running.id);
         })
@@ -2017,7 +2022,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       // events so far.
       const isOpen = !!dataSource.subscribe && allSessionsRef.current?.find((s) => s.id === sessionId)?.open;
       const atWork = isOpen ? list.turns.find((t) => turnAtWork(t.state)) : undefined;
-      const liveHeld = !!atWork && liveTurnsRef.current[sessionId]?.turn === atWork.id && !liveReads.current.has(`${sessionId}/${atWork.id}`);
+      const liveHeld = !!atWork && liveTurnsRef.current[sessionId]?.turn === atWork.id && !liveReads.current.has(`${snapshotGen.current}/${sessionId}/${atWork.id}`);
       // What the turns were given while they worked is waited for as the rest
       // of the session's own is (ownRead).
       notes.then(() => active && setNotesTold(sessionId));
