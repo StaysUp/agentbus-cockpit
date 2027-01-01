@@ -128,6 +128,45 @@ describe('narrow screen: one column at a time', () => {
     });
     expect(app(c).classList.contains('agents-open')).toBe(false);
   });
+
+  it('from Call level, the panel back button steps up to its Turn instead of closing the panel', async () => {
+    setNarrow(true);
+    const r = await render(<App dataSource={source()} />);
+    await flush();
+    await flush();
+    const c = r.container;
+
+    await click(c.querySelector('#sessions [data-session]'));
+    await flush();
+    expect(column(c)).toBe('convo');
+
+    await click(c.querySelector('#convo .tb.pick'));
+    await flush();
+    expect(column(c)).toBe('turn');
+
+    const modelTab = Array.from(c.querySelectorAll('#d-tabs .tab')).find((t) => t.textContent?.startsWith('Model calls'));
+    await click(modelTab!);
+    await click(c.querySelector('#d-body tr.ev'));
+    await click(c.querySelector('#d-body .open-call'));
+    await flush();
+    expect(c.querySelector('#p-head .colhead-title')?.textContent).toContain('Call 1 of 1');
+
+    const callBack = c.querySelector('#p-head .col-back');
+    expect(callBack?.getAttribute('aria-label')).toBe('Back to Turn 1');
+    expect(callBack?.textContent).toContain('Turn 1');
+
+    await click(callBack);
+    await flush();
+    expect(column(c)).toBe('turn');
+    expect(app(c).classList.contains('panel')).toBe(true);
+    expect(c.querySelector('#p-head .colhead-title')?.textContent).toContain('Turn 1 of 1');
+
+    const turnBack = c.querySelector('#p-head .col-back');
+    expect(turnBack?.getAttribute('aria-label')).toBe('Back to Session');
+    await untilPopstate(() => click(turnBack), 'the popstate of the back button');
+    expect(column(c)).toBe('convo');
+    expect(app(c).classList.contains('panel')).toBe(false);
+  });
 });
 
 describe('wide screen', () => {

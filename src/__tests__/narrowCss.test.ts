@@ -51,6 +51,15 @@ describe('narrow.css', () => {
     expect(css).not.toMatch(/min-width:\s*(1[2-9]\d\d|[2-9]\d\d\d)px/);
   });
 
+  it('a phone: the summary strip wraps, the tab strip hides vertical overflow, and copy buttons stay aligned', () => {
+    const narrow = block('@media (max-width: 900px)');
+    expect(narrow).toMatch(/#right \.strip\s*\{[^}]*flex-wrap:\s*wrap/);
+    expect(narrow).toMatch(/#right #d-tabs\s*\{[^}]*overflow-x:\s*auto;\s*overflow-y:\s*hidden/);
+    expect(narrow).toMatch(/#right #d-tabs \.tab\.on::after\s*\{[^}]*bottom:\s*0/);
+    expect(narrow).toMatch(/:is\(\.strip, \.places\) > div > b \.copy\s*\{[^}]*min-height:\s*0/);
+    expect(narrow).toMatch(/:is\(\.strip, \.places\) > div > b \.copy::before\s*\{/);
+  });
+
   it('session titles truncate to one line with an ellipsis and stay within their row', () => {
     const appCss = readFileSync(new URL('../styles/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(appCss).toMatch(/\.row\s*\{[^}]*min-width:\s*0/);
