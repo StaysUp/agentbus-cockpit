@@ -180,7 +180,8 @@ export const RunDialog: React.FC<{
   );
 };
 
-const FILE = 'file';
+// A package can be named 'file', but its name cannot be empty.
+const FILE = '';
 
 // Whose the one to add will be, with which key its runs act, and who hears. What
 // starts it is not known when the key may not read the package: then only what

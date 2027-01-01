@@ -107,6 +107,7 @@ function service() {
     if (path === '/agents') return json(200, { agents: s.agents });
     if (path === '/runners') return json(200, { runners: [], pending: [], record: null });
     if (path === '/packages') return json(200, { packages: s.packages });
+    if (path === '/packages/automation/file') return json(200, { ...gapScan(), package: 'file', title: 'File a report' });
     if (path === '/packages/automation/gap_scan') return json(200, gapScan());
     if (path === '/keys/me') return json(200, { id: KEY, name: 'me', policy: {}, inherits: [] });
     if (path === '/keys') return json(200, { keys: [{ id: KEY, name: 'ci', policy: { allow: [{ action: 'startTurn', on: 'Agent::"Scout"' }] } }] });
@@ -738,6 +739,18 @@ describe('Add', () => {
     expect(c.querySelector('.new-dialog')).toBeNull();
     expect(pane(c)!.textContent).not.toContain('It is not here now');
     expect(pane(c)!.querySelector('[data-step="scan"]')).not.toBeNull();
+  });
+
+  it('checks a package named file separately from a pasted file', async () => {
+    const s = service();
+    s.packages = [{ kind: 'automation', package: 'file', title: 'File a report', version: 1 }];
+    const c = await start(s);
+    await press(c.querySelector('[name="from"]'));
+    await press([...document.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes('File a report')));
+    expect(c.querySelector('[name="file"]')).toBeNull();
+    await type(c.querySelector('[name="input-session"]'), 's_caller');
+    await submit(c);
+    expect(writes(s).map((r) => r.body)).toEqual([{ from: { package: 'file' }, with: { session: 's_caller' }, dry_run: true }]);
   });
 
   it('adds from a package, with a field for each of its inputs', async () => {
