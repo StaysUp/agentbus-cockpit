@@ -113,6 +113,34 @@ describe('Connect screen', () => {
     r.unmount();
   });
 
+  it('warns about remote HTTP before connecting without blocking the connection', async () => {
+    const svc = fakeService();
+    vi.stubGlobal('fetch', svc.fn);
+    const r = await render(<Cockpit />);
+    const address = r.container.querySelector('input[name="address"]')!;
+    const remote = 'agentbus.example.test:8787';
+
+    expect(r.container.querySelector('#connect-http-warning')).toBeNull();
+    await type(address, remote);
+    expect(address.getAttribute('aria-describedby')).toBe('connect-http-warning');
+    expect(r.container.querySelector('#connect-http-warning')?.textContent).toBe(
+      'This address uses HTTP. For remote connections, use HTTPS or a trusted tunnel.',
+    );
+    await type(address, `https://${remote}`);
+    expect(r.container.querySelector('#connect-http-warning')).toBeNull();
+
+    await type(address, remote);
+    expect(r.container.querySelector('#connect-http-warning')).not.toBeNull();
+    await type(r.container.querySelector('input[name="token"]'), TOKEN);
+    expect(svc.fn).not.toHaveBeenCalled();
+
+    await submit(r.container);
+
+    expect(svc.calls[0]).toEqual({ url: `http://${remote}/api/v0/sessions`, auth: `Bearer ${TOKEN}` });
+    expect(r.container.querySelector('form.connect')).toBeNull();
+    r.unmount();
+  });
+
   it('stores address and token in sessionStorage only, never localStorage or the URL', async () => {
     const svc = fakeService();
     vi.stubGlobal('fetch', svc.fn);
