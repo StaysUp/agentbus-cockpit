@@ -5,7 +5,9 @@ import { AgentsDialog } from '../components/AgentsDialog';
 import { signInOf } from '../components/SignInDot';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { Harness, SecretStatus } from '../types';
-import { click, flush, flushTurns, packagesFor, render } from './helpers';
+import { click, flush, flushTurns, packagesFor, render, unmountAll } from './helpers';
+
+afterEach(unmountAll);
 
 // Fake keys: no one's credential.
 const FAKE_ANTH = 'sk-ant-api03-fake0000111122223333';
@@ -236,10 +238,11 @@ describe('The provider agent form', () => {
     await click(container.querySelector('[data-access="ollama"]'));
     await flush();
 
+    await click(container.querySelector('input[name="model"]'));
     const warning = container.querySelector('.ad-models');
     expect(warning?.textContent).toContain(catalogError);
     expect(warning?.querySelector('.ad-models-refresh')?.textContent).toBe('Refresh');
-    expect(container.textContent).not.toContain(
+    expect(document.body.textContent).not.toContain(
       'No installed Ollama models support tool calling. Type a model id above.',
     );
   });
