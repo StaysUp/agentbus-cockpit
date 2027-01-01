@@ -77,6 +77,7 @@ function onRow(e: React.MouseEvent): boolean {
 export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], actions, depth = 0, onSelect, on, onName, className, children, ...ids }) => {
   const columns = useContext(Columns);
   const cell = columns ? 'cell' : undefined;
+  const nameTitle = typeof name === 'string' ? name : undefined;
   const values = data.map((d, i) => (
     <div key={i} className={`row-d${isEmpty(d) ? ' none' : ''}`} role={cell} data-col={columns?.[i]} title={columns && typeof d === 'string' ? d : undefined}>
       {isEmpty(d) ? columns && <span className="dim">—</span> : d}
@@ -100,14 +101,14 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
               <button
                 type="button"
                 className={`row-name${onSelect ? '' : ' s-tt-edit'}`}
-                title={typeof name === 'string' ? name : undefined}
+                title={nameTitle}
                 aria-label={onSelect ? undefined : onName?.label}
                 onClick={onSelect ? undefined : onName?.run}
               >
                 {name}
               </button>
             ) : (
-              <span className="row-name">{name}</span>
+              <span className="row-name" title={nameTitle}>{name}</span>
             )}
             {status && <span className="s-icons">{status}</span>}
           </div>
