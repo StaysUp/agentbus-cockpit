@@ -239,6 +239,10 @@ describe('Export', () => {
     expect(recordFileName('Fix the login bug!', '5e7d3ab9cfae753b')).toBe('fix-the-login-bug-5e7d3ab9cfae753b.jsonl');
     expect(recordFileName('5e7d3ab9cfae753b', '5e7d3ab9cfae753b')).toBe('5e7d3ab9cfae753b.jsonl');
     expect(recordFileName('Привет', 'c1')).toBe('c1.jsonl');
+    // An accented letter keeps its base letter, typed as one character or as
+    // a letter and a combining mark.
+    expect(recordFileName('Revisão do relatório', 'c1')).toBe('revisao-do-relatorio-c1.jsonl');
+    expect(recordFileName('Revisão do relatório'.normalize('NFD'), 'c1')).toBe('revisao-do-relatorio-c1.jsonl');
     expect(recordFileName('x'.repeat(100), 'c1')).toBe(`${'x'.repeat(60)}-c1.jsonl`);
     expect(recordText([])).toBe('');
   });
