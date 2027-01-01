@@ -68,7 +68,8 @@ const whyAt = (r: Refused | null, drawn: Drawn): WhyAt => {
 };
 
 // One field per input. One left empty takes its value from given, which its
-// placeholder shows, and is marked optional where it may be empty.
+// placeholder shows, and is marked optional where it may be empty. A choice
+// picked for one that nothing else fills in can be left out again.
 export const InputFields: React.FC<{
   inputs: AutomationInputs | undefined;
   given: Record<string, unknown>;
@@ -86,13 +87,15 @@ export const InputFields: React.FC<{
       const hint = has === undefined ? (p.description ?? '') : valueText(has);
       const field = { name: `input-${name}`, 'aria-label': name, 'aria-description': p.description, placeholder: hint, value: text, disabled, spellCheck: false };
       const wide = p.type === 'object' || p.type === 'array';
+      const optional = has !== undefined || !inputs?.required?.includes(name);
+      const leaveOut = text && optional && has === undefined ? [{ value: '', label: '(not given)' }] : [];
       return (
         <div key={name} className="nd-field">
-          {p.type !== 'boolean' && <FieldLabel name={name} help={p.description} optional={has !== undefined || !inputs?.required?.includes(name)} />}
+          {p.type !== 'boolean' && <FieldLabel name={name} help={p.description} optional={optional} />}
           {p.type === 'boolean' ? (
             <Switch name={field.name} label={name} title={p.description} on={typeof now === 'boolean' ? now : has === true} onChange={set} disabled={disabled} />
           ) : p.enum?.length ? (
-            <Select name={field.name} label={name} help={p.description} value={text} placeholder={hint || 'Pick one'} options={p.enum.map((v) => ({ value: v, label: v }))} onChange={set} disabled={disabled} />
+            <Select name={field.name} label={name} help={p.description} value={text} placeholder={hint || 'Pick one'} options={[...leaveOut, ...p.enum.map((v) => ({ value: v, label: v }))]} onChange={set} disabled={disabled} />
           ) : wide ? (
             <textarea rows={3} {...field} placeholder={hint || 'As JSON'} onChange={(e) => set(e.target.value)} />
           ) : (

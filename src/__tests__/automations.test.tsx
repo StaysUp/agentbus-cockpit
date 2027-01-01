@@ -10,7 +10,7 @@ import { AutomationsPage } from '../components/AutomationsPage';
 import { type AutomationsApi, cronWords, endedStarts, endedWords, inputsOfFile, inputValues, skipWords, startsWords, stepWords, waitWords } from '../data/automations';
 import { type ListFeed, SETTLE_MS } from '../data/listEvents';
 import { formatWhen } from '../utils/format';
-import { click, flush, flushTurns, render, unmountAll } from './helpers';
+import { choose, click, flush, flushTurns, optionsOf, render, unmountAll } from './helpers';
 
 const KEY = 'key_00000000000000aa';
 const R1 = 'ar_0000000000000001';
@@ -588,6 +588,37 @@ describe('a switch', () => {
     await press(row(c).querySelector('.act-run'));
     await submit(c);
     expect(writes(s)[0].body!.inputs).toEqual({ deep: false });
+  });
+});
+
+describe('an input with choices', () => {
+  const only = ['low', 'high'];
+  const inputs = { type: 'object', properties: { effort: { type: 'string', enum: only }, size: { type: 'string', enum: only }, tier: { type: 'string', enum: only, default: 'low' } }, required: ['size'] };
+  const values = async (c: HTMLElement, name: string) => (await optionsOf(c, name)).map(([v]) => v);
+  it('that is optional can be left out again after a pick', async () => {
+    const s = service();
+    (s.files.gap_scan as { inputs: object }).inputs = inputs;
+    const c = await open();
+    await press(row(c).querySelector('.act-run'));
+    // Nothing is picked, so there is nothing to leave out.
+    expect(await values(c, 'input-effort')).toEqual(only);
+    await choose(c, 'input-size', 'high');
+    await choose(c, 'input-effort', 'high');
+    expect(await values(c, 'input-effort')).toEqual(['', ...only]);
+    await choose(c, 'input-effort', '');
+    expect(c.querySelector('[name="input-effort"]')!.textContent).toBe('Pick one');
+    await submit(c);
+    expect(writes(s)[0].body!.inputs).toEqual({ size: 'high' });
+  });
+  it('that is required, or has a default, offers its choices alone', async () => {
+    const s = service();
+    (s.files.gap_scan as { inputs: object }).inputs = inputs;
+    const c = await open();
+    await press(row(c).querySelector('.act-run'));
+    for (const name of ['input-size', 'input-tier']) {
+      await choose(c, name, 'high');
+      expect(await values(c, name)).toEqual(only);
+    }
   });
 });
 
