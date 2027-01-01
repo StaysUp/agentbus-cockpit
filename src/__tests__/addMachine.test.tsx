@@ -264,6 +264,8 @@ describe('the forms with no machine', () => {
     await click(button('Add machine', r.container));
     expect(onAddMachine).toHaveBeenCalledOnce();
     expect(r.container.querySelector('.ad-from-field')!.textContent).not.toContain('Not installed');
+    // Nor of a login, which no machine is there to have.
+    expect(r.container.querySelector('.sign-in-fault')).toBeNull();
     here = found(true);
     await act(async () => r.root.render(<AgentsDialog {...props} machines={[withClaude]} />));
     await flush();

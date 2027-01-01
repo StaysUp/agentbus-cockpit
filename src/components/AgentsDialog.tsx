@@ -873,7 +873,8 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 // false where nothing can check it, which is not the same as not logged in.
 function signInFault(harness: string, name: string, machines?: RunnerInfo[]): { text: string; fault: boolean } | null {
   const own = ownSignIn(harness, machines);
-  if (!own || own.yes.length > 0) return null;
+  // With no machine there is no login to speak of: the form says to add one.
+  if (!own || !machines?.length || own.yes.length > 0) return null;
   const on = (l: string[]) => l.join(", ");
   if (own.no.length > 0) return { fault: true, text: `Log in to ${name} on ${on(own.no)}.` };
   // Logged in, with an account the vendor says cannot use the tool.
