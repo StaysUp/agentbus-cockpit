@@ -6,6 +6,7 @@ import {
   formatCost,
   formatDuration,
   clip,
+  clipLine,
   formatTime,
   formatWhen,
   formatTokens,
@@ -404,7 +405,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
           <span>
             <span className={toolStateClass(state)}>{toolStateLabel(state)}</span>
             {' · '}
-            {clip(e.tool_output || '', 80).replace(/\n/g, ' ')}
+            {clipLine(e.tool_output || '', 80).replace(/\n/g, ' ')}
           </span>
         );
       }
