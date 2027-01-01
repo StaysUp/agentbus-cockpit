@@ -28,6 +28,7 @@ import { ArchivedNote } from './ArchivedNote';
 import { agentTip } from './AgentsDialog';
 import { ConfirmDialog } from './Dialog';
 import { KeyLinks, Notice } from './Notice';
+import { Said } from './Said';
 import { hasError } from './TurnError';
 import { nameWords, stepTitle } from '../data/automations';
 import { RunLink } from './RunLink';
@@ -1805,7 +1806,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               : p.state === 'pending'
                 ? 'sent to the running turn'
               : waitWord(p, now)
-                ? waitWord(p, now)
+                ? <Said text={waitWord(p, now)!} />
               : p.state === 'submitted' && notSteeredLine(p.steer, ownHarness)
                 ? `${STATE.submitted} · ${notSteeredLine(p.steer, ownHarness)}`
               : p.state === 'submitted'

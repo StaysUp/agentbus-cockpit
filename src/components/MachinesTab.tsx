@@ -17,6 +17,7 @@ import { MachineIcon, Status } from './Icons';
 import { KeyLinks, Notice } from './Notice';
 import { keyNamed, NO_NAMES } from './ApiKeys';
 import { Row, RowAction, Rows } from './Row';
+import { Said } from './Said';
 import { cantCheck, ineligibleWords, loginOf } from './SignInDot';
 import { machineName, reasonWords } from '../data/machines';
 import { harnessName, LOADING, STATE } from '../words';
@@ -126,7 +127,7 @@ const MachinesTable: React.FC<{
               icon={<MachineIcon />}
               name={r.name}
               status={<MachineStatus r={r} />}
-              line={finishingWords(r)}
+              line={finishingWords(r) ?? offlineWords(r)}
               on={selected === r.id}
               onSelect={() => onSelect(r.id)}
               data={[
@@ -163,6 +164,10 @@ const MachinesTable: React.FC<{
 const finishingWords = ({ finishing }: RunnerInfo): string | undefined =>
   finishing && (finishing.turns > 0 ? `${STATE.finishing} · ${plural(finishing.turns, 'turn')} left` : STATE.finishing);
 
+// Why an offline machine is, in short. Its page has the service's whole sentence.
+const offlineWords = (r: RunnerInfo): string | undefined =>
+  r.online || !r.not_running ? undefined : r.never_connected ? 'joined, not running' : `went away ${formatAgo(r.last_seen)}`.trim();
+
 // The AgentBus a machine runs. One that has reported and names none runs 0.7.8
 // or before.
 const versionOf = (r: RunnerInfo): React.ReactNode =>
@@ -171,7 +176,7 @@ const versionOf = (r: RunnerInfo): React.ReactNode =>
 // What is wrong with a machine, if anything.
 const MachineStatus: React.FC<{ r: RunnerInfo }> = ({ r }) =>
   !r.online ? (
-    <Status state="offline" reason={`Offline, last seen ${formatAgo(r.last_seen) || 'never'}`} />
+    <Status state="offline" reason={r.not_running ?? `Offline, last seen ${formatAgo(r.last_seen) || 'never'}`} />
   ) : r.older_protocol ? (
     <Status state="refused" reason="It runs an older AgentBus" />
   ) : null;
@@ -300,12 +305,17 @@ const RunnerDetail: React.FC<{
       <div className="tab-sum">
         {!r.online && (
           <>
-            {STATE.offline}, last seen {formatAgo(r.last_seen) || 'never'}
+            {STATE.offline}, {r.never_connected ? 'joined' : 'last seen'} {formatAgo(r.last_seen) || 'never'}
             {r.reported_at && <Sep />}
           </>
         )}
         {r.reported_at && <>reported {formatAgo(r.reported_at) || 'now'}</>}
       </div>
+      {!r.online && r.not_running && (
+        <Notice kind="warn" className="not-running">
+          <Said text={r.not_running} />
+        </Notice>
+      )}
       {onAdd && !r.online && (
         <p className="pg-note rn-again">
           If it has to join again,{' '}
@@ -413,7 +423,7 @@ const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleO
                 <td>{what(t)}</td>
                 {where(t)}
                 <td className="dim" data-col="Why it waits">
-                  {waitWord(waitOf(t), now) ?? (t.ahead ? `${plural(t.ahead, 'earlier turn')} of its session` : 'for a free runner')}
+                  <Said text={waitWord(waitOf(t), now) ?? (t.ahead ? `${plural(t.ahead, 'earlier turn')} of its session` : 'for a free runner')} />
                 </td>
                 <td className="t" data-col="Asked">{formatAgo(t.asked) || '—'}</td>
               </tr>

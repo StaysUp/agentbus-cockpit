@@ -6,6 +6,8 @@ import { Dialog, DialogActions, DialogBody } from "./Dialog";
 import { NoMachines } from "./AddMachineDialog";
 import { useMachinesChange } from "../data/useMachinesChange";
 import { Loading, Notice, WithCode } from "./Notice";
+import { Said } from "./Said";
+import { whyNoneRuns } from "../data/machines";
 import { accessHelp, accessLabel, AGENT_HELP, harnessName, KEPT, LOADING, PRODUCT } from "../words";
 import { loginToBe } from "../data/agentHome";
 import { AccessOption, AgentFields, Harness, ModelList, RunnerInfo, SavedAgent, SecretStatus } from "../types";
@@ -573,7 +575,11 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const notHere = `Not installed where ${PRODUCT} runs`;
   // No machine has all the package needs. It is no reason not to make the agent.
   const runnerWhy = pkg && packages.list?.find((p) => p.package === pkg.package)?.runnerWhy;
-  const notFound = harness && !harness.found && <Status state="needs" reason={notHere} />;
+  // While no machine is online, what is missing is not known: what helps is to start one.
+  const notRunning = whyNoneRuns(machines);
+  const notFound = notRunning.length > 0
+    ? notRunning.map((why) => <Notice kind="warn" className="not-running" key={why}><Said text={why} /></Notice>)
+    : harness && !harness.found && <Status state="needs" reason={notHere} />;
   // Access, and what is wrong with it. One access is no choice, so only a fault shows.
   const offers = accessesOf(harness).filter((x) => !x.disabled || x.kind === form.access);
   // Advice about the tool's own login, only for an agent whose turns use it.
@@ -671,7 +677,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     />
                     {(readingPkg || (!!loadPackages && !packages.list && !packages.error)) && <Loading />}
                     {packages.error && <Notice kind="error">{packages.error}</Notice>}
-                    {onAddMachine ? <NoMachines onAdd={onAddMachine} /> : runnerWhy ? <Notice kind="warn" className="runner-why">{runnerWhy}</Notice> : filled && notFound}
+                    {onAddMachine ? <NoMachines onAdd={onAddMachine} /> : runnerWhy && notRunning.length === 0 ? <Notice kind="warn" className="runner-why"><Said text={runnerWhy} /></Notice> : filled && notFound}
                   </div>
                 )}
                 {filled && <>
@@ -873,8 +879,9 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 // false where nothing can check it, which is not the same as not logged in.
 function signInFault(harness: string, name: string, machines?: RunnerInfo[]): { text: string; fault: boolean } | null {
   const own = ownSignIn(harness, machines);
-  // With no machine there is no login to speak of: the form says to add one.
-  if (!own || !machines?.length || own.yes.length > 0) return null;
+  // With no machine there is no login to speak of, and with none that runs the first
+  // thing is to start one: the form says so.
+  if (!own || !machines?.length || whyNoneRuns(machines).length > 0 || own.yes.length > 0) return null;
   const on = (l: string[]) => l.join(", ");
   if (own.no.length > 0) return { fault: true, text: `Log in to ${name} on ${on(own.no)}.` };
   // Logged in, with an account the vendor says cannot use the tool.

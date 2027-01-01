@@ -409,7 +409,13 @@ export interface RunnerInfo {
   key_id?: string;
   // It asked control for work in the last minute.
   online: boolean;
+  // When it last asked for work, or when it joined, for one that never did.
   last_seen: string;
+  // It joined, and its runner has not run since (0.8.1). Absent when false.
+  never_connected?: boolean;
+  // While it is offline: why, and the command to run on it, in the service's words
+  // (0.8.1). Absent while it is online.
+  not_running?: string;
   // When it first enrolled, and how many turns it runs at once.
   enrolled?: string;
   capacity?: number;

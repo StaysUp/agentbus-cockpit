@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { FolderInfo, folderName, foldersToOffer, RECENT_KEEP } from '../data/folders';
-import { machineName, machinesFor, whyOnNone } from '../data/machines';
+import { machineName, machinesFor, whyNoneRuns, whyOnNone } from '../data/machines';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
 import { useMachinesChange } from '../data/useMachinesChange';
 import { NoMachines } from './AddMachineDialog';
@@ -10,6 +10,7 @@ import { Dialog, DialogActions, DialogBody } from './Dialog';
 import { FolderListing } from '../data/folderBrowse';
 import { FolderBrowser } from './FolderBrowser';
 import { Loading, Notice, WithCode } from './Notice';
+import { Said } from './Said';
 import { LOADING, SESSION } from '../words';
 
 interface NewSessionDialogProps {
@@ -72,6 +73,8 @@ const isPath = (text: string) => /^\s*(\/|~\s*$|~\/)/.test(text);
 // person can do instead. Any other refusal shows the service's words, such as
 // for a path over 4096 bytes.
 export function folderRefusal(message: string): string | null {
+  // A machine that does not run: the service says what to run on it.
+  if (/`agentbus runner/.test(message)) return null;
   if (/is a file, not a directory/i.test(message)) return 'That is a file, not a folder.';
   if (/existing directory|no such file|does not exist/i.test(message)) return 'That folder does not exist.';
   if (/machine is offline|machine .* is offline|no machine is online/i.test(message))
@@ -129,6 +132,10 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // Only machines the agent can run on are offered. Where there is none, why.
   const offered = machinesFor(chosen, usable);
   const whyNone = whyOnNone(chosen, usable);
+  // Of those, why none runs now. With one online and no agent that can start, what the
+  // agents lack.
+  const notRunning = whyNoneRuns(offered);
+  const noAgentCan = agents && !chosen && usable.some((m) => m.online) ? [...new Set(agents.flatMap((a) => a.why ?? []))] : [];
   // The machine the person picked. '' is any that can run the agent, which
   // AgentBus picks as the first turn starts.
   const [machineSet, setMachine] = useState('');
@@ -320,7 +327,9 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
             options={(agents ?? []).map((a) => ({
               value: a.id,
               label: a.name,
-              hint: found(a) ? undefined : 'not installed',
+              // With no machine online, what is installed is not known.
+              hint: found(a) || whyNoneRuns(usable).length > 0 ? undefined : 'not installed',
+              title: found(a) ? undefined : a.why?.replace(/`/g, ''),
               disabled: !found(a),
             }))}
             onChange={setAgent}
@@ -336,6 +345,11 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               )}
             </span>
           )}
+          {noAgentCan.map((why) => (
+            <Notice kind="warn" key={why}>
+              <Said text={why} />
+            </Notice>
+          ))}
           {agentsError && <Notice kind="error">{agentsError}</Notice>}
         </div>
         {onAddMachine && !byMachine && !machinesReading && (
@@ -369,14 +383,19 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
               }
               onChange={pickMachine}
             />
-            {offered.length > 0 && !offered.some((m) => m.online) && (
+            {notRunning.map((why) => (
+              <Notice kind="warn" key={why} className="not-running">
+                <Said text={why} />
+              </Notice>
+            ))}
+            {offered.length > 0 && !offered.some((m) => m.online) && notRunning.length === 0 && (
               <span className="nd-note">
                 No machine {offered.length < usable.length && 'this agent can run on '}is online. Run <code>agentbus runner</code> on one.
               </span>
             )}
             {whyNone.map((why) => (
               <Notice kind="warn" key={why}>
-                {why}
+                <Said text={why} />
               </Notice>
             ))}
           </div>
@@ -459,7 +478,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
         {checking && !error && <div className="nd-note nd-checking">The machine is checking the folder…</div>}
         {error && (
           <Notice kind="error">
-            <WithCode text={error} />
+            <Said text={error} />
           </Notice>
         )}
         <DialogActions>

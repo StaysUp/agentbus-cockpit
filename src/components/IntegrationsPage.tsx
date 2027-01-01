@@ -11,6 +11,7 @@ import { CopyButton, IntegrationIcon, Status } from './Icons';
 import { Facts, InfoPanel, InfoPart } from './InfoPanel';
 import { Needs } from './Need';
 import { Loading, Notice } from './Notice';
+import { Said } from './Said';
 import { PageFrame } from './PageFrame';
 import { PackageText } from './PackagesPage';
 import { Row, RowAction, Rows } from './Row';
@@ -182,7 +183,7 @@ const Offers: React.FC<{ of: Integration; why?: string }> = ({ of: i, why }) => 
   ];
   return (
     <InfoPart title="Offers">
-      {!i.ready && why && <Notice kind="warn">{why}</Notice>}
+      {!i.ready && why && <Notice kind="warn"><Said text={why} /></Notice>}
       <Facts of={facts} />
     </InfoPart>
   );
