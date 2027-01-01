@@ -152,7 +152,7 @@ export const SessionsColumn: React.FC<SessionsColumnProps> = ({
         {empty && (emptyState ?? (
           <p className="empty">
             {onNewSession
-              ? `No ${SESSIONS} yet. Press New and pick a folder to start one.`
+              ? `No ${SESSIONS} yet. Press New to start one.`
               : noAgentYet
                 ? `No ${SESSIONS} yet. Add an agent first.`
                 : `No ${SESSIONS} yet.`}

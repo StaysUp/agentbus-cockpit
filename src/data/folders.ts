@@ -2,25 +2,6 @@ import { createContext, useContext } from 'react';
 import { compareApiTime } from './apiTime';
 import type { SessionSummary } from '../types';
 
-// The machine a session was last started on, so the dialog offers it first.
-const MACHINE_KEY = 'agentbus.machine';
-
-export function lastMachine(): string | undefined {
-  try {
-    return localStorage.getItem(MACHINE_KEY) ?? undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export function rememberMachine(machine: string): void {
-  try {
-    localStorage.setItem(MACHINE_KEY, machine);
-  } catch {
-    // Storage blocked: the first online machine is offered next time.
-  }
-}
-
 // A folder a runner reported, from GET /api/v0/folders. The path stays on the
 // machine that owns it: name is its last part only.
 export interface FolderInfo {

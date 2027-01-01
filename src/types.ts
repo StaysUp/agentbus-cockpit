@@ -560,6 +560,8 @@ export interface RunRequest {
   folder?: string;
   folder_ref?: string;
   machine?: string;
+  // own: no folder, a fresh scratch one, on machine where one is named.
+  scratch?: 'own';
   // The session's name, set on POST /api/v0/sessions. Absent leaves the first
   // message as its title.
   title?: string;

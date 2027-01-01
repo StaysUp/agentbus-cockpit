@@ -7,7 +7,7 @@ import { App } from '../App';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { NewSessionDialog } from '../components/NewSessionDialog';
 import { Harness, RunnerInfo, SavedAgent } from '../types';
-import { click, flush, render, selectIn, unmountAll } from './helpers';
+import { click, flush, folderInput, render, selectIn, unmountAll } from './helpers';
 import { openService } from './openService';
 
 const AGENTS = [{ id: 'a_1', name: 'Lead', harness: 'claude', access: 'subscription', mode: 'direct' }] as SavedAgent[];
@@ -92,8 +92,14 @@ describe('New session opens whole', () => {
     const n = fields();
     expect(selectIn(dialog(), 'machine')!.disabled).toBe(true);
     expect(selectIn(dialog(), 'machine')!.textContent).toContain('Loading');
-    // A typed path is one on the machine picked, and none is yet.
+    // A scratch folder needs no machine named, so it can start already. A typed path
+    // is one on a machine, and none is known yet.
     const start = () => dialog().querySelector<HTMLButtonElement>('.nd-start')!;
+    expect(start().disabled).toBe(false);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(folderInput(dialog()), '/work');
+      folderInput(dialog()).dispatchEvent(new Event('input', { bubbles: true }));
+    });
     expect(start().disabled).toBe(true);
     await act(async () => r.root.render(<NewSessionDialog {...props} machines={machines} folders={[]} />));
     expect(selectIn(dialog(), 'machine')!.textContent).toContain('mac');

@@ -38,7 +38,7 @@ import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
 import { ARCHIVE_KINDS, ARCHIVED, ArchiveSaid, eventSaid, saidAfter, useArchive, withSaid } from './data/lifecycle';
-import { FolderInfo, folderPaths, FoldersContext, rememberMachine } from './data/folders';
+import { FolderInfo, folderPaths, FoldersContext } from './data/folders';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
@@ -1680,8 +1680,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     // draft -- and no session -- is ever made from a folder that cannot be
     // used. A listed folder goes by its reference; a typed path goes with the
     // machine picked, whose runner checks it.
-    const workspace = !!dataSource.startSession && startsWithoutWorkspace(savedAgents?.find((a) => a.id === req.agent)) ? undefined : await dataSource.createWorkspace!(req);
-    if (req.machine) rememberMachine(req.machine);
+    const workspace = !!dataSource.startSession && startsWithoutWorkspace(savedAgents?.find((a) => a.id === req.agent), req) ? undefined : await dataSource.createWorkspace!(req);
     // Only now that the workspace exists do we make this the newest send and
     // open the draft. Bumping after the refusal above would have stranded any
     // other draft's in-flight turn (it reads the generation to auto-select).
@@ -2546,6 +2545,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
             title: draft.title || 'New session',
             folder: draft.req.folder,
             folder_ref: draft.req.folder_ref,
+            ...(draft.req.scratch ? { noFolder: true, runner: draft.req.machine } : {}),
             mode: 'direct',
             resumable: true,
             turnsList: [],

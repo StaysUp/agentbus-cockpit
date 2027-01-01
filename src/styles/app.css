@@ -1082,7 +1082,7 @@ code { border-radius: 0.375rem; }
 /* Both dialogs: help under a field is the one muted line (.nd-note), inside a
    label too; "(optional)" is muted and plain (FieldLabel); every placeholder
    is the sans one, whatever the field's own type. */
-.new-dialog label > .nd-note, .new-dialog .nd-field > .nd-note { font-size: var(--fs-xs); font-weight: 400; color: var(--ink3); }
+.new-dialog label > .nd-note, .new-dialog .nd-field > .nd-note, .nd-folders > .nd-note { font-size: var(--fs-xs); font-weight: 400; color: var(--ink3); }
 .new-dialog .field-optional { font-weight: 400; }
 .new-dialog input::placeholder, .new-dialog textarea::placeholder { font-family: var(--sans); font-size: var(--fs-s); color: var(--ink3); }
 .modal-back { background: var(--scrim); }

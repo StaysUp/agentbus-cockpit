@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // An agent runs only on some machines, as the service says (cannot_run_on): wherever
 // a person picks a machine for an agent, only those are offered.
-import { act } from 'react';
+import React, { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentsPage } from '../components/AgentsColumn';
 import { NewSessionDialog } from '../components/NewSessionDialog';
@@ -25,10 +25,16 @@ const folders = ['mac', 'box'].map((m) => ({ ref: `fld_${m}`, name: `on-${m}`, m
 
 const dialog = () => document.querySelector('.session-dialog')!;
 const start = () => dialog().querySelector<HTMLButtonElement>('.nd-start')!;
-const offered = async () => (await optionsOf(dialog(), 'machine')).map(([, label]) => label);
+const ANY = 'Any machine that can run it';
+// The machines offered. The first choice is always any of them.
+const offered = async () => {
+  const [any, ...machines] = (await optionsOf(dialog(), 'machine')).map(([, label]) => label);
+  expect(any).toBe(ANY);
+  return machines;
+};
 const pickedMachine = () => selectIn(dialog(), 'machine')!.textContent;
 
-async function open(first: SavedAgent, machines: RunnerInfo[] | null, more: { savedAgents?: SavedAgent[]; loadAgents?: () => Promise<SavedAgent[]> } = {}) {
+async function open(first: SavedAgent, machines: RunnerInfo[] | null, more: Partial<React.ComponentProps<typeof NewSessionDialog>> = {}) {
   const onStart = vi.fn(async () => {});
   const list = [lead, gemini];
   const form = (m: RunnerInfo[] | null) => (
@@ -37,6 +43,13 @@ async function open(first: SavedAgent, machines: RunnerInfo[] | null, more: { sa
   const r = await render(form(machines));
   return { onStart, again: (m: RunnerInfo[]) => act(async () => r.root.render(form(m))) };
 }
+const type = async (text: string) => {
+  const el = folderInput(dialog());
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, text);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
 async function pickFolder(name: string) {
   await openFolders(dialog());
   await click(folderRows().find((o) => o.textContent!.includes(name)));
@@ -49,26 +62,107 @@ describe('New session and what its agent needs of a machine', () => {
     vi.unstubAllGlobals();
   });
 
-  it('offers only machines the agent can run on, and starts on the first online one', async () => {
+  it('offers only machines the agent can run on, and their folders; a picked folder sets its machine', async () => {
     const { onStart } = await open(gemini, [mac, spare, box, air]);
     expect(await offered()).toEqual(['spare', 'box']);
-    expect(pickedMachine()).toContain('box');
-    await pickFolder('on-box');
+    expect(pickedMachine()).toBe(ANY);
+    await openFolders(dialog());
+    expect(folderNames()).toEqual(['on-box']);
+    await click(folderRows()[0]);
+    expect(pickedMachine()).toBe('box');
     await click(start());
     expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ agent: 'a_2', machine: 'con_box', folder_ref: 'fld_box' }), undefined);
   });
 
-  it('starts on the machine used last only when the agent can run there', async () => {
-    localStorage.setItem('agentbus.machine', 'con_air');
-    await open(gemini, [mac, box, air]);
-    expect(pickedMachine()).toContain('box');
+  it('with nothing picked it asks for a scratch folder and names no machine, whatever was used before', async () => {
+    localStorage.setItem('agentbus.machine', 'con_box');
+    const { onStart } = await open(gemini, [mac, box]);
+    expect(pickedMachine()).toBe(ANY);
+    await click(start());
+    expect(onStart).toHaveBeenCalledExactlyOnceWith({ agent: 'a_2', scratch: 'own', onChecking: expect.any(Function) }, undefined);
+  });
+
+  it('a machine picked with no folder: a scratch folder on that one', async () => {
+    const { onStart } = await open(lead, [mac, box]);
+    await choose(dialog(), 'machine', 'con_box');
+    await click(start());
+    expect(onStart).toHaveBeenCalledExactlyOnceWith({ agent: 'a_1', scratch: 'own', machine: 'con_box', onChecking: expect.any(Function) }, undefined);
+  });
+
+  it('a picked folder never starts on another machine: picking one lets the folder go, and says so', async () => {
+    const { onStart } = await open(lead, [mac, box]);
+    await pickFolder('on-mac');
+    await choose(dialog(), 'machine', 'con_box');
+    expect(folderInput(dialog()).value).toBe('');
+    expect(dialog().querySelector('.nd-lost')!.textContent).toBe('on-mac cannot be used now. Pick a folder again, or start in a scratch folder.');
+    await pickFolder('on-box');
+    expect(dialog().querySelector('.nd-lost')).toBeNull();
+    await click(start());
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ folder_ref: 'fld_box', machine: 'con_box' }), undefined);
+  });
+
+  it('a picked folder whose machine goes offline does not turn into a scratch folder without a word', async () => {
+    const { again } = await open(lead, [mac, box]);
+    await pickFolder('on-mac');
+    await again([{ ...mac, online: false }, box]);
+    expect(folderInput(dialog()).value).toBe('');
+    expect(dialog().querySelector('.nd-lost')!.textContent).toContain('on-mac cannot be used now.');
+  });
+
+  it('a typed path needs a machine, which the form asks for; with one machine it is that one', async () => {
+    const { onStart } = await open(lead, [mac, box]);
+    await type('/work');
+    await click(start());
+    expect(onStart).not.toHaveBeenCalled();
+    expect(dialog().querySelector('.nd-missing')!.textContent).toBe('Pick the machine this folder is on.');
+    expect(folderInput(dialog()).getAttribute('aria-invalid')).toBe('true');
+    await choose(dialog(), 'machine', 'con_box');
+    expect(folderInput(dialog()).value).toBe('/work');
+    expect(dialog().querySelector('.nd-missing')).toBeNull();
+    await click(start());
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ folder: '/work', machine: 'con_box' }), undefined);
     unmountAll();
-    await open(lead, [mac, box, air]);
-    expect(pickedMachine()).toContain('air');
-    unmountAll();
-    localStorage.setItem('agentbus.machine', 'con_two');
-    await open(gemini, [mac, box, machine('two')]);
-    expect(pickedMachine()).toContain('two');
+    const one = await open(lead, [mac]);
+    await type('/work');
+    expect(pickedMachine()).toBe('mac');
+    await click(start());
+    expect(one.onStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ folder: '/work', machine: 'con_mac' }), undefined);
+  });
+
+  it('a path typed over a picked folder stays on its machine', async () => {
+    const { onStart } = await open(lead, [mac, box]);
+    await pickFolder('on-box');
+    await type('/other');
+    expect(pickedMachine()).toBe('box');
+    await click(start());
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ folder: '/other', machine: 'con_box' }), undefined);
+  });
+
+  it('Browse waits for a machine, and says so', async () => {
+    await open(lead, [mac, box], { browseFolder: async () => ({ path: '/', home: '/', folders: [] }) });
+    const browse = () => dialog().querySelector<HTMLButtonElement>('.nd-browse')!;
+    expect([browse().disabled, browse().title]).toEqual([true, 'Pick a machine first']);
+    await choose(dialog(), 'machine', 'con_mac');
+    expect([browse().disabled, browse().title]).toEqual([false, '']);
+  });
+
+  it('the scratch folder is the first choice, is what an empty field says, and puts a picked folder back', async () => {
+    await open(lead, [mac, box]);
+    const rows = () => [...document.querySelectorAll<HTMLButtonElement>('.ctl-menu [role="option"]')];
+    const note = () => dialog().querySelector('.nd-folders .nd-note')?.textContent;
+    expect(folderInput(dialog()).placeholder).toBe('A fresh scratch folder');
+    expect(note()).toBe('Its files are cleaned up when you archive the session.');
+    await openFolders(dialog());
+    expect(rows().map((o) => o.querySelector('.mi-l')!.textContent)).toEqual(['A fresh scratch folder', 'on-mac', 'on-box']);
+    expect(rows()[0].getAttribute('aria-selected')).toBe('true');
+    await click(rows()[1]);
+    expect(note()).toBeUndefined();
+    await openFolders(dialog());
+    await click(rows()[0]);
+    expect([folderInput(dialog()).value, pickedMachine()]).toEqual(['', ANY]);
+    // Typed, a folder's own name comes before it.
+    await type('o');
+    expect(rows().at(-1)!.textContent).toContain('A fresh scratch folder');
   });
 
   it('another agent: the machines and the choice follow, and a folder of the machine let go goes too', async () => {
@@ -78,7 +172,7 @@ describe('New session and what its agent needs of a machine', () => {
     expect(folderInput(dialog()).value).toBe('on-mac');
     await choose(dialog(), 'agent', 'a_2');
     expect(await offered()).toEqual(['box']);
-    expect(pickedMachine()).toContain('box');
+    expect(pickedMachine()).toBe(ANY);
     expect(folderInput(dialog()).value).toBe('');
     await openFolders(dialog());
     expect(folderNames()).toEqual(['on-box']);
@@ -90,17 +184,11 @@ describe('New session and what its agent needs of a machine', () => {
   });
 
   it('a path typed for a machine is let go with it, and one typed before the machines are read stays', async () => {
-    const type = async (text: string) => {
-      const el = folderInput(dialog());
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, text);
-        el.dispatchEvent(new Event('input', { bubbles: true }));
-      });
-    };
     const { again } = await open(lead, null);
     await type('/work');
     await again([mac, box]);
-    expect(pickedMachine()).toContain('mac');
+    expect(folderInput(dialog()).value).toBe('/work');
+    await choose(dialog(), 'machine', 'con_mac');
     expect(folderInput(dialog()).value).toBe('/work');
     await choose(dialog(), 'agent', 'a_2');
     expect(folderInput(dialog()).value).toBe('');
@@ -110,7 +198,7 @@ describe('New session and what its agent needs of a machine', () => {
     const before = { ...gemini, cannot_run_on: undefined };
     await open(gemini, [mac, box], { savedAgents: [lead, before] });
     expect(await offered()).toEqual(['box']);
-    expect(pickedMachine()).toContain('box');
+    expect(pickedMachine()).toBe(ANY);
   });
 
   it('a tool installed while the form is open: its machine is offered', async () => {
@@ -151,7 +239,7 @@ describe('New session and what its agent needs of a machine', () => {
     expect(dialog().textContent).not.toContain('is online');
     await choose(dialog(), 'agent', 'a_1');
     expect(dialog().querySelector('.form-warn')).toBeNull();
-    expect(pickedMachine()).toContain('mac');
+    expect(pickedMachine()).toBe(ANY);
     expect(start().disabled).toBe(false);
   });
 
@@ -165,7 +253,6 @@ describe('New session and what its agent needs of a machine', () => {
     const old = { ...gemini, cannot_run_on: undefined };
     await open(gemini, [mac, box], { savedAgents: [old], loadAgents: async () => [old] });
     expect(await offered()).toEqual(['mac', 'box']);
-    expect(pickedMachine()).toContain('mac');
     expect(start().disabled).toBe(false);
   });
 });

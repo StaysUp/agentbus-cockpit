@@ -72,8 +72,11 @@ button for it, so people using the cockpit never land there.
   reaches a model, the model, and a key that says what it may do. Each is made from a package.
   Press **+ New** beside **Agents** to pick one, and change what you like. Or
   press **Add** in **Packages**, which has general agents and ones with a role.
-- **+ New beside Sessions** starts a session: pick the agent and a folder on one of your machines.
-- **An agent works in your folder itself.** Its edits land there at once.
+- **+ New beside Sessions** starts a session: pick the agent, press **Start** and send the
+  first message. It works in a fresh scratch folder, on any machine that can run the agent. Its
+  files are cleaned up when you archive the session.
+- **To work on your own files, pick a folder.** The agent works in the folder itself, on the
+  machine that holds it, and its edits land there at once.
 - **Sessions lists the sessions you started, newest first.** The map also shows the ones your agents
   opened.
 - **Each session has one agent.** While it works, a message reaches it at its next step. A long

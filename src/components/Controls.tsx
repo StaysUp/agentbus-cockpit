@@ -293,6 +293,9 @@ export interface ComboChoice {
   search?: string;
   hint?: string;
   title?: string;
+  // In a picker, it comes after every other one that what is typed finds too, and
+  // is not counted in max.
+  last?: boolean;
 }
 
 // How well a picker's choice answers what is typed: a name or path that is it,
@@ -376,12 +379,13 @@ export const Combo: React.FC<{
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
   const q = typed ? value.trim().toLowerCase() : '';
+  let kept = 0;
   const options: Option[] = onPick
     ? (choices ?? [])
         .map((c) => ({ c, rank: q ? matchRank(c, value.trim()) : 0 }))
         .filter((x) => x.rank >= 0)
-        .sort((a, b) => a.rank - b.rank)
-        .slice(0, max)
+        .sort((a, b) => (q ? Number(!!a.c.last) - Number(!!b.c.last) : 0) || a.rank - b.rank)
+        .filter(({ c }) => c.last || kept++ < (max ?? Infinity))
         .map(({ c }) => ({ value: c.value, label: c.label, hint: c.hint, title: c.title }))
     : choices
     ? choices
