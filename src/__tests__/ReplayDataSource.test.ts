@@ -10,8 +10,8 @@ describe('ReplayDataSource', () => {
     const sessions = await dataSource.getSessions();
     expect(sessions.map((s) => s.agent)).toEqual(['claude', 'claude']);
     for (const s of sessions) {
-      expect(s.usage.input_tokens).toBeGreaterThan(0);
-      expect(s.usage.output_tokens).toBeGreaterThan(0);
+      expect(s.usage?.input_tokens).toBeGreaterThan(0);
+      expect(s.usage?.output_tokens).toBeGreaterThan(0);
     }
   });
 

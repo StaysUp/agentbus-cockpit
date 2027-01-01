@@ -287,7 +287,8 @@ export interface SessionSummary {
   last: string;
   open: boolean;
   turns: number;
-  usage: Usage;
+  // null until a reply of the session carries usage (GET /api/v0/sessions).
+  usage: Usage | null;
   cost_usd?: number | null;
   cost_complete?: boolean;
   // True when the service can take a next message for this session
