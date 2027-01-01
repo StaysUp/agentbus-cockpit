@@ -124,12 +124,19 @@ function started(rows: ApiTurn[] | undefined): ApiTurn[] {
   return (rows ?? []).filter((t) => t.state !== 'submitted');
 }
 
+const isNumbered = (t: ApiTurn): t is ApiTurn & { number: number } => typeof t.number === 'number' && t.number > 0;
+
+function turnRows(rows: ApiTurn[]): Turn[] {
+  const from = rows[0]?.number || 1;
+  return rows.map((t, i) => turnRow(t, from + i));
+}
+
 function turnRow(t: ApiTurn, n: number): Turn {
   const startMs = new Date(t.started ?? '').getTime();
   const endMs = t.ended ? new Date(t.ended).getTime() : NaN;
   return {
     id: t.id,
-    turnNumber: typeof t.number === 'number' && t.number > 0 ? t.number : n,
+    turnNumber: isNumbered(t) ? t.number : n,
     sessionId: t.session,
     startedAt: t.started ?? '',
     endedAt: t.ended,
@@ -323,9 +330,7 @@ export class LiveDataSource implements DataSource {
   //
   // The kept rows are dropped, and the list starts over from the newest page,
   // when that page does not reach them (more than a page of turns started
-  // since) or comes from another store. A list with a row that carries no number
-  // is read whole, every page, as before paging: the cockpit could not
-  // number a part of the list.
+  // since) or comes from another store.
   private turnRead = 0;
   private kept = new Map<string, KeptTurns>();
 
@@ -356,8 +361,7 @@ export class LiveDataSource implements DataSource {
       k = held;
     }
     this.kept.set(sessionId, k);
-    const rows = [...k.rows].reverse().map((t, i) => turnRow(t, i + 1));
-    return { store: k.store, seq: k.seq, turns: rows, older: k.next !== null };
+    return { store: k.store, seq: k.seq, turns: turnRows([...k.rows].reverse()), older: k.next !== null };
   }
 
   async getTurns(sessionId: string): Promise<TurnList> {
@@ -390,7 +394,7 @@ export class LiveDataSource implements DataSource {
       if (kept && kept.store === first.store && kept.rows.some((t) => onFirst.has(t.id))) {
         return this.turnList(sessionId, { ...base, rows: [...rows, ...kept.rows.filter((t) => !onFirst.has(t.id))], next: kept.next });
       }
-      if (rows.every((t) => typeof t.number === 'number' && t.number > 0)) return this.turnList(sessionId, { ...base, rows, next });
+      if (rows.some(isNumbered)) return this.turnList(sessionId, { ...base, rows, next });
       // No numbers: read every page, so the turns can be counted.
       let before: number | null = next;
       while (before !== null) {

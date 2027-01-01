@@ -350,7 +350,7 @@ describe('queued turns from the record', () => {
 
   it('a failed message sent after a stopped, never-started turn stays visible with Edit and Dismiss when a later turn appears', async () => {
     // B failed after stopped turn A (turnsAtSend 1); then turn C arrives.
-    const b: Pending = { key: 'kB', prompt: 'my lost words', turnsAtSend: 1, state: 'failed', error: 'refused' };
+    const b: Pending = { key: 'kB', prompt: 'my lost words', turnsAtSend: 1, after: 't_a', state: 'failed', error: 'refused' };
     const Col3: React.FC<{ s: SessionDetail }> = ({ s }) => (
       <ConvoColumn session={s} selectedTurn={null} onSelectTurn={() => {}} agents={SAVED} onSend={async () => undefined} pending={[b]} onPending={() => {}} queuedTurns={[]} keyed />
     );

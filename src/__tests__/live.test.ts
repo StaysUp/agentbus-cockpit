@@ -157,6 +157,27 @@ describe('LiveDataSource', () => {
     expect(list.turns).toHaveLength(6);
   });
 
+  it.each([
+    ['was canceled', { state: 'canceled', stopped: true }],
+    ['was refused', { state: 'failed', error: 'not signed in' }],
+  ])('getTurns reads the newest page only when a turn on it %s before it started', async (_, fields) => {
+    const unstarted = apiTurn('U', 0, { started: undefined, asked: '2026-11-05T09:00:02Z', ended: '2026-11-05T09:00:03Z', usage: null, cost_usd: null, ...fields });
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) => {
+        const url = new URL(input);
+        urls.push(url.search);
+        if (url.searchParams.has('before')) return json({ store: 'st_1', seq: 90, turns: [apiTurn('T1198', 11980, { number: 1198 })], next_before: null });
+        return json({ store: 'st_1', seq: 90, turns: [unstarted, apiTurn('T1200', 12000, { number: 1200 }), apiTurn('T1199', 11990, { number: 1199 })], next_before: 11990 });
+      })
+    );
+    const list = await new LiveDataSource({ baseUrl: BASE }).getTurns('abc');
+    expect(urls).toEqual(['?session=abc&limit=50']);
+    expect(list.older).toBe(true);
+    expect(list.turns.map((t) => [t.id, t.turnNumber])).toEqual([['T1199', 1199], ['T1200', 1200], ['U', 1201]]);
+  });
+
   it('getTurns starts over from the newest page when it no longer reaches the rows held', async () => {
     let turns = [3, 2, 1].map((n) => apiTurn(`T${n}`, n * 10, { number: n }));
     vi.stubGlobal(
@@ -253,10 +274,10 @@ describe('LiveDataSource', () => {
     const tailPage = new Promise<Response>((resolve) => { sendTail = resolve; });
     const t2 = apiTurn('T2', 2, { number: 2 });
     const canceled = { id: 'stopped', session: 'abc', state: 'canceled' };
-    const head = () => json({ store: 'S', seq: 200, turns: [canceled, t2], next_before: 2 });
+    const head = (newest = t2) => json({ store: 'S', seq: 200, turns: [canceled, newest], next_before: 2 });
     const fetchPage = vi.fn()
       .mockReturnValueOnce(seedPage)
-      .mockResolvedValueOnce(head())
+      .mockResolvedValueOnce(head(apiTurn('T2', 2)))
       .mockReturnValueOnce(tailPage)
       .mockResolvedValueOnce(head());
     vi.stubGlobal('fetch', fetchPage);

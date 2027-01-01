@@ -56,6 +56,9 @@ function apiTurn(n: number, state = 'completed') {
     cost_complete: true,
   };
 }
+function canceledTurn(after: number) {
+  return { ...apiTurn(after, 'canceled'), id: `C${after}`, number: undefined, started_seq: 0, started: undefined, asked: at(after + 0.5), ended: at(after + 0.6), stopped: true, usage: null, cost_usd: null };
+}
 function turnEvents(n: number, ended = true): CockpitEvent[] {
   const base = { session: 's1', turn: `T${n}`, exchange: `x${n}`, time: at(n) };
   const out = [
@@ -74,7 +77,7 @@ function turnEvents(n: number, ended = true): CockpitEvent[] {
 // A service holding one session of `count` turns. GET /turns pages as the
 // framework does: newest first, `limit` a page (100 when absent), and
 // next_before the started_seq of the page's oldest turn.
-function fakeService(count: number) {
+function fakeService(count: number, canceled?: number) {
   const reqs: { path: string; params: URLSearchParams }[] = [];
   const enc = new TextEncoder();
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -93,12 +96,14 @@ function fakeService(count: number) {
     if (p === '/api/v0/agents') return json({ agents: [{ id: 'claude', name: 'Claude Code', harness: 'claude', access: 'subscription' }] });
     if (p === '/api/v0/harnesses') return json({ harnesses: [] });
     if (p === '/api/v0/runners') return json({ runners: [], pending: [], record: null });
+    if (p === '/api/v0/turns' && init?.method === 'POST') return json({ error: 'refused' }, 409);
     if (p === '/api/v0/turns') {
       const before = Number(url.searchParams.get('before') ?? Infinity);
       const limit = Number(url.searchParams.get('limit') ?? 100);
       const older = [...turns].reverse().filter((t) => t.started_seq < before);
       const page = older.slice(0, limit);
-      return json({ store: 'st', seq, turns: page, next_before: older.length > page.length ? page[page.length - 1].started_seq : null });
+      const rows = page.flatMap((t) => (t.number === canceled ? [canceledTurn(t.number), t] : [t]));
+      return json({ store: 'st', seq, turns: rows, next_before: older.length > page.length ? page[page.length - 1].started_seq : null });
     }
     const one = p.match(/^\/api\/v0\/turns\/T(\d+)$/);
     if (one) {
@@ -136,8 +141,12 @@ function fakeService(count: number) {
     await push({ kind: 'turn.started', turn: `T${n}`, exchange: `x${n}`, text: `message ${n}` });
     return `T${n}`;
   };
+  const cancel = async () => {
+    canceled = turns.length;
+    await push({ kind: 'turn.ended', turn: `C${canceled}` });
+  };
   const listReads = () => reqs.filter((q) => q.path === '/api/v0/turns');
-  return { fn, reqs, listReads, push, start };
+  return { fn, reqs, listReads, push, start, cancel };
 }
 
 async function settle() {
@@ -203,6 +212,48 @@ describe('a long session', () => {
       else expect(older).toBeNull();
       r.unmount();
     }
+  });
+
+  it('opens on its newest page also when a message there was canceled before it started', async () => {
+    const svc = fakeService(LONG, LONG - 5);
+    const r = await mount(svc);
+    expect(svc.listReads()).toHaveLength(1);
+    const shown = shownTurns(r.container);
+    expect(shown).toHaveLength(TURN_PAGE);
+    expect(shown[0]).toBe('Turn 1151');
+    expect(shown[TURN_PAGE - 1]).toBe('Turn 1200');
+    expect(r.container.querySelector('.c-older')?.textContent).toBe('1,150 earlier turns');
+    r.unmount();
+  });
+
+  it('shows a refused message once, after the turn it was sent after, with a canceled one before that turn', async () => {
+    const refuse = async (c: HTMLElement) => {
+      const box = c.querySelector('#c-reply textarea')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'refuse me');
+        box.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await click(c.querySelector('#c-reply .go'));
+      await settle();
+    };
+    const newest = (c: HTMLElement, n: number) => [...c.querySelectorAll('#convo .tb .bubble')].slice(-n).map((b) => b.textContent);
+    let svc = fakeService(LONG);
+    let r = await mount(svc);
+    await svc.cancel();
+    await svc.start();
+    await settle();
+    await refuse(r.container);
+    await svc.start();
+    await settle();
+    expect(newest(r.container, 4)).toEqual(['message 1200', 'message 1201', 'refuse me', 'message 1202']);
+    r.unmount();
+    svc = fakeService(TURN_PAGE + 1, TURN_PAGE);
+    r = await mount(svc);
+    await refuse(r.container);
+    await click(r.container.querySelector('.c-older-load'));
+    await settle();
+    expect(newest(r.container, 3)).toEqual([`message ${TURN_PAGE}`, `message ${TURN_PAGE + 1}`, 'refuse me']);
+    r.unmount();
   });
 
   it('scrolling near the top reads the next older page, and the line reads one more', async () => {
