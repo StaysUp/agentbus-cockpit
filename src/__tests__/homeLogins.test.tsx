@@ -378,7 +378,7 @@ describe('logins in an agent’s own home', () => {
     window.history.replaceState(null, '', '/agents#a1');
     let runner = { ...mac, generation: 1 };
     let saved = { ...agent, cannot_run_on: [{ machine: mac.id, why: 'mac lacks the tool.' }] };
-    const { source, push } = liveReplay([], { listAgents: async () => [saved], readRunners: async () => ({ runners: [runner], pending: [], record: null }) });
+    const { source, push } = liveReplay([], { listAgents: async () => [saved], readRunners: async () => ({ runners: [runner], record: null }) });
     const { container } = await render(<App dataSource={source} />);
     const settle = async () => {
       await act(async () => void (await vi.advanceTimersByTimeAsync(SETTLE_MS)));

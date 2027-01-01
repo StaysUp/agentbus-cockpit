@@ -180,7 +180,7 @@ describe('in the cockpit', () => {
     const makeJoinCode = vi.fn(async (_?: string) => code(++n));
     const { source, push } = liveReplay([], {
       listAgents: async () => [AGENT],
-      readRunners: async () => ({ runners, pending: [], record: null }),
+      readRunners: async () => ({ runners, record: null }),
       makeJoinCode,
       address: FAR,
     });

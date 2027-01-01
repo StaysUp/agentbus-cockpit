@@ -1442,7 +1442,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   );
   // The runners, with the machines that wait to join.
   const watchHomes = page === 'agents' && savedAgents?.some((a) => loginOfAgent(a) === 'home');
-  const runners = useRunners(loadRunners, feed, page === 'machines', watchHomes);
+  const runners = useRunners(loadRunners, feed, page === 'machines' || !!addMachine, watchHomes);
   const nameOfMachine = useCallback((id: string) => machineName(id, runners.runners), [runners.runners]);
   // Not before the list is read, or failed to be: a map with one machine names none.
   const severalMachines = (runners.runners !== undefined || runners.error !== null) && manyMachines(runners.runners, tree.machines);
@@ -1612,15 +1612,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
 
   // The status of the session's agent, beside its name.
   const agentStatus = (a: SavedAgent) => <AgentStatus agent={a} signIn={signInOf(a, secrets, runners.runners)} onOpen={openSignIn && (() => openSignIn(a))} />;
-  const runnerActions = useMemo(() => {
-    const d = dataSource;
-    if (!d.approveMachine || !d.refuseMachine || !d.removeRunner) return undefined;
-    return {
-      approve: (id: string, code: string) => d.approveMachine!(id, code),
-      refuse: (id: string) => d.refuseMachine!(id),
-      remove: (id: string) => d.removeRunner!(id),
-    };
-  }, [dataSource]);
   // Which build the service is, read once: it is fixed for the life of the
   // process. A source without the route, or a read that fails, shows none.
   const [version, setVersion] = useState<VersionInfo | null>(null);
@@ -2482,9 +2473,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
                 names,
                 keys: joinedKeys,
                 error: runners.error,
-                pending: runners.pending,
                 reload: runners.reload,
-                actions: runnerActions,
+                onRemove: dataSource.removeRunner ? (id) => dataSource.removeRunner!(id) : undefined,
                 onAdd: onAddMachine,
                 setTurnsAtOnce: dataSource.setTurnsAtOnce ? (id, n) => dataSource.setTurnsAtOnce!(id, n) : undefined,
                 queue: queueView ? { turns: queueView.turns, error: queueView.error, titleOf } : undefined,

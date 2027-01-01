@@ -150,7 +150,7 @@ beside the long `how`. Both are optional.
 
 The confirm says what goes and how to bring it back. A removal that
 cannot be undone is allowed when it is a real need, and the confirm says
-so plainly. An agent is the one. Where remove is not
+so plainly. An agent is one. A machine is the other, for now. Where remove is not
 offered there is no button, not a grey one.
 
 **One place to remove each thing.** An agent is removed on Agents, and its
@@ -163,7 +163,7 @@ in the cockpit for now: the first key's end would stop all work. The API can.
 | Model key | Yes | Agents that use it stop at their next model call | Set the key again |
 | Integration token | Yes | Agents cannot use its tools | Set the token again |
 | Integration | Yes | Its tools and its token | Add it from Packages, set the token again in Keys |
-| Machine | When offline | Its work and its sessions | Run `agentbus join` on it |
+| Machine | When offline | Its work and its sessions | Not from the cockpit, for now. The API can make a code for it |
 | Session | Archive | Its row | Unarchive it |
 | API key | No, for now | | The API can end one, with every key below it |
 | Sign-in | Yes, as Sign out | That browser's access. Its key, and all made with it, stay | Sign in there again |

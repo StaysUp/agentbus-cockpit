@@ -444,28 +444,9 @@ export interface RunnerInfo {
   generation?: number;
 }
 
-// A machine that ran agentbus join and waits for the person, from pending
-// in GET /api/v0/runners. Its code is never in the list: the person types
-// the one the machine shows.
-export interface PendingMachine {
-  // The sign-in's id (lgn_): approve or refuse it by this.
-  id: string;
-  // The machine's id it asks to sign in as (con_). When a listed runner has
-  // it, approving moves that machine to this sign-in. Absent when the
-  // request named none.
-  machine?: string;
-  name: string;
-  os?: string;
-  arch?: string;
-  labels: string[];
-  asked: string;
-  expires: string;
-}
-
-// GET /api/v0/runners whole: the runners and the machines waiting.
+// GET /api/v0/runners whole: the runners, and control's record.
 export interface RunnersRead {
   runners: RunnerInfo[];
-  pending: PendingMachine[];
   // Control's record: its size on disk and the free space beside it. null
   // when control cannot read it.
   record: RecordSize | null;
@@ -876,13 +857,9 @@ export interface DataSource {
   // The machines control knows, one runner each (GET /api/v0/runners). null
   // when the service has no such route.
   listRunners?(): Promise<RunnerInfo[] | null>;
-  // The same read with the machines waiting for approval, and the person's
-  // decisions on the Runners page: approve a waiting machine with the code
-  // it shows, refuse it, or remove an offline runner. Each rejects with the
+  // The same read whole. removeRunner removes an offline runner; it rejects with the
   // API's own words.
   readRunners?(): Promise<RunnersRead | null>;
-  approveMachine?(id: string, code: string): Promise<void>;
-  refuseMachine?(id: string): Promise<void>;
   removeRunner?(id: string): Promise<void>;
   // POST /api/v0/runners/codes: a code that lets one machine join, once, within 10
   // minutes. machine: one AgentBus knows; absent, a new one. address is where AgentBus
