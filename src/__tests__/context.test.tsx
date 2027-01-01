@@ -206,6 +206,30 @@ describe('Context tab', () => {
     r.unmount();
   });
 
+  it('names a single piece and a single tool in the singular', async () => {
+    const call: CallContext = {
+      exchange: 'x',
+      vendor: 'anthropic',
+      size: 100,
+      pieces: [piece('tool', 'Read', { name: 'Read', description: 'Reads a file', input_schema: {} }, 100)],
+    };
+    const { load } = loader({ x: call });
+    const r = await render(<ContextTab turn="T1" exchange="x" load={load} />);
+    await flush();
+    await flush();
+    const body = r.container.querySelector('.ctx')!;
+    // The second span of ctx-sum holds "{count} piece(s), {bytes}".
+    const pieceSpan = body.querySelectorAll('.ctx-sum > span')[1]!;
+    expect(pieceSpan.textContent).toMatch(/^1 piece,/);
+    // The Tools fold meta's first span holds "{count} tool(s)".
+    const tools = Array.from(body.querySelectorAll(':scope > .ctx-fold')).find(
+      (f) => f.querySelector('.ctx-title')?.textContent === 'Tools',
+    )!;
+    const toolSpan = tools.querySelector('.ctx-meta > span')!;
+    expect(toolSpan.textContent).toBe('1 tool');
+    r.unmount();
+  });
+
   it('a tool result with no content is empty, not the word "undefined"', async () => {
     // The Messages API lets a tool_result leave content out.
     const call = ctx([user([{ type: 'tool_result', tool_use_id: 't' }])]);
