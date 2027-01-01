@@ -367,7 +367,13 @@ function closeBracket(s: string, open: number): number {
   let depth = 0;
   for (let j = open + 1; j < s.length; j++) {
     if (s[j] === '\\') j++;
-    else if (s[j] === '[') depth++;
+    else if (s[j] === '`') {
+      // A code span: a bracket inside it neither opens nor closes the label.
+      let e = j;
+      while (s[e] === '`') e++;
+      const k = closeTicks(s, e, e - j);
+      j = k < 0 ? e - 1 : k + (e - j) - 1;
+    } else if (s[j] === '[') depth++;
     else if (s[j] === ']') {
       if (depth === 0) return j;
       depth--;
