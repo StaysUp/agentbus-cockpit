@@ -71,13 +71,15 @@ export function formatCost(usd: number | null | undefined, complete = true): str
   return `$${cents}`;
 }
 
+// A count with one decimal and a unit: "1.2k", "2.5M", "1.0B". The browser's
+// compact format picks the unit and rounds across it by itself, so 999950
+// reads "1.0M", never "1000.0k". It writes thousands as "K"; the cockpit
+// writes "k".
+const COMPACT = new Intl.NumberFormat('en', { notation: 'compact', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 export function formatCount(val: number): string {
-  // 999950 is where thousands would round up to "1000.0k".
-  if (val >= 999950) return (val / 1e6).toFixed(1) + 'M';
-  if (val >= 1000) {
-    return (val / 1000).toFixed(1) + 'k';
-  }
-  return val.toString();
+  if (val < 1000) return val.toString();
+  return COMPACT.format(val).replace('K', 'k');
 }
 
 export function formatTime(isoString: string): string {
