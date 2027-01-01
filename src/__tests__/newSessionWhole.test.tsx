@@ -71,16 +71,34 @@ describe('New session opens whole', () => {
     expect(dialog().innerHTML).toBe(first);
   });
 
-  it('before the harnesses are read it says Loading… alone, then is drawn whole with the focus in it', async () => {
+  it('does not wait for the harnesses, and an agent that turns out not installed gives way', async () => {
     const slow = held();
     const { r } = await cockpit({ until: slow.until }, 'harnesses');
     await click(r.container.querySelector('#sessions button.new-session'));
+    expect(dialog().querySelector('.loading')).toBeNull();
+    expect(selectIn(dialog(), 'agent')!.textContent).toContain('Lead');
+    expect(dialog().querySelector('.nd-note')!.textContent).toContain('Claude Code');
+    expect(dialog().querySelector<HTMLButtonElement>('.nd-start')!.disabled).toBe(false);
+    expect(document.activeElement).toBe(selectIn(dialog(), 'agent'));
+    await slow.letGo();
+    expect(selectIn(dialog(), 'agent')!.textContent).toContain('Lead');
+    unmountAll();
+    const gate = held();
+    const two = [{ ...AGENTS[0], id: 'a_2', name: 'Cody', harness: 'codex' }, ...AGENTS] as SavedAgent[];
+    await render(<NewSessionDialog onStart={async () => {}} onClose={() => {}} folders={[]} machines={[]} savedAgents={two} loadAgents={async () => two} loadHarnesses={async () => (await gate.until, HARNESSES)} />);
+    expect(selectIn(dialog(), 'agent')!.textContent).toContain('Cody');
+    await gate.letGo();
+    expect(selectIn(dialog(), 'agent')!.textContent).toContain('Lead');
+  });
+
+  it('before the agents are read it says Loading… alone, then is drawn whole with the focus in it', async () => {
+    const slow = held();
+    await render(<NewSessionDialog onStart={async () => {}} onClose={() => {}} folders={[]} machines={[]} loadAgents={async () => (await slow.until, AGENTS)} />);
     expect(dialog().querySelector('.loading')).not.toBeNull();
     expect(dialog().querySelector('input, .nd-field')).toBeNull();
     expect(document.activeElement).toBe(dialog()); // not the button behind it
     await slow.letGo();
     expect(dialog().querySelector('.loading')).toBeNull();
-    expect(dialog().querySelector('.nd-note')!.textContent).toContain('Claude Code');
     expect(document.activeElement).toBe(selectIn(dialog(), 'agent'));
   });
 

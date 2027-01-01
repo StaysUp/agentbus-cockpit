@@ -15,9 +15,9 @@ interface NewSessionDialogProps {
   loadAgents: () => Promise<SavedAgent[]>;
   // The harnesses, to say which agents cannot start here. Optional.
   loadHarnesses?: () => Promise<Harness[]>;
-  // Both as they were last read: the dialog opens with them, whole, and reads
-  // them again behind it. Absent: not read yet, so it says Loading… first. Null:
-  // the harnesses could not be read.
+  // Both as they were last read: the dialog opens with them and reads them again
+  // behind it. With no agents read yet it says Loading… first. Null: the harnesses
+  // could not be read.
   savedAgents?: SavedAgent[];
   harnessList?: Harness[] | null;
   // Sets the session up (agent, folder, name) and opens its empty
@@ -110,14 +110,15 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   const noMachines = !machineList && !!machinesError;
   const allFolders = (!noMachines && folderList) || [];
   const usable = machineList ?? [];
-  // What is known as it opens: the agents, with the harnesses where they are read.
-  const [known] = useState(() => (savedAgents && (harnessList !== undefined || !loadHarnesses) ? savedAgents : null));
+  // What is known as it opens. The harnesses only say which agents cannot start, so
+  // nothing waits for them: a machine just started may take seconds to report.
+  const [known] = useState(savedAgents ?? null);
   const [agents, setAgents] = useState<SavedAgent[] | null>(known);
-  const [harnesses, setHarnesses] = useState<Harness[] | undefined>((known && harnessList) || undefined);
-  // The list it opened with stands when reading it again fails.
-  const [knownHarnesses] = useState(harnesses);
+  const [harnesses, setHarnesses] = useState<Harness[] | undefined>(harnessList || undefined);
   const [agentsError, setAgentsError] = useState<string | null>(null);
-  const [agent, setAgent] = useState(() => (known ? usualAgent(known, harnessList, initialAgent ?? '') : (initialAgent ?? '')));
+  // The one picked, while it is there and can start, else the first that can.
+  const [agentSet, setAgent] = useState(initialAgent ?? '');
+  const agent = agents ? usualAgent(agents, harnesses, agentSet) : agentSet;
   const chosen = agents?.find((a) => a.id === agent);
   const byMachine = usable.length > 0;
   // Only machines the agent can run on are offered. Where there is none, why.
@@ -223,31 +224,25 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   // no harness list, every agent can be picked; the service says why not.
   const found = (a: SavedAgent) => canStart(a, harnesses);
 
-  // A list of agents read: the one picked stays while it is there and can start.
-  const take = (list: SavedAgent[], hs: Harness[] | undefined) => {
-    setAgents(list);
-    setAgent((cur) => usualAgent(list, hs, cur));
-  };
   useEffect(() => {
     let active = true;
-    Promise.all([loadAgents(), loadHarnesses ? loadHarnesses().catch(() => undefined) : Promise.resolve(undefined)]).then(
-      ([list, read]) => {
-        if (!active) return;
-        const hs = read ?? knownHarnesses;
-        setHarnesses(hs);
-        take(list, hs);
-      },
+    loadAgents().then(
+      (list) => active && setAgents(list),
       // The agents it opened with still stand.
       (err: Error) => active && !known && setAgentsError(err.message || 'The agents could not be read.')
+    );
+    loadHarnesses?.().then(
+      (hs) => active && setHarnesses(hs),
+      () => undefined // The list it opened with stands.
     );
     return () => {
       active = false;
     };
-  }, [loadAgents, loadHarnesses, known, knownHarnesses]);
+  }, [loadAgents, loadHarnesses, known]);
 
   // The agents read again while the form is open: where each can run may have changed.
   useEffect(() => {
-    if (savedAgents && agents) take(savedAgents, harnesses);
+    if (savedAgents && agents) setAgents(savedAgents);
   }, [savedAgents]);
 
   // The form is drawn whole, once its agents are known: the agent's line and what

@@ -4,7 +4,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { Button, Combo, ComboChoice, FieldLabel, Seg, Select } from "./Controls";
 import { Dialog, DialogActions, DialogBody } from "./Dialog";
 import { Loading, Notice, WithCode } from "./Notice";
-import { accessHelp, accessLabel, AGENT_HELP, harnessName, KEPT, PRODUCT } from "../words";
+import { accessHelp, accessLabel, AGENT_HELP, harnessName, KEPT, LOADING, PRODUCT } from "../words";
 import { loginToBe } from "../data/agentHome";
 import { AccessOption, AgentFields, Harness, ModelList, RunnerInfo, SavedAgent, SecretStatus } from "../types";
 import { Status } from "./Icons";
@@ -235,7 +235,9 @@ function moved(cur: FormState, was: AgentPackage | null, p: AgentPackage | null,
   };
   const find = (kind?: string) => accessesAt(own.harness).find((x) => x.kind === kind && !x.disabled);
   const picked = find(to.access) ?? (set.access ? find(cur.access) : undefined);
-  const access = picked?.kind ?? own.access;
+  // Not known yet what the harness offers: the access set before stays with it.
+  const stays = hs.length === 0 && set.access && cur.harness === own.harness;
+  const access = picked?.kind ?? (stays ? cur.access : own.access);
   const acc = picked ?? find(access);
   const same = cur.harness === own.harness && cur.access === access;
   const keepModel =
@@ -248,7 +250,7 @@ function moved(cur: FormState, was: AgentPackage | null, p: AgentPackage | null,
     access,
     model: keepModel ? cur.model : access === own.access ? own.model : startModel(acc),
     description: set.description ? cur.description : own.description,
-    set: { ...cur.set, ...set, access: !!picked, model: keepModel },
+    set: { ...cur.set, ...set, access: !!picked || stays, model: keepModel },
   };
 }
 
@@ -272,8 +274,9 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 }) => {
   const [harnesses, setHarnesses] = useState<Harness[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  // The form, once the harnesses are known.
-  const [form, setForm] = useState<FormState | null>(null);
+  // It does not wait for the harnesses, which a machine just started may take seconds
+  // to report: what needs them, Harness, Access and Model, waits in its own place.
+  const [form, setForm] = useState<FormState>(() => kept?.current?.form ?? (edit ? formOf(edit) : BLANK));
   const editing = edit?.id ?? null;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -298,22 +301,16 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   useEffect(() => {
     let active = true;
     loadHarnesses().then(
-      (hs) => {
-        if (!active) return;
-        setHarnesses(hs);
-        setForm(kept?.current?.form ?? (edit ? formOf(edit) : BLANK));
-      },
+      (hs) => active && setHarnesses(hs),
       (err: Error) => active && setLoadError(err.message),
     );
     return () => {
       active = false;
     };
-    // The form is made once, for the agent the dialog opened on.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadHarnesses]);
 
   useEffect(() => {
-    if (kept && form) kept.current = { form, pkg };
+    if (kept) kept.current = { form, pkg };
   }, [kept, form, pkg]);
 
   // The list of models for the form's harness and access, read when either
@@ -322,13 +319,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   const [models, setModels] = useState<ModelList | null>(null);
   const [modelsBusy, setModelsBusy] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
-  const modelsFor = form ? `${form.harness} ${form.access}` : "";
+  const modelsFor = `${form.harness} ${form.access}`;
   // Ownership for every models request (effect load or Refresh). A later
   // harness/access change or a newer refresh takes the token so an outdated
   // reply cannot write the list, clear the current error, or drop Loading.
   const modelsSeq = useRef(0);
   const readModels = (refresh: boolean) => {
-    if (!loadModels || !form?.harness || !form.access) return () => undefined;
+    if (!loadModels || !form.harness || !form.access) return () => undefined;
     const [h, a] = [form.harness, form.access];
     const mine = ++modelsSeq.current;
     const stillMine = () => mine === modelsSeq.current;
@@ -364,26 +361,27 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   }, [modelsFor, loadModels]);
 
   const hs = harnesses ?? [];
-  const harness = form ? hs.find((h) => h.name === form.harness) : undefined;
+  const harness = hs.find((h) => h.name === form.harness);
   // Its name on screen: the service's label, else the product name.
-  const hName = form ? harnessName(form.harness, harness?.label) : "";
-  const access = form
-    ? accessesOf(harness).find((x) => x.kind === form.access)
-    : undefined;
+  const hName = harnessName(form.harness, harness?.label);
+  const access = accessesOf(harness).find((x) => x.kind === form.access);
 
-  const update = (patch: Partial<FormState>) => setForm((cur) => cur && { ...cur, ...patch });
+  const update = (patch: Partial<FormState>) => setForm((cur) => ({ ...cur, ...patch }));
   // A field the person set, which a change of the package keeps.
   const setOwn = (patch: Partial<Pick<FormState, "model" | "description">>) =>
-    setForm((cur) => cur && { ...cur, ...patch, set: { ...cur.set, ...Object.fromEntries(Object.keys(patch).map((k) => [k, true])) } });
-  const move = (to: { harness?: string; access?: string; inputs?: Typed }) => setForm((cur) => cur && moved(cur, pkg, pkg, hs, to));
+    setForm((cur) => ({ ...cur, ...patch, set: { ...cur.set, ...Object.fromEntries(Object.keys(patch).map((k) => [k, true])) } }));
+  const move = (to: { harness?: string; access?: string; inputs?: Typed }) => setForm((cur) => moved(cur, pkg, pkg, hs, to));
 
   // The name and what was set of its key are not a package's to give, so a pick
   // leaves them. Another package's inputs are its own.
+  const harnessesNow = useRef(hs);
+  harnessesNow.current = hs;
   const fillFrom = (now: AgentPackage) => {
     setPkg(now);
-    setForm((cur) => cur && moved(cur, pkg, now, hs, { inputs: {} }));
+    // The harnesses may have come since this package was asked for.
+    setForm((cur) => moved(cur, pkg, now, harnessesNow.current, { inputs: {} }));
   };
-  const packages = usePackages(editing || !harnesses ? undefined : loadPackages, readPackage, fillFrom, !kept?.current?.pkg);
+  const packages = usePackages(editing ? undefined : loadPackages, readPackage, fillFrom, !kept?.current?.pkg);
   const readingPkg = packages.reading !== null;
   const pickPackage = (v: string) => {
     if (busy) return;
@@ -394,20 +392,20 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // The name: what the person typed, else the package's own, or a free one near it:
   // the service takes no name twice. It holds still while a save is in flight: the new
   // agent may be listed before it is answered.
-  const suggested = freeName((pkg && given(pkg, "name", form?.inputs)) ?? "", agents ?? []);
+  const suggested = freeName((pkg && given(pkg, "name", form.inputs)) ?? "", agents ?? []);
   const lastSuggested = useRef(suggested);
   useEffect(() => {
     if (!busy) lastSuggested.current = suggested;
   }, [busy, suggested]);
-  const name = !form ? "" : form.named ? form.name : busy ? lastSuggested.current : suggested;
+  const name = form.named ? form.name : busy ? lastSuggested.current : suggested;
 
   // Its key's lines: what it holds, or for a new agent what it gets when none
   // are sent, then what the person did.
   // Where the form's lines start, for a key that holds these: as they were before
   // its own half-done save, unless someone changed them since.
-  const startOf = (held: KeyPolicy): KeyPolicy => (form?.wrote && samePolicy(held, form.wrote.to) ? form.wrote.from : held);
+  const startOf = (held: KeyPolicy): KeyPolicy => (form.wrote && samePolicy(held, form.wrote.to) ? form.wrote.from : held);
   const base = editing ? startOf(key.k?.policy ?? {}) : withoutBox(pkg?.needs?.policy ?? {});
-  const set = form?.lines ?? NOTHING_SET;
+  const set = form.lines;
   const lines = linesNow(set, base);
   // The lines it is to hold, when they are not what it would hold anyway.
   const wanted: KeyPolicy | null = "policy" in lines && !samePolicy(lines.policy, base) ? lines.policy : null;
@@ -435,7 +433,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!filled || !form || busy || readingPkg || keyWaits || keyTyped === "saving") return;
+    if (!filled || busy || readingPkg || keyWaits || keyTyped === "saving") return;
     // A package's own name may wait for an input: the service says which.
     if (!name.trim() && (editing || form.named)) {
       setError("Give the agent a name.");
@@ -472,7 +470,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
         why = e.message;
         return undefined;
       });
-      setForm((cur) => cur && { ...cur, unread: !k?.policy });
+      setForm((cur) => ({ ...cur, unread: !k?.policy }));
       if (k?.policy) setKeyMoved(true);
       else setError((cur) => cur ?? why ?? (k ? policyWords(undefined).join(" ") : notListed(edit!.key_id!)));
     };
@@ -499,13 +497,13 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       } else {
         // The key first: a change it refuses leaves the agent as it was.
         const wrote = k?.policy && (await writeKey(k, startOf(k.policy)));
-        if (wrote) setForm((cur) => cur && { ...cur, keySaved: true, wrote });
+        if (wrote) setForm((cur) => ({ ...cur, keySaved: true, wrote }));
         saved = await updateAgent(editing, fields(form));
       }
     } catch (err) {
       if (isStale(err)) {
         setError(err.stale.words);
-        setForm((cur) => cur && { ...cur, keySaved: false });
+        setForm((cur) => ({ ...cur, keySaved: false }));
         await readKey();
       } else setError((err as Error).message);
     } finally {
@@ -519,17 +517,17 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   };
 
   // What the Model field offers: the harness's own, then the list read now.
-  const listed = models && models.harness === form?.harness && models.access === form?.access ? models : null;
+  const listed = models && models.harness === form.harness && models.access === form.access ? models : null;
   const offered = [...(access?.models ?? [])];
   const modelLabels: Record<string, string> = {};
   for (const m of listed?.models ?? []) {
     if (!offered.includes(m.id)) offered.push(m.id);
     if (m.label) modelLabels[m.id] = m.label;
   }
-  const openRouter = form?.access === "openrouter";
+  const openRouter = form.access === "openrouter";
   // A key set in Models that the access uses: the vendor's (access "api")
   // or a provider's, such as xAI's (access "xai"). The service names it.
-  const apiKey = form?.access === "api" || (!openRouter && !!access?.key_name);
+  const apiKey = form.access === "api" || (!openRouter && !!access?.key_name);
   // Suggested ids from the harness, then the rest of the AgentBus catalogue.
   const orChoices: ComboChoice[] | undefined =
     openRouter && loadModels
@@ -553,15 +551,18 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // On edit the harness is a choice; where the agent came from is not.
   const madeFrom = edit ? madeFromOf(edit) : null;
   // An agent that is on a package's own harness already keeps it in sight.
-  const offeredHarnesses = hs.filter((h) => holdsModel(h) && (!h.disabled || h.name === form?.harness) && (!packageOnly(h) || h.name === edit?.harness));
+  // Until they are read, its own harness alone stands, and is no choice.
+  const offeredHarnesses: Pick<Harness, "name" | "label" | "found" | "access" | "disabled">[] = !harnesses
+    ? [{ name: form.harness, label: "", found: true }]
+    : hs.filter((h) => holdsModel(h) && (!h.disabled || h.name === form.harness) && (!packageOnly(h) || h.name === edit?.harness));
   const notHere = `Not installed where ${PRODUCT} runs`;
   // No machine has all the package needs. It is no reason not to make the agent.
   const runnerWhy = pkg && packages.list?.find((p) => p.package === pkg.package)?.runnerWhy;
   const notFound = harness && !harness.found && <Status state="needs" reason={notHere} />;
   // Access, and what is wrong with it. One access is no choice, so only a fault shows.
-  const offers = accessesOf(harness).filter((x) => !x.disabled || x.kind === form?.access);
+  const offers = accessesOf(harness).filter((x) => !x.disabled || x.kind === form.access);
   // Advice about the tool's own login, only for an agent whose turns use it.
-  const signIn = form && usesOwnLogin(access) && loginToBe(form, edit) === "machine" ? signInFault(form.harness, hName, machines) : null;
+  const signIn = usesOwnLogin(access) && loginToBe(form, edit) === "machine" ? signInFault(form.harness, hName, machines) : null;
   const keyVendor = openRouter ? "openrouter" : apiKey ? access?.key_name : undefined;
   const stored = secrets?.find((x) => keyVendor && x.name === modelSecret(keyVendor));
   const noKey = !!secrets && !!keyVendor && !(stored?.set && !stored.unusable);
@@ -572,7 +573,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       The policy you typed is sent in place of this one{keyMoved && key.k ? `, version ${key.k.version}` : ""}: {policyWords(lines.under).join(" ")}{" "}
       <Button kind="link" className="key-under" onClick={() => {
         setKeyMoved(false);
-        setForm((cur) => cur && { ...cur, lines: NOTHING_SET });
+        setForm((cur) => ({ ...cur, lines: NOTHING_SET }));
       }}>
         Use this one
       </Button>
@@ -590,10 +591,6 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
       busy={busy}
       onSubmit={save}
     >
-        {loadError && <Notice kind="error">{loadError}</Notice>}
-        {!form && !loadError && <Loading />}
-        {!form && loadError && <DialogActions />}
-        {form && (
           <>
             {/* While a save is in flight nothing in the form changes: the
                 answer closes the form with what was sent. */}
@@ -679,6 +676,12 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     autoComplete="off"
                   />
                 </label>
+                {!harnesses && (
+                  <div className="nd-field ad-access">
+                    <FieldLabel name="Access" />
+                    {loadError ? <Notice kind="error">{loadError}</Notice> : <Loading />}
+                  </div>
+                )}
                 {(offers.length > 1 || signIn || noKey || keyChanged) && (
                   <div className="nd-field ad-access" ref={accessRef}>
                     {offers.length > 1 && (
@@ -739,8 +742,10 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                 )}
                 <div className="nd-field">
                   <label>
-                    <FieldLabel name="Model" optional={!needsModel} help={access?.any_model ? "Pick one, or type a model id." : undefined} />
-                    {access?.any_model ? (
+                    <FieldLabel name="Model" optional={!!harnesses && !needsModel} help={access?.any_model ? "Pick one, or type a model id." : undefined} />
+                    {!harnesses && !loadError ? (
+                      <Select name="model" label="Model" value="" options={[]} placeholder={LOADING} disabled onChange={() => undefined} />
+                    ) : access?.any_model ? (
                       <Combo
                         name="model"
                         label="Model"
@@ -804,9 +809,9 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     at={key}
                     keyId={edit?.key_id}
                     lines={lines}
-                    onMay={(action, may) => setForm((cur) => cur && { ...cur, lines: { ...cur.lines, may: { ...cur.lines.may, [action]: may } } })}
+                    onMay={(action, may) => setForm((cur) => ({ ...cur, lines: { ...cur.lines, may: { ...cur.lines.may, [action]: may } } }))}
                     said={error}
-                    onText={(text) => setForm((cur) => cur && { ...cur, lines: { typed: { text, over: cur.lines.typed?.over ?? base }, may: {} } })}
+                    onText={(text) => setForm((cur) => ({ ...cur, lines: { typed: { text, over: cur.lines.typed?.over ?? base }, may: {} } }))}
                   />
                 )}
                 {!keyMoved && typedOver}
@@ -844,7 +849,6 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
               </DialogActions>
             </div>
           </>
-        )}
     </Dialog>
   );
 };
