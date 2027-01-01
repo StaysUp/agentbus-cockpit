@@ -1,5 +1,6 @@
 import React from 'react';
 import type { FootProps } from './ColumnFoot';
+import { NewButton } from './Controls';
 import { ColHead, PageFrame } from './PageFrame';
 import { useHash } from '../page';
 import { MachinesProps, useMachines } from './MachinesTab';
@@ -44,7 +45,7 @@ export const MachinesPage: React.FC<MachinesPageProps> = ({ machines, ...foot })
   } else {
     main = (
       <>
-        <ColHead title="Machines" />
+        <ColHead title="Machines" action={machines?.onAdd && <NewButton label="Add machine" className="add-machine-new" onClick={() => machines.onAdd!()} />} />
         <div className="colbody pg-body">{machines ? mv.list : <p className="empty">This service keeps no machines.</p>}</div>
       </>
     );

@@ -99,7 +99,9 @@ stop it.
 
 ## Machines and keys
 
-**Machines** lists each machine, whether it is online, and which harnesses are logged in there. A
+**Machines** lists each machine, whether it is online, and which harnesses are logged in there. To add
+one, press **New** and run the line it shows on that machine. The code in the line works once, for 10
+minutes. The window says when the machine has joined. A
 machine that ran `agentbus join` waits there: type the code it shows and press Approve. An offline
 machine can be removed. **Turns**, beside it, lists what runs and what waits, and on which machine.
 `agentbus join --help` has the steps.

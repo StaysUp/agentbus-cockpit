@@ -3,6 +3,8 @@ import { AgentKey, notListed, useAgentKey } from './ApiKeys';
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Button, Combo, ComboChoice, FieldLabel, Seg, Select } from "./Controls";
 import { Dialog, DialogActions, DialogBody } from "./Dialog";
+import { NoMachines } from "./AddMachineDialog";
+import { useMachinesChange } from "../data/useMachinesChange";
 import { Loading, Notice, WithCode } from "./Notice";
 import { accessHelp, accessLabel, AGENT_HELP, harnessName, KEPT, LOADING, PRODUCT } from "../words";
 import { loginToBe } from "../data/agentHome";
@@ -50,6 +52,8 @@ interface AgentsDialogProps {
   // The machines and what each reports of its CLIs' own logins, for an agent
   // whose turns use the tool's own login on the machine.
   machines?: RunnerInfo[];
+  // Opens Add machine. Given only while there is no machine.
+  onAddMachine?: () => void;
   // The agent on edit was changed elsewhere since the form opened.
   stale?: boolean;
   // The models a harness's access can use now (GET /api/v0/harnesses/<h>/
@@ -267,6 +271,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   machines,
   stale,
   loadModels,
+  onAddMachine,
   loadPackages,
   readPackage,
   keys,
@@ -382,6 +387,16 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
     setForm((cur) => moved(cur, pkg, now, harnessesNow.current, { inputs: {} }));
   };
   const packages = usePackages(editing ? undefined : loadPackages, readPackage, fillFrom, !kept?.current?.pkg);
+  useMachinesChange(machines, () => {
+    packages.refresh();
+    loadHarnesses().then(
+      (hs) => {
+        setHarnesses(hs);
+        setLoadError(null);
+      },
+      () => undefined, // What was read before stands.
+    );
+  });
   const readingPkg = packages.reading !== null;
   const pickPackage = (v: string) => {
     if (busy) return;
@@ -617,7 +632,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                         }))}
                       />
                     )}
-                    {notFound}
+                    {onAddMachine ? <NoMachines onAdd={onAddMachine} /> : notFound}
                     {madeFrom && (
                       <div className="under">
                         <FieldLabel name="Harness" />
@@ -656,7 +671,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                     />
                     {(readingPkg || (!!loadPackages && !packages.list && !packages.error)) && <Loading />}
                     {packages.error && <Notice kind="error">{packages.error}</Notice>}
-                    {runnerWhy ? <Notice kind="warn" className="runner-why">{runnerWhy}</Notice> : filled && notFound}
+                    {onAddMachine ? <NoMachines onAdd={onAddMachine} /> : runnerWhy ? <Notice kind="warn" className="runner-why">{runnerWhy}</Notice> : filled && notFound}
                   </div>
                 )}
                 {filled && <>

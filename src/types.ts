@@ -884,6 +884,11 @@ export interface DataSource {
   approveMachine?(id: string, code: string): Promise<void>;
   refuseMachine?(id: string): Promise<void>;
   removeRunner?(id: string): Promise<void>;
+  // POST /api/v0/runners/codes: a code that lets one machine join, once, within 10
+  // minutes. machine: one AgentBus knows; absent, a new one. address is where AgentBus
+  // is, as this browser reaches it, for the line that uses the code.
+  makeJoinCode?(machine?: string): Promise<string>;
+  address?: string;
   // PUT /api/v0/runners/{id}/turns-at-once: a machine's turns at once, 1 to
   // 64, or null for its own default. Answers the runner as it is now.
   setTurnsAtOnce?(id: string, n: number | null): Promise<RunnerInfo>;

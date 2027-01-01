@@ -2,6 +2,8 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { FolderInfo, folderName, foldersToOffer, RECENT_KEEP } from '../data/folders';
 import { machineName, machinesFor, whyOnNone } from '../data/machines';
 import { Harness, RunnerInfo, SavedAgent, SessionSetup } from '../types';
+import { useMachinesChange } from '../data/useMachinesChange';
+import { NoMachines } from './AddMachineDialog';
 import { agentLine, agentTip } from './AgentsDialog';
 import { Button, Combo, ComboChoice, FieldLabel, Select } from './Controls';
 import { Dialog, DialogActions, DialogBody } from './Dialog';
@@ -28,6 +30,8 @@ interface NewSessionDialogProps {
   initialAgent?: string;
   // Opens the agents dialog, to add one.
   onAddAgent?: () => void;
+  // Opens Add machine. Given only while there is no machine.
+  onAddMachine?: () => void;
   // The folders the runners report (GET /api/v0/folders), by reference, each
   // with its machine: its name is the last part of a path that stays there.
   // null: not read yet.
@@ -98,6 +102,7 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
   onClose,
   initialAgent,
   onAddAgent,
+  onAddMachine,
   folders: folderList = [],
   foldersReading,
   folderPaths,
@@ -240,6 +245,8 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
     };
   }, [loadAgents, loadHarnesses, known]);
 
+  useMachinesChange(machineList, () => void loadHarnesses?.().then(setHarnesses, () => undefined));
+
   // The agents read again while the form is open: where each can run may have changed.
   useEffect(() => {
     if (savedAgents && agents) setAgents(savedAgents);
@@ -331,6 +338,12 @@ export const NewSessionDialog: React.FC<NewSessionDialogProps> = ({
           )}
           {agentsError && <Notice kind="error">{agentsError}</Notice>}
         </div>
+        {onAddMachine && !byMachine && !machinesReading && (
+          <div className="nd-field">
+            <FieldLabel name="Machine" />
+            <NoMachines onAdd={onAddMachine} />
+          </div>
+        )}
         {(byMachine || machinesReading) && (
           <div className="nd-field">
             <FieldLabel name="Machine" />

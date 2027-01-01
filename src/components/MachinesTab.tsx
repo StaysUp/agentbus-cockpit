@@ -45,6 +45,9 @@ export interface MachinesProps extends RunnersState {
   queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined };
   // Undefined: a source that cannot decide, and no buttons show.
   actions?: RunnerActions;
+  // Opens Add machine, for a new machine or for one in the list. Undefined: a source
+  // that makes no codes.
+  onAdd?: (r?: RunnerInfo) => void;
   // PUT /api/v0/runners/{id}/turns-at-once. Undefined: the number is shown,
   // not edited.
   setTurnsAtOnce?: (id: string, n: number | null) => Promise<unknown>;
@@ -80,7 +83,7 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
       {runners === null && <p className="empty runners-none">This service keeps no machines.</p>}
       {error && <Notice kind="error">{error}</Notice>}
       {runners && (
-        <MachinesTable runners={runners} selected={shown?.id} onSelect={pick} setTurnsAtOnce={setTurnsAtOnce} onSet={reload} onRemove={actions?.remove} onRemoved={after} />
+        <MachinesTable runners={runners} selected={shown?.id} onSelect={pick} onAdd={m.onAdd} setTurnsAtOnce={setTurnsAtOnce} onSet={reload} onRemove={actions?.remove} onRemoved={after} />
       )}
     </>
   );
@@ -94,6 +97,7 @@ export function useMachines(m: MachinesProps | undefined): { list: React.ReactNo
       names={m.names}
       keys={m.keys}
       loginsUnconfirmed={error !== null}
+      onAdd={m.onAdd}
       onClose={close}
     />
   ) : null;
@@ -107,14 +111,25 @@ const MachinesTable: React.FC<{
   runners: RunnerInfo[];
   selected?: string;
   onSelect: (id: string) => void;
+  onAdd?: () => void;
   setTurnsAtOnce?: (id: string, n: number | null) => Promise<unknown>;
   onSet?: () => void;
   onRemove?: (id: string) => Promise<unknown>;
   onRemoved: () => void;
-}> = ({ runners, selected, onSelect, setTurnsAtOnce, onSet, onRemove, onRemoved }) => {
+}> = ({ runners, selected, onSelect, onAdd, setTurnsAtOnce, onSet, onRemove, onRemoved }) => {
   // Remove asks first: its sessions take no more turns after it.
   const [removing, setRemoving] = useState<RunnerInfo | null>(null);
-  if (runners.length === 0) return <p className="empty runners-none">No machines yet. Run <code>agentbus join</code> on one.</p>;
+  if (runners.length === 0)
+    return (
+      <p className="empty runners-none">
+        No machines yet.{' '}
+        {onAdd && (
+          <Button kind="link" className="nd-link" onClick={() => onAdd()}>
+            Add machine
+          </Button>
+        )}
+      </p>
+    );
   return (
     <>
       <Rows label="Machines" className="rn-machines" columns={['Logged in', 'Turns at once', 'Busy', 'Waiting']}>
@@ -408,8 +423,9 @@ const RunnerDetail: React.FC<{
   names?: AgentNames;
   keys?: ApiKey[];
   loginsUnconfirmed: boolean;
+  onAdd?: (r: RunnerInfo) => void;
   onClose: () => void;
-}> = ({ r, agents, names, keys, loginsUnconfirmed, onClose }) => {
+}> = ({ r, agents, names, keys, loginsUnconfirmed, onAdd, onClose }) => {
   return (
     <InfoPanel title={r.name} status={<MachineStatus r={r} />} sub="machine" onClose={onClose}>
     <div className="rn-detail" data-runner={r.id}>
@@ -422,6 +438,15 @@ const RunnerDetail: React.FC<{
         )}
         {r.reported_at && <>reported {formatAgo(r.reported_at) || 'now'}</>}
       </div>
+      {onAdd && !r.online && (
+        <p className="pg-note rn-again">
+          If it has to join again,{' '}
+          <Button kind="link" className="nd-link" onClick={() => onAdd(r)}>
+            make a code for it
+          </Button>
+          .
+        </p>
+      )}
       {r.older_protocol ? (
         <Notice kind="error">This machine runs an older AgentBus. It takes no work until it is updated there.</Notice>
       ) : null}

@@ -67,7 +67,15 @@ export function usePackages(
       },
     );
   };
-  return { list, error, reading, pick };
+  // Reads the list again, and changes nothing that was picked: what each package needs
+  // may be met now.
+  const refresh = () => {
+    load?.().then(
+      (l) => setList(l),
+      () => undefined, // The list it has stands.
+    );
+  };
+  return { list, error, reading, pick, refresh };
 }
 
 // MadeFrom is an agent's origin, read-only: "Made from founder v1". Nothing

@@ -1125,6 +1125,16 @@ export class LiveDataSource implements DataSource {
     if (!res.ok) throw new Error(await apiError(res));
   }
 
+  get address(): string {
+    return this.baseUrl;
+  }
+
+  // POST /api/v0/runners/codes. The code lets a machine in: it is in the answer's body
+  // only, and nothing here keeps it.
+  async makeJoinCode(machine?: string): Promise<string> {
+    return (await this.send<{ code: string }>('POST', '/api/v0/runners/codes', machine ? { machine } : {})).code;
+  }
+
   // POST /api/v0/runners/{id}/remove: an offline runner leaves the list, and
   // its token works no more.
   async removeRunner(id: string): Promise<void> {
