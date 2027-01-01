@@ -462,6 +462,8 @@ const RunnerDetail: React.FC<{
             ['AgentBus', versionOf(r)],
             ['OS', osOf(r) || <span className="dim">not reported yet</span>],
             ['CPUs', r.inventory?.cpus],
+            ['Default turns at once', r.inventory?.turns?.total?.toString()],
+            ['Folder jobs at once', r.inventory?.folder_jobs?.total?.toString()],
             ['Labels', labelsOf(r)],
             ['Enrolled', r.enrolled && new Date(r.enrolled).toLocaleString()],
             ['Joined with', r.key_id && <KeyLinks text={keyNamed(r.key_id, keys ?? [], names ?? NO_NAMES)} />],
