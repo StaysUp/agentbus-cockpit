@@ -1648,8 +1648,10 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
         set({ cancelling: undefined, cancelError: TOO_LATE });
         return;
       }
-      if (p.fromRecord) setRecordUi((m) => ({ ...m, [turn]: { gone: true } }));
-      else setPending((list) => list.filter((x) => x.key !== p.key));
+      // The queue may still list the turn after its stop succeeds. Hide it
+      // there too, or removing our pending copy brings the record's row back.
+      setRecordUi((m) => ({ ...m, [turn]: { gone: true } }));
+      if (!p.fromRecord) setPending((list) => list.filter((x) => x.key !== p.key));
       if (how === 'edit') {
         const text = editText(p);
         if (left.current) return onTextBack?.(session.id, text);
