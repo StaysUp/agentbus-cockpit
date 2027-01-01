@@ -210,14 +210,13 @@ export class LiveDataSource implements DataSource {
     return res;
   }
 
-  // GET /api/v0/sessions: the sessions and the store and seq they were taken at.
   // GET /api/v0/sessions: every session, newest activity first, a page at a
   // time, as GET /turns does. Later pages pass the first page's store and seq
   // (after) to pin the snapshot and before = the previous page's next_before,
   // so a session that gains activity meanwhile keeps its place and none is
   // skipped. A page from another store means the store changed mid-read: read
   // the list again once.
-  private async snapshot(): Promise<Snapshot> {
+  private async snapshot(pageSize?: number): Promise<Snapshot> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const sessions: SessionSummary[] = [];
       let first: { store: string; seq: number } | null = null;
@@ -228,6 +227,7 @@ export class LiveDataSource implements DataSource {
         // Fetch archived sessions too; the screen hides them by default and a
         // "Show archived" toggle reveals them, filtering by the archived flag.
         params.set('archived', 'true');
+        if (pageSize) params.set('limit', String(pageSize));
         if (first !== null) {
           params.set('store', first.store);
           params.set('after', String(first.seq));
@@ -274,10 +274,11 @@ export class LiveDataSource implements DataSource {
   // read queued after it, and every later call joins that same queued read.
   // So triggers never pile up faster than reads finish: a busy stream costs
   // at most one read running and one waiting. The queued read starts once
-  // the running one ends, whether it worked or failed.
-  private readList(): Promise<Snapshot> {
+  // the running one ends, whether it worked or failed. A queued read
+  // shared with live updates keeps the usual page size.
+  private readList(pageSize?: number): Promise<Snapshot> {
     if (!this.listRunning) {
-      const run = this.snapshot();
+      const run = this.snapshot(pageSize);
       this.listRunning = run;
       const clear = () => {
         if (this.listRunning === run) this.listRunning = null;
@@ -1189,8 +1190,9 @@ export class LiveDataSource implements DataSource {
         while (!signal.aborted) {
           try {
             if (!cursor) {
-              // One snapshot gives both the list the screen shows and the cursor.
-              const snap = await this.readList();
+              // The stream waits for the whole list and its cursor. Take larger
+              // pages here to save round trips, leaving live refreshes alone.
+              const snap = await this.readList(1000);
               if (signal.aborted) return;
               cursor = { store: snap.store, after: snap.seq };
               onSnapshot?.(snap.sessions, { store: snap.store, seq: snap.seq });
