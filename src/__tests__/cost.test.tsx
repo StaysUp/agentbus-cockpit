@@ -137,12 +137,16 @@ describe('replay drop reports filed under another session', () => {
     expect((await costOf(src, 'a')).cost_usd).toBeCloseTo(0.2);
     expect((await costOf(src, 'b')).cost_complete).toBe(true);
     expect((await openSession(src, 'a'))!.cost_complete).toBe(false);
+    expect((await src.getTurns('a')).turns[0]).toMatchObject({ costUsd: 0.2, costComplete: false });
+    expect((await src.getTurns('b')).turns[0].costComplete).toBe(true);
   });
 
   it('a report under default that says all_sessions makes every session incomplete', async () => {
     const src = new ReplayDataSource(file({ sessions: [], all_sessions: true }));
     expect((await costOf(src, 'a')).cost_complete).toBe(false);
     expect((await costOf(src, 'b')).cost_complete).toBe(false);
+    expect((await src.getTurns('a')).turns[0].costComplete).toBe(false);
+    expect((await src.getTurns('b')).turns[0].costComplete).toBe(false);
   });
 });
 

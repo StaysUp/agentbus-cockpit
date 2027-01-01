@@ -1,5 +1,5 @@
 import { CockpitEvent, DataSource, SessionSummary, Turn, TurnDetail, TurnList } from '../types';
-import { buildTurns, summarizeSession } from './turns';
+import { buildTurns, hasDroppedEvents, summarizeSession } from './turns';
 
 // Reads a recorded .jsonl file. A file has no turn list, so the turns are
 // grouped from its events (./turns), and served through the same two calls
@@ -30,8 +30,9 @@ export class ReplayDataSource implements DataSource {
     const dropReports = events.filter((e) => e.kind === 'events.dropped');
 
     for (const [id, sessEvents] of bySession) {
-      const turns = buildTurns(id, sessEvents);
-      this.sessions.push(summarizeSession(id, sessEvents, turns, dropReports));
+      const dropped = hasDroppedEvents(id, dropReports);
+      const turns = buildTurns(id, sessEvents, dropped);
+      this.sessions.push(summarizeSession(id, sessEvents, turns, dropped));
       this.turns.set(id, turns);
     }
 
