@@ -2493,7 +2493,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       <SessionsColumn
         sessions={personSessions}
         nodeOf={tree.node}
-        onMap={() => goPage('map')}
+        // Only with something on it: the map leaves out what is archived, as the list does.
+        onMap={tree.roots.some((n) => showArchived || !n.row.archived) ? () => goPage('map') : undefined}
         listAgent={listAgent}
         onListAgent={savedAgents && savedAgents.length > 0 ? setListAgent : undefined}
         live={dataSource.subscribe ? liveTurns : undefined}

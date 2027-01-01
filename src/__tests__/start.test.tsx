@@ -624,6 +624,30 @@ describe('New session', () => {
     r.unmount();
   });
 
+  it('the Map icon comes with the first session to map, and no filter of the list takes it away', async () => {
+    const svc = fakeService({ sessions: [], agents: AGENTS });
+    const r = await mount(svc);
+    const map = () => r.container.querySelector('#sessions .list-map');
+    expect(map()).toBeNull();
+    svc.state.sessions = [row('s1', { agent_id: 'claude' })];
+    await svc.push(ev({ session: 's1', kind: 'session.registered', agent: 'claude' }));
+    await settle();
+    expect(map()).not.toBeNull();
+    await chooseOpt(r.container.querySelector('#sessions')!, 'list_agent', 'codex');
+    expect(r.container.querySelector('#sessions .sess')).toBeNull();
+    expect(map()).not.toBeNull();
+    r.unmount();
+  });
+
+  it('with archived sessions alone, the Map icon comes when they are shown, as the map leaves them out too', async () => {
+    const r = await mount(fakeService({ sessions: [row('old', { archived: true })], agents: AGENTS }));
+    const map = () => r.container.querySelector('#sessions .list-map');
+    expect(map()).toBeNull();
+    await click(r.container.querySelector('#sessions .show-archived'));
+    expect(map()).not.toBeNull();
+    r.unmount();
+  });
+
   it.each([
     { state: 'no sessions', sessions: [] },
     { state: 'only archived sessions', sessions: [row('archived', { archived: true })] },
