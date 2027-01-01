@@ -100,6 +100,8 @@ export interface Sent {
   message?: string;
   steer?: string;
   pending: boolean;
+  // A turn has it already: one sent again under its key.
+  given?: boolean;
 }
 
 export function sentOf(answer: unknown): Sent {
@@ -109,6 +111,7 @@ export function sentOf(answer: unknown): Sent {
     // One sent again under its key may be delivered already: it waits, as one
     // offered does, until its turn shows it.
     pending: [STEER_API.pending, STEER_API.delivered].some((s) => s === str(answer, STEER_API.state)),
+    given: str(answer, STEER_API.state) === STEER_API.delivered || undefined,
   };
 }
 

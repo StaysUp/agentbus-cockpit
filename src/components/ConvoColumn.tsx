@@ -542,6 +542,8 @@ export interface Pending {
   // becomes submitted, then its turn. One a turn took is no pending message:
   // the turn that shows it owns it (notes).
   state: 'sending' | 'submitted' | 'accepted' | 'failed' | 'pending';
+  // pending, and the running turn has been given it: nothing takes it back.
+  given?: boolean;
   // The message's id (POST /api/v0/turns answers it), and its steer answer.
   message?: string;
   steer?: string;
@@ -600,6 +602,7 @@ const OLDER_PX = 1200;
 
 // A queued message whose Cancel came after its turn started.
 export const TOO_LATE = 'It had already started, so it was not cancelled.';
+const TOO_LATE_GIVEN = 'The running turn is taking it, so it was not cancelled.';
 
 // One queued turn as the record lists it. prompt is read from the turn when
 // the list has none (it carries facts only).
@@ -1602,7 +1605,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     try {
       const started = await onSend!(line ?? p.prompt, p.agent, p.key);
       const sent = started ? started.sent : undefined;
-      if (started && sent?.pending) set({ state: 'pending', turn: started.turn, message: sent.message, steer: sent.steer });
+      if (started && sent?.pending) set({ state: 'pending', given: sent.given, turn: started.turn, message: sent.message, steer: sent.steer });
       else if (started && started.state === 'submitted') set({ state: 'submitted', ahead: started.ahead, turn: started.turn, queuedAt: steadyNow(), message: sent?.message, steer: sent?.steer });
       else set({ state: 'accepted', turn: started ? started.turn : undefined, message: sent?.message });
     } catch (err) {
@@ -1624,8 +1627,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     inputRef.current?.focus();
   };
 
-  // Cancel or Edit a message still queued: its turn is stopped before it
-  // starts. Cancel drops it; Edit then puts its text back in the box, to
+  // Cancel or Edit a message still queued, or offered to the running turn and
+  // not given to it yet: its turn is stopped before it starts. Cancel drops it; Edit then puts its text back in the box, to
   // send again as a new turn. A turn that started first is
   // not stopped: its message stays, and says so.
   // The column has left the screen: what comes back goes to the session's box.
@@ -1646,7 +1649,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
     try {
       const r = await onCancelQueued(p.turn);
       if (r === 'not-running') {
-        set({ cancelling: undefined, cancelError: TOO_LATE });
+        set({ cancelling: undefined, cancelError: p.state === 'pending' ? TOO_LATE_GIVEN : TOO_LATE });
         return;
       }
       if (p.fromRecord) setRecordUi((m) => ({ ...m, [turn]: { gone: true } }));
@@ -1700,6 +1703,8 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               if (!wanted() || !m || m.state === 'pending') return;
               if (m.state === 'delivered') {
                 told.current.set(message, tries + 1);
+                if (tries === 0)
+                  setPendingRef.current((list) => list.map((x) => (x.message === message ? { ...x, given: true, cancelError: undefined } : x)));
                 const earlier = await onDelivered?.(sessionId, m.deliveredTo);
                 if (earlier) setPendingRef.current((list) => list.filter((x) => x.message !== message));
                 return;
@@ -1708,7 +1713,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 list.map((x) =>
                   x.message !== message || x.state !== 'pending'
                     ? x
-                    : { ...x, state: 'submitted', turn: m.turn ?? x.turn, queuedAt: steadyNow() }
+                    : { ...x, state: 'submitted', turn: m.turn ?? x.turn, queuedAt: steadyNow(), cancelError: undefined }
                 )
               );
             }),
@@ -1804,7 +1809,9 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
             {p.state === 'sending'
               ? STATE.sending
               : p.state === 'pending'
-                ? 'sent to the running turn'
+                ? p.given
+                  ? 'given to the running turn'
+                  : `${STATE.waiting} · the running turn gets it at its next step`
               : waitWord(p, now)
                 ? <Said text={waitWord(p, now)!} />
               : p.state === 'submitted' && notSteeredLine(p.steer, ownHarness)
@@ -1817,7 +1824,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                     : `${STATE.submitted} · waiting for a runner`
                 : `${STATE.waiting} for ${p.agent === SHELL_HARNESS ? 'the command' : 'the agent'}`}
           </span>
-          {p.state === 'submitted' && p.turn && onCancelQueued && !p.byOthers && (
+          {(p.state === 'submitted' || (p.state === 'pending' && !p.given)) && p.turn && onCancelQueued && !p.byOthers && (
             <>
               <Button kind="link" className="pend-edit" disabled={!!p.cancelling || !!p.promptLoading} onClick={() => withdraw(p, 'edit')}>
                 {p.cancelling === 'edit' ? 'Editing…' : 'Edit'}
