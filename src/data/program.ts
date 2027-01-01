@@ -97,13 +97,13 @@ export function programOf(line: string): Program {
   // and neither does one at the end of a comment, which the shell skips whole.
   const lines = line.split('\n');
   const start = lines.findIndex((l) => !RUNS_NOTHING.test(l));
-  let rest = '';
-  if (start >= 0) {
-    rest = lines[start];
-    for (let i = start + 1; i < lines.length && CONTINUES.test(rest); i++) {
-      rest = rest.replace(CONTINUES, '$1$2') + lines[i];
-    }
+  const parts: string[] = [];
+  for (let i = start; i >= 0 && i < lines.length; i++) {
+    const goesOn = i + 1 < lines.length && CONTINUES.test(lines[i]);
+    parts.push(goesOn ? lines[i].replace(CONTINUES, '$1$2') : lines[i]);
+    if (!goesOn) break;
   }
+  let rest = parts.join('');
   for (let m = LEADING_CD.exec(rest); m; m = LEADING_CD.exec(rest)) rest = rest.slice(m[0].length);
   const first = rest.match(WORD) ?? [];
   const at = first.findIndex((w) => !ASSIGNMENT.test(w));

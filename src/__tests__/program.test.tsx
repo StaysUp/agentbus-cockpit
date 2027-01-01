@@ -68,6 +68,8 @@ describe('the program a line runs', () => {
     expect(programOf('cd /x \\\n  && npm test').name).toBe('npm');
     // A backslash that is itself escaped continues nothing.
     expect(programOf('echo a \\\\\nls').name).toBe('echo');
+    expect(programOf('cd /tmp && \\\\\nls').name).not.toBe('ls');
+    expect(programOf('cd /tmp && \\\\\nls')).toEqual(programOf('cd /tmp && \\\\'));
   });
   it('does not let a backslash at the end of a comment swallow the next line', () => {
     expect(programOf('# setup \\\nnpm test').name).toBe('npm');
