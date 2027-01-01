@@ -11,7 +11,7 @@ export interface Program {
 const VERBS = new Map<string, string>([['coderabbit', 'reviewing']]);
 
 // Words of a line, a quoted part kept inside its word.
-const WORD = /(?:[^\s"']|"[^"]*"|'[^']*')+/g;
+const WORD = /(?:[^\s"']|"(?:\\.|[^"\\])*"|'[^']*')+/g;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
 // The program a command line runs: the first word of the first command that is
@@ -24,6 +24,20 @@ const RUNS_NOTHING = /^\s*(?:#|$)/;
 
 const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-P', '-a', '--unset', '--chdir', '--argv0']);
 const SHORT_VALUE_FLAGS = new Set(['u', 'C', 'P', 'a']);
+
+// A word up to the first ; & or | in it that is not quoted or escaped: a shell
+// ends the command there, with or without a space before it.
+const TO_OPERATOR = /^((?:\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\\"';&|])*)[;&|]/;
+
+// The words up to that operator. An assignment is passed over whole: its value
+// may hold a command of its own, DIR=$(a;b).
+function untilOperator(words: string[]): string[] {
+  for (const [i, w] of words.entries()) {
+    const cut = ASSIGNMENT.test(w) ? undefined : TO_OPERATOR.exec(w)?.[1];
+    if (cut !== undefined) return cut === '' ? words.slice(0, i) : [...words.slice(0, i), cut];
+  }
+  return words;
+}
 
 function unquote(w: string): string {
   return (w.startsWith("'") && w.endsWith("'")) || (w.startsWith('"') && w.endsWith('"'))
@@ -95,7 +109,8 @@ export function programOf(line: string): Program {
   const first = rest.match(WORD) ?? [];
   const at = first.findIndex((w) => !ASSIGNMENT.test(w));
   const base = (w: string) => w.replace(/^["']|["']$/g, '').split('/').filter(Boolean).pop() ?? '';
-  const word = at >= 0 && base(first[at]) === 'env' ? envProgram(first, at) : at >= 0 ? first[at] : undefined;
+  const words = at >= 0 ? untilOperator(first.slice(at)) : [];
+  const word = base(words[0] ?? '') === 'env' ? envProgram(words, 0) : words[0];
   const file = base(word ?? '');
   if (file === '') return { name: 'command', verb: 'running' };
   return { name: file, verb: VERBS.get(file.toLowerCase()) ?? 'running' };

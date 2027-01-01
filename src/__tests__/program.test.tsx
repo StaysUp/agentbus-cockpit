@@ -75,6 +75,28 @@ describe('the program a line runs', () => {
     expect(programOf('npm test\n# then the gate\nmake gate').name).toBe('npm');
     expect(programOf('"#tool" --x').name).toBe('#tool');
   });
+  it('ends the program at a shell operator typed against it', () => {
+    expect(programOf('pwd; ls -la').name).toBe('pwd');
+    expect(programOf('make&&make test').name).toBe('make');
+    expect(programOf('ls|wc -l').name).toBe('ls');
+    expect(programOf('CI=1 /usr/bin/make; tail log').name).toBe('make');
+    expect(programOf('coderabbit; ls')).toEqual({ name: 'coderabbit', verb: 'reviewing' });
+    expect(programOf('env A=1 date; ls').name).toBe('date');
+    // env with no program of its own never takes the next command's.
+    expect(programOf('env; ls').name).toBe('command');
+    expect(programOf('env | sort').name).toBe('command');
+    // Quoted or escaped, it is part of the name; in a value, it ends nothing.
+    expect(programOf('"/my dir/run;me" x').name).toBe('run;me');
+    expect(programOf('run\\;me x').name).toBe('run\\;me');
+    expect(programOf('"run\\";me" x').name).toBe('run\\";me');
+    expect(programOf('DIR=$(a;b) make gate').name).toBe('make');
+    expect(programOf('env DIR=$(a;b) make gate').name).toBe('make');
+    // What env -S splits is not read by the shell: an operator in it is plain text.
+    expect(programOf("env -S 'run;me arg'").name).toBe('run;me');
+    expect(programOf("env -S'run;me arg'").name).toBe('run;me');
+    expect(programOf("env --split-string='run;me arg'").name).toBe('run;me');
+    expect(programOf("env -S 'npm test'; ls").name).toBe('npm');
+  });
   it('is the program’s own word, "running" unless a better verb is clearly known', () => {
     expect(programOf('./scripts/check.sh --fast')).toEqual({ name: 'check.sh', verb: 'running' });
     expect(programOf('ls -la')).toEqual({ name: 'ls', verb: 'running' });
