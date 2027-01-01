@@ -193,6 +193,26 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('image markdown is not a link or a file reference, and shows as written', async () => {
+    const src =
+      '![alt](https://example.com/a.png) ![shot](shot.png) ![](https://example.com/b.png) ![x](https://example.com/c.png "t")';
+    const r = await md(src);
+    expect(r.container.querySelector('a, .md-file')).toBeNull();
+    expect(r.container.textContent).toBe(src);
+    r.unmount();
+  });
+
+  it('a real link next to image markdown still opens, and image markdown in code stays code', async () => {
+    const r = await md('See ![a](https://e.com/x.png) and [b](https://e.com) plus `![c](https://e.com/y.png)`.');
+    const links = Array.from(r.container.querySelectorAll('a'));
+    expect(links).toHaveLength(1);
+    expect(links[0].getAttribute('href')).toBe('https://e.com/');
+    expect(links[0].textContent).toBe('b');
+    expect(r.container.querySelector('code')!.textContent).toBe('![c](https://e.com/y.png)');
+    expect(r.container.textContent).toContain('![a](https://e.com/x.png)');
+    r.unmount();
+  });
+
   it('a link to a local file is a file reference, never a browser link: its words, the path from the session folder with its line, the full path on hover', async () => {
     const full = '/home/me/proj/cmd/agentbus/main.go:69';
     const r = await render(
