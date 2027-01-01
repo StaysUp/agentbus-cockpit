@@ -128,6 +128,7 @@ describe('The provider agent form', () => {
       access: [
         { kind: 'openrouter', label: 'OpenRouter key', models: ['deepseek/deepseek-v4.1-flash'], any_model: true, key_env: 'OPENROUTER_API_KEY' },
         { kind: 'xai', label: 'xAI key', models: ['grok-4.7', 'grok-4.6'], any_model: true, key_name: 'xai' },
+        { kind: 'ollama', label: 'Local Ollama', models: [], any_model: true },
       ],
     } as Harness,
   ];
@@ -147,5 +148,67 @@ describe('The provider agent form', () => {
     });
     await flush();
     expect(createAgent).toHaveBeenCalledWith({ from: { package: 'opencode' }, access: 'xai', model: 'grok-4.7' });
+  });
+
+  it('loads installed Ollama models without a key card or a harness-default placeholder', async () => {
+    const createAgent = vi.fn(async () => ({}) as never);
+    const loadModels = vi.fn(async (harness: string, access: string): Promise<import('../types').ModelList> => ({
+      harness,
+      access,
+      models: [{ id: 'qwen3.5:14b' }],
+      source: 'provider',
+      fetched_at: '2026-12-31T18:00:00Z',
+    }));
+    const { container } = await render(
+      <AgentsDialog
+        loadHarnesses={async () => harnesses}
+        {...packagesFor(harnesses)}
+        loadModels={loadModels}
+        createAgent={createAgent}
+        updateAgent={vi.fn()}
+        onClose={() => undefined}
+        secrets={[]}
+      />,
+    );
+    await flushTurns(4);
+    await click(container.querySelector('[data-access="ollama"]'));
+    await flush();
+
+    const model = container.querySelector('input[name="model"]') as HTMLInputElement;
+    expect(loadModels).toHaveBeenCalledWith('opencode', 'ollama', false);
+    expect(model.placeholder).toBe('a model id');
+    expect(container.textContent).toContain('Local Ollama');
+    expect(container.textContent).not.toContain('Ollama API key');
+    await click(model);
+    expect(document.body.querySelector('[role="option"][data-value="qwen3.5:14b"]')).not.toBeNull();
+  });
+
+  it('explains when no installed Ollama model supports tool calling', async () => {
+    const loadModels = vi.fn(async (harness: string, access: string): Promise<import('../types').ModelList> => ({
+      harness,
+      access,
+      models: [],
+      source: 'provider',
+    }));
+    const { container } = await render(
+      <AgentsDialog
+        loadHarnesses={async () => harnesses}
+        {...packagesFor(harnesses)}
+        loadModels={loadModels}
+        createAgent={vi.fn(async () => ({}) as never)}
+        updateAgent={vi.fn()}
+        onClose={() => undefined}
+        secrets={[]}
+      />,
+    );
+    await flushTurns(4);
+    await click(container.querySelector('[data-access="ollama"]'));
+    await flush();
+    await click(container.querySelector('input[name="model"]'));
+
+    const menus = document.body.querySelectorAll('[role="listbox"]');
+    expect(menus[menus.length - 1]?.textContent).toContain(
+      'No installed Ollama models support tool calling. Type a model id above.',
+    );
   });
 });

@@ -547,8 +547,18 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
   // access needs one.
   const none = !!listed && listed.models.length === 0 && listed.source !== "fixed";
   const needsModel = !!access && !ownVendor(access.kind);
-  const listFault = modelsError ?? (none ? (openRouter ? listed.error || OPENROUTER_EMPTY : undefined) : listed?.error);
-  const noList = modelsBusy ? <Loading /> : none && !openRouter ? <span className="menu-none">No list of {hName}'s models yet.{needsModel && " Type a model id."}</span> : undefined;
+  const listFault = modelsError ?? (none
+    ? openRouter || access?.kind === "ollama"
+      ? listed.error || (openRouter ? OPENROUTER_EMPTY : undefined)
+      : undefined
+    : listed?.error);
+  const noList = modelsBusy ? <Loading /> : none && !openRouter && (access?.kind !== "ollama" || !listed.error) ? (
+    <span className="menu-none">
+      {access?.kind === "ollama"
+        ? "No installed Ollama models support tool calling. Type a model id above."
+        : `No list of ${hName}'s models yet.${needsModel ? " Type a model id." : ""}`}
+    </span>
+  ) : undefined;
 
   // On edit the harness is a choice; where the agent came from is not.
   const madeFrom = edit ? madeFromOf(edit) : null;
@@ -885,3 +895,4 @@ const MissingKey: React.FC<{
     </div>
   );
 };
+
