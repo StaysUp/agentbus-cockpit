@@ -211,4 +211,36 @@ describe('The provider agent form', () => {
       'No installed Ollama models support tool calling. Type a model id above.',
     );
   });
+
+  it('shows an Ollama catalog error instead of the empty-list guidance', async () => {
+    const catalogError = 'Ollama catalog could not be reached';
+    const loadModels = vi.fn(async (harness: string, access: string): Promise<import('../types').ModelList> => ({
+      harness,
+      access,
+      models: [],
+      source: 'provider',
+      error: catalogError,
+    }));
+    const { container } = await render(
+      <AgentsDialog
+        loadHarnesses={async () => harnesses}
+        {...packagesFor(harnesses)}
+        loadModels={loadModels}
+        createAgent={vi.fn(async () => ({}) as never)}
+        updateAgent={vi.fn()}
+        onClose={() => undefined}
+        secrets={[]}
+      />,
+    );
+    await flushTurns(4);
+    await click(container.querySelector('[data-access="ollama"]'));
+    await flush();
+
+    const warning = container.querySelector('.ad-models');
+    expect(warning?.textContent).toContain(catalogError);
+    expect(warning?.querySelector('.ad-models-refresh')?.textContent).toBe('Refresh');
+    expect(container.textContent).not.toContain(
+      'No installed Ollama models support tool calling. Type a model id above.',
+    );
+  });
 });
