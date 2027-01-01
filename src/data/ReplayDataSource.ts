@@ -20,6 +20,8 @@ export class ReplayDataSource implements DataSource {
 
     const bySession = new Map<string, CockpitEvent[]>();
     for (const e of events) {
+      // A report without a session still counts toward costs below.
+      if (e.kind === 'events.dropped' && !e.session) continue;
       const id = e.session || 'unknown';
       if (!bySession.has(id)) bySession.set(id, []);
       bySession.get(id)!.push(e);
