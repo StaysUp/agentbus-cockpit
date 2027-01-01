@@ -21,6 +21,8 @@ const LEADING_CD = /^\s*cd(?:\s+(?:"[^"]*"|'[^']*'|[^\s;&]+))?\s*(?:&&|;)\s*/;
 
 // A line that runs nothing: blank, or only a comment.
 const RUNS_NOTHING = /^\s*(?:#|$)/;
+// A trailing backslash that is not itself escaped, with an optional carriage return.
+const CONTINUES = /(^|[^\\])((?:\\\\)*)\\\r?$/;
 
 const ENV_VALUE_FLAGS = new Set(['-u', '-C', '-P', '-a', '--unset', '--chdir', '--argv0']);
 const SHORT_VALUE_FLAGS = new Set(['u', 'C', 'P', 'a']);
@@ -90,7 +92,18 @@ function envProgram(words: string[], start: number): string | undefined {
 }
 
 export function programOf(line: string): Program {
-  let rest = line.split('\n').find((l) => !RUNS_NOTHING.test(l)) ?? '';
+  // A line that ends in a backslash goes on in the next one: the shell reads
+  // them as one. A backslash that is itself escaped (\\) continues nothing,
+  // and neither does one at the end of a comment, which the shell skips whole.
+  const lines = line.split('\n');
+  const start = lines.findIndex((l) => !RUNS_NOTHING.test(l));
+  const parts: string[] = [];
+  for (let i = start; i >= 0 && i < lines.length; i++) {
+    const goesOn = i + 1 < lines.length && CONTINUES.test(lines[i]);
+    parts.push(goesOn ? lines[i].replace(CONTINUES, '$1$2') : lines[i]);
+    if (!goesOn) break;
+  }
+  let rest = parts.join('');
   for (let m = LEADING_CD.exec(rest); m; m = LEADING_CD.exec(rest)) rest = rest.slice(m[0].length);
   const first = rest.match(WORD) ?? [];
   const at = first.findIndex((w) => !ASSIGNMENT.test(w));

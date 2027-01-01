@@ -61,6 +61,21 @@ describe('the program a line runs', () => {
     expect(programOf('make gate && cd /x').name).toBe('make');
     expect(programOf('cd /x').name).toBe('cd');
   });
+  it('joins lines that end in a backslash, so the program is not the backslash', () => {
+    expect(programOf('cd /tmp && \\\n  ls').name).toBe('ls');
+    expect(programOf('cd /tmp && \\\r\n  ls').name).toBe('ls');
+    expect(programOf('FOO=1 \\\n  make gate').name).toBe('make');
+    expect(programOf('cd /x \\\n  && npm test').name).toBe('npm');
+    // A backslash that is itself escaped continues nothing.
+    expect(programOf('echo a \\\\\nls').name).toBe('echo');
+    expect(programOf('cd /tmp && \\\\\nls').name).not.toBe('ls');
+    expect(programOf('cd /tmp && \\\\\nls')).toEqual(programOf('cd /tmp && \\\\'));
+  });
+  it('does not let a backslash at the end of a comment swallow the next line', () => {
+    expect(programOf('# setup \\\nnpm test').name).toBe('npm');
+    expect(programOf('# setup \\\r\nnpm test').name).toBe('npm');
+    expect(programOf('# a \\\n# b \\\nmake gate').name).toBe('make');
+  });
   it('skips blank lines and comments before the command', () => {
     expect(programOf('# run the tests\nnpm test')).toEqual({ name: 'npm', verb: 'running' });
     expect(programOf('\n  \n\tnpm test').name).toBe('npm');
