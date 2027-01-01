@@ -252,6 +252,46 @@ describe('the conversation', () => {
   });
 });
 
+describe('cursors', () => {
+  const baseCss = readFileSync(new URL('../styles/base.css', import.meta.url), 'utf8');
+
+  it('the arrow is the default, so a label or text never shows a text cursor', () => {
+    expect(baseCss).toMatch(/\nbody \{ cursor: default; \}/);
+  });
+
+  // The selector list of the rule whose declaration is `cursor: <value>` (the one in base.css, `!important` or not).
+  const selectorsOf = (value: string): string[] => {
+    const all = [...baseCss.matchAll(new RegExp(`\\n([^{\\n/]+) \\{ cursor: ${value}( !important)?; \\}`, 'g'))];
+    const m = all.at(-1);
+    if (!m) throw new Error(`no cursor: ${value} rule`);
+    return m[1].split(/,\s*(?![^()]*\))/);
+  };
+
+  it('the text cursor is only for a place where you can type', () => {
+    const text = selectorsOf('text');
+    for (const sel of ['input:not([type])', 'input[type=text]', 'input[type=email]', 'textarea', '[contenteditable=true]']) {
+      expect(text).toContain(sel);
+    }
+    expect(text).not.toContain('label');
+  });
+
+  it('what is pressed shows the hand, a role=button too', () => {
+    const hand = selectorsOf('pointer');
+    for (const sel of ['select', 'summary', '[role=button]', '[role=switch]', '[role=radio]', '[role=tab]', '[role=menuitem]', 'a[href]']) {
+      expect(hand).toContain(sel);
+    }
+  });
+
+  it('a disabled or read-only control shows the arrow, and the rule outranks the ones above it', () => {
+    const arrow = selectorsOf('default');
+    for (const sel of [':disabled', '[aria-disabled=true]', '[readonly]', 'label:has(:disabled)']) {
+      expect(arrow).toContain(sel);
+    }
+    expect(baseCss).toMatch(/\n:disabled, [^{]*\{ cursor: default !important; \}/);
+    expect(baseCss.indexOf(':disabled, [aria-disabled=true]')).toBeGreaterThan(baseCss.indexOf('a[href] { cursor: pointer; }'));
+  });
+});
+
 describe('theme contrast', () => {
   const baseCss = readFileSync(new URL('../styles/base.css', import.meta.url), 'utf8');
   const darkAt = baseCss.indexOf('@media (prefers-color-scheme: dark)');
