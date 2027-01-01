@@ -354,9 +354,12 @@ function linkDest(s: string, open: number): { url: string; end: number } | undef
   }
   while (s[j] === ' ') j++;
   if (s[j] === '"' || s[j] === "'") {
-    const k = s.indexOf(s[j], j + 1);
-    if (k < 0) return undefined;
-    j = k + 1;
+    const quote = s[j++];
+    while (j < s.length && s[j] !== quote) {
+      j += s[j] === '\\' ? 2 : 1;
+    }
+    if (j >= s.length) return undefined;
+    j++;
     while (s[j] === ' ') j++;
   }
   return s[j] === ')' ? { url, end: j + 1 } : undefined;

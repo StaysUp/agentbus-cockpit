@@ -172,6 +172,13 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a quoted link title may contain escaped quotes', async () => {
+    const r = await md(String.raw`[Guide](https://example.com/a "Click \"Run\"") and [Notes](https://example.com/b 'It\'s ready')`);
+    expect(r.container.textContent).toBe('Guide and Notes');
+    expect(Array.from(r.container.querySelectorAll('a'), (a) => a.href)).toEqual(['https://example.com/a', 'https://example.com/b']);
+    r.unmount();
+  });
+
   it('a web link opens in a new tab with noreferrer noopener', async () => {
     const r = await md('Read [the **docs**](https://example.com/a_(b) "t"), <http://x.org/y> or https://e.com/p?q=1.');
     const links = Array.from(r.container.querySelectorAll('a'));
