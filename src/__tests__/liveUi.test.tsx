@@ -106,7 +106,7 @@ describe('live status on screen', () => {
         c.querySelector('.d')!.textContent,
       ]);
     expect(cards()).toEqual([
-      ['Read', 'hello.py', 'ok · 0s'],
+      ['Read', 'hello.py', 'ok · 96ms'],
       ['Edit', 'hello.py', ''],
       ['Run', 'python3 hello.py && sleep 3 && ls', ''],
     ]);
@@ -131,8 +131,8 @@ describe('live status on screen', () => {
     };
     await pushUntil((e) => e.kind === 'model.requested');
     expect(text(r, '#convo .tb .m-live')).toBe('waiting on the model · call 3 · 2s');
-    expect(cards().map((c) => c[2])).toEqual(['ok · 0s', 'ok', 'ok']);
-    expect(text(r, '#d-body .tgroup-t')).toBe('2 tools from call 2 · 3s');
+    expect(cards().map((c) => c[2])).toEqual(['ok · 96ms', 'ok', 'ok']);
+    expect(text(r, '#d-body .tgroup-t')).toBe('2 tools from call 2 · 3.4s');
 
     // The last reply: it replaces the line.
     await pushUntil((e) => e.kind === 'turn.completed');
