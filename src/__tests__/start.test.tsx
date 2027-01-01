@@ -536,7 +536,7 @@ describe('New session', () => {
       await settle();
       await submitForm(r.container.querySelector('.new-dialog'));
       // The empty conversation says where it will work, as the session will.
-      expect(r.container.querySelector('#c-head .c-where')!.textContent).toBe('No folder');
+      expect(r.container.querySelector('#c-head .c-where')!.textContent).toBe('Scratch folder');
       await setValue(r.container.querySelector('#c-reply textarea'), 'what is a monad');
       await submitForm(r.container.querySelector('#c-reply form'));
       await settle();

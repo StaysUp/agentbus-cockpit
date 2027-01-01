@@ -51,7 +51,7 @@
   #p-head .p-close { display: none; }
   #c-head, #p-head { padding: 0 0.75rem; gap: 0.5rem; }
   .c-act-note { right: 0.75rem; max-width: calc(100% - 1.5rem); }
-  /* After an asker's name the title leaves "No folder" its room. */
+  /* After an asker's name the title leaves "Scratch folder" its room. */
   #c-head .c-crumb ~ .colhead-title { min-width: 2rem; }
   #p-head { height: auto; }
   #p-head .colhead-title { height: auto; align-items: center; }

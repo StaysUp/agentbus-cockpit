@@ -31,7 +31,7 @@ import { KeyLinks, Notice } from './Notice';
 import { hasError } from './TurnError';
 import { nameWords, stepTitle } from '../data/automations';
 import { RunLink } from './RunLink';
-import { NO_FOLDER, OLD_COPY, PRODUCT, SESSION, SESSIONS, STATE } from '../words';
+import { SCRATCH_FOLDER, OLD_COPY, PRODUCT, SESSION, SESSIONS, STATE } from '../words';
 import { formatDuration, formatWhen } from '../utils/format';
 import { commandsAfter } from '../data/shell';
 import { BackButton } from './BackButton';
@@ -249,10 +249,10 @@ export function refusalText(msg: string, agentId?: string, agentName?: string): 
 
 // Where a session runs, for the label in its header: a Direct session's
 // folder (its last part, the whole on hover), Copy for an old one, or that it
-// has no folder.
+// works in a scratch folder.
 // None when a Direct session names no folder.
 export function sessionWhere(place: SessionPlace, folder: string | undefined, machine?: string): { text: string; tip?: string } | null {
-  if (place === 'none') return { text: NO_FOLDER, tip: `Works in scratch files${machine ? ` on ${machine}` : ''}` };
+  if (place === 'none') return { text: SCRATCH_FOLDER, tip: `Works in a scratch folder${machine ? ` on ${machine}` : ''}` };
   if (place !== 'direct') return { text: OLD_COPY };
   if (!folder) return null;
   return { text: folder.replace(/\/+$/, '').split('/').pop() || folder, tip: `Works in ${folder} as it is` };

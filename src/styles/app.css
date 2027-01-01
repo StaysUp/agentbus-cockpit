@@ -1280,7 +1280,7 @@ input:not([type="checkbox"]):not([type="radio"]):focus-visible, textarea:focus-v
 /* The header never runs past its column, with the turn panel open too. When
    room runs short, the title gives way first: it takes the room the others
    leave, from 8rem up. Then it and the askers shrink to a few letters, then
-   the agent's name, and last where the session runs ("No folder"). Each is cut
+   the agent's name, and last where the session runs ("Scratch folder"). Each is cut
    with "…". Export and Archive never shrink. */
 #c-head { min-width: 0; }
 #c-head .c-agent { flex: 0 1000 auto; min-width: 0; overflow: hidden; }

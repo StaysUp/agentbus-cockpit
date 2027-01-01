@@ -6,7 +6,7 @@ import { CopyButton } from './Icons';
 import { PanelHead } from './PanelHead';
 import { promptLabel } from '../data/notice';
 import { folderLabel, sessionFolderRef, useFolders } from '../data/folders';
-import { NO_FOLDER, OLD_COPY, Session } from '../words';
+import { SCRATCH_FOLDER, OLD_COPY, Session } from '../words';
 import { Button } from './Controls';
 import { earlierTurns } from '../data/turnRows';
 
@@ -85,7 +85,7 @@ export const SessionPanel: React.FC<SessionPanelProps> = ({
           <span>Agent</span>
           <span title={agentTip}>{agentName}</span>
           <span>Folder</span>
-          <span>{session.noFolder ? NO_FOLDER : folder ? folder : <span className="dim">not known</span>}</span>
+          <span>{session.noFolder ? SCRATCH_FOLDER : folder ? folder : <span className="dim">not known</span>}</span>
           {modeOf(session) !== 'direct' && (
             <>
               <span>Mode</span>
