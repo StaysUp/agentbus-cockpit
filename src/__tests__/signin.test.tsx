@@ -143,7 +143,7 @@ describe('Served by agentbus', () => {
     expect(r.container.querySelector('.connect-error')?.textContent).toBe(SIGN_IN_EXPIRED.replace(/`/g, ''));
     expect(r.container.querySelector('.connect-error code')?.textContent).toBe('agentbus open');
     expect((r.container.querySelector('input[name="address"]') as HTMLInputElement).value).toBe(window.location.origin);
-    expect(r.container.querySelector('.connect-hint')?.textContent).toContain('For a new sign-in link, run agentbus open.');
+    expect(r.container.querySelector('.connect-hint')?.textContent).toContain('For a new sign-in link, in a terminal, run agentbus open.');
     expect(sessionStorage.getItem('agentbus.token')).toBeNull();
     r.unmount();
   });
@@ -157,6 +157,18 @@ describe('Served by agentbus', () => {
     expect(svc.calls).toHaveLength(0);
     expect((r.container.querySelector('input[name="address"]') as HTMLInputElement).value).toBe(window.location.origin);
     expect(r.container.querySelector('.connect-hint')).not.toBeNull();
+    r.unmount();
+  });
+
+  it('tells the user to run agentbus open in a terminal', async () => {
+    served(true);
+    const svc = fakeAgentbus();
+    vi.stubGlobal('fetch', svc.fn);
+    const r = await render(<Cockpit />);
+    await settle();
+    const hint = r.container.querySelector('.connect-hint');
+    expect(hint?.textContent).toContain('in a terminal, run agentbus open');
+    expect(hint?.querySelector('code')?.textContent).toBe('agentbus open');
     r.unmount();
   });
 });
@@ -175,6 +187,20 @@ describe('From the dev server', () => {
     // The same one line on where the token comes from, without the served words.
     expect(r.container.querySelector('.connect-hint')?.textContent).toContain('the file token in the data folder agentbus up printed when it started');
     expect(r.container.querySelector('.connect-hint')?.textContent).not.toContain('For a new sign-in link');
+    r.unmount();
+  });
+
+  it('tells the user to run agentbus open in a terminal for a new sign-in link', async () => {
+    served(false);
+    const svc = fakeAgentbus();
+    vi.stubGlobal('fetch', svc.fn);
+    const r = await render(<Cockpit />);
+    await settle();
+    const hint = r.container.querySelector('.connect-hint');
+    expect(hint?.textContent).toContain('in a terminal, agentbus open makes a new one');
+    const codes = Array.from(hint?.querySelectorAll('code') ?? []).map((c) => c.textContent);
+    expect(codes).toContain('agentbus up');
+    expect(codes).toContain('agentbus open');
     r.unmount();
   });
 });
