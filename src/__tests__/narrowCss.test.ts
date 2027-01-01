@@ -33,6 +33,18 @@ describe('narrow.css', () => {
     expect(narrow).toMatch(/min-height:\s*40px/);
   });
 
+  it('under 1200px a header marked wrap may take two lines (the Model calls cache headers)', () => {
+    const under = block('@media (max-width: 1200px)');
+    expect(under).toMatch(/#right \.grid th\.wrap\s*\{\s*white-space:\s*normal/);
+  });
+
+  it('a turn panel table scrolls sideways in its own box at every width, not only under 1200px', () => {
+    const appCss = readFileSync(new URL('../styles/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    // Outside every media query: drop the @media blocks, then look for the rule.
+    const topLevel = appCss.replace(/@media[^{]*\{(?:[^{}]*\{[^}]*\})*[^{}]*\}/g, '');
+    expect(topLevel).toMatch(/#right \.grid-scroll\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*auto/);
+  });
+
   it('a phone: the name that renames is a 40px target, and the hidden icon in the header takes no room', () => {
     const narrow = block('@media (max-width: 900px)');
     expect(narrow).toMatch(/button\.s-tt-edit\s*\{\s*position:\s*relative;[^}]*min-width:\s*40px;[^}]*min-height:\s*40px/);
