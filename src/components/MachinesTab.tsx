@@ -413,6 +413,7 @@ const RunnerDetail: React.FC<{
   return (
     <InfoPanel title={r.name} status={<MachineStatus r={r} />} sub="machine" onClose={onClose}>
     <div className="rn-detail" data-runner={r.id}>
+      {loginsUnconfirmed && <Notice kind="warn" className="rn-report-unconfirmed">Could not refresh machine data. Showing the last successful read.</Notice>}
       <div className="tab-sum">
         {!r.online && (
           <>
