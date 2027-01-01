@@ -314,6 +314,27 @@ describe('logins in an agent’s own home', () => {
     expect(rows()[0].querySelector('button.copy')).not.toBeNull();
   });
 
+  it('marks the selected machine details as the last read until a refresh succeeds', async () => {
+    const { container, refresh } = await openLogins('/machines', signedOut, [agent, personal]);
+    await click(container.querySelector('.rn-machines [data-runner="mac"]'));
+    const notice = () => container.querySelector('.rn-detail .rn-report-unconfirmed')?.textContent;
+    const cli = () => container.querySelector('.rn-harnesses [data-harness="codex"] td:nth-child(3)')?.textContent;
+    expect(notice()).toBeUndefined();
+    expect(cli()).toBe('no');
+
+    await refresh();
+    expect(container.querySelector('.pg-main .form-error')?.textContent).toBe(unavailable);
+    expect(container.querySelector('.rn-detail[data-runner="mac"]')).not.toBeNull();
+    expect(cli()).toBe('no');
+    expect(rows()[0].cells[1].textContent).toBe('Login not known');
+    expect(notice()).toBe('Could not refresh machine data. Showing the last successful read.');
+
+    await refresh(mac);
+    expect(notice()).toBeUndefined();
+    expect(cli()).toBe('yes');
+    expect(container.querySelector('.pg-main .form-error')).toBeNull();
+  });
+
   it.each(pages)('keeps rows and statuses but withdraws unconfirmed home sign-ins and commands on %s', async (path) => {
     const write = clipboard();
     const { container, refresh } = await openLogins(path, signedOut, [agent, personal]);
