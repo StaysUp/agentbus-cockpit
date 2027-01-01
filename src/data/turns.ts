@@ -126,17 +126,42 @@ function bySeq(events: CockpitEvent[]): CockpitEvent[] {
     .map((x) => x.e);
 }
 
+// Index keyed replies once, in event order. Each call takes the next result
+// for its key, even if the result was recorded before the request. A cursor
+// avoids shifting a growing array when a key is reused. Old id-less records
+// still use the next unused result after the request, below.
+function keyedResults(events: CockpitEvent[], kind: string, key: 'exchange' | 'tool_id'): (id: string) => CockpitEvent | undefined {
+  const queues = new Map<string, { results: CockpitEvent[]; next: number }>();
+  const seen = new Set<CockpitEvent>();
+  for (const e of events) {
+    if (e.kind !== kind || seen.has(e)) continue;
+    const id = e[key];
+    if (!id) continue;
+    seen.add(e);
+    let queue = queues.get(id);
+    if (!queue) {
+      queue = { results: [], next: 0 };
+      queues.set(id, queue);
+    }
+    queue.results.push(e);
+  }
+  return (id) => {
+    const queue = queues.get(id);
+    return queue && queue.results[queue.next++];
+  };
+}
+
 // Pair each model.requested with the model.responded of the same exchange.
 // Only events with no exchange at all fall back to "the next unused reply".
 export function pairModelCalls(events: CockpitEvent[]): ModelCallPair[] {
-  const replies = events.filter((e) => e.kind === 'model.responded');
+  const take = keyedResults(events, 'model.responded', 'exchange');
   const used = new Set<CockpitEvent>();
   const pairs: ModelCallPair[] = [];
   events.forEach((evt, idx) => {
     if (evt.kind !== 'model.requested') return;
     let responded: CockpitEvent | undefined;
     if (evt.exchange) {
-      responded = replies.find((r) => r.exchange === evt.exchange && !used.has(r));
+      responded = take(evt.exchange);
     } else {
       responded = events
         .slice(idx + 1)
@@ -153,14 +178,14 @@ export function pairModelCalls(events: CockpitEvent[]): ModelCallPair[] {
 // A call with a tool_id and no matching result is pending. Only a call with no
 // tool_id falls back to the next unused result that also has no tool_id.
 export function pairToolCalls(calls: CockpitEvent[], sessionEvents: CockpitEvent[]): ToolCallPair[] {
-  const results = sessionEvents.filter((e) => e.kind === 'tool.completed');
+  const take = keyedResults(sessionEvents, 'tool.completed', 'tool_id');
   const used = new Set<CockpitEvent>();
   const pairs: ToolCallPair[] = [];
   for (const call of calls) {
     if (call.kind !== 'tool.requested') continue;
     let completed: CockpitEvent | undefined;
     if (call.tool_id) {
-      completed = results.find((r) => r.tool_id === call.tool_id && !used.has(r));
+      completed = take(call.tool_id);
     } else {
       const start = sessionEvents.indexOf(call);
       completed = sessionEvents
