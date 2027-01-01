@@ -784,7 +784,7 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 
 /* Narrow windows: the columns stack and the page scrolls as one. */
 @media (max-width: 900px) {
-  .page { flex-direction: column; height: auto; min-height: 100vh; overflow: visible; }
+  .page { flex-direction: column; height: 100dvh; overflow: auto; }
   .page > :is(.pg-list, .pg-main, .pg-side) { width: auto; flex: none; border-right: 0; border-bottom: 1px solid var(--line); }
   .page .colbody { overflow: visible; }
 .page textarea.pg-text { height: 24rem; }

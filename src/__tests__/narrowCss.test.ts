@@ -64,4 +64,28 @@ describe('app.css', () => {
     const touch = css.slice(css.indexOf('@media (hover: none), (max-width: 900px)')).split('\n}')[0];
     expect(touch).toMatch(/#agents \.row-acts \{ position: static;/);
   });
+
+  it('under 900px: a standalone page keeps its height inside the viewport and scrolls vertically', () => {
+    // base.css holds html and body at overflow: hidden so the cockpit never scrolls as a document.
+    // A standalone .page therefore has to be its own scroll container when its columns stack.
+    const baseCss = readFileSync(new URL('../styles/base.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(baseCss).toMatch(/html,\s*body\s*\{[^}]*overflow:\s*hidden/);
+
+    const appCss = readFileSync(new URL('../styles/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const at = appCss.indexOf('.page { flex-direction: column;');
+    expect(at).toBeGreaterThanOrEqual(0);
+    const mediaStart = appCss.lastIndexOf('@media', at);
+    const mediaEnd = appCss.indexOf('\n}', at);
+    const narrowPage = appCss.slice(mediaStart, mediaEnd);
+    expect(narrowPage).toMatch(/@media\s*\(max-width:\s*900px\)/);
+
+    const pageRule = /\.page\s*\{([^}]*)\}/.exec(narrowPage)?.[1] ?? '';
+    expect(pageRule).toMatch(/flex-direction:\s*column/);
+    expect(pageRule).toMatch(/(?:^|;)\s*height:\s*100d?vh\b/);
+    expect(pageRule).not.toMatch(/(?:^|;)\s*height:\s*auto\b/);
+    expect(pageRule).not.toMatch(/min-height:\s*100d?vh\b/);
+    expect(pageRule).toMatch(/(?:^|;)\s*overflow(?:-y)?:\s*auto\b/);
+    expect(pageRule).not.toMatch(/(?:^|;)\s*overflow(?:-y)?:\s*visible\b/);
+    expect(narrowPage).toMatch(/\.page \.colbody\s*\{\s*overflow:\s*visible;/);
+  });
 });
