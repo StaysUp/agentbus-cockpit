@@ -47,6 +47,11 @@ describe('narrow.css', () => {
     expect(narrow).toMatch(/\.c-crumb ~ \.colhead-title\s*\{\s*min-width:\s*2rem/);
   });
 
+  it("the message box: one line of text is as tall as Send's 40px, so it sits level with Send", () => {
+    const narrow = block('@media (max-width: 900px)');
+    expect(narrow).toMatch(/#c-reply #input\s*\{\s*margin:\s*calc\(\(40px - 1\.35em - 0\.625rem\) \/ 2\) 0;/);
+  });
+
   it('no rule above 1200px', () => {
     expect(css).not.toMatch(/min-width:\s*(1[2-9]\d\d|[2-9]\d\d\d)px/);
   });

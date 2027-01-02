@@ -61,6 +61,8 @@
 
   /* Tap targets at least 40px high. */
   #app button, #app .tb.pick, #app [role="button"], #app [role="tab"] { min-height: 40px; }
+  /* One line in the message box is as tall as Send's 40px, so the two sit level. */
+  #c-reply #input { margin: calc((40px - 1.35em - 0.625rem) / 2) 0; }
   /* A link inside a line of text keeps the line's height. */
   #app .form-error .link-btn, #app .form-warn .link-btn, #app .nd-note .link-btn { min-height: 0; }
   /* A copy button in a sentence too; its tap area reaches past it. */
