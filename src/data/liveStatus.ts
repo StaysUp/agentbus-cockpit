@@ -15,7 +15,7 @@ import { harnessName, STATE, TOOL_STATE } from '../words';
 import { programOf } from './program';
 
 export type LiveState =
-  | 'starting' // the agent runs, no model call yet
+  | 'starting' // startup and preparation before the first model call
   | 'model' // a model call is open
   | 'tools' // one or more tool calls are open
   | 'agent' // nothing is open: the agent works between steps
@@ -348,8 +348,8 @@ function toolLine(card: ToolCard): string {
 //   call. A last reply that asks for no tool is also an answer.
 // - Otherwise the open step is the status: an open model call (no reply yet)
 //   or open tool calls (no result yet); the later one wins.
-// - Nothing open and no call yet: the agent is starting. Nothing open after a
-//   call: the agent works between steps.
+// - Before the first call, show startup until the tool list is served, then
+//   preparation. Nothing open after a call: the agent works between steps.
 export function liveStatus(rawEvents: CockpitEvent[], now: number, agent?: string): LiveStatus {
   const events = visible(rawEvents);
   const start = events.find((e) => e.kind === 'turn.started') ?? events[0];
@@ -452,7 +452,12 @@ export function liveStatus(rawEvents: CockpitEvent[], now: number, agent?: strin
     // The program's name keeps its own case, unlike a state word.
     return { ...open('agent', prog.verb, startedMs), line: `${prog.name} · ${prog.verb} · ${formatElapsed(now - startedMs)}` };
   }
-  if (modelCalls.length === 0) return open('starting', `Starting ${name ? harnessName(name) : 'the agent'}`, startedMs);
+  if (modelCalls.length === 0) {
+    // OpenCode's runner can ask for the list before the agent itself starts.
+    const listed = events.find((e) => e.kind === 'tools.listed');
+    if (listed) return open('starting', 'Preparing the first model call', Math.max(startedMs, ms(listed.time)));
+    return open('starting', `Starting ${name ? harnessName(name) : 'the agent'}`, startedMs);
+  }
   const lastAt = Math.max(...events.map((e) => ms(e.time)));
   return open('agent', 'Waiting on the agent', lastAt);
 }

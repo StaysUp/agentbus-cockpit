@@ -133,7 +133,7 @@ describe('liveStatus, codex turn A (two scripts, every step exit 0)', () => {
   });
 });
 
-describe('liveStatus, finishing names what it waits on', () => {
+describe('liveStatus, before the first call and after the last reply', () => {
   const e = (kind: string, sec: number, f: Partial<CockpitEvent> = {}) =>
     ({ id: `${kind}-${sec}`, kind, time: new Date(Date.UTC(2026, 10, 24, 15, 0, sec)).toISOString(), session: 's', turn: 't', ...f }) as CockpitEvent;
   const base = [
@@ -143,6 +143,24 @@ describe('liveStatus, finishing names what it waits on', () => {
     e('model.responded', 2, { exchange: 'x1', status: 200 }),
   ];
   const at = (events: CockpitEvent[], sec: number) => liveStatus(events, Date.UTC(2026, 10, 24, 15, 0, sec));
+
+  it('times preparation from tools.listed until the first non-probe model request', () => {
+    const events = [
+      e('turn.started', 0, { agent: 'claude' }),
+      e('tools.listed', 2, { server: 'agentbus' }),
+      e('model.requested', 3, { exchange: 'probe', probe: true }),
+    ];
+    const st = at(events, 75);
+    expect(st.line).toBe('preparing the first model call · 1m 13s');
+    expect(st.elapsedMs).toBe(75_000);
+    events.push(e('model.requested', 76, { exchange: 'x1' }));
+    expect(at(events, 78).line).toBe('waiting on the model · call 1 · 2s');
+  });
+
+  it('keeps preparation within the turn if the tool server clock is behind the runner', () => {
+    const events = [e('turn.started', 2, { agent: 'opencode' }), e('tools.listed', 1, { server: 'agentbus' })];
+    expect(at(events, 5).line).toBe('preparing the first model call · 3s');
+  });
 
   it('a command left running in the background, after turn.completed', () => {
     const events = [
