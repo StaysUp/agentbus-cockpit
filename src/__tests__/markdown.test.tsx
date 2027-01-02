@@ -291,6 +291,32 @@ describe('Markdown: the agent reply in the chat', () => {
     r.unmount();
   });
 
+  it('a Windows drive file link renders as a file reference relative to the session folder', async () => {
+    const r = await render(
+      <Markdown
+        text={'[a](C:\\Users\\me\\proj\\src\\a.ts:12) [b](C:/Users/me/proj/src/b.ts#L8) [c](file:///C:/Users/me/proj/src/c.ts) [env](C:\\.env) [out](D:\\other\\x.ts)'}
+        files={{ folder: 'C:\\Users\\me\\proj\\' }}
+      />,
+    );
+    expect(r.container.querySelector('a')).toBeNull();
+    const refs = Array.from(r.container.querySelectorAll('.md-file'));
+    expect(refs.map((f) => f.textContent)).toEqual([
+      'a src\\a.ts:12',
+      'b src/b.ts:8',
+      'c src/c.ts',
+      'env C:\\.env',
+      'out D:\\other\\x.ts',
+    ]);
+    expect(refs.map((f) => f.getAttribute('title'))).toEqual([
+      'C:\\Users\\me\\proj\\src\\a.ts:12',
+      'C:/Users/me/proj/src/b.ts:8',
+      'C:/Users/me/proj/src/c.ts',
+      'C:\\.env',
+      'D:\\other\\x.ts',
+    ]);
+    r.unmount();
+  });
+
   it('a file link whose label is its own path shows the path once, escaped or not', async () => {
     for (const [src, shown] of [
       ['[src/app/\\(shop\\)/page.tsx](src/app/\\(shop\\)/page.tsx)', 'src/app/(shop)/page.tsx'],
