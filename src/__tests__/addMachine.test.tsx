@@ -34,6 +34,15 @@ afterEach(() => {
 
 const box = () => document.querySelector('.add-machine')!;
 const lines = () => [...box().querySelectorAll('.am-line code')].map((c) => c.textContent);
+const nameField = () => box().querySelector<HTMLInputElement>('input[name="name"]')!;
+const setName = async (value: string) => {
+  const input = nameField();
+  expect(input).not.toBeNull();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
 const state = () => box().querySelector('[role="status"]')!.textContent;
 const button = (words: string, within: ParentNode = box()) => [...within.querySelectorAll('button')].find((b) => b.textContent === words);
 
@@ -58,8 +67,43 @@ describe('the window', () => {
     expect(lines()).toEqual([`AGENTBUS_JOIN_CODE=${code(1)} agentbus join ${FAR}`, INSTALL]);
     expect(box().textContent).toContain('works once, for 10 minutes');
     expect(state()).toBe('Waiting for the machine…');
-    // The line is ready to copy from the keyboard.
-    expect(document.activeElement).toBe(box().querySelector('.am-line .copy'));
+    // The optional name is first in the keyboard flow, before its command.
+    expect(document.activeElement).toBe(nameField());
+  });
+
+  it('updates the visible and copied join line as the new machine is named, without making another code', async () => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    const { makeCode, now } = await open();
+    expect(nameField().value).toBe('');
+    await setName("Oak's VM $(date)");
+    const named = "AGENTBUS_JOIN_CODE=code-1 agentbus join " + FAR + " -name='Oak'\\''s VM $(date)'";
+    expect(lines()[0]).toBe(named);
+    await click(box().querySelector('[aria-label="Copy the line that adds the machine"]'));
+    expect(writeText).toHaveBeenCalledWith(named);
+    expect(makeCode).toHaveBeenCalledOnce();
+    await setName('   ');
+    expect(lines()[0]).toBe(`AGENTBUS_JOIN_CODE=${code(1)} agentbus join ${FAR}`);
+    await setName('lab VM');
+    await click(button('Make a new code'));
+    await flush();
+    expect(lines()[0]).toBe(`AGENTBUS_JOIN_CODE=${code(2)} agentbus join ${FAR} -name='lab VM'`);
+    await now([MAC, { ...BOX, name: 'lab VM' }]);
+    expect(state()).toBe('lab VM has joined and is online.');
+    await click(button('Add another'));
+    await flush();
+    expect(nameField().value).toBe('');
+    expect(lines()[0]).toBe(`AGENTBUS_JOIN_CODE=${code(3)} agentbus join ${FAR}`);
+  });
+
+  it('does not steal focus from the name field when a delayed code arrives', async () => {
+    let answer!: (code: string) => void;
+    await open({ makeCode: () => new Promise((ok) => { answer = ok; }) });
+    nameField().focus();
+    await setName('workbench');
+    await act(async () => answer(code(1)));
+    expect(document.activeElement).toBe(nameField());
+    expect(lines()[0]).toContain("-name='workbench'");
   });
 
   it('a new code is one press away', async () => {
@@ -177,6 +221,8 @@ describe('the window', () => {
     const { now, makeCode } = await open({ machine: gone, runners: [MAC, gone] });
     expect(makeCode).toHaveBeenCalledExactlyOnceWith(BOX.id);
     expect(box().querySelector('.nd-title')!.textContent).toBe('Add box again');
+    expect(nameField()).toBeNull();
+    expect(lines()[0]).toBe(`AGENTBUS_JOIN_CODE=${code(1)} agentbus join ${FAR}`);
     await now([MAC, gone, machine('con_00000000000000cc', 'third')]);
     expect(state()).toBe('Waiting for the machine…');
     await now([MAC, { ...gone, enrolled: '2026-12-30T10:00:00Z' }]);
@@ -202,6 +248,14 @@ describe('the line', () => {
     ["http://a.test/'x", `'http://a.test/'\\''x'`],
   ])('%s is one word of the shell', (address, word) => {
     expect(joinLine(address, 'c')).toBe(`AGENTBUS_JOIN_CODE=c agentbus join ${word}`);
+  });
+  it('keeps each optional machine name a single flag value, even if it looks like another flag', () => {
+    expect(joinLine(FAR, 'c', 'lab')).toBe(`AGENTBUS_JOIN_CODE=c agentbus join ${FAR} -name='lab'`);
+    expect(joinLine(FAR, 'c', '-add-only')).toBe(`AGENTBUS_JOIN_CODE=c agentbus join ${FAR} -name='-add-only'`);
+    expect(joinLine(FAR, 'c', '-code-stdin')).toBe(`AGENTBUS_JOIN_CODE=c agentbus join ${FAR} -name='-code-stdin'`);
+    expect(joinLine(FAR, 'c', 'Mac ✓ 日本')).toBe(`AGENTBUS_JOIN_CODE=c agentbus join ${FAR} -name='Mac ✓ 日本'`);
+    expect(joinLine(FAR, 'c', '~')).toBe(`AGENTBUS_JOIN_CODE=c agentbus join ${FAR} -name='~'`);
+    expect(joinLine(FAR, 'c', '')).toBe(joinLine(FAR, 'c'));
   });
   it.each([
     ['http://localhost:8787', true], ['http://127.0.0.1:8787', true], ['http://[::1]:8787', true],

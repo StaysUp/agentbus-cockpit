@@ -29,6 +29,7 @@ interface AddMachineProps {
 // It says by itself when that machine has joined, and then when it is online. The code lets a machine in, so it is
 // held here only, and is gone when the window closes.
 export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode, runners, machine, onClose }) => {
+  const [name, setName] = useState('');
   const [code, setCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -80,11 +81,13 @@ export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode,
     if (online) setLate(true);
   }, [online, joinedId]);
 
-  // The line is what the person came for: it has the focus once it is there.
+  // Keep focus on the name if the person is entering it while the code arrives.
+  // Otherwise the line is ready to copy from the keyboard.
+  const nameField = useRef<HTMLInputElement>(null);
   const line = useRef<HTMLDivElement>(null);
   const done = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (code) line.current?.querySelector('button')?.focus();
+    if (code && document.activeElement !== nameField.current) line.current?.querySelector('button')?.focus();
   }, [code]);
   useEffect(() => {
     if (joined) done.current?.querySelector<HTMLElement>('.dlg-cancel')?.focus();
@@ -100,6 +103,20 @@ export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode,
       <DialogBody>
         {!joined && (
           <>
+            {!machine && (
+              <label>
+                <FieldLabel name="Name" optional />
+                <input
+                  ref={nameField}
+                  name="name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Host name if left empty"
+                  autoComplete="off"
+                />
+              </label>
+            )}
             <div className="nd-field" ref={line}>
               <FieldLabel name={machine ? `Run this on ${machine.name}` : 'Run this on the machine'} />
               {error ? (
@@ -110,7 +127,7 @@ export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode,
                 <span className="nd-note am-over">This code has run out. {again}</span>
               ) : code ? (
                 <>
-                  <CommandToCopy text={joinLine(address, code)} label="Copy the line that adds the machine" />
+                  <CommandToCopy text={joinLine(address, code, machine ? '' : name)} label="Copy the line that adds the machine" />
                   <span className="nd-note">The code in it works once, for 10 minutes. {again}</span>
                   <span className="nd-note">Keep that terminal open: closing it disconnects the machine.</span>
                 </>
@@ -142,6 +159,7 @@ export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode,
                 className="am-another"
                 onClick={() => {
                   setBefore(runners);
+                  setName('');
                   ask();
                 }}
               >
