@@ -573,6 +573,31 @@ describe('A number typed in an input', () => {
   });
 });
 
+describe('A number inside an object or an array input', () => {
+  const inputs = { properties: { of: { type: 'object' }, ids: { type: 'array' } } };
+  it('goes as typed when a number here cannot hold one in it, never as another one', () => {
+    expect(inputValues(inputs, { of: '{"chat": 1234567890123456789}' })).toEqual({ of: '{"chat": 1234567890123456789}' });
+    // The same digits quoted beside it do not make it held.
+    expect(inputValues(inputs, { of: '{"ref": "1234567890123456789", "chat": 1234567890123456789}' })).toEqual({ of: '{"ref": "1234567890123456789", "chat": 1234567890123456789}' });
+    expect(inputValues(inputs, { ids: '[[1, 2], [-9007199254740993]]' })).toEqual({ ids: '[[1, 2], [-9007199254740993]]' });
+    // One that cannot be held among ones that can.
+    expect(inputValues(inputs, { ids: '[{"id": 7}, {"id": 1234567890123456789}]' })).toEqual({ ids: '[{"id": 7}, {"id": 1234567890123456789}]' });
+    // JSON would carry Infinity as null.
+    expect(inputValues(inputs, { of: '{"x": 1e400}' })).toEqual({ of: '{"x": 1e400}' });
+    // A string that ends in an escaped backslash ends there.
+    expect(inputValues(inputs, { of: '{"a \\\\": "b", "n": 9007199254740993}' })).toEqual({ of: '{"a \\\\": "b", "n": 9007199254740993}' });
+  });
+  it('goes as the value it is when every number in it is held', () => {
+    expect(inputValues(inputs, { of: ' {"x": 1.5, "y": [1, -2.5, 1e20, 9007199254740992]} ' })).toEqual({ of: { x: 1.5, y: [1, -2.5, 1e20, 9007199254740992] } });
+    // Past 2^53, one a number here holds exactly goes as itself, as at the top.
+    expect(inputValues(inputs, { ids: '[9007199254740994]' })).toEqual({ ids: [9007199254740994] });
+  });
+  it('reads digits in a string or a key as text, not as a number', () => {
+    for (const of of ['{"id":"1234567890123456789"}', '{"description":"Order 1234567890123456789"}', '{"reference":"1e400"}', '{"1234567890123456789":42}', '{"items":[{"id":"1234567890123456789"}]}', '{"say \\"9007199254740993\\"": "x\\" 9007199254740993", "n": 1}'])
+      expect(inputValues(inputs, { of })).toEqual({ of: JSON.parse(of) });
+  });
+});
+
 describe('a switch', () => {
   const inputs = { properties: { deep: { type: 'boolean' }, quiet: { type: 'boolean', default: true }, note: { type: 'string' } }, required: ['deep'] };
   it('is sent as it shows, untouched too', () => {
