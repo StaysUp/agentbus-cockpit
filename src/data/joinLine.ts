@@ -13,10 +13,11 @@ export const joinLine = (address: string, code: string): string => `AGENTBUS_JOI
 const shellWord = (s: string): string => (/^[\w.:/~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
 // onlyHere says address is this computer's own name for itself, which another machine
-// cannot reach it by.
+// cannot reach it by. 0.0.0.0 and [::] are what control listens on to be reached from
+// the network: opened as an address, each is the machine that opens it.
 export function onlyHere(address: string): boolean {
   try {
-    return /^(localhost|.*\.localhost|127(\.\d+){3}|\[::1\])$/.test(new URL(address).hostname);
+    return /^(localhost|.*\.localhost|127(\.\d+){3}|0\.0\.0\.0|\[::1?\])$/.test(new URL(address).hostname);
   } catch {
     return false;
   }

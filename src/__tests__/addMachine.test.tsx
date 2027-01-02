@@ -188,6 +188,10 @@ describe('the window', () => {
     await open({ address: 'http://127.0.0.1:8787' });
     expect(box().querySelector('.am-here')!.textContent).toContain('Only this computer can reach http://127.0.0.1:8787.');
     unmountAll();
+    // Control started with -listen 0.0.0.0, and the page opened at that address.
+    await open({ address: 'http://0.0.0.0:8787' });
+    expect(box().querySelector('.am-here')!.textContent).toContain('Only this computer can reach http://0.0.0.0:8787.');
+    unmountAll();
     await open();
     expect(box().querySelector('.am-here')).toBeNull();
   });
@@ -205,6 +209,7 @@ describe('the line', () => {
   });
   it.each([
     ['http://localhost:8787', true], ['http://127.0.0.1:8787', true], ['http://[::1]:8787', true],
+    ['http://0.0.0.0:8787', true], ['http://[::]:8787', true], ['http://10.0.0.0:8787', false],
     ['http://192.168.1.10:8787', false], ['https://127.example.com', false], ['not an address', false],
   ])('%s is only here: %s', (address, here) => expect(onlyHere(address)).toBe(here));
 });
