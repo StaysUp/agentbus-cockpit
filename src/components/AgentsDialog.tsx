@@ -815,6 +815,7 @@ export const AgentsDialog: React.FC<AgentsDialogProps> = ({
                   <textarea
                     id={descriptionId}
                     name="description"
+                    dir="auto"
                     rows={2}
                     value={form.description}
                     onChange={(e) => setOwn({ description: e.target.value })}

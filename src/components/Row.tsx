@@ -43,6 +43,8 @@ export const Rows: React.FC<{ label: string; columns?: string[]; className?: str
 export interface RowProps {
   // What it is: a mark or an icon.
   icon?: React.ReactNode;
+  // Its direction is its own text's, so a name in Arabic reads right to left
+  // and is cut at its end.
   name: React.ReactNode;
   status?: React.ReactNode;
   line?: React.ReactNode;
@@ -99,6 +101,7 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
               // Without onSelect it does onName's; else its click reaches the row's.
               <button
                 type="button"
+                dir="auto"
                 className={`row-name${onSelect ? '' : ' s-tt-edit'}`}
                 title={typeof name === 'string' ? name : undefined}
                 aria-label={onSelect ? undefined : onName?.label}
@@ -107,7 +110,7 @@ export const Row: React.FC<RowProps> = ({ icon, name, status, line, data = [], a
                 {name}
               </button>
             ) : (
-              <span className="row-name">{name}</span>
+              <span dir="auto" className="row-name">{name}</span>
             )}
             {status && <span className="s-icons">{status}</span>}
           </div>

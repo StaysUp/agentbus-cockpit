@@ -54,6 +54,7 @@ export const TitleEdit: React.FC<TitleEditProps> = ({ title, onSave, onDone, cla
     <span className={`title-edit ${className ?? ''}`} onClick={(e) => e.stopPropagation()}>
       <input
         ref={input}
+        dir="auto"
         value={value}
         disabled={busy}
         aria-label="Session name"

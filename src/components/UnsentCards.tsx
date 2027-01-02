@@ -23,7 +23,11 @@ export function UnsentCards<T extends UnsentText>({
       {list.map((u) => (
         <Row
           key={u.id}
-          name={`For ${u.title}`}
+          name={
+            <>
+              For <bdi>{u.title}</bdi>
+            </>
+          }
           status={<Status state="needs" reason={u.sent?.maybe ? 'May not have been sent' : 'Not sent'} />}
           line={[u.sent?.maybe && 'May not have been sent', detail?.(u)].filter(Boolean).join(' · ')}
           actions={
@@ -40,7 +44,7 @@ export function UnsentCards<T extends UnsentText>({
             </>
           }
         >
-          <div className="ctx-text">{u.text}</div>
+          <div dir="auto" className="ctx-text">{u.text}</div>
         </Row>
       ))}
     </Rows>
