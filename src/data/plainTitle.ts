@@ -148,26 +148,40 @@ type Chunk = string | Chunk[];
 
 const isSpace = (c: string) => c === ' ' || c === '\t';
 
-// Index of the ')' that closes the link whose '(' is at `open`, or -1. Reads a
-// destination (<...>, or bare with balanced parentheses and no spaces; a
-// backslash escapes the next character) and an optional quoted or (bracketed)
-// title, as CommonMark does.
-function linkEnd(text: string, open: number, nextGt: number[]): number {
+// Precomputed: ')' count and next whitespace/tab from each index to end of line.
+function linkEndSuffixTables(text: string): { rparen: Int32Array; nextSpace: Int32Array } {
+  const n = text.length;
+  const rparen = new Int32Array(n + 1);
+  const nextSpace = new Int32Array(n + 1);
+  nextSpace[n] = -1;
+  rparen[n] = 0;
+  for (let j = n - 1; j >= 0; j--) {
+    rparen[j] = rparen[j + 1] + (text[j] === ')' ? 1 : 0);
+    nextSpace[j] = isSpace(text[j]) ? j : nextSpace[j + 1];
+  }
+  return { rparen, nextSpace };
+}
+
+// Index of the ')' that closes the link whose '(' is at `open`, or -1, and the
+// index after the last character examined (see linkEndReadTo).
+function linkEndReadTo(
+  text: string,
+  open: number,
+  suffix?: { rparen: Int32Array; nextSpace: Int32Array },
+): { close: number; readTo: number } {
   const limit = text.length;
   let i = open + 1;
   while (i < limit && isSpace(text[i])) i++;
-  if (i >= limit) return -1;
 
-  if (text[i] === '<') {
-    const close = nextGt[i + 1];
-    if (close < 0) return -1;
+  if (i < limit && text[i] === '<') {
     i++;
-    while (i < close) {
-      if (text[i] === '<') return -1;
+    for (;;) {
+      if (i >= limit || text[i] === '<') return { close: -1, readTo: i };
       if (text[i] === '\\') i += 2;
+      else if (text[i] === '>') break;
       else i++;
     }
-    i = close + 1;
+    i++;
   } else {
     let depth = 0;
     while (i < limit) {
@@ -177,7 +191,13 @@ function linkEnd(text: string, open: number, nextGt: number[]): number {
         continue;
       }
       if (isSpace(c)) break;
-      if (depth === 0 && c === '[') return -1;
+      if (
+        suffix &&
+        depth > suffix.rparen[i] &&
+        suffix.nextSpace[i] < 0
+      ) {
+        return { close: -1, readTo: i };
+      }
       if (c === '(') depth++;
       else if (c === ')') {
         if (depth === 0) break;
@@ -189,12 +209,12 @@ function linkEnd(text: string, open: number, nextGt: number[]): number {
 
   const gapStart = i;
   while (i < limit && isSpace(text[i])) i++;
-  const opener = text[i];
+  const opener = i < limit ? text[i] : '';
   if (i > gapStart && (opener === '"' || opener === "'" || opener === '(')) {
     const closer = opener === '(' ? ')' : opener;
     i++;
     for (;;) {
-      if (i >= limit) return -1;
+      if (i >= limit) return { close: -1, readTo: i };
       if (text[i] === '\\') i += 2;
       else if (text[i] === closer) break;
       else i++;
@@ -202,25 +222,35 @@ function linkEnd(text: string, open: number, nextGt: number[]): number {
     i++;
     while (i < limit && isSpace(text[i])) i++;
   }
-  return i < limit && text[i] === ')' ? i : -1;
+  const close = i < limit && text[i] === ')' ? i : -1;
+  return { close, readTo: i };
 }
 
 // Linear-time [label](url) and ![alt](src) replacement without backtracking.
 // Handles balanced brackets in labels (including [![alt](img)](url)) and
-// destinations with parentheses, escapes, <...> and titles (see linkEnd).
+// destinations with parentheses, escapes, <...> and titles (see linkEndReadTo).
 function stripLinks(text: string): string {
   if (!text.includes('](')) return text;
 
+  const linkClose = new Int32Array(text.length).fill(-2);
+  const suffix = linkEndSuffixTables(text);
   const nextClose: number[] = new Array(text.length + 1);
   nextClose[text.length] = -1;
   for (let j = text.length - 1; j >= 0; j--) {
     nextClose[j] = text[j] === ')' ? j : nextClose[j + 1];
   }
-  const nextGt: number[] = new Array(text.length + 1);
-  nextGt[text.length] = -1;
-  for (let j = text.length - 1; j >= 0; j--) {
-    nextGt[j] = text[j] === '>' ? j : nextGt[j + 1];
-  }
+
+  const linkCloseAt = (open: number): number => {
+    let cached = linkClose[open];
+    if (cached !== -2) return cached;
+    if (nextClose[open + 1] < 0) {
+      linkClose[open] = -1;
+      return -1;
+    }
+    cached = linkEndReadTo(text, open, suffix).close;
+    linkClose[open] = cached;
+    return cached;
+  };
 
   const frames: { isImage: boolean; parts: Chunk[] }[] = [{ isImage: false, parts: [] }];
   let runStart = 0;
@@ -249,9 +279,7 @@ function stripLinks(text: string): string {
       const parent = frames[frames.length - 1].parts;
       const parenOpen = i + 1;
       const parenClose =
-        parenOpen < text.length && text[parenOpen] === '(' && nextClose[parenOpen + 1] >= 0
-          ? linkEnd(text, parenOpen, nextGt)
-          : -1;
+        parenOpen < text.length && text[parenOpen] === '(' ? linkCloseAt(parenOpen) : -2;
       if (parenClose >= 0) {
         parent.push(frame.parts);
         i = parenClose + 1;
