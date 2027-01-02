@@ -159,6 +159,18 @@ describe('the window', () => {
     expect(state()).toBe('box has joined. It is not online yet.');
   });
 
+  it('under the install line, says what to do when the shell does not find agentbus (issue 444)', async () => {
+    await open();
+    const note = box().querySelector('.am-path')!;
+    expect(note.textContent).toBe('If the shell then says agentbus is not found, follow the PATH steps the installer printed, or use the full path it printed in place of agentbus.');
+    // It is help for the install line: it follows it.
+    expect(note.previousElementSibling!.querySelector('code')!.textContent).toBe(INSTALL);
+    // A machine AgentBus knows may need AgentBus installed again too.
+    unmountAll();
+    await open({ machine: { ...BOX, online: false }, runners: [MAC, { ...BOX, online: false }] });
+    expect(box().querySelector('.am-path')).not.toBeNull();
+  });
+
   it('says that the terminal the line runs in has to stay open', async () => {
     await open();
     expect(box().textContent).toContain('Keep that terminal open: closing it disconnects the machine.');

@@ -7,6 +7,12 @@ import { CopyButton } from './Icons';
 import { Loading, Notice, WithCode } from './Notice';
 import { Said } from './Said';
 
+// The install line puts agentbus in a folder that may not be on PATH yet, and the join
+// line runs a bare agentbus. The installer then prints the steps that add the folder (a
+// line for the shell's profile, then a new terminal), and the full path (issue 444). A
+// full path in the join line would be wrong for Homebrew.
+const PATH_NOTE = 'If the shell then says `agentbus` is not found, follow the PATH steps the installer printed, or use the full path it printed in place of `agentbus`.';
+
 // How long a join code works (POST /api/v0/runners/codes).
 export const CODE_MS = 10 * 60_000;
 // How long a machine that has joined may take to come online, before the window says
@@ -126,6 +132,9 @@ export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode,
             <div className="nd-field">
               <FieldLabel name="No AgentBus on it yet? Run this first" />
               <CommandToCopy text={INSTALL_LINE} label="Copy the line that installs AgentBus" />
+              <span className="nd-note am-path">
+                <WithCode text={PATH_NOTE} />
+              </span>
             </div>
           </>
         )}
