@@ -475,4 +475,25 @@ describe('Markdown in the chat and raw in the turn panel', () => {
     expect(result.textContent).not.toContain('```');
     r.unmount();
   });
+
+  it('the turn panel\'s Prompt tab formats RTL text correctly when mixed with English text', async () => {
+    const s = await session();
+    const r = await render(<RightPanel turn={s.turnsList[0]} totalTurns={1} selection={null} onSelectEvent={() => {}} />);
+    expect(r.container.querySelector('.ph-t')!.getAttribute('dir')).toBe('auto');
+    await click(Array.from(r.container.querySelectorAll('.tab')).find((t) => t.textContent === 'Prompt'));
+    expect(r.container.querySelector('textarea.prompt-box')!.getAttribute('dir')).toBe('auto');
+    r.unmount();
+  });
+
+  it('the model call panel\'s header takes its direction from the prompt', async () => {
+    const s = await session();
+    const turn = s.turnsList[0];
+    const r = await render(
+      <RightPanel turn={turn} totalTurns={1} selection={null} onSelectEvent={() => {}} level="call" callId={turn.detail!.modelCalls[0].requested.id} />,
+    );
+    expect(r.container.querySelector('.ph-n')!.textContent).toContain('Call 1');
+    expect(r.container.querySelector('.ph-t')!.getAttribute('dir')).toBe('auto');
+    r.unmount();
+  });
+
 });

@@ -71,7 +71,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
         <span className="ph-n">
           Call {call.number} of {turn.detail?.modelCalls.length ?? call.number}
         </span>
-        <span className="ch-sub ph-t">{prompt}</span>
+        <span className="ch-sub ph-t" dir="auto">{prompt}</span>
       </PanelHead>
 
       <div id="d-head">

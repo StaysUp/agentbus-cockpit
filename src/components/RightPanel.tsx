@@ -277,7 +277,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
         <span className="ph-n">
           Turn {turn.turnNumber} of {totalTurns}
         </span>
-        <span className="ch-sub ph-t">
+        <span className="ch-sub ph-t" dir="auto">
           {prompt.length > 50 || (prompt === turn.prompt && turn.promptTruncated) ? `${clip(prompt, 50)}…` : prompt}
         </span>
       </PanelHead>
@@ -812,7 +812,7 @@ const TurnPanel: React.FC<TurnPanelProps> = ({
 
         {tab === 'prompt' && (
           <div>
-            <textarea className="prompt prompt-box" readOnly rows={6} value={detail.prompt ?? turn.prompt} />
+            <textarea className="prompt prompt-box" readOnly rows={6} value={detail.prompt ?? turn.prompt} dir="auto" />
 
             {detail.rawPrompt !== undefined && detail.rawPrompt !== detail.prompt && (
               <>
