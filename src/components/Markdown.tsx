@@ -406,15 +406,20 @@ export interface FileBase {
 }
 const FileBaseContext = createContext<FileBase>({});
 
+// A Windows drive path ("C:\Users\…", "C:/Users/…"): a single drive letter
+// followed by a slash or backslash, never a URL scheme.
+const WIN_DRIVE = /^[a-z]:[\\/]/i;
+
 // A link's destination that names a local file: a file: URL, or a path with
-// no scheme ("/Users/…/main.go:69", "src/a.ts"). A ":69" after a name is a
-// line, not a scheme. Anything else (javascript:, mailto:, "#…") is not.
+// no scheme ("/Users/…/main.go:69", "C:\Users\…\a.ts", "src/a.ts"). A ":69"
+// after a name is a line, not a scheme. Anything else (javascript:, mailto:,
+// "#…") is not.
 export function localPath(url: string): string | undefined {
   if (url === '' || url.startsWith('#') || url.startsWith('//')) return undefined;
   let p = url;
   if (/^file:/i.test(url)) {
-    p = url.replace(/^file:(\/\/[^/]*)?/i, '');
-  } else if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(url)) {
+    p = url.replace(/^file:(\/\/[^/]*)?/i, '').replace(/^\/([a-z]:[\\/])/i, '$1');
+  } else if (!WIN_DRIVE.test(url) && /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(url)) {
     return undefined;
   }
   try {
@@ -432,8 +437,14 @@ export function fileRef(path: string, base: FileBase): { rel: string; full: stri
   const m = path.match(/^(.*?)(?:#L(\d+)(?:-L?\d+)?)?$/);
   const full = m && m[2] ? `${m[1]}:${m[2]}` : path;
   let rel = full;
-  const folder = base.folder?.replace(/\/+$/, '');
-  if (folder && full.startsWith(`${folder}/`)) rel = full.slice(folder.length + 1);
+  if (base.folder && WIN_DRIVE.test(base.folder)) {
+    const folder = base.folder.replace(/[\\/]+$/, '');
+    const norm = (s: string) => s[0].toLowerCase() + s.slice(1).replace(/\\/g, '/');
+    if (WIN_DRIVE.test(full) && norm(full).startsWith(`${norm(folder)}/`)) rel = full.slice(folder.length + 1);
+  } else {
+    const folder = base.folder?.replace(/\/+$/, '');
+    if (folder && full.startsWith(`${folder}/`)) rel = full.slice(folder.length + 1);
+  }
   return { rel, full };
 }
 
@@ -519,8 +530,9 @@ function inline(s: string, key = 'i', links = true): React.ReactNode[] {
           // What the address is gets decided without its escapes, so
           // "javascript\:" is not taken for a file.
           const plain = unescapeAll(dest.url);
+          const raw = unescapeParens(dest.url);
           const href = safeHref(plain);
-          const path = localPath(plain) && localPath(unescapeParens(dest.url));
+          const path = (WIN_DRIVE.test(raw) || localPath(plain)) && localPath(raw);
           if (href) {
             push(
               <Link key={k()} href={href}>
