@@ -75,6 +75,8 @@ describe('plainSessionTitle', () => {
     expect(plainSessionTitle('__init__.py cleanup')).toBe('__init__.py cleanup');
     expect(plainSessionTitle('foo__bar and foo.__init__')).toBe('foo__bar and foo.__init__');
     expect(plainSessionTitle('2 * 3 = 6 and 4 * 5 = 20')).toBe('2 * 3 = 6 and 4 * 5 = 20');
+    expect(plainSessionTitle('src/**/*.ts and test/**/*.ts')).toBe('src/**/*.ts and test/**/*.ts');
+    expect(plainSessionTitle('**bold**: path')).toBe('bold: path');
   });
 
   it('handles long unmatched brackets and parens linearly', () => {
@@ -83,6 +85,7 @@ describe('plainSessionTitle', () => {
     expect(plainSessionTitle(`${brackets}a](x)`)).toBe(`${'['.repeat(31999)}a`);
     const unclosed = '[a](b '.repeat(5000).trim();
     expect(plainSessionTitle(unclosed)).toBe(unclosed);
+    expect(plainSessionTitle('[a]('.repeat(16_000)).length).toBeGreaterThan(0);
   });
 
   it('strips a link whose destination is longer than the old scan cap', () => {

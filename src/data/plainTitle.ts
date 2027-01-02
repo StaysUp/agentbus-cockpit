@@ -210,6 +210,14 @@ function linkEnd(text: string, open: number): number {
 function stripLinks(text: string): string {
   if (!text.includes('](')) return text;
 
+  // First ')' at or after each index; lets linkEnd bail out without scanning
+  // the suffix when no close exists (e.g. repeated "[a](" with no ')'.
+  const nextClose: number[] = new Array(text.length + 1);
+  nextClose[text.length] = -1;
+  for (let j = text.length - 1; j >= 0; j--) {
+    nextClose[j] = text[j] === ')' ? j : nextClose[j + 1];
+  }
+
   const frames: { isImage: boolean; parts: Chunk[] }[] = [{ isImage: false, parts: [] }];
   let runStart = 0;
   const flushRun = (end: number) => {
@@ -235,7 +243,11 @@ function stripLinks(text: string): string {
       flushRun(i);
       const frame = frames.pop()!;
       const parent = frames[frames.length - 1].parts;
-      const parenClose = i + 1 < text.length && text[i + 1] === '(' ? linkEnd(text, i + 1) : -1;
+      const parenOpen = i + 1;
+      const parenClose =
+        parenOpen < text.length && text[parenOpen] === '(' && nextClose[parenOpen + 1] >= 0
+          ? linkEnd(text, parenOpen)
+          : -1;
       if (parenClose >= 0) {
         parent.push(frame.parts);
         i = parenClose + 1;
@@ -302,7 +314,8 @@ function stripPaired(text: string, delim: string, wordBoundary: boolean): string
     if (
       contentStart >= text.length ||
       /\s/.test(text[contentStart]) ||
-      (wordBoundary && !isBoundaryBefore(text, open))
+      (wordBoundary && !isBoundaryBefore(text, open)) ||
+      (delim === '**' && text[contentStart] === '/')
     ) {
       out += text.slice(i, contentStart);
       i = contentStart;
@@ -316,7 +329,8 @@ function stripPaired(text: string, delim: string, wordBoundary: boolean): string
       if (
         candidate > contentStart &&
         !/\s/.test(text[candidate - 1]) &&
-        (!wordBoundary || isBoundaryAfter(text, candidate + len))
+        (!wordBoundary || isBoundaryAfter(text, candidate + len)) &&
+        !(delim === '**' && text[candidate - 1] === '/')
       ) {
         close = candidate;
         break;
