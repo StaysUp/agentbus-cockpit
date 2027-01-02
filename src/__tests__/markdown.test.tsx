@@ -294,7 +294,7 @@ describe('Markdown: the agent reply in the chat', () => {
   it('a Windows drive file link renders as a file reference relative to the session folder', async () => {
     const r = await render(
       <Markdown
-        text={'[a](C:\\Users\\me\\proj\\src\\a.ts:12) [b](C:/Users/me/proj/src/b.ts#L8) [c](file:///C:/Users/me/proj/src/c.ts) [env](C:\\.env) [out](D:\\other\\x.ts)'}
+        text={'[a](C:\\Users\\me\\proj\\src\\a.ts:12) [b](c:/Users/me/proj/src/b.ts#L8) [c](file:///C:/Users/me/proj/src/c.ts) [env](C:\\.env) [out](D:\\other\\x.ts)'}
         files={{ folder: 'C:\\Users\\me\\proj\\' }}
       />,
     );
@@ -309,12 +309,16 @@ describe('Markdown: the agent reply in the chat', () => {
     ]);
     expect(refs.map((f) => f.getAttribute('title'))).toEqual([
       'C:\\Users\\me\\proj\\src\\a.ts:12',
-      'C:/Users/me/proj/src/b.ts:8',
+      'c:/Users/me/proj/src/b.ts:8',
       'C:/Users/me/proj/src/c.ts',
       'C:\\.env',
       'D:\\other\\x.ts',
     ]);
     r.unmount();
+    // POSIX paths keep literal backslashes untouched.
+    const r2 = await render(<Markdown text={'[x](file:///work/proj%5Cnote.txt)'} files={{ folder: '/work/proj' }} />);
+    expect(r2.container.querySelector('.md-file')!.textContent).toBe('x /work/proj\\note.txt');
+    r2.unmount();
   });
 
   it('a file link whose label is its own path shows the path once, escaped or not', async () => {

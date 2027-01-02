@@ -437,9 +437,14 @@ export function fileRef(path: string, base: FileBase): { rel: string; full: stri
   const m = path.match(/^(.*?)(?:#L(\d+)(?:-L?\d+)?)?$/);
   const full = m && m[2] ? `${m[1]}:${m[2]}` : path;
   let rel = full;
-  const folder = base.folder?.replace(/[\\/]+$/, '');
-  const norm = (s: string) => s.replace(/\\/g, '/');
-  if (folder && norm(full).startsWith(`${norm(folder)}/`)) rel = full.slice(folder.length + 1);
+  if (base.folder && WIN_DRIVE.test(base.folder)) {
+    const folder = base.folder.replace(/[\\/]+$/, '');
+    const norm = (s: string) => s[0].toLowerCase() + s.slice(1).replace(/\\/g, '/');
+    if (WIN_DRIVE.test(full) && norm(full).startsWith(`${norm(folder)}/`)) rel = full.slice(folder.length + 1);
+  } else {
+    const folder = base.folder?.replace(/\/+$/, '');
+    if (folder && full.startsWith(`${folder}/`)) rel = full.slice(folder.length + 1);
+  }
   return { rel, full };
 }
 
