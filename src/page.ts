@@ -58,7 +58,7 @@ export function useHash(): [string, (hash: string) => void] {
   }, []);
   const set = (to: string) => {
     setHash(to);
-    if (window.location.hash !== to) window.history.replaceState(null, '', `${window.location.pathname}${to}`);
+    if (window.location.hash !== to) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${to}`);
   };
   return [hash, set];
 }
