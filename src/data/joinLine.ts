@@ -5,10 +5,14 @@ export const INSTALL_LINE = 'curl -fsSL https://raw.githubusercontent.com/staysu
 
 // joinLine joins the machine it is run on to the AgentBus at address. The code goes in
 // the environment: agentbus join takes none on its command line, which others on the
-// machine can read.
-export const joinLine = (address: string, code: string): string => `AGENTBUS_JOIN_CODE=${code} agentbus join ${shellWord(address)}`;
+// machine can read. Keep the name on the flag so a name like -add-only can't
+// be mistaken for an option of join.
+export function joinLine(address: string, code: string, name = ''): string {
+  const line = `AGENTBUS_JOIN_CODE=${code} agentbus join ${shellWord(address)}`;
+  return name ? `${line} -name=${shellWord(name)}` : line;
+}
 
-// An address as one word of a shell. One in brackets, such as http://[::1]:8787, is a
+// An address or name as one word of a shell. An address such as http://[::1]:8787 is a
 // pattern to zsh until it is quoted.
 const shellWord = (s: string): string => (/^[\w.:/~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 

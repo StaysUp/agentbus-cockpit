@@ -29,6 +29,7 @@ interface AddMachineProps {
 // It says by itself when that machine has joined, and then when it is online. The code lets a machine in, so it is
 // held here only, and is gone when the window closes.
 export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode, runners, machine, onClose }) => {
+  const [name, setName] = useState('');
   const [code, setCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [over, setOver] = useState(false);
@@ -100,6 +101,19 @@ export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode,
       <DialogBody>
         {!joined && (
           <>
+            {!machine && code && !over && (
+              <label>
+                <FieldLabel name="Name" optional />
+                <input
+                  name="name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Leave blank to use the host name"
+                  autoComplete="off"
+                />
+              </label>
+            )}
             <div className="nd-field" ref={line}>
               <FieldLabel name={machine ? `Run this on ${machine.name}` : 'Run this on the machine'} />
               {error ? (
@@ -110,7 +124,7 @@ export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode,
                 <span className="nd-note am-over">This code has run out. {again}</span>
               ) : code ? (
                 <>
-                  <CommandToCopy text={joinLine(address, code)} label="Copy the line that adds the machine" />
+                  <CommandToCopy text={joinLine(address, code, name.trim())} label="Copy the line that adds the machine" />
                   <span className="nd-note">The code in it works once, for 10 minutes. {again}</span>
                   <span className="nd-note">Keep that terminal open: closing it disconnects the machine.</span>
                 </>
@@ -142,6 +156,7 @@ export const AddMachineDialog: React.FC<AddMachineProps> = ({ address, makeCode,
                 className="am-another"
                 onClick={() => {
                   setBefore(runners);
+                  setName('');
                   ask();
                 }}
               >
