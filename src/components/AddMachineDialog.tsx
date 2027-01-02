@@ -8,9 +8,10 @@ import { Loading, Notice, WithCode } from './Notice';
 import { Said } from './Said';
 
 // The install line puts agentbus in a folder that may not be on PATH yet, and the join
-// line runs a bare agentbus. The installer then prints the line that adds the folder, and
-// the full path (issue 444). A full path in the join line would be wrong for Homebrew.
-const PATH_NOTE = 'If the shell then says `agentbus` is not found, run the PATH line the installer printed, or use the full path it printed in place of `agentbus`.';
+// line runs a bare agentbus. The installer then prints the steps that add the folder (a
+// line for the shell's profile, then a new terminal), and the full path (issue 444). A
+// full path in the join line would be wrong for Homebrew.
+const PATH_NOTE = 'If the shell then says `agentbus` is not found, follow the PATH steps the installer printed, or use the full path it printed in place of `agentbus`.';
 
 // How long a join code works (POST /api/v0/runners/codes).
 export const CODE_MS = 10 * 60_000;

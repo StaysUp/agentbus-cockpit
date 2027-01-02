@@ -162,7 +162,7 @@ describe('the window', () => {
   it('under the install line, says what to do when the shell does not find agentbus (issue 444)', async () => {
     await open();
     const note = box().querySelector('.am-path')!;
-    expect(note.textContent).toBe('If the shell then says agentbus is not found, run the PATH line the installer printed, or use the full path it printed in place of agentbus.');
+    expect(note.textContent).toBe('If the shell then says agentbus is not found, follow the PATH steps the installer printed, or use the full path it printed in place of agentbus.');
     // It is help for the install line: it follows it.
     expect(note.previousElementSibling!.querySelector('code')!.textContent).toBe(INSTALL);
     // A machine AgentBus knows may need AgentBus installed again too.
