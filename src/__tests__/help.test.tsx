@@ -140,7 +140,7 @@ describe('help in the other dialogs', () => {
     check(1);
   });
 
-  it('New API key explains lines on their label, not under the field', async () => {
+  it('New API key explains a policy on its label, not under the field', async () => {
     const api = { list: async () => [], me: async () => ({ id: 'key_00000000000000aa', name: 'k', policy: {} }) } as unknown as ApiKeysApi;
     await render(<NewKeyDialog api={api} onSent={() => {}} onClose={() => {}} />);
     await flush();
@@ -148,8 +148,8 @@ describe('help in the other dialogs', () => {
     check(2);
     const lines = document.querySelector('[name="lines"]')!;
     const help = lines.closest('label')!.querySelector('span')!.title;
-    expect(help).toContain('Lines only take away');
+    expect(help).toContain('A policy only takes away');
     expect(lines.getAttribute('aria-description')).toBe(help);
-    expect(lines.closest('label')!.textContent).not.toContain('Lines only take away');
+    expect(lines.closest('label')!.textContent).not.toContain('A policy only takes away');
   });
 });

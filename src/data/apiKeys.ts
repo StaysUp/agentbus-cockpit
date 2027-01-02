@@ -85,7 +85,7 @@ export interface MadeOn {
   session: string;
 }
 
-// GET /api/v0/keys/{id}/made: what a revoke ends, and apart from it what goes on.
+// GET /api/v0/keys/{id}/made: what the end of a key ends, and apart from it what goes on.
 // automations are names. signins
 // counts the browsers signed out with it.
 export interface KeyMade {
@@ -126,7 +126,6 @@ export interface ApiKeysApi {
   // Rejects with isStale on a 409.
   update: (id: string, version: number, policy: KeyPolicy) => Promise<ApiKey>;
   made: (id: string) => Promise<KeyMade>;
-  revoke: (id: string) => Promise<void>;
   // A key's sign-ins, and the end of one: for the key itself or one above it.
   signIns: (id: string) => Promise<KeySignIn[]>;
   endSignIn: (id: string, signIn: string) => Promise<void>;
@@ -143,13 +142,12 @@ export function apiKeysOf(data: unknown): ApiKey[] {
   return rows.filter((k): k is ApiKey => isObject(k) && typeof k.id === 'string' && typeof k.name === 'string');
 }
 
-// Whether the key me may end k, and k's sign-ins: k is me, or below it. Any
-// other is refused.
-export const mayEnd = (k: ApiKey, me: string | undefined) => !!me && (k.id === me || (k.inherits ?? []).includes(me));
+// Whether a key is a root key: none is above it, and it sees all that any key made.
+export const isRoot = (k: ApiKey) => !k.made_by && k.inherits?.length === 0;
 
-// Whether revoking k signs this cockpit out: k is the key it calls with, or one
-// above it.
-export const endsMe = (k: ApiKey, me: ApiKey | null) => !!me && (me.id === k.id || (me.inherits ?? []).includes(k.id));
+// Whether the key me may change k's policy, and read and end its sign-ins: k is me,
+// or below it. Any other is refused.
+export const mayChange = (k: ApiKey, me: string | undefined) => !!me && (k.id === me || (k.inherits ?? []).includes(me));
 
 // The keys as a tree, by made_by: each with the keys made from it. A key whose
 // maker is not listed is a top.
@@ -179,7 +177,7 @@ export function writtenPolicy(text: string): { policy: KeyPolicy } | { why: stri
   return { policy: v as KeyPolicy };
 }
 
-// A key's lines as the editor shows them: allow absent stays absent.
+// A key's policy as the editor and the detail show it: allow absent stays absent.
 export const policyText = (p: KeyPolicy | undefined) => JSON.stringify(p ?? {}, null, 2);
 
 const WORDS: Record<string, string> = {
@@ -230,7 +228,7 @@ const listed = (words: string[], last: string) =>
 // A key's own lines in plain words. allow absent and allow [] read apart: the
 // first keeps what the key above allows, the second allows nothing.
 export function policyWords(p: KeyPolicy | undefined): string[] {
-  if (!p) return ["Its lines cannot be read, so it allows nothing."];
+  if (!p) return ['Its policy cannot be read, so it allows nothing.'];
   const out: string[] = [];
   if (p.allow === undefined) out.push('Keeps everything the keys above it allow.');
   else if (!Array.isArray(p.allow)) out.push(`Allows ${JSON.stringify(p.allow)}.`);
@@ -270,7 +268,23 @@ const onAnything = (r: unknown, action: string): r is PolicyRule =>
   r.action === action &&
   Object.keys(r).every((k) => k === 'action' || k === 'except') &&
   (r.except === undefined || (Array.isArray(r.except) && r.except.every((x) => typeof x === 'string')));
-const isBox = (x: string) => x === 'box' || x === 'Box::none';
+// The box is gone since 0.8. A line saved with it is kept, and lets nothing pass.
+const isBox = (x: unknown) => x === 'box' || x === 'Box::none';
+
+// p without the box, for a policy the cockpit makes from a package: an older
+// AgentBus's packages still name it. What a key already holds is left alone.
+export function withoutBox(p: KeyPolicy): KeyPolicy {
+  const lines = (rules: PolicyRule[]) =>
+    rules.flatMap((r) => {
+      if (!isObject(r)) return [r];
+      if (isBox(r.action) || isBox(r.on)) return [];
+      if (!Array.isArray(r.except) || !r.except.some(isBox)) return [r];
+      const { except, ...rest } = r;
+      const left = except.filter((x) => !isBox(x));
+      return [left.length ? { ...rest, except: left } : rest];
+    });
+  return { ...p, ...(Array.isArray(p.allow) && { allow: lines(p.allow) }), ...(Array.isArray(p.forbid) && { forbid: lines(p.forbid) }) };
+}
 
 // Whether switches can stand for p. An allow list, and a forbid of a shape the
 // cockpit cannot read, are read and changed as lines alone.
@@ -282,7 +296,7 @@ const levelLines = (p: KeyPolicy, action: Narrow) => (p.forbid ?? []).filter((r)
 export const mayDo = (p: KeyPolicy, action: Narrow): boolean => levelLines(p, action).length === 0;
 
 // What a level that is off still allows, in words: what each of its lines
-// skips. The box is no part of it: an agent's page says what it has.
+// skips.
 export const offExcept = (p: KeyPolicy, action: Narrow): string => {
   const [first, ...more] = levelLines(p, action).map(skips);
   return (first ?? []).filter((x) => !isBox(x) && more.every((m) => m.includes(x))).map(skipWords).join(', ');
@@ -298,16 +312,14 @@ const withForbid = (p: KeyPolicy, forbid: PolicyRule[]): KeyPolicy => {
 };
 
 // p with one switch set, and no other line touched. On takes the level's lines
-// out. Off leaves one, for all of the level; noBox: the agent runs with no box,
-// which is an action of permissions, so that line skips it. Where p has no
-// switches, one set before still takes away and never adds.
-export function withMay(p: KeyPolicy, action: Narrow, may: boolean, noBox: boolean): KeyPolicy {
+// out. Off leaves one, for all of the level. Where p has no switches, one set
+// before still takes away and never adds.
+export function withMay(p: KeyPolicy, action: Narrow, may: boolean): KeyPolicy {
   if (may ? !hasSwitches(p) : p.forbid !== undefined && !Array.isArray(p.forbid)) return p;
   const others: PolicyRule[] = (p.forbid ?? []).filter((r) => !onAnything(r, action));
   if (may) return withForbid(p, others);
   const at = (p.forbid ?? []).findIndex((r) => onAnything(r, action));
-  const off: PolicyRule = action === 'permissions' && noBox ? { action, except: ['box'] } : { action };
-  others.splice(at < 0 ? others.length : at, 0, off);
+  others.splice(at < 0 ? others.length : at, 0, { action });
   return withForbid(p, others);
 }
 
@@ -342,8 +354,8 @@ export type FormLines = {
 
 // The lines of a form now, worked out each time from what was there (base) and what
 // the person chose: the typed text, else base; then the switches. With no switch set
-// since it was typed, a text is the same to the letter. noBox is withMay's.
-export function linesNow(set: SetLines, base: KeyPolicy, noBox: boolean): FormLines {
+// since it was typed, a text is the same to the letter.
+export function linesNow(set: SetLines, base: KeyPolicy): FormLines {
   const { typed } = set;
   const moved = !!typed && !samePolicy(typed.over, base);
   const read = typed ? writtenPolicy(typed.text) : { policy: base };
@@ -351,7 +363,7 @@ export function linesNow(set: SetLines, base: KeyPolicy, noBox: boolean): FormLi
   const from = read.policy;
   const policy = NARROWS.reduce((p, { action }) => {
     const may = set.may[action];
-    return may === undefined ? p : withMay(p, action, may, noBox);
+    return may === undefined ? p : withMay(p, action, may);
   }, from);
   return { text: typed && samePolicy(policy, from) ? typed.text : policyText(policy), under: base, moved, policy };
 }
@@ -368,13 +380,13 @@ export function readsEverySession(p: KeyPolicy | undefined): boolean {
   return p.forbid === undefined || (Array.isArray(p.forbid) && !p.forbid.some(hides));
 }
 
-// Whether the key a cockpit calls with lists every session: neither it nor a
-// key above it hides one. What cannot be read is a no.
-export async function listsEverySession(api: Pick<ApiKeysApi, 'me' | 'list'>): Promise<boolean> {
+// Whether the key a cockpit calls with lists every session: a root key none of
+// whose lines hides one. A key below it sees its own work and what is shared with
+// it, whatever its lines say. What cannot be read is a no.
+export async function listsEverySession(api: Pick<ApiKeysApi, 'me'>): Promise<boolean> {
   try {
     const me = await api.me();
-    const above = me.inherits?.length ? await api.list() : [];
-    return [me, ...(me.inherits ?? []).map((id) => above.find((k) => k.id === id))].every((k) => readsEverySession(k?.policy));
+    return isRoot(me) && readsEverySession(me.policy);
   } catch {
     return false;
   }

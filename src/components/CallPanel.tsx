@@ -1,6 +1,6 @@
 import React from 'react';
 import { toolResult } from '../data/liveStatus';
-import { turnAtWork } from '../data/turnState';
+import { turnAtWork, turnOver } from '../data/turnState';
 import { promptLabel } from '../data/notice';
 import { addedContext, CallGroup, callFailed, callRefusal, turnNotes } from '../data/turns';
 import { Level, ToolCallPair, Turn, TurnDetail } from '../types';
@@ -52,6 +52,8 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
   const res = call.pair.responded;
   const usage = res?.usage;
   const failed = callFailed(res);
+  // Nothing more comes for a call of a turn that ended.
+  const over = turnOver(turn.state);
   const notes = turnNotes(turn.detail);
   const label = promptLabel(turn);
   const prompt = label.length > 40 ? `${clip(label, 40)}…` : label;
@@ -116,7 +118,7 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
         {tab === 'reply' && (
           <div>
             {!res ? (
-              <p className="dim">No reply yet.</p>
+              <p className="dim">{over ? 'No reply.' : 'No reply yet.'}</p>
             ) : (
               <>
                 {failed && (
@@ -137,14 +139,14 @@ export const CallPanel: React.FC<CallPanelProps> = ({ turn, call, tab, onTab, on
                     <Markdown text={res.text} files={{ folder: turn.folder }} />
                   </div>
                 ) : (
-                  <p className="dim">No text yet.</p>
+                  <p className="dim">No text.</p>
                 )}
               </>
             )}
 
             <div className="sub-h">Tool calls it asked for</div>
             {call.tools.length === 0 ? (
-              <p className="dim">No tool calls yet.</p>
+              <p className="dim">{over ? 'No tool calls.' : 'No tool calls yet.'}</p>
             ) : (
               <div className="grid-scroll">
               <table className="grid events asked">

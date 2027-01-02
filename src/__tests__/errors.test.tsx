@@ -4,11 +4,13 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { NARROW_QUERY } from '../columns';
+import { CallPanel } from '../components/CallPanel';
 import { ConvoColumn } from '../components/ConvoColumn';
 import { LiveDataSource } from '../data/LiveDataSource';
-import { createEmptyUsage } from '../data/turns';
+import { callGroups, createEmptyUsage } from '../data/turns';
 import { CockpitEvent, DataSource, SessionDetail, Turn } from '../types';
-import { click, ev, flushTurns, liveReplay, panelOpen, render, shownSession, unmountAll, until } from './helpers';
+import { click, ev, flushTurns, liveReplay, openSession, panelOpen, render, shownSession, unmountAll, until } from './helpers';
 
 afterEach(() => {
   unmountAll();
@@ -27,6 +29,8 @@ const LONG = SAID.padStart(2021 - COMMAND.length, 'Why. ') + COMMAND;
 async function open(fields: Partial<Turn>, more: Partial<DataSource> = {}) {
   const live = liveReplay([
     ev({ session: S, kind: 'turn.started', turn: 'T1', text: 'hi' }),
+    // One call, never answered: a canceled turn with none is not shown.
+    ev({ session: S, kind: 'model.requested', turn: 'T1', exchange: 'x1' }),
     ev({ session: S, kind: 'turn.completed', turn: 'T1' }),
   ]);
   const { getTurns } = live.source;
@@ -36,6 +40,11 @@ async function open(fields: Partial<Turn>, more: Partial<DataSource> = {}) {
   };
   Object.assign(live.source, more);
   const { container: c } = await render(<App dataSource={live.source} />);
+  // A phone starts on the list of sessions.
+  if (window.matchMedia?.(NARROW_QUERY).matches) {
+    await until(() => !!c.querySelector('#sessions [data-session]'), 'the session');
+    await click(c.querySelector('#sessions [data-session]'));
+  }
   await until(() => !!c.querySelector('#convo .tb'), 'the turn');
   await flushTurns();
   return c;
@@ -84,6 +93,63 @@ describe('a failed turn', () => {
     const c = await open({ state: 'failed' });
     expect(c.querySelector('#convo .tb-state')!.textContent).toBe('failed');
     expect(line(c)).toBeNull();
+  });
+});
+
+// "Yet" is for a turn that can still answer (#393). The phone shows the same
+// pane as its own column.
+describe.each([
+  ['desktop', false],
+  ['phone', true],
+])('a turn with no reply, at %s width', (_width, narrow) => {
+  const pane = async (fields: Partial<Turn>) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: narrow && query === NARROW_QUERY, addEventListener() {}, removeEventListener() {} }));
+    const c = await open(fields);
+    await click(c.querySelector('#convo .tb'));
+    await until(() => !!tab(c, 'Result'), 'the tabs');
+    return c.querySelector('#right #d-body')!;
+  };
+
+  it('that failed shows its error, or its agent’s last lines, and no line under it', async () => {
+    for (const said of [{ error: 'It broke.' }, { errorTail: 'exit 1' }]) {
+      const body = await pane({ state: 'failed', ...said });
+      expect(body.querySelector('.turn-err')!.textContent).toContain(Object.values(said)[0]);
+      expect(body.textContent).not.toContain('No reply');
+      unmountAll();
+    }
+  });
+
+  it.each<[string, Partial<Turn>, string]>([
+    ['failed with nothing to read', { state: 'failed' }, 'No reply.'],
+    ['was canceled', { state: 'canceled', stopped: true }, 'No reply.'],
+    ['completed', { state: 'completed' }, 'No reply.'],
+    ['still works', { state: 'working' }, 'No reply yet.'],
+  ])('that %s says so', async (_what, fields, words) => {
+    expect([...(await pane(fields)).querySelectorAll('p.dim')].map((p) => p.textContent)).toEqual([words]);
+  });
+});
+
+describe('a model call with no reply', () => {
+  const lines = async (state: Turn['state'], replied = false) => {
+    const { source } = liveReplay([
+      ev({ session: S, kind: 'turn.started', turn: 'T1', exchange: 'x1', text: 'hi' }),
+      ev({ session: S, kind: 'model.requested', turn: 'T1', exchange: 'x1' }),
+      ...(replied ? [ev({ session: S, kind: 'model.responded', turn: 'T1', exchange: 'x1', status: 200 })] : []),
+    ]);
+    const turn = { ...(await openSession(source, S))!.turnsList[0], state };
+    const call = callGroups(turn.detail!).groups[0];
+    const { container: c } = await render(<CallPanel turn={turn} call={call} tab="reply" onTab={() => undefined} />);
+    return [...c.querySelectorAll('#d-body p.dim')].map((p) => p.textContent);
+  };
+
+  it.each(['failed', 'canceled', 'completed'] as const)('of a turn that %s does not say yet', async (state) => {
+    expect(await lines(state)).toEqual(['No reply.', 'No tool calls.']);
+    expect(await lines(state, true)).toEqual(['No text.', 'No tool calls.']);
+  });
+
+  it('of a turn at work says yet for what can still come', async () => {
+    expect(await lines('working')).toEqual(['No reply yet.', 'No tool calls yet.']);
+    expect(await lines('working', true)).toEqual(['No text.', 'No tool calls yet.']);
   });
 });
 

@@ -1,7 +1,6 @@
 // The catalog (PackagesPage) lists what each package needs. The rest is
 // agent packages (DESIGN_packages 5.1, 5.2, 6.1): a named, versioned
-// definition an agent is made from. The cockpit lists them, reads one or checks a
-// file, and creates the agent with POST /api/v0/agents {"from": {...}, ...}. The
+// definition an agent is made from. The cockpit lists them, reads one, and creates the agent with POST /api/v0/agents {"from": {...}, ...}. The
 // body's own fields lie over the package's, so the cockpit sends only what the
 // person set or changed. Nothing compares versions afterwards.
 
@@ -123,24 +122,14 @@ export interface MadeFrom {
   source?: string;
 }
 
-// What an agent is made from: a listed package, or one of the person's own with the
-// text of its file.
-export interface PackageSource {
-  pkg: AgentPackage;
-  file?: string;
-}
-
-// The answer to a check of a file: the package as the service reads it, or why not.
-export type PackageChecked = { pkg: AgentPackage } | { error: string };
-
 // POST /api/v0/agents: `from` (a package's name only: control takes the version it
-// serves, and refuses any other key) or `file` (a package's text), `with` for the
-// package's inputs, and only the fields the person set or changed. policy is the
+// serves, and refuses any other key), `with` for the package's inputs, and only the fields the person set or changed. policy is the
 // whole of its key's lines. Absent, the service gives the package's.
 export type AgentCreate = Partial<Omit<AgentFields, 'harness'>> & {
+  from: { package: string };
   with?: Record<string, unknown>;
   policy?: KeyPolicy;
-} & ({ from: { package: string } } | { file: string });
+};
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
 
@@ -197,15 +186,6 @@ export function packageOf(data: unknown): AgentPackage {
   };
 }
 
-// The reply to POST /api/v0/packages/check, for a file an agent is to be made from.
-export function checkedOf(data: unknown): PackageChecked {
-  const raw = (data ?? {}) as Record<string, unknown>;
-  if (raw.valid !== true) return { error: str(raw.error) ?? 'The file is not a package.' };
-  const pkg = packageOf(raw.package);
-  // The check takes a package of any kind.
-  return pkg.kind === 'agent' ? { pkg } : { error: `kind: ${pkg.kind} makes no agent` };
-}
-
 // The `from` an agent carries, when it has a usable one.
 export function madeFromOf(a: { from?: unknown }): MadeFrom | null {
   const f = a.from as { package?: unknown; version?: unknown } | undefined;
@@ -234,11 +214,11 @@ const LAID_OVER = ['name', 'description', 'access', 'model'] as const;
 // each field of now that is not what the package gives. The harness is the package's
 // alone. A create needs a mode, so one is sent for a package without.
 export function createBody(
-  { pkg, file }: PackageSource,
+  pkg: AgentPackage,
   typed: Record<string, string | boolean>,
   now: Record<(typeof LAID_OVER)[number], string>,
 ): AgentCreate {
-  const body: AgentCreate = file === undefined ? { from: { package: pkg.package } } : { file };
+  const body: AgentCreate = { from: { package: pkg.package } };
   const inputs = inputValues(pkg.inputs, typed);
   if (Object.keys(inputs).length) body.with = inputs;
   for (const k of LAID_OVER) {

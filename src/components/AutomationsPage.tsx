@@ -26,6 +26,7 @@ import { formatWhen } from '../utils/format';
 import { useNow } from '../utils/useNow';
 import { NewAutomationDialog, RunDialog } from './AutomationForms';
 import { AutomationSteps } from './AutomationSteps';
+import { AgentNames, agentNames } from '../data/agentNames';
 import type { FootProps } from './ColumnFoot';
 import { Button, NewButton } from './Controls';
 import { ConfirmDialog } from './Dialog';
@@ -108,7 +109,8 @@ function useSlow(wait: boolean): boolean {
 
 const runStatus = (r: RunFacts) => <Status state={turnState(r.state)} reason={r.error} />;
 
-export const AutomationsPage: React.FC<FootProps & Sessions & { source: Source; feed?: ListFeed; agents?: SavedAgent[] }> = ({ source, feed, agents, titleOf, onOpenSession, ...foot }) => {
+export const AutomationsPage: React.FC<FootProps & Sessions & { source: Source; feed?: ListFeed; agents?: SavedAgent[]; names?: AgentNames }> = ({ source, feed, agents, names: given, titleOf, onOpenSession, ...foot }) => {
+  const names = useMemo(() => given ?? agentNames(agents), [given, agents]);
   const [hash, setHash] = useHash();
   const at = hash.slice(1);
   const api = useMemo(() => source.automations!(), [source]);
@@ -140,7 +142,7 @@ export const AutomationsPage: React.FC<FootProps & Sessions & { source: Source; 
   const list = value ?? [];
   const nameAt = drawn?.at === at ? drawn.name : at;
   const titleOfName = (name: string) => list.find((a) => a.name === name)?.title || nameWords(name);
-  const startsOf = (on: AutomationFacts['on'], given: Record<string, unknown>) => startsWords(on, given, titleOfName, (id) => titleOf?.(id));
+  const startsOf = (on: AutomationFacts['on'], given: Record<string, unknown>) => startsWords(on, given, titleOfName, (id) => titleOf?.(id), names.written);
 
   const main = (
     <>
@@ -220,7 +222,7 @@ export const AutomationsPage: React.FC<FootProps & Sessions & { source: Source; 
             </InfoPart>
           )}
           <ReadError error={drawn.error ?? drawn.runsError ?? null} onAgain={pick.reload} />
-          {drawn.view && <Contents of={drawn.view} titleOfName={titleOfName} titleOf={titleOf} onOpenSession={onOpenSession} />}
+          {drawn.view && <Contents of={drawn.view} names={names} titleOfName={titleOfName} titleOf={titleOf} onOpenSession={onOpenSession} />}
         </InfoPanel>
       );
     }
@@ -240,6 +242,7 @@ export const AutomationsPage: React.FC<FootProps & Sessions & { source: Source; 
         <NewAutomationDialog
           api={api}
           titleOf={titleOfName}
+          agentOf={names.written}
           onAdded={(a) => {
             setAdding(false);
             void reload();
@@ -368,7 +371,7 @@ const About: React.FC<{
 
 const Id: React.FC<{ id: string }> = ({ id }) => (
   <>
-    <code>{id}</code> <CopyButton text={id} />
+    <code>{id}</code> <CopyButton text={id} onScreen />
   </>
 );
 
@@ -381,9 +384,11 @@ const SessionLink: React.FC<Sessions & { id: string; children?: React.ReactNode 
     <>{children ?? titleOf?.(id) ?? <Id id={id} />}</>
   );
 
-// A value of an input: a session by its title, any other id to copy.
-const InputValue: React.FC<Sessions & { v: unknown }> = ({ v, ...sessions }) => {
+// A value of an input: an agent by its name, a session by its title, any other id to copy.
+const InputValue: React.FC<Sessions & { v: unknown; agentOf: (text: string) => string }> = ({ v, agentOf, ...sessions }) => {
   const text = valueText(v);
+  const agent = agentOf(text);
+  if (agent !== text) return <span title={text}>{agent}</span>;
   if (sessions.titleOf?.(text)) return <SessionLink id={text} {...sessions} />;
   return /^(?:[a-z]+_[0-9a-f]{16}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(text) ? <Id id={text} /> : <>{text}</>;
 };
@@ -392,23 +397,23 @@ const InputValue: React.FC<Sessions & { v: unknown }> = ({ v, ...sessions }) => 
 const Folded: React.FC<{ title: string; text: string }> = ({ title, text }) => (
   <details className="auto-fold">
     <summary>{title}</summary>
-    <CopyButton text={text} />
+    <CopyButton text={text} onScreen />
     <pre className="ctx-text">{text}</pre>
   </details>
 );
 
 // Its steps, the inputs it was given, and its file.
-const Contents: React.FC<Sessions & { of: AutomationView; titleOfName: (name: string) => string }> = ({ of: v, titleOfName, ...sessions }) => {
+const Contents: React.FC<Sessions & { of: AutomationView; names: AgentNames; titleOfName: (name: string) => string }> = ({ of: v, names, titleOfName, ...sessions }) => {
   const given = givenInputs(v);
   const inputs = Object.keys(v.package.inputs?.properties ?? {});
   return (
     <>
       <InfoPart title="Steps">
-        <AutomationSteps of={v.package} given={given} titleOf={titleOfName} />
+        <AutomationSteps of={v.package} given={given} titleOf={titleOfName} agentOf={names.written} />
       </InfoPart>
       {inputs.length > 0 && (
         <InfoPart title="Inputs">
-          <Facts of={inputs.map((name) => [name, given[name] === undefined ? <span className="dim">not given</span> : <InputValue v={given[name]} {...sessions} />])} />
+          <Facts of={inputs.map((name) => [name, given[name] === undefined ? <span className="dim">not given</span> : <InputValue v={given[name]} agentOf={names.written} {...sessions} />])} />
         </InfoPart>
       )}
       <FileText of={v} />

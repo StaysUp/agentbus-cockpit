@@ -67,8 +67,8 @@ describe('one look', () => {
   it("an agent's icon is as tall as its name and the line under it, and a number box has one width", () => {
     expect(css).toMatch(/\.row\.agent \{ --ic: calc\(1\.25rem \+ 2px \+ 1\.3 \* var\(--fs-s\)\); \}/);
     expect(css).toMatch(/\.row-ic \{[^}]*width: var\(--ic\); height: var\(--ic\);/);
-    const widths = [...css.matchAll(/^[^{\n]*(?:\.pg-num|\.rn-approve input)[^{\n]*\{[^}]*?\bwidth: ([^;]+);/gm)].map((m) => m[1]);
-    expect(widths).toEqual(['8rem', '8rem']);
+    const widths = [...css.matchAll(/^[^{\n]*\.pg-num[^{\n]*\{[^}]*?\bwidth: ([^;]+);/gm)].map((m) => m[1]);
+    expect(widths).toEqual(['8rem']);
   });
 
   it('every list row takes the shared class', () => {

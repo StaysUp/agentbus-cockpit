@@ -25,6 +25,19 @@ it, never above.
 
 No info icon, no line under each field, and nothing said twice.
 
+**A window opens for three things only:**
+
+1. To create something, or edit it in the same form. A step of that
+   belongs to it, such as choosing the folder, or a new key shown once.
+2. To start a run of an automation, or send feedback.
+3. To ask before something is removed, archived or signed out, with what
+   is lost.
+
+**No window says that something worked, or shows details.** A save that
+worked closes its form, and the row shows the result. A warning from a
+save stands above the list, with the thing's name. Details open in the
+right pane.
+
 References are in `~/Sites/agentbus-framework/_references` (`ref/`
 below); the new ones are in `ref/frontend/`.
 
@@ -137,22 +150,22 @@ beside the long `how`. Both are optional.
 
 The confirm says what goes and how to bring it back. A removal that
 cannot be undone is allowed when it is a real need, and the confirm says
-so plainly. An agent and an API key are the two. Where remove is not
+so plainly. An agent is the one. Where remove is not
 offered there is no button, not a grey one.
 
 **One place to remove each thing.** An agent is removed on Agents, and its
 key ends with it. The key has no value, so it cannot leak: its row shows its
-lines, lets them change, and points to the agent. A person's own API key
-keeps its remove, since a leaked key must be stoppable.
+policy, lets it change, and points to the agent. No other key can be removed
+in the cockpit for now: the first key's end would stop all work. The API can.
 
 | Kind | Remove | What goes | How it comes back |
 |---|---|---|---|
 | Model key | Yes | Agents that use it stop at their next model call | Set the key again |
 | Integration token | Yes | Agents cannot use its tools | Set the token again |
 | Integration | Yes | Its tools and its token | Add it from Packages, set the token again in Keys |
-| Machine | When offline | Its work and its sessions | Run `agentbus join` on it |
+| Machine | When offline | Its work and its sessions | Run the line from Add machine on it again |
 | Session | Archive | Its row | Unarchive it |
-| API key | Yes | The key and every key below it, with their agents, their automations and the runs of those, and the browsers signed in with them | It cannot: make a new key |
+| API key | No, for now | | The API can end one, with every key below it |
 | Sign-in | Yes, as Sign out | That browser's access. Its key, and all made with it, stay | Sign in there again |
 | Agent | Yes | Its key and all that ends with that, its own home if it has one, and new turns in its sessions | It cannot |
 | An agent's own key | No | | It ends with its agent, on Agents |

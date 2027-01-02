@@ -5,7 +5,7 @@ import type { MessageState, Sent } from './data/steer';
 import type { AutomationsApi } from './data/automations';
 import type { IntegrationsApi, SavedFor } from './data/integrations';
 import type { ApiKey, CostRow, KeyMade, KeyPolicy, KeyRequest, KeySignIn, MadeKey } from './data/apiKeys';
-import type { AgentCreate, AgentPackage, CatalogPackage, MadeFrom, PackageChecked, PackageSummary } from './data/packages';
+import type { AgentCreate, AgentPackage, CatalogPackage, MadeFrom, PackageSummary } from './data/packages';
 export interface Usage {
   input_tokens: number;
   output_tokens: number;
@@ -261,6 +261,9 @@ export interface SessionSummary {
   agent: string;
   // The session's own agent (data/sessionAgent.ts). Absent when it has none set.
   agent_id?: string;
+  // Its name now, or as it was when it was removed. Absent when the key may not read
+  // that agent, and before 0.8.
+  agent_name?: string;
   first_agent?: string;
   // The saved agent the session started on (from the same event as
   // first_agent). Absent when that turn named a harness alone.
@@ -401,9 +404,18 @@ export interface RunnerInfo {
   role: string;
   // The machine's id, the same as id: a new session on it names it as machine.
   machine?: string;
+  // The key it joined with. Absent for one that joined before 0.8.0, and when the
+  // key may not read that key.
+  key_id?: string;
   // It asked control for work in the last minute.
   online: boolean;
+  // When it last asked for work, or when it joined, for one that never did.
   last_seen: string;
+  // It joined, and its runner has not run since (0.8.1). Absent when false.
+  never_connected?: boolean;
+  // While it is offline: why, and the command to run on it, in the service's words
+  // (0.8.1). Absent while it is online.
+  not_running?: string;
   // When it first enrolled, and how many turns it runs at once.
   enrolled?: string;
   capacity?: number;
@@ -420,6 +432,9 @@ export interface RunnerInfo {
   inventory?: { turns?: { total: number }; folder_jobs?: { total: number }; cpus?: number };
   // Set when it speaks an older runner protocol: it runs an older AgentBus.
   older_protocol?: number;
+  // The AgentBus its runner runs, such as 0.8.0. Absent before its first
+  // report, and from 0.7.8 or before, which reports none.
+  version?: string;
   labels: string[];
   // From its report; absent before its first one.
   os?: string;
@@ -435,28 +450,9 @@ export interface RunnerInfo {
   generation?: number;
 }
 
-// A machine that ran agentbus join and waits for the person, from pending
-// in GET /api/v0/runners. Its code is never in the list: the person types
-// the one the machine shows.
-export interface PendingMachine {
-  // The sign-in's id (lgn_): approve or refuse it by this.
-  id: string;
-  // The machine's id it asks to sign in as (con_). When a listed runner has
-  // it, approving moves that machine to this sign-in. Absent when the
-  // request named none.
-  machine?: string;
-  name: string;
-  os?: string;
-  arch?: string;
-  labels: string[];
-  asked: string;
-  expires: string;
-}
-
-// GET /api/v0/runners whole: the runners and the machines waiting.
+// GET /api/v0/runners whole: the runners, and control's record.
 export interface RunnersRead {
   runners: RunnerInfo[];
-  pending: PendingMachine[];
   // Control's record: its size on disk and the free space beside it. null
   // when control cannot read it.
   record: RecordSize | null;
@@ -510,12 +506,9 @@ export interface SavedAgent extends Omit<AgentFields, 'mode'> {
   // modes: it works in its workspace's mode.
   mode?: WorkspaceMode | '';
   id: string;
-  // Whether it asks to run with no box, or (asker, 0.7.6) with the box of whoever
-  // asks it. Read-only here, as home and login are: AgentBus decides all three, and
-  // a PUT that leaves out box and home keeps what the agent has.
-  box?: 'none' | 'asker' | '';
   // Whose setup its turns use (0.7.1, data/agentHome.ts): person, the
-  // person's own, or agent, a home of its own.
+  // person's own, or agent, a home of its own. Read-only here, as login is:
+  // AgentBus decides both, and a PUT that leaves out home keeps what the agent has.
   home?: AgentHome;
   // Absent on an agent whose home is the person's, or saved before 0.7.8.
   login?: AgentLogin;
@@ -535,6 +528,9 @@ export interface SavedAgent extends Omit<AgentFields, 'mode'> {
   // words (0.7.3).
   ready?: boolean;
   why?: string;
+  // Each machine it cannot run on, and why in the service's words (0.8.0).
+  // Absent: none, or the service does not say.
+  cannot_run_on?: { machine: string; why: string }[];
 }
 
 // POST /api/v0/turns: a saved agent and a folder, with the first message.
@@ -551,6 +547,8 @@ export interface RunRequest {
   folder?: string;
   folder_ref?: string;
   machine?: string;
+  // own: no folder, a fresh scratch one, on machine where one is named.
+  scratch?: 'own';
   // The session's name, set on POST /api/v0/sessions. Absent leaves the first
   // message as its title.
   title?: string;
@@ -865,14 +863,15 @@ export interface DataSource {
   // The machines control knows, one runner each (GET /api/v0/runners). null
   // when the service has no such route.
   listRunners?(): Promise<RunnerInfo[] | null>;
-  // The same read with the machines waiting for approval, and the person's
-  // decisions on the Runners page: approve a waiting machine with the code
-  // it shows, refuse it, or remove an offline runner. Each rejects with the
+  // The same read whole. removeRunner removes an offline runner; it rejects with the
   // API's own words.
   readRunners?(): Promise<RunnersRead | null>;
-  approveMachine?(id: string, code: string): Promise<void>;
-  refuseMachine?(id: string): Promise<void>;
   removeRunner?(id: string): Promise<void>;
+  // POST /api/v0/runners/codes: a code that lets one machine join, once, within 10
+  // minutes. machine: one AgentBus knows; absent, a new one. address is where AgentBus
+  // is, as this browser reaches it, for the line that uses the code.
+  makeJoinCode?(machine?: string): Promise<string>;
+  address?: string;
   // PUT /api/v0/runners/{id}/turns-at-once: a machine's turns at once, 1 to
   // 64, or null for its own default. Answers the runner as it is now.
   setTurnsAtOnce?(id: string, n: number | null): Promise<RunnerInfo>;
@@ -882,10 +881,6 @@ export interface DataSource {
   // (data/steer.ts). null for an answer the cockpit cannot read.
   getMessage?(session: string, message: string): Promise<MessageState | null>;
   listAgents?(): Promise<SavedAgent[]>;
-  // GET /api/v0/agents/{id}: whether the service has no such agent. The list
-  // leaves out one the key may not read; asked for it by its id, the service
-  // refuses it, and this rejects.
-  agentMissing?(id: string): Promise<boolean>;
   // Where a queued message's turn stands, by the session and turn
   // POST /api/v0/turns answered with.
   queuedTurn?(session: string, turn: string): Promise<QueuedTurn>;
@@ -894,8 +889,6 @@ export interface DataSource {
   // GET /api/v0/packages/agent/{name}: one.
   listAgentPackages?(): Promise<PackageSummary[]>;
   getAgentPackage?(name: string): Promise<AgentPackage>;
-  // POST /api/v0/packages/check: a package file of the person's own.
-  checkAgentPackage?(file: string): Promise<PackageChecked>;
   // GET /api/v0/packages: every package Add can make, with what it needs.
   listPackages?(): Promise<CatalogPackage[]>;
   // GET /api/v0/packages/{kind}/{name}: its whole description, for the info
@@ -924,7 +917,6 @@ export interface DataSource {
   createApiKey?(req: KeyRequest): Promise<MadeKey>;
   updateApiKey?(id: string, version: number, policy: KeyPolicy): Promise<ApiKey>;
   apiKeyMade?(id: string): Promise<KeyMade>;
-  revokeApiKey?(id: string): Promise<void>;
   // A key's cockpit sign-ins, and the end of one.
   listKeySignIns?(id: string): Promise<KeySignIn[]>;
   endKeySignIn?(id: string, signIn: string): Promise<void>;

@@ -49,12 +49,11 @@ export function usePackages(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [load]);
 
-  // null drops a read on its way.
-  const pick = (name: string | null) => {
+  const pick = (name: string) => {
     const mine = ++seq.current;
     setError(null);
     setReading(name);
-    if (!name || !read) return;
+    if (!read) return;
     read(name).then(
       (p) => {
         if (mine !== seq.current) return;
@@ -68,7 +67,15 @@ export function usePackages(
       },
     );
   };
-  return { list, error, reading, pick };
+  // Reads the list again, and changes nothing that was picked: what each package needs
+  // may be met now.
+  const refresh = () => {
+    load?.().then(
+      (l) => setList(l),
+      () => undefined, // The list it has stands.
+    );
+  };
+  return { list, error, reading, pick, refresh };
 }
 
 // MadeFrom is an agent's origin, read-only: "Made from founder v1". Nothing

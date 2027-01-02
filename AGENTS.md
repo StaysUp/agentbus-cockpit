@@ -65,12 +65,12 @@ enforces it.
   commit message.
 - **The look:** dense and plain. Show data rather than sentences. Use colour only for status.
 - **Error text comes from the API.** When a request fails, show the API's own words.
-- **There is no Settings page.** What an agent may do is its key's lines. What you watch, such as
+- **There is no Settings page.** What an agent may do is its key's policy. What you watch, such as
   machines and the queue, is its own page.
 - **Forms have one shape.** New agent and New session share the dialog, the field labels and the
   spacing (`Dialog`, `FieldLabel`, `.nd-field`). Every field is in sight, and its help follows
   "Help in every dialog" in `PRINCIPLES.md`. A model key is saved through `useSecretSave`, and a key's
-  lines are typed in `LinesField`, on every page and form that has them: never a second copy.
+  policy is typed in `LinesField`, on every page and form that has it: never a second copy.
 - **A refusal links to its key.** `Notice` and `KeyLinks` turn a key's id in the service's words
   into a link to that key on the API keys page.
 - **One Save and Reset.** Every page that edits something uses the shared `SaveReset` from
@@ -96,6 +96,15 @@ enforces it.
   `NewButton` sits beside its header and reads "+ New". No "+ App" or "+ Agent".
 - **One icon per action.** Every icon comes from `Icons.tsx`, one per action, used the same way
   on every page. No inline SVG and no direct icon-library import in a screen.
+- **An agent is called by its name.** Every screen asks `AgentNames` (`src/data/agentNames.ts`): its
+  name now, the name it had, and never its id. An id stays on hover or in an "Id" row.
+- **A key sees only its own work.** What it does not see is answered as what is not there (404), so
+  no screen says which it is. An agent with no known name is "removed agent" only where the service
+  shows it: a root key, which sees every agent, does not list it, or its session's `why` says so.
+  Else it is named by its tool, or "an agent".
+- **One copy button.** `CopyButton` in `Icons.tsx` says itself that it copied, or that it could not,
+  with the text to select. Give it `onScreen` when that text is already beside it. No caller adds
+  words of its own.
 - **Agents are live.** When a `settings.changed` event names the agents, the cockpit reads them
   again. A form with unsaved edits keeps them and says the agent changed elsewhere.
 - **Tests live in `src/__tests__/`** and run under Vitest with jsdom.

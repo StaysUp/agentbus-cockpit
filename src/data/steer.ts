@@ -11,6 +11,7 @@
 
 import { CockpitEvent } from '../types';
 import { harnessName } from '../words';
+import type { AgentNames } from './agentNames';
 import { goTrim } from '../utils/goSpace';
 import { Notice, readMessage, readNotice } from './notice';
 
@@ -99,6 +100,8 @@ export interface Sent {
   message?: string;
   steer?: string;
   pending: boolean;
+  // A turn has it already: one sent again under its key.
+  given?: boolean;
 }
 
 export function sentOf(answer: unknown): Sent {
@@ -108,6 +111,7 @@ export function sentOf(answer: unknown): Sent {
     // One sent again under its key may be delivered already: it waits, as one
     // offered does, until its turn shows it.
     pending: [STEER_API.pending, STEER_API.delivered].some((s) => s === str(answer, STEER_API.state)),
+    given: str(answer, STEER_API.state) === STEER_API.delivered || undefined,
   };
 }
 
@@ -206,10 +210,10 @@ export function fromPerson(from: Sender | undefined): boolean {
 }
 
 // Who sent a steer, for a screen: "you" for the person, AgentBus for its own,
-// else the sending agent's saved name, else its id or session.
-export function senderName(from: Sender | undefined, agents?: { id: string; name: string }[]): string {
+// else the sending agent by name (data/agentNames.ts), else its session.
+export function senderName(from: Sender | undefined, names: AgentNames): string {
   if (!from) return 'an unknown sender';
   if (from.kind === STEER_API.person) return 'you';
   if (from.kind === STEER_API.agentbus) return 'AgentBus';
-  return (from.agent && agents?.find((a) => a.id === from.agent)?.name) || from.agent || from.session || 'an agent';
+  return from.agent ? names.of(from.agent) : from.session || 'an agent';
 }

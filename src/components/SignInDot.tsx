@@ -2,6 +2,7 @@ import React from 'react';
 import { RunnerInfo, RunnerHarness, SavedAgent, SecretStatus } from '../types';
 import { MODEL_KEYS, modelSecret } from '../data/modelKeys';
 import { homeLoginOf, homeLoginState, loginOfAgent } from '../data/agentHome';
+import { machinesFor } from '../data/machines';
 import { Status } from './Icons';
 import { harnessName } from '../words';
 
@@ -78,13 +79,15 @@ export interface OwnSignIn {
   offline: string[];
 }
 
-// A harness name alone asks about the tool's own login, as the agent form does.
+// Of a saved agent, only the machines it can run on count: a login on another is
+// of no use to it. A harness name alone asks about the tool's own login, as the
+// agent form does.
 export function ownSignIn(agent: SavedAgent | string, machines: RunnerInfo[] | null | undefined): OwnSignIn | undefined {
   if (!machines) return undefined;
   const harness = typeof agent === 'string' ? agent : agent.harness;
   const separate = typeof agent !== 'string' && loginOfAgent(agent) === 'home';
   const out: OwnSignIn = { yes: [], no: [], ineligible: [], checking: [], unknown: [], offline: [] };
-  for (const r of machines) {
+  for (const r of typeof agent === 'string' ? machines : machinesFor(agent, machines)) {
     if (separate) {
       const login = homeLoginOf(r, agent);
       if (r.online) out[homeLoginState(login)].push(r.name);

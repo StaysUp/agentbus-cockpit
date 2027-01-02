@@ -5,12 +5,16 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { goesWithLine } from '../components/ConvoColumn';
+import { archiveLine } from '../components/ConvoColumn';
 import { ApiKey, KeyPolicy, listsEverySession, readsEverySession } from '../data/apiKeys';
 import { archiveFacts, archiveReason, ArchiveSaid, eventSaid, saidAfter, withSaid } from '../data/lifecycle';
 import { goesWith } from '../data/tree';
 import { CockpitEvent, DataSource, SessionSummary } from '../types';
 import { click, ev, flush, liveReplay, render, until } from './helpers';
+
+const goes = (what: string) =>
+  `Archiving hides this session and ${what} it started. Their history stays, and you can unarchive any of them later. Temporary folders AgentBus made for them are cleaned up, so push any work you want to keep. Your own folders are never touched.`;
+const ALONE = 'Archiving hides this session. Its history stays, and you can unarchive it later. Your own folders are never touched.';
 
 const row = (id: string, by?: string, more: Partial<SessionSummary> = {}) => ({ id, title: id, opened_by: by, ...more }) as SessionSummary;
 
@@ -46,10 +50,10 @@ describe('the open sessions below', () => {
   });
 
   it('says it in one line, with no number it cannot be sure of', () => {
-    expect(goesWithLine(0, true)).toBeUndefined();
-    expect(goesWithLine(1, true)).toBe('1 session it opened goes with it.');
-    expect(goesWithLine(3, true)).toBe('3 sessions it opened go with it.');
-    expect(goesWithLine(3, false)).toBe('Any open session it opened goes with it.');
+    expect(archiveLine('direct', 0)).toBe(ALONE);
+    expect(archiveLine('direct', 1)).toBe(goes('the session'));
+    expect(archiveLine('direct', 3323)).toBe(goes('the 3,323 sessions'));
+    expect(archiveLine('direct', 3, false)).toBe(goes('any open session'));
   });
 });
 
@@ -65,14 +69,12 @@ describe('whether the key lists every session', () => {
     [undefined, false],
   ])('%j: %s', (policy, yes) => expect(readsEverySession(policy)).toBe(yes));
 
-  it('asks of the keys above too, and an unread one is a no', async () => {
-    const key = (id: string, policy: KeyPolicy, inherits?: string[]) => ({ id, name: id, policy, inherits }) as ApiKey;
-    const api = (me: ApiKey, list: () => Promise<ApiKey[]>) => ({ me: async () => me, list });
-    const me = key('me', {}, ['up']);
-    expect(await listsEverySession(api(me, async () => [key('up', {})]))).toBe(true);
-    expect(await listsEverySession(api(me, async () => [key('up', { forbid: [{ action: 'read' }] })]))).toBe(false);
-    expect(await listsEverySession(api(me, async () => []))).toBe(false);
-    expect(await listsEverySession(api(me, async () => Promise.reject(new Error('no'))))).toBe(false);
+  it('is a yes for a root key alone: one below it sees its own work, and an unread one is a no', async () => {
+    const key = (policy: KeyPolicy, inherits: string[]) => ({ me: async () => ({ id: 'me', name: 'me', policy, inherits }) as ApiKey });
+    expect(await listsEverySession(key({}, []))).toBe(true);
+    expect(await listsEverySession(key({ forbid: [{ action: 'read' }] }, []))).toBe(false);
+    expect(await listsEverySession(key({}, ['up']))).toBe(false);
+    expect(await listsEverySession({ me: async () => Promise.reject(new Error('no')) })).toBe(false);
   });
 });
 
@@ -156,12 +158,12 @@ describe('the archive on screen', () => {
     const s = await open(vi.fn(() => new Promise<void>((ok) => (answer = ok))));
     await click(s.btn());
     await flush();
-    expect(s.ask()!.querySelector('.goes-with')!.textContent).toBe('2 sessions it opened go with it.');
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(goes('the 2 sessions'));
     await click(s.ask()!.querySelector('.confirm-go'));
     expect(s.card('p')).toBeNull();
     expect(s.card('q')).not.toBeNull();
     // The confirm still says what it asked.
-    expect(s.ask()!.querySelector('.goes-with')!.textContent).toBe('2 sessions it opened go with it.');
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(goes('the 2 sessions'));
     await act(async () => answer());
     await flush();
     expect(s.ask()).toBeNull();
@@ -180,7 +182,7 @@ describe('the archive on screen', () => {
     await flush();
     expect(s.card('p')).not.toBeNull();
     expect(s.ask()!.querySelector('.confirm-refused')!.textContent).toBe('not yours to archive');
-    expect(s.ask()!.querySelector('.goes-with')!.textContent).toBe('2 sessions it opened go with it.');
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(goes('the 2 sessions'));
     s.r.unmount();
   });
 
@@ -197,14 +199,14 @@ describe('the archive on screen', () => {
     expect(s.card('p')).not.toBeNull();
     await click(s.btn());
     await flush();
-    expect(s.ask()!.querySelector('.goes-with')).toBeNull();
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(ALONE);
     await click(s.ask()!.querySelector('.dlg-cancel'));
     // A message brings one below back: it counts again.
     s.stored.delete('b');
     await act(async () => s.push(ev({ session: 'b', kind: 'session.archived', archive_why: 'message' })));
     await click(s.btn());
     await flush();
-    expect(s.ask()!.querySelector('.goes-with')!.textContent).toBe('1 session it opened goes with it.');
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(goes('the session'));
     s.r.unmount();
   });
 
@@ -227,17 +229,17 @@ describe('the archive on screen', () => {
     // b came back too, with no event heard: the list has the last word.
     await click(s.btn());
     await flush();
-    expect(s.ask()!.querySelector('.goes-with')!.textContent).toBe('1 session it opened goes with it.');
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(goes('the session'));
     s.r.unmount();
   });
 
   it('names no number when the key may not list every session', async () => {
-    const key = { id: 'me', name: 'me', policy: { forbid: [{ action: 'read', on: 'Session::x' }] } } as ApiKey;
+    const key = { id: 'me', name: 'me', policy: { forbid: [{ action: 'read', on: 'Session::x' }] }, inherits: [] as string[] } as ApiKey;
     const no = async () => Promise.reject(new Error('no'));
-    const s = await open(vi.fn(), { listApiKeys: async () => [], ownApiKey: async () => key, createApiKey: no, updateApiKey: no, apiKeyMade: no, revokeApiKey: no, listKeySignIns: no, endKeySignIn: no } as Partial<DataSource>);
+    const s = await open(vi.fn(), { listApiKeys: async () => [], ownApiKey: async () => key, createApiKey: no, updateApiKey: no, apiKeyMade: no, listKeySignIns: no, endKeySignIn: no } as Partial<DataSource>);
     await click(s.btn());
     await flush();
-    expect(s.ask()!.querySelector('.goes-with')!.textContent).toBe('Any open session it opened goes with it.');
+    expect(s.ask()!.querySelector('.nd-note')!.textContent).toBe(goes('any open session'));
     s.r.unmount();
   });
 

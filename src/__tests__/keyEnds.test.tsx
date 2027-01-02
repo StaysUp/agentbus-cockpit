@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// What ends with a key is said before it is ended, in both dialogs that end one:
-// Remove on a key (/keys) and on an agent (/agents). The answers are held back
-// here and given one at a time.
+// What ends with a key is said before it is ended, in the one dialog that ends
+// one: Remove on an agent (/agents). The answers are held back here and given
+// one at a time.
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
@@ -14,11 +14,6 @@ const OTHER = 'key_00000000000000bb';
 const AGENT = { id: 'a_0123456789abcdef', name: 'Planner', harness: 'claude', access: 'subscription', mode: 'copy', key_id: KEY };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 const made = (ends: object = {}, goes_on: object = {}) => ({ ends: { keys: [], agents: [], automations: [], ons: [], ...ends }, goes_on: { turns: [], ons: [], ...goes_on } });
-
-const DIALOGS = [
-  ['a key', '/keys', `[data-key="${KEY}"]`, `/keys/${KEY}`],
-  ['an agent', '/agents', `[data-agent="${AGENT.id}"]`, `/agents/${AGENT.id}`],
-] as const;
 
 function service(keyIs: object) {
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -101,16 +96,16 @@ it("a key's sign-ins follow the events: one made and one ended elsewhere", async
   expect(shown()).toEqual([]);
 });
 
-describe.each(DIALOGS)('Remove on %s', (what, at, row, gone) => {
-  const agent = what === 'an agent';
+describe('Remove on an agent', () => {
+  const gone = `/agents/${AGENT.id}`;
   async function open(s = service({})) {
-    window.history.replaceState(null, '', at);
+    window.history.replaceState(null, '', '/agents');
     const { container: c } = await render(<App dataSource={new LiveDataSource({ baseUrl: 'http://cockpit.test', token: 't' })} />);
     await flushTurns();
     // The stream's start has every list read once: not what is looked at here.
     await act(async () => void (await vi.advanceTimersByTimeAsync(SETTLE_MS)));
     await flushTurns();
-    await click(c.querySelector(`${row} .act-remove`));
+    await click(c.querySelector(`[data-agent="${AGENT.id}"] .act-remove`));
     await flushTurns();
     const box = () => c.querySelector('.confirm')!;
     const go = () => box().querySelector<HTMLButtonElement>('.confirm-go')!;
@@ -198,21 +193,29 @@ describe.each(DIALOGS)('Remove on %s', (what, at, row, gone) => {
 
   it('says each thing that ends once, with no start of an automation beside it', async () => {
     const { s, facts, stops } = await open();
-    const self = agent ? [{ id: AGENT.id, name: 'Planner', key_id: KEY }] : [];
+    const self = [{ id: AGENT.id, name: 'Planner', key_id: KEY }];
     const on = (id: string, automation?: string) => ({ id, event: 'timer', session: '', automation });
     await s.answer(json(made({ agents: self, automations: ['gap_scan'], ons: [on('on_1', 'gap_scan')] })));
-    const goes = agent ? [] : ['Goes on', 'No turn it asked for is running or waiting.'];
     expect(stops()).toEqual(['This stops 1 automation: gap_scan.']);
-    expect(facts()).toEqual(goes);
+    expect(facts()).toEqual([]);
     await s.send('on.registered');
     await s.answer(json(made({ agents: self, automations: ['gap_scan'], ons: [on('on_1', 'gap_scan'), on('on_2')] })));
-    expect(facts()).toEqual(['Ends', '1 schedule or watch', ...goes]);
+    expect(facts()).toEqual(['Ends', '1 schedule or watch']);
     await s.send('on.registered');
     await s.answer(json(made({ keys: [{ id: OTHER, name: 'below' }], agents: [...self, { id: 'a_2', name: 'Scout', key_id: 'key_2' }], ons: [on('on_2'), on('on_3')] })));
-    expect(facts()).toEqual(['Ends', `key below, ${OTHER}; agent Scout; 2 schedules or watches`, ...goes]);
+    expect(facts()).toEqual(['Ends', `key below, ${OTHER}; agent Scout; 2 schedules or watches`]);
     expect(stops()).toEqual([]);
   });
 
+  it('says which turns go on, and nothing where none is listed', async () => {
+    const { s, box } = await open();
+    const on = () => factsOf(box()).get('Goes on')?.textContent;
+    await s.answer(json(made()));
+    expect(on()).toBeUndefined();
+    await s.send('turn.asked');
+    await s.answer(json(made({}, { turns: [{ id: 't_0123456789abcdef', session: 's_1', state: 'working', asked: '2026-12-27T09:00:00Z' }] })));
+    expect(on()).toBe('t_0123456789abcdef (working)');
+  });
 });
 
 it('waits on an agent', async () => {

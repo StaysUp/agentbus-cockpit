@@ -52,12 +52,6 @@ const LISTS: Readonly<Record<string, readonly ListName[]>> = {
   'runner.gone': ['runners'],
   'runner.reported': ['runners'],
   'runner.removed': ['runners'],
-  // A machine ran agentbus join and waits for the person. join.name is the
-  // asker's own text, and nothing here shows it.
-  'runner.asked': ['runners'],
-  // That request ended with no machine joined: refused, withdrawn or expired.
-  // An approved one ends with runner.enrolled.
-  'runner.declined': ['runners'],
   // A machine asks for work again after runner.gone.
   'runner.back': ['runners'],
   // Events were lost: any list may have changed.

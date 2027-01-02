@@ -70,10 +70,13 @@ button for it, so people using the cockpit never land there.
 
 - **An agent is a saved setup:** a harness (Claude Code, Codex, Antigravity or OpenCode), how it
   reaches a model, the model, and a key that says what it may do. Each is made from a package.
-  Press **+ New** beside **Agents** to pick one, or a file of your own, and change what you like. Or
+  Press **+ New** beside **Agents** to pick one, and change what you like. Or
   press **Add** in **Packages**, which has general agents and ones with a role.
-- **+ New beside Sessions** starts a session: pick the agent and a folder on one of your machines.
-- **An agent works in your folder itself.** Its edits land there at once.
+- **+ New beside Sessions** starts a session: pick the agent, press **Start** and send the
+  first message. It works in a fresh scratch folder, on any machine that can run the agent. Its
+  files are cleaned up when you archive the session.
+- **To work on your own files, pick a folder.** The agent works in the folder itself, on the
+  machine that holds it, and its edits land there at once.
 - **Sessions lists the sessions you started, newest first.** The map also shows the ones your agents
   opened.
 - **Each session has one agent.** While it works, a message reaches it at its next step. A long
@@ -96,13 +99,15 @@ stop it.
 
 ## Machines and keys
 
-**Machines** lists each machine, whether it is online, and which harnesses are logged in there. A
-machine that ran `agentbus join` waits there: type the code it shows and press Approve. An offline
-machine can be removed. **Turns**, beside it, lists what runs and what waits, and on which machine.
-`agentbus join --help` has the steps.
+**Machines** lists each machine, whether it is online, and which harnesses are logged in there. To add
+one, press **New** and run the line it shows on that machine. The code in the line works once, for 10
+minutes. The window says when the machine has joined, and when it is online. The machine stays
+connected while that terminal is open. An offline machine's page says what to run on it, and an
+offline machine can be removed. To bring a removed one back, run the line from **New** on it again.
+**Turns**, beside it, lists what runs and what waits, and on which machine.
 
 **API keys** lists every key in use, with each agent's own, and under a key the browsers signed in
-with it, each with **Sign out**. The lines on a key say what it may do. A few rules hold whatever they say: the
+with it, each with **Sign out**. A key's policy says what it may do. A few rules hold whatever it says: the
 [AgentBus README](https://github.com/staysup/agentbus#agents-can-run-agentbus-too) lists them. Nothing waits for a person: a call runs or is refused at once. A refusal names the key and the line,
 and links to that key.
 
@@ -110,10 +115,9 @@ and links to that key.
 key is sent once and never shown again. An agent on a subscription uses its harness's own login on
 the machine that runs it.
 
-The agent form is one flat list. **Package** fills it in, and what you change goes over that. A package
-file of your own is checked first: press **Check**, then **Create agent**. A missing model key is
-pasted right under **Access**, and is kept in Keys. **Its key may** says what the agent may do:
-four switches, or **Lines** for the lines themselves.
+The agent form is one flat list. **Package** fills it in, and what you change goes over that. A missing
+model key is pasted right under **Access**, and is kept in Keys. **Its key may** says what the agent
+may do: four switches, or **JSON** for the key's policy itself.
 
 The agent form's **Model** offers the models the agent's access can use. If that list cannot be
 read, **Refresh** tries again. Left empty, the harness picks its own model. OpenRouter and xAI need

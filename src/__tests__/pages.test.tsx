@@ -11,7 +11,7 @@ import { ApiTurn } from '../data/jobs';
 import { LiveDataSource } from '../data/LiveDataSource';
 import { versionLabel } from '../utils/format';
 import { RunnerInfo, SavedAgent } from '../types';
-import { ev, factsOf, flush, jsonl, MachinesView, render, folderNames, openFolders, unmountAll } from './helpers';
+import { ev, factsOf, flush, jsonl, liveReplay, MachinesView, render, folderNames, openFolders, unmountAll } from './helpers';
 
 // The rows below are timed from now, and read as "3 min ago": the date stands
 // still from here on, so they read the same however slow the run.
@@ -233,23 +233,19 @@ describe('the picked machine', () => {
     expect(side().textContent).toContain('not reported yet');
   });
 
-  it('shows each folder on the machine and when it was last used, and not how it would be copied', async () => {
-    const folders = [
-      { ref: 'fld_0000000000000001', name: 'app', machine: 'con_8a7b6c5d4e3f2a10', method: 'clone', fallback: 'copy', reason: 'stale', used: new Date(Date.now() - 5 * 60_000).toISOString(), missing: false },
-      { ref: 'fld_0000000000000002', name: 'web', machine: 'con_8a7b6c5d4e3f2a10', missing: false },
-      { ref: 'fld_0000000000000003', name: 'elsewhere', machine: 'con_0000000000000009', method: 'overlay', missing: false },
-      { ref: 'fld_0000000000000004', name: 'gone', machine: 'con_8a7b6c5d4e3f2a10', method: 'clone', fallback: 'copy', used: new Date(Date.now() - 5 * 60_000).toISOString(), missing: true },
-    ];
-    const r = await render(<MachinesView runners={[{ ...full, id: 'con_8a7b6c5d4e3f2a10' }]} error={null} folders={folders} />);
-    expect([...r.container.querySelectorAll('.rn-folders thead th')].map((x) => x.textContent)).toEqual(['Folder', 'Last used']);
-    const rows = [...r.container.querySelectorAll('.rn-folders tbody tr')];
-    expect(rows.map((x) => x.getAttribute('data-folder'))).toEqual(['fld_0000000000000001', 'fld_0000000000000002', 'fld_0000000000000004']);
-    expect(rows[0].textContent).not.toMatch(/clone|copy|stale/);
-    expect(rows[0].textContent).toContain('5 min ago');
-    expect(rows[1].querySelector('td.t')!.textContent).toBe('—');
-    // A missing folder says so, with no remove control.
-    expect(rows[2].children[0].textContent).toBe('gone · folder missing');
-    expect(rows[2].querySelector('button')).toBeNull();
+  it('lists no folders of a machine: they show where a session is started', async () => {
+    const folders = [{ ref: 'fld_0000000000000001', name: 'shop-front', machine: full.id, used: new Date().toISOString() }];
+    const listFolders = vi.fn(async () => folders);
+    const { source } = liveReplay([], { listAgents: async () => [], listFolders, readRunners: async () => ({ runners: [{ ...full, folders }], record: null }) });
+    window.history.replaceState(null, '', '/machines');
+    const r = await render(<App dataSource={source} />);
+    await flush();
+    await click(r.container.querySelector(`.rn-machines [data-runner="${full.id}"]`));
+    expect(listFolders).toHaveBeenCalled();
+    const side = r.container.querySelector('.info-panel')!;
+    expect(side.textContent).toContain('CLIs');
+    expect(side.textContent).not.toMatch(/folder|shop-front/i);
+    expect(side.querySelector('[data-folder], [aria-label="Folders"]')).toBeNull();
   });
 
   it('leaves a missing folder out of New session', async () => {
@@ -275,6 +271,18 @@ describe('the picked machine', () => {
     const r = await render(<MachinesView runners={[{ ...full, older_protocol: 10 }]} error={null} />);
     expect(r.container.querySelector('[data-runner="run_a"] [data-state]')!.getAttribute('aria-label')).toContain('runs an older AgentBus');
     expect(r.container.querySelector('.pg-side')!.textContent).toContain('This machine runs an older AgentBus. It takes no work until it is updated there.');
+  });
+
+  it('shows the AgentBus a machine runs, 0.7.8 or before when it reported none', async () => {
+    const said = async (m: Partial<RunnerInfo>) => {
+      const r = await render(<MachinesView runners={[{ ...full, generation: undefined, ...m }]} error={null} />);
+      const text = factsOf(r.container.querySelector('.pg-side')!).get('AgentBus')!.textContent;
+      r.unmount();
+      return text;
+    };
+    expect(await said({ version: '0.8.0', generation: 3 })).toBe('0.8.0');
+    expect(await said({ generation: 3 })).toBe('0.7.8 or before');
+    expect(await said({})).toBe('not reported yet');
   });
 
   it('says a machine is finishing, with how many turns are left, and no count at 0', async () => {
@@ -443,123 +451,54 @@ describe('the Machines page in the app', () => {
   });
 });
 
-describe('signing a machine in, and removing one', () => {
-  const pending = [
-    {
-      id: 'lgn_0123456789abcdef',
-      name: 'vm',
-      os: 'linux',
-      arch: 'arm64',
-      labels: ['agentbus'],
-      capacity: 4,
-      asked: new Date().toISOString(),
-      expires: new Date(Date.now() + 15 * 60_000).toISOString(),
-    },
-  ];
-  async function type(el: Element | null, value: string) {
-    if (!el) throw new Error('no input');
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-    await act(async () => {
-      setter.call(el, value);
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-  }
-  const actions = () => ({
-    approve: vi.fn(async () => {}),
-    refuse: vi.fn(async () => {}),
-    remove: vi.fn(async () => {}),
-  });
-
-  it('lists a waiting machine apart, and approves it only with the code typed', async () => {
-    const a = actions();
-    const reload = vi.fn();
-    const r = await render(<MachinesView runners={runners} pending={pending} reload={reload} error={null} actions={a} />);
-    const row = r.container.querySelector('[data-pending="lgn_0123456789abcdef"]');
-    expect(r.container.querySelector('[aria-label="Waiting for approval"]')!.textContent).toContain('vm');
-    await click(row);
-    const main = r.container.querySelector('.pg-side')!;
-    expect(main.querySelector('.colhead')!.textContent).toBe('vmwaiting for approval');
-    expect(main.textContent).toContain('linux arm64');
-    expect(main.querySelector('.pg-note')!.textContent).toBe('This machine ran agentbus join. It takes no work until you approve it. Type the code it shows.');
-    const approve = [...main.querySelectorAll('button')].find((b) => b.textContent === 'Approve')!;
-    expect(approve.disabled).toBe(true);
-    await type(main.querySelector('input[aria-label="Code shown on the machine"]'), ' bcdf-ghjk ');
-    await click(approve);
-    await flush();
-    expect(a.approve).toHaveBeenCalledWith('lgn_0123456789abcdef', 'bcdf-ghjk');
-    expect(reload).toHaveBeenCalled();
-  });
-
-  it('shows the API’s words when the code is wrong, and refuses', async () => {
-    const a = actions();
-    a.approve.mockRejectedValueOnce(new Error('that is not the code the machine shows'));
-    const r = await render(<MachinesView runners={[]} pending={pending} error={null} actions={a} />);
-    await click(r.container.querySelector('[data-pending]'));
-    const main = r.container.querySelector('.pg-side')!;
-    await type(main.querySelector('input'), 'BBBB-BBBB');
-    await click([...main.querySelectorAll('button')].find((b) => b.textContent === 'Approve')!);
-    await flush();
-    expect(main.querySelector('.form-error')!.textContent).toBe('that is not the code the machine shows');
-    await click([...main.querySelectorAll('button')].find((b) => b.textContent === 'Refuse')!);
-    await flush();
-    expect(a.refuse).toHaveBeenCalledWith('lgn_0123456789abcdef');
-  });
-
+describe('removing a machine', () => {
   it('shows Remove only for a runner offline, after the cockpit\'s own confirm', async () => {
-    const a = actions();
+    const remove = vi.fn(async () => {});
     const confirm = vi.spyOn(window, 'confirm');
     const list: RunnerInfo[] = [runners[0], runners[2]];
-    const r = await render(<MachinesView runners={list} error={null} actions={a} />);
+    const r = await render(<MachinesView runners={list} error={null} onRemove={remove} />);
     expect(r.container.querySelector('[data-runner="run_a"] .act-remove')).toBeNull();
     await click(r.container.querySelector('[data-runner="run_c"] .act-remove'));
     // It asks first, in the cockpit's own dialog, never the browser's.
     expect(confirm).not.toHaveBeenCalled();
-    expect(a.remove).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
     const ask = r.container.querySelector('.rn-remove-ask')!;
     expect(ask.getAttribute('role')).toBe('alertdialog');
     expect(ask.querySelector('.nd-title')!.textContent).toBe('Remove box?');
-    expect(ask.querySelector('.nd-note')!.textContent).toBe('It gets no work and its sessions stop. To bring it back, run agentbus join on it.');
+    expect(ask.querySelector('.nd-note')!.textContent).toBe('It gets no work and its sessions stop. To bring it back, run the line from Add machine on it again.');
     await click(ask.querySelector('.confirm-go'));
     await flush();
-    expect(a.remove).toHaveBeenCalledWith('run_c');
+    expect(remove).toHaveBeenCalledWith('run_c');
     confirm.mockRestore();
   });
 
   it('shows nothing once the picked one leaves the list', async () => {
-    const r = await render(<MachinesView runners={runners} pending={pending} error={null} />);
-    await click(r.container.querySelector('[data-pending]'));
-    expect(r.container.querySelector('.pg-side .colhead')!.textContent).toBe('vmwaiting for approval');
-    await act(async () => r.root.render(<MachinesView runners={runners} pending={[]} error={null} />));
+    const r = await render(<MachinesView runners={runners} error={null} />);
+    expect(r.container.querySelector('.pg-side .colhead')!.textContent).toContain('mac');
+    await act(async () => r.root.render(<MachinesView runners={runners.slice(1)} error={null} />));
     expect(r.container.querySelector('.pg-side .colhead')).toBeNull();
   });
 
-  it('shows no buttons for a source that cannot decide', async () => {
-    const r = await render(<MachinesView runners={[runners[2]]} pending={pending} error={null} />);
-    await click(r.container.querySelector('[data-pending]'));
+  it('shows no buttons for a source that cannot remove', async () => {
+    const r = await render(<MachinesView runners={[runners[2]]} error={null} />);
+    expect(r.container.querySelector('.act-remove')).toBeNull();
     expect([...r.container.querySelectorAll('.pg-side button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Close']);
   });
 
-  it('calls the routes with the token', async () => {
+  it('calls the routes with the token, and reads a list with or without machines that wait', async () => {
     const calls: [string, RequestInit | undefined][] = [];
-    const fetch = vi.fn(async (u: string, init?: RequestInit) => {
+    const answers: unknown[] = [{ runners: [runners[0]] }, { runners: [runners[0]], pending: [{ id: 'lgn_0123456789abcdef', name: 'vm' }] }];
+    vi.stubGlobal('fetch', vi.fn(async (u: string, init?: RequestInit) => {
       calls.push([u, init]);
-      if (u.endsWith('/api/v0/runners')) return new Response(JSON.stringify({ runners: [], pending }), { status: 200 });
-      return new Response(null, { status: u.endsWith('/approve') ? 200 : 204 });
-    });
-    vi.stubGlobal('fetch', fetch);
+      return u.endsWith('/api/v0/runners') ? Response.json(answers.shift()) : new Response(null, { status: 204 });
+    }));
     const src = new LiveDataSource({ baseUrl: 'http://127.0.0.1:8787', token: 'tok' });
-    expect((await src.readRunners())!.pending[0].name).toBe('vm');
-    await src.approveMachine('lgn_0123456789abcdef', 'BCDF-GHJK');
-    await src.refuseMachine('lgn_0123456789abcdef');
+    const want = { runners: [runners[0]], record: null };
+    expect(await src.readRunners()).toEqual(want);
+    expect(await src.readRunners()).toEqual(want);
     await src.removeRunner('run_c');
     vi.unstubAllGlobals();
-    expect(calls.map(([u, i]) => `${i?.method ?? 'GET'} ${u.replace('http://127.0.0.1:8787', '')}`)).toEqual([
-      'GET /api/v0/runners',
-      'POST /api/v0/runners/pending/lgn_0123456789abcdef/approve',
-      'POST /api/v0/runners/pending/lgn_0123456789abcdef/refuse',
-      'POST /api/v0/runners/run_c/remove',
-    ]);
-    expect(calls[1][1]!.body).toBe('{"code":"BCDF-GHJK"}');
-    expect((calls[1][1]!.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+    expect(calls.map(([u, i]) => `${i?.method ?? 'GET'} ${u.replace('http://127.0.0.1:8787', '')}`)).toEqual(['GET /api/v0/runners', 'GET /api/v0/runners', 'POST /api/v0/runners/run_c/remove']);
+    expect((calls[2][1]!.headers as Record<string, string>).Authorization).toBe('Bearer tok');
   });
 });

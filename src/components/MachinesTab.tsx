@@ -4,95 +4,86 @@ import { turnAtWork } from '../data/turnState';
 import { waitOf, waitWord } from '../data/waitWord';
 import { useNow } from '../utils/useNow';
 import React, { useEffect, useState } from 'react';
-import { PendingMachine, RunnerInfo, SavedAgent } from '../types';
+import { RunnerInfo, SavedAgent } from '../types';
 import { formatAgo } from '../utils/format';
 import { Facts, InfoPanel, InfoPart } from './InfoPanel';
+import type { AgentNames } from '../data/agentNames';
+import type { ApiKey } from '../data/apiKeys';
 import { HomeLogins } from './HomeLogins';
 import { RunnersState } from './RunnersList';
 import { Button, SaveReset } from './Controls';
 import { ConfirmDialog } from './Dialog';
 import { MachineIcon, Status } from './Icons';
-import { Notice, WithCode } from './Notice';
+import { KeyLinks, Notice } from './Notice';
+import { keyNamed, NO_NAMES } from './ApiKeys';
 import { Row, RowAction, Rows } from './Row';
+import { Said } from './Said';
 import { cantCheck, ineligibleWords, loginOf } from './SignInDot';
-import { FolderInfo } from '../data/folders';
 import { machineName, reasonWords } from '../data/machines';
 import { harnessName, LOADING, STATE } from '../words';
 
-// The parts of the Machines page (/machines), which was the Runners page: every machine, one runner each, with the machines
-// waiting for approval on top; each machine's turns at once, set on its row;
+// The parts of the Machines page (/machines), which was the Runners page: every machine, one runner each; each machine's turns at once, set on its row;
 // the picked machine, with what it reported; and the queue.
-
-// What the person decides here: approve a waiting machine with the code it
-// shows, refuse it, or remove an offline runner. Each rejects with the API's
-// own words.
-export interface RunnerActions {
-  approve: (id: string, code: string) => Promise<void>;
-  refuse: (id: string) => Promise<void>;
-  remove: (id: string) => Promise<void>;
-}
 
 export interface MachinesProps extends RunnersState {
   // Names for the agent homes reported by each machine.
   agents?: SavedAgent[];
+  names?: AgentNames;
+  // The keys, to name the one each machine joined with.
+  keys?: ApiKey[];
   // The turn list, when the service keeps a queue: its queued and running
   // turns. Undefined when it keeps none.
   queue?: { turns: ApiTurn[]; error: string | null; titleOf?: (session: string) => string | undefined };
-  // Undefined: a source that cannot decide, and no buttons show.
-  actions?: RunnerActions;
+  // Removes an offline machine; it rejects with the API's own words. Undefined: a source
+  // that cannot, and no button shows.
+  onRemove?: (id: string) => Promise<void>;
+  // Opens Add machine, for a new machine or for one in the list. Undefined: a source
+  // that makes no codes.
+  onAdd?: (r?: RunnerInfo) => void;
   // PUT /api/v0/runners/{id}/turns-at-once. Undefined: the number is shown,
   // not edited.
   setTurnsAtOnce?: (id: string, n: number | null) => Promise<unknown>;
-  // The folders each machine holds, as the service lists them.
-  folders?: FolderInfo[];
 }
 
 const Sep = () => <span className="sep">·</span>;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-// useMachines is the Machines page's parts: list is the machines (waiting
-// machines, then the machines with their turns at once), detail the picked
+// useMachines is the Machines page's parts: list is the machines (with
+// their turns at once), detail the picked
 // machine, queue the turns waiting and running. Called on every render of the
 // page, so the pick lives while the queue is shown.
 export function useMachines(m: MachinesProps | undefined): { list: React.ReactNode; detail: React.ReactNode; queue: React.ReactNode } {
   const [picked, setPicked] = useState<string | null>(null);
   if (!m) return { list: null, detail: null, queue: null };
-  const { runners, error, pending, reload, actions, folders, queue, setTurnsAtOnce } = m;
-  const waiting = pending ?? [];
+  const { runners, error, reload, onRemove, queue, setTurnsAtOnce } = m;
   // Nothing is shown until one is picked, and nothing once it left the list.
-  const shownPending = waiting.find((p) => p.id === picked);
   const shown = runners?.find((r) => r.id === picked);
   const pick = (id: string) => setPicked((x) => (x === id ? null : id));
   const close = () => setPicked(null);
-  const foldersOf = (r: RunnerInfo): FolderInfo[] =>
-    (folders ?? []).filter((f) => f.machine === r.id);
   const after = () => {
     setPicked(null);
     reload?.();
   };
   const list = (
     <>
-      {waiting.length > 0 && <PendingList pending={waiting} runners={runners ?? []} selected={shownPending?.id} onSelect={pick} />}
-      {/* A heading only beside another group. */}
-      {waiting.length > 0 && <div className="pg-ctl-h">Machines</div>}
       {runners === undefined && !error && <p className="empty runners-none">{LOADING}</p>}
       {runners === null && <p className="empty runners-none">This service keeps no machines.</p>}
       {error && <Notice kind="error">{error}</Notice>}
       {runners && (
-        <MachinesTable runners={runners} selected={shown?.id} onSelect={pick} setTurnsAtOnce={setTurnsAtOnce} onSet={reload} onRemove={actions?.remove} onRemoved={after} />
+        <MachinesTable runners={runners} selected={shown?.id} onSelect={pick} onAdd={m.onAdd} setTurnsAtOnce={setTurnsAtOnce} onSet={reload} onRemove={onRemove} onRemoved={after} />
       )}
     </>
   );
-  const detail = shownPending ? (
-    <PendingDetail key={shownPending.id} p={shownPending} moves={movedBy(shownPending, runners ?? [])} actions={actions} onDone={after} onClose={close} />
-  ) : shown ? (
+  const detail = shown ? (
     <RunnerDetail
       key={shown.id}
       r={shown}
       agents={m.agents}
+      names={m.names}
+      keys={m.keys}
       loginsUnconfirmed={error !== null}
+      onAdd={m.onAdd}
       onClose={close}
-      folders={foldersOf(shown)}
     />
   ) : null;
   return { list, detail, queue: <Queue queue={queue} runners={runners} /> };
@@ -105,14 +96,25 @@ const MachinesTable: React.FC<{
   runners: RunnerInfo[];
   selected?: string;
   onSelect: (id: string) => void;
+  onAdd?: () => void;
   setTurnsAtOnce?: (id: string, n: number | null) => Promise<unknown>;
   onSet?: () => void;
   onRemove?: (id: string) => Promise<unknown>;
   onRemoved: () => void;
-}> = ({ runners, selected, onSelect, setTurnsAtOnce, onSet, onRemove, onRemoved }) => {
+}> = ({ runners, selected, onSelect, onAdd, setTurnsAtOnce, onSet, onRemove, onRemoved }) => {
   // Remove asks first: its sessions take no more turns after it.
   const [removing, setRemoving] = useState<RunnerInfo | null>(null);
-  if (runners.length === 0) return <p className="empty runners-none">No machines yet. Run <code>agentbus join</code> on one.</p>;
+  if (runners.length === 0)
+    return (
+      <p className="empty runners-none">
+        No machines yet.{' '}
+        {onAdd && (
+          <Button kind="link" className="nd-link" onClick={() => onAdd()}>
+            Add machine
+          </Button>
+        )}
+      </p>
+    );
   return (
     <>
       <Rows label="Machines" className="rn-machines" columns={['Logged in', 'Turns at once', 'Busy', 'Waiting']}>
@@ -125,7 +127,7 @@ const MachinesTable: React.FC<{
               icon={<MachineIcon />}
               name={r.name}
               status={<MachineStatus r={r} />}
-              line={finishingWords(r)}
+              line={finishingWords(r) ?? offlineWords(r)}
               on={selected === r.id}
               onSelect={() => onSelect(r.id)}
               data={[
@@ -143,7 +145,7 @@ const MachinesTable: React.FC<{
         <ConfirmDialog
           className="rn-remove-ask"
           title={`Remove ${removing.name}?`}
-          line={<WithCode text="It gets no work and its sessions stop. To bring it back, run `agentbus join` on it." />}
+          line="It gets no work and its sessions stop. To bring it back, run the line from Add machine on it again."
           action="Remove"
           busyAction="Removing…"
           onConfirm={async () => {
@@ -162,10 +164,19 @@ const MachinesTable: React.FC<{
 const finishingWords = ({ finishing }: RunnerInfo): string | undefined =>
   finishing && (finishing.turns > 0 ? `${STATE.finishing} · ${plural(finishing.turns, 'turn')} left` : STATE.finishing);
 
+// Why an offline machine is, in short. Its page has the service's whole sentence.
+const offlineWords = (r: RunnerInfo): string | undefined =>
+  r.online || !r.not_running ? undefined : r.never_connected ? 'joined, not running' : `went away ${formatAgo(r.last_seen)}`.trim();
+
+// The AgentBus a machine runs. One that has reported and names none runs 0.7.8
+// or before.
+const versionOf = (r: RunnerInfo): React.ReactNode =>
+  r.version || (r.generation !== undefined ? '0.7.8 or before' : <span className="dim">not reported yet</span>);
+
 // What is wrong with a machine, if anything.
 const MachineStatus: React.FC<{ r: RunnerInfo }> = ({ r }) =>
   !r.online ? (
-    <Status state="offline" reason={`Offline, last seen ${formatAgo(r.last_seen) || 'never'}`} />
+    <Status state="offline" reason={r.not_running ?? `Offline, last seen ${formatAgo(r.last_seen) || 'never'}`} />
   ) : r.older_protocol ? (
     <Status state="refused" reason="It runs an older AgentBus" />
   ) : null;
@@ -275,149 +286,49 @@ export const TurnsAtOnce: React.FC<{ r: RunnerInfo; set?: (id: string, n: number
   );
 };
 
-// The listed machine a waiting sign-in names, if any: approving it moves
-// that machine to the new sign-in.
-export function movedBy(p: PendingMachine, runners: RunnerInfo[]): RunnerInfo | undefined {
-  return p.machine ? runners.find((r) => r.id === p.machine) : undefined;
-}
-
-// The machines waiting for approval, as rows above the runners.
-const PendingList: React.FC<{ pending: PendingMachine[]; runners: RunnerInfo[]; selected?: string; onSelect: (id: string) => void }> = ({
-  pending,
-  runners,
-  selected,
-  onSelect,
-}) => (
-  <div className="rn-pending">
-    <div className="pg-ctl-h">Waiting for approval</div>
-    <Rows label="Waiting for approval">
-      {pending.map((p) => {
-        const moves = movedBy(p, runners);
-        return (
-          <Row
-            key={p.id}
-            data-pending={p.id}
-            icon={<MachineIcon />}
-            name={p.name}
-            line={`asked ${formatAgo(p.asked) || 'now'}${moves ? ` · moves ${moves.name}` : ''}`}
-            on={selected === p.id}
-            onSelect={() => onSelect(p.id)}
-          />
-        );
-      })}
-    </Rows>
-  </div>
-);
-
 // What a machine said of itself, in words.
 const osOf = (m: { os?: string; arch?: string }) => m.os && [m.os, m.arch].filter(Boolean).join(' ');
 const labelsOf = (m: { labels: string[] }) => m.labels.join(', ') || <span className="dim">none</span>;
 
-// One waiting machine: Approve with its code, or Refuse, then what it reported.
-const PendingDetail: React.FC<{ p: PendingMachine; moves?: RunnerInfo; actions?: RunnerActions; onDone: () => void; onClose: () => void }> = ({ p, moves, actions, onDone, onClose }) => {
-  const [code, setCode] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const act = (f: () => Promise<void>) => {
-    setBusy(true);
-    setErr(null);
-    f().then(
-      () => onDone(),
-      (e: unknown) => {
-        setBusy(false);
-        setErr(e instanceof Error ? e.message : String(e));
-      }
-    );
-  };
-  return (
-    <InfoPanel title={p.name} sub="waiting for approval" onClose={onClose}>
-        <p className="pg-note">
-          This machine ran <code>agentbus join</code>. It takes no work until you approve it. Type the code it shows.
-        </p>
-        {actions && (
-          <form
-            className="rn-approve"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (code.trim()) act(() => actions.approve(p.id, code.trim()));
-            }}
-          >
-            <label>
-              Code shown on the machine{' '}
-              <input
-                aria-label="Code shown on the machine"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="XXXX-XXXX"
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={16}
-              />
-            </label>{' '}
-            <Button kind="secondary" className="rn-refuse" disabled={busy} onClick={() => act(() => actions.refuse(p.id))}>
-              Refuse
-            </Button>{' '}
-            <Button kind="primary" type="submit" className="rn-approve-go" disabled={busy || !code.trim()}>
-              {busy ? 'Approving…' : 'Approve'}
-            </Button>
-          </form>
-        )}
-        {err && <Notice kind="error">{err}</Notice>}
-        <InfoPart title="About">
-          <Facts
-            of={[
-              [
-                'Machine',
-                p.machine && (
-                  <>
-                    <code>{p.machine}</code>
-                    {moves && (
-                      <>
-                        {' '}
-                        <Sep /> listed as {moves.name}: approving moves it to this sign-in
-                      </>
-                    )}
-                  </>
-                ),
-              ],
-              ['OS', osOf(p) || <span className="dim">not reported</span>],
-              ['Labels', labelsOf(p)],
-              [
-                'Asked',
-                <>
-                  {new Date(p.asked).toLocaleString()} <Sep /> waits until {new Date(p.expires).toLocaleTimeString()}
-                </>,
-              ],
-            ]}
-          />
-        </InfoPart>
-    </InfoPanel>
-  );
-};
-
 const RunnerDetail: React.FC<{
   r: RunnerInfo;
   agents?: SavedAgent[];
+  names?: AgentNames;
+  keys?: ApiKey[];
   loginsUnconfirmed: boolean;
+  onAdd?: (r: RunnerInfo) => void;
   onClose: () => void;
-  folders: FolderInfo[];
-}> = ({ r, agents, loginsUnconfirmed, onClose, folders }) => {
+}> = ({ r, agents, names, keys, loginsUnconfirmed, onAdd, onClose }) => {
   return (
     <InfoPanel title={r.name} status={<MachineStatus r={r} />} sub="machine" onClose={onClose}>
     <div className="rn-detail" data-runner={r.id}>
       <div className="tab-sum">
         {!r.online && (
           <>
-            {STATE.offline}, last seen {formatAgo(r.last_seen) || 'never'}
+            {STATE.offline}, {r.never_connected ? 'joined' : 'last seen'} {formatAgo(r.last_seen) || 'never'}
             {r.reported_at && <Sep />}
           </>
         )}
         {r.reported_at && <>reported {formatAgo(r.reported_at) || 'now'}</>}
       </div>
+      {!r.online && r.not_running && (
+        <Notice kind="warn" className="not-running">
+          <Said text={r.not_running} />
+        </Notice>
+      )}
+      {onAdd && !r.online && (
+        <p className="pg-note rn-again">
+          If it has to join again,{' '}
+          <Button kind="link" className="nd-link" onClick={() => onAdd(r)}>
+            make a code for it
+          </Button>
+          .
+        </p>
+      )}
       {r.older_protocol ? (
         <Notice kind="error">This machine runs an older AgentBus. It takes no work until it is updated there.</Notice>
       ) : null}
-      <HomeLogins machine={r} agents={agents} unconfirmed={loginsUnconfirmed} />
+      <HomeLogins machine={r} agents={agents} names={names} unconfirmed={loginsUnconfirmed} />
       {r.harnesses.length > 0 && (
         <InfoPart title="CLIs">
         <table className="grid rn-harnesses" aria-label="CLIs">
@@ -451,37 +362,16 @@ const RunnerDetail: React.FC<{
       <InfoPart title="About">
         <Facts
           of={[
+            ['AgentBus', versionOf(r)],
             ['OS', osOf(r) || <span className="dim">not reported yet</span>],
             ['CPUs', r.inventory?.cpus],
             ['Labels', labelsOf(r)],
             ['Enrolled', r.enrolled && new Date(r.enrolled).toLocaleString()],
+            ['Joined with', r.key_id && <KeyLinks text={keyNamed(r.key_id, keys ?? [], names ?? NO_NAMES)} />],
             ['Machine', <code>{r.id}</code>],
           ]}
         />
       </InfoPart>
-      {folders.length > 0 && (
-        <InfoPart title="Folders">
-          <table className="grid rn-folders" aria-label="Folders">
-            <thead>
-              <tr>
-                <th>Folder</th>
-                <th>Last used</th>
-              </tr>
-            </thead>
-            <tbody>
-              {folders.map((f) => (
-                <tr key={f.ref} data-folder={f.ref}>
-                  <td title={f.ref}>
-                    {f.name}
-                    {f.missing && <span className="dim"> · folder missing</span>}
-                  </td>
-                  <td className="t">{f.used ? formatAgo(f.used) || 'now' : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </InfoPart>
-      )}
     </div>
     </InfoPanel>
   );
@@ -533,7 +423,7 @@ const Queue: React.FC<{ queue?: { turns: ApiTurn[]; error: string | null; titleO
                 <td>{what(t)}</td>
                 {where(t)}
                 <td className="dim" data-col="Why it waits">
-                  {waitWord(waitOf(t), now) ?? (t.ahead ? `${plural(t.ahead, 'earlier turn')} of its session` : 'for a free runner')}
+                  <Said text={waitWord(waitOf(t), now) ?? (t.ahead ? `${plural(t.ahead, 'earlier turn')} of its session` : 'for a free runner')} />
                 </td>
                 <td className="t" data-col="Asked">{formatAgo(t.asked) || '—'}</td>
               </tr>

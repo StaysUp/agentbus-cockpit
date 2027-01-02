@@ -173,7 +173,7 @@ describe('New agent', () => {
     await flushTurns(4);
     // Every field a direct row of the form: no group, no heading. One access is no
     // choice, so it has no name: only what is wrong with it shows.
-    expect(fieldNames()).toEqual(['Package', 'Name', '', 'Model (optional)', 'Description (optional)', 'Setup']);
+    expect(fieldNames()).toEqual(['Package', 'Name', '', 'Model (optional)', 'Description (optional)']);
     expect(document.querySelector('.new-dialog h3')).toBeNull();
     expect(document.querySelector('.ad-access')!.textContent).toBe('Log in to Claude Code on mac.');
     expect(document.querySelector('.ad-access [data-access]')).toBeNull();

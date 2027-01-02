@@ -4,8 +4,9 @@ import { composing } from './utils/composing';
 import rawSessionsJsonl from '../testdata/sessions-v0.jsonl?raw';
 import { AgentsColumn, AgentsPage } from './components/AgentsColumn';
 import type { FootProps } from './components/ColumnFoot';
-import { agentNameOf, ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow } from './components/ConvoColumn';
-import { AgentDraft, AgentSaved, AgentsDialog, agentTip, saysMore } from './components/AgentsDialog';
+import { ConvoColumn, messageKey, Pending, PendingUpdate, QueuedRow, UnseenSession } from './components/ConvoColumn';
+import { AddMachineDialog } from './components/AddMachineDialog';
+import { AgentDraft, AgentsDialog, agentTip } from './components/AgentsDialog';
 import { AppsPage, AppsApi } from './components/AppsPage';
 import { MachinesPage } from './components/MachinesPage';
 import { MapPage } from './components/MapPage';
@@ -29,7 +30,7 @@ import { IntegrationsPage } from './components/IntegrationsPage';
 import { TokensPage } from './components/TokensPage';
 import { ModelsPage } from './components/ModelsPage';
 import { PackagesPage } from './components/PackagesPage';
-import { ApiKeysApi, listsEverySession } from './data/apiKeys';
+import { ApiKey, ApiKeysApi, isRoot, listsEverySession } from './data/apiKeys';
 import { isUnauthorized } from './data/connection';
 import { Again, UnsentText } from './data/unsent';
 import { AgentStatus, signInOf } from './components/SignInDot';
@@ -38,7 +39,7 @@ import { RightPanel, usePanelTabs } from './components/RightPanel';
 import { recordFileName, saveRecord } from './data/exportRecord';
 import { SessionsColumn } from './components/SessionsColumn';
 import { ARCHIVE_KINDS, ARCHIVED, ArchiveSaid, eventSaid, saidAfter, useArchive, withSaid } from './data/lifecycle';
-import { FolderInfo, folderPaths, FoldersContext, rememberMachine } from './data/folders';
+import { FolderInfo, folderPaths, FoldersContext } from './data/folders';
 import { ReplayDataSource } from './data/ReplayDataSource';
 import { applyList, countedIn, isNewerList, ListCursor, StreamedCost, streamedCost } from './data/sessionList';
 import { addLiveEvent, LiveTurns, mergeLive, noteEventTime } from './data/liveStatus';
@@ -55,6 +56,7 @@ import { loginOfAgent } from './data/agentHome';
 import { useQueue } from './data/useJobs';
 import { addRun } from './data/shell';
 import { sessionAgent } from './data/sessionAgent';
+import { agentNames, rememberAgentNames, saidRemoved } from './data/agentNames';
 import { startsWithoutWorkspace } from './data/sessionStart';
 import { addStreamedCost, addTurnEvents, createEmptyUsage, turnDetail, turnOrigin } from './data/turns';
 import {
@@ -63,6 +65,7 @@ import {
   EventSelection,
   Harness,
   Level,
+  RunnerInfo,
   RunRequest,
   SessionSetup,
   SavedAgent,
@@ -90,7 +93,7 @@ function ownPageShown(page: string, d: DataSource): boolean {
   if (page === 'machines') return !!(d.readRunners || d.listRunners);
   if (page === 'agents') return !!d.listAgents;
   if (page === 'models') return !!(d.listSecrets && d.putSecret && d.removeSecret);
-  if (page === 'keys') return !!(d.listApiKeys && d.ownApiKey && d.createApiKey && d.updateApiKey && d.apiKeyMade && d.revokeApiKey && d.listKeySignIns && d.endKeySignIn);
+  if (page === 'keys') return !!(d.listApiKeys && d.ownApiKey && d.createApiKey && d.updateApiKey && d.apiKeyMade && d.listKeySignIns && d.endKeySignIn);
   if (page === 'automations') return !!d.automations;
   if (page === 'integrations' || page === 'packages') return !!d.integrations;
   if (page === 'tokens') return !!(d.integrations && d.listSecrets && d.putSecret && d.removeSecret);
@@ -509,18 +512,14 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
 
   // The agents form: closed (null), or open for a new agent or on one to
   // edit. stale: the agent on edit was changed elsewhere since it opened.
+  const [addMachine, setAddMachine] = useState<{ machine?: RunnerInfo } | null>(null);
   const [agentsDialog, setAgentsDialog] = useState<{ edit?: SavedAgent; stale?: boolean } | null>(null);
   // What was typed in the agents form, and in a key's lines on the API keys
   // page, not saved yet: kept while another page is open.
   const agentDraft = useRef<AgentDraft | null>(null);
   const lineDrafts = useRef<LineDrafts>(new Map());
-  // The agent just saved, while there is something to say about its key.
+  // The agent saved last: what the service warned of is said above the agents.
   const [savedAgent, setSavedAgent] = useState<SavedAgent | null>(null);
-  const noteSaved = (a: SavedAgent) => saysMore(a) && setSavedAgent(a);
-  // Its key opened from it: it has said what it had to.
-  useEffect(() => {
-    if (page === 'keys') setSavedAgent(null);
-  }, [page]);
   // Moves when the saved agents changed, by anyone: they are read again.
   const [agentsChanges, setAgentsChanges] = useState(0);
   // The saved agents: the rows of the Agents column, the picker beside Send
@@ -545,12 +544,43 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const [secretsReads, setSecretsReads] = useState(0);
   // Reads the subscriptions again now, while the cockpit shows them.
   const readSubsRef = useRef<(() => void) | undefined>(undefined);
-  // An agent's name for a screen: a saved agent's, else its harness's.
-  const nameOf = (id?: string) => (id ? agentNameOf(id, savedAgents) : undefined);
+  // What every screen calls an agent (data/agentNames.ts). One that left the list
+  // keeps its name: from its sessions' rows, else as the list last had it. The list
+  // is not whole while a change of it is still to be read, or could not be.
+  const namesSeen = useRef<Map<string, string>>(new Map());
+  const [agentsRead, setAgentsRead] = useState<number | null>(null);
+  const agentsWhole = !!savedAgents && !agentsFailed && agentsRead === agentsChanges;
+  const rowNames = JSON.stringify([...new Map((allSessions ?? []).flatMap((s) => (s.agent_id && s.agent_name ? [[s.agent_id, s.agent_name] as const] : [])))].sort());
+  const rowsRemoved = JSON.stringify(saidRemoved(allSessions ?? []).sort());
+  // Whether the key sees all there is, as a root key does. Undefined until its own
+  // row is read: then nothing is said of what is not listed.
+  const [seesAll, setSeesAll] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    if (seesAll !== undefined || !dataSource.ownApiKey) return;
+    let active = true;
+    dataSource.ownApiKey().then(
+      (k) => active && setSeesAll(isRoot(k)),
+      () => undefined
+    );
+    return () => {
+      active = false;
+    };
+    // A read that failed is tried again with the agents.
+  }, [dataSource, seesAll, agentsRead]);
+  const names = useMemo(
+    () =>
+      agentNames(savedAgents, new Map([...namesSeen.current, ...(JSON.parse(rowNames) as [string, string][])]), agentsWhole, {
+        seesAll,
+        removed: new Set(JSON.parse(rowsRemoved) as string[]),
+      }),
+    [savedAgents, rowNames, agentsWhole, seesAll, rowsRemoved]
+  );
+  const unseenSession = useCallback((id: string) => seesAll === false && !!allSessions && !allSessions.some((s) => s.id === id), [seesAll, allSessions]);
+  const nameOf = (id?: string, harness?: string) => (id ? names.of(id, harness) : undefined);
   // What each part of a saved agent's line is, on hover over its name.
   const tipOf = (id?: string) => {
     const saved = savedAgents?.find((a) => a.id === id);
-    return saved && agentTip(saved);
+    return saved ? agentTip(saved) : names.unlisted(id) ? id : undefined;
   };
   // An archived session is hidden by default, shown with "Show archived".
   const [showArchived, setShowArchived] = useState(false);
@@ -1391,6 +1421,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const loadSaved = useCallback(async () => {
     const list = await dataSource.listAgents!();
     setSavedAgents(list);
+    rememberAgentNames(list, namesSeen.current);
     setAgentsFailed(false);
     return list;
   }, [dataSource]);
@@ -1411,7 +1442,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   );
   // The runners, with the machines that wait to join.
   const watchHomes = page === 'agents' && savedAgents?.some((a) => loginOfAgent(a) === 'home');
-  const runners = useRunners(loadRunners, feed, page === 'machines', watchHomes);
+  const runners = useRunners(loadRunners, feed, page === 'machines' || !!addMachine, watchHomes);
   const nameOfMachine = useCallback((id: string) => machineName(id, runners.runners), [runners.runners]);
   // Not before the list is read, or failed to be: a map with one machine names none.
   const severalMachines = (runners.runners !== undefined || runners.error !== null) && manyMachines(runners.runners, tree.machines);
@@ -1444,6 +1475,23 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     };
   }, [dataSource, foldersFor]);
   const pathOfFolder = useMemo(() => (picking ? folderPaths(allSessions ?? [], folders) : undefined), [picking, allSessions, folders]);
+  // The keys, for the name of the one each machine joined with.
+  const [joinedKeys, setJoinedKeys] = useState<ApiKey[]>([]);
+  const joinedWith = page === 'machines' ? [...new Set(runners.runners?.flatMap((r) => r.key_id ?? []))].sort().join(' ') : '';
+  useEffect(() => {
+    if (!joinedWith || !dataSource.listApiKeys) return;
+    let active = true;
+    dataSource.listApiKeys().then(
+      (list) => active && setJoinedKeys(list),
+      () => undefined // Its id stands there.
+    );
+    return () => {
+      active = false;
+    };
+  }, [dataSource, joinedWith]);
+  // Each machine and which report of it is read. An agent says where it cannot run by
+  // these reports, so the agents are read again when one changes: a tool installed.
+  const machineReports = runners.runners?.map((r) => `${r.id} ${r.generation ?? ''}`).sort().join('\n');
   const machineHomes = page === 'machines' && !!runners.runners?.some((r) => r.logins?.length);
   useEffect(() => {
     // API keys names each agent's key by its agent, Models who uses a key, and
@@ -1456,6 +1504,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       (list) => {
         if (!active) return;
         setSavedAgents(list);
+        rememberAgentNames(list, namesSeen.current);
+        setAgentsRead(agentsChanges);
         setAgentsFailed(false);
       },
       () => active && setAgentsFailed(true)
@@ -1463,7 +1513,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     return () => {
       active = false;
     };
-  }, [dataSource, agentsDialog, agentsKey, page, agentsChanges, machineHomes]);
+  }, [dataSource, agentsDialog, agentsKey, page, agentsChanges, machineHomes, machineReports]);
   // Read with the agents, so the secrets (each agent's key-set) are read at
   // the same moment; when an agent's form opens, also on Packages; and after a key
   // typed in it was saved or refused, so no older read undoes it.
@@ -1525,14 +1575,13 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   }, [dataSource]);
   const keysApi = useMemo<ApiKeysApi | undefined>(() => {
     const d = dataSource;
-    if (!d.listApiKeys || !d.ownApiKey || !d.createApiKey || !d.updateApiKey || !d.apiKeyMade || !d.revokeApiKey || !d.listKeySignIns || !d.endKeySignIn) return undefined;
+    if (!d.listApiKeys || !d.ownApiKey || !d.createApiKey || !d.updateApiKey || !d.apiKeyMade || !d.listKeySignIns || !d.endKeySignIn) return undefined;
     return {
       list: () => d.listApiKeys!(),
       me: () => d.ownApiKey!(),
       create: (req) => d.createApiKey!(req),
       update: (id, version, policy) => d.updateApiKey!(id, version, policy),
       made: (id) => d.apiKeyMade!(id),
-      revoke: (id) => d.revokeApiKey!(id),
       signIns: (id) => d.listKeySignIns!(id),
       endSignIn: (id, signIn) => d.endKeySignIn!(id, signIn),
       costs: d.listCosts && ((by, from) => d.listCosts!(by, from)),
@@ -1563,15 +1612,6 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
 
   // The status of the session's agent, beside its name.
   const agentStatus = (a: SavedAgent) => <AgentStatus agent={a} signIn={signInOf(a, secrets, runners.runners)} onOpen={openSignIn && (() => openSignIn(a))} />;
-  const runnerActions = useMemo(() => {
-    const d = dataSource;
-    if (!d.approveMachine || !d.refuseMachine || !d.removeRunner) return undefined;
-    return {
-      approve: (id: string, code: string) => d.approveMachine!(id, code),
-      refuse: (id: string) => d.refuseMachine!(id),
-      remove: (id: string) => d.removeRunner!(id),
-    };
-  }, [dataSource]);
   // Which build the service is, read once: it is fixed for the life of the
   // process. A source without the route, or a read that fails, shows none.
   const [version, setVersion] = useState<VersionInfo | null>(null);
@@ -1588,6 +1628,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   }, [dataSource]);
   const removeAgent = async (id: string) => {
     await dataSource.removeAgent!(id);
+    setSavedAgent((s) => (s?.id === id ? null : s));
     setAgentsKey((k) => k + 1);
   };
   // A draft's first message: the session and its first turn. The one place
@@ -1633,8 +1674,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
     // draft -- and no session -- is ever made from a folder that cannot be
     // used. A listed folder goes by its reference; a typed path goes with the
     // machine picked, whose runner checks it.
-    const workspace = !!dataSource.startSession && startsWithoutWorkspace(savedAgents?.find((a) => a.id === req.agent)) ? undefined : await dataSource.createWorkspace!(req);
-    if (req.machine) rememberMachine(req.machine);
+    const workspace = !!dataSource.startSession && startsWithoutWorkspace(savedAgents?.find((a) => a.id === req.agent), req) ? undefined : await dataSource.createWorkspace!(req);
     // Only now that the workspace exists do we make this the newest send and
     // open the draft. Bumping after the refusal above would have stranded any
     // other draft's in-flight turn (it reads the generation to auto-select).
@@ -2136,24 +2176,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       }
     : null;
 
-  // Whether the shown session's own agent was removed. The list of agents
-  // leaves out one this key may not read, so the service is asked for the one
-  // it does not have. A harness's name (a command's, an old default agent's)
-  // is no saved agent.
+  // The shown session's own agent. A harness's name (a command's, an old default
+  // agent's) is no saved agent.
   const own = sessionAgent(sessionView ?? undefined);
-  const unlisted = own.id !== own.harness && savedAgents && !agentsFailed && !savedAgents.some((a) => a.id === own.id) ? own.id : '';
-  const [missingAgent, setMissingAgent] = useState('');
-  useEffect(() => {
-    if (!unlisted || !dataSource.agentMissing) return;
-    let active = true;
-    dataSource.agentMissing(unlisted).then(
-      (missing) => active && setMissingAgent(missing ? unlisted : ''),
-      () => active && setMissingAgent('')
-    );
-    return () => {
-      active = false;
-    };
-  }, [dataSource, unlisted, savedAgents]);
 
   // A text for the message box: the conversation takes it once, then it is
   // cleared.
@@ -2258,7 +2283,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   // The page of its own on screen, if any. A source without the page's
   // routes shows the cockpit at that address instead.
   // A page of its own counts as a dialog: Esc leaves the cockpit under it as it is.
-  dialogOpenRef.current = newSession !== null || agentsDialog !== null || savedAgent !== null || pageShown;
+  dialogOpenRef.current = newSession !== null || agentsDialog !== null || pageShown;
 
   // Esc first leaves a focused text box, then collapses an open row in the
   // turn panel, then closes the panel. The panel's Session and Turn links
@@ -2298,6 +2323,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const agentsProps = {
     foot,
     agents: savedAgents ?? [],
+    saved: savedAgent,
     reading: !!dataSource.listAgents && !savedAgents && !agentsFailed,
     onAddAgent: canKeepAgents ? () => setAgentsDialog({}) : undefined,
     onEditAgent: canKeepAgents && dataSource.updateAgent ? (a: SavedAgent) => setAgentsDialog({ edit: a }) : undefined,
@@ -2312,9 +2338,20 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   const agentsColumn = () => <AgentsColumn {...agentsProps} />;
   // The agent dialog, opened by the Agents column's New and Edit: drawn on
   // the cockpit, the map, the Agents page and the Packages page alike.
-  const agentsDialogEl = savedAgent ? (
-    <AgentSaved agent={savedAgent} onClose={() => setSavedAgent(null)} />
-  ) : agentsDialog && canKeepAgents && (
+  // Add machine, over any page and over the form that led to it.
+  const onAddMachine = dataSource.makeJoinCode && dataSource.address ? (machine?: RunnerInfo) => setAddMachine({ machine }) : undefined;
+  // Only where the machines were read, and there is none.
+  const firstMachine = onAddMachine && runners.runners?.length === 0 ? () => onAddMachine() : undefined;
+  const addMachineEl = addMachine && onAddMachine && (
+    <AddMachineDialog
+      address={dataSource.address!}
+      makeCode={(machine) => dataSource.makeJoinCode!(machine)}
+      runners={runners.runners}
+      machine={addMachine.machine}
+      onClose={() => setAddMachine(null)}
+    />
+  );
+  const agentsDialogEl = agentsDialog && canKeepAgents && (
     <AgentsDialog
       loadHarnesses={loadHarnesses}
       createAgent={(f) => dataSource.createAgent!(f)}
@@ -2334,13 +2371,13 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       loadModels={dataSource.getModels ? loadModels : undefined}
       loadPackages={dataSource.listAgentPackages ? loadPackages : undefined}
       readPackage={dataSource.getAgentPackage ? readPackage : undefined}
-      checkPackage={dataSource.checkAgentPackage?.bind(dataSource)}
       edit={agentsDialog.edit}
       kept={agentDraft}
       keys={keysApi}
-      onChanged={noteSaved}
+      onChanged={setSavedAgent}
       stale={agentsDialog.stale}
       machines={runners.runners ?? undefined}
+      onAddMachine={firstMachine}
       onClose={() => {
         agentDraft.current = null;
         setAgentsDialog(null);
@@ -2354,7 +2391,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         {agentsColumn()}
         <MapPage
           tree={tree}
-          agents={savedAgents}
+          names={names}
           archived={showArchived}
           machineName={severalMachines ? nameOfMachine : undefined}
           // A node opens its session in the cockpit, as a card click does.
@@ -2369,6 +2406,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           onClose={() => goPage('cockpit')}
         />
         {agentsDialogEl}
+        {addMachineEl}
       </div>
     );
   }
@@ -2377,6 +2415,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       <>
         <AgentsPage {...agentsProps} machinesError={watchHomes ? runners.error : undefined} />
         {agentsDialogEl}
+        {addMachineEl}
       </>
     );
   }
@@ -2387,22 +2426,19 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         api={keysApi!}
         feed={feed}
         drafts={lineDrafts.current}
-        agents={(id) => savedAgents?.find((a) => a.id === id)?.name}
-        onOpenTurn={(id) => {
-          goPage('cockpit');
-          openSession(id);
-        }}
+        names={names}
         onOpenAgent={nav.agents && ((id) => goPage('agents', `#${id}`))}
       />
     );
   }
-  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} agents={savedAgents} />;
+  if (pageShown && page === 'models') return <ModelsPage {...foot} api={secretsApi!} agents={savedAgents} everyAgent={seesAll} />;
   if (pageShown && page === 'automations') {
     return (
       <AutomationsPage
         {...foot}
         source={dataSource}
         agents={savedAgents}
+        names={names}
         feed={feed}
         titleOf={titleOf}
         onOpenSession={(id) => {
@@ -2418,13 +2454,15 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
   if (pageShown && page === 'packages') {
     return (
       <>
-        <PackagesPage {...foot} source={dataSource} onAgent={noteSaved} />
+        <PackagesPage {...foot} source={dataSource} saved={savedAgent} onAgent={setSavedAgent} />
         {agentsDialogEl}
+        {addMachineEl}
       </>
     );
   }
   if (pageShown && page === 'machines') {
     return (
+      <>
       <MachinesPage
         {...foot}
         machines={
@@ -2432,17 +2470,20 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
             ? {
                 runners: runners.runners,
                 agents: savedAgents,
+                names,
+                keys: joinedKeys,
                 error: runners.error,
-                pending: runners.pending,
                 reload: runners.reload,
-                actions: runnerActions,
+                onRemove: dataSource.removeRunner ? (id) => dataSource.removeRunner!(id) : undefined,
+                onAdd: onAddMachine,
                 setTurnsAtOnce: dataSource.setTurnsAtOnce ? (id, n) => dataSource.setTurnsAtOnce!(id, n) : undefined,
-                folders,
                 queue: queueView ? { turns: queueView.turns, error: queueView.error, titleOf } : undefined,
               }
             : undefined
         }
       />
+      {addMachineEl}
+      </>
     );
   }
 
@@ -2452,6 +2493,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
 
   return (
     <FoldersContext.Provider value={folders}>
+    <UnseenSession.Provider value={unseenSession}>
     <div
       id="app"
       className={`${panelOpen ? 'panel' : 'nopanel'}${agentsMenu && columns.narrow ? ' agents-open' : ''}`}
@@ -2465,7 +2507,8 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
       <SessionsColumn
         sessions={personSessions}
         nodeOf={tree.node}
-        onMap={() => goPage('map')}
+        // Only with something on it: the map leaves out what is archived, as the list does.
+        onMap={tree.roots.some((n) => showArchived || !n.row.archived) ? () => goPage('map') : undefined}
         listAgent={listAgent}
         onListAgent={savedAgents && savedAgents.length > 0 ? setListAgent : undefined}
         live={dataSource.subscribe ? liveTurns : undefined}
@@ -2517,6 +2560,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
             title: draft.title || 'New session',
             folder: draft.req.folder,
             folder_ref: draft.req.folder_ref,
+            ...(draft.req.scratch ? { noFolder: true, runner: draft.req.machine } : {}),
             mode: 'direct',
             resumable: true,
             turnsList: [],
@@ -2540,6 +2584,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           panelOpen={false}
           agentName={nameOf(draft.req.agent)}
           agents={savedAgents}
+          names={names}
           defaultAgent={draft.req.agent}
           agentStatus={agentStatus}
           onRename={async (_id, t) => setDraft((d) => (d ? { ...d, title: t.trim() } : d))}
@@ -2552,7 +2597,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           key={pendingKey(sessionView.id)}
           session={sessionView}
           resumable={sessionView.resumable}
-          agentRemoved={unlisted !== '' && missingAgent === unlisted}
+          agentRemoved={own.id !== own.harness && names.gone(own.id)}
           archived={sessionView.archived}
           open={sessionView.open}
           onSend={sendMessage}
@@ -2587,6 +2632,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           panelOpen={panelOpen}
           agentName={nameOf(sessionView.agent)}
           agents={savedAgents}
+          names={names}
           agentStatus={agentStatus}
           state={shownRow?.state}
           replyFacts={replyFacts}
@@ -2673,7 +2719,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         session={sessionView}
         sessionCostUsd={sessionView?.cost_usd}
         sessionCostComplete={sessionView?.cost_complete}
-        agentName={nameOf(own.id || sessionView?.agent)}
+        agentName={nameOf(own.id || sessionView?.agent, sessionView?.agent)}
         agentTip={tipOf(own.id)}
         machineName={nameOfMachine}
         callId={selectedCallId}
@@ -2723,6 +2769,7 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
           makeFolder={dataSource.makeFolder ? (machine, path, name) => dataSource.makeFolder!({ machine, path, name }) : undefined}
           onClose={() => setNewSession(null)}
           initialAgent={newSession.agent}
+          onAddMachine={firstMachine}
           onAddAgent={
             canKeepAgents
               ? () => {
@@ -2734,7 +2781,9 @@ const Screens: React.FC<AppProps & { page: Page; goPage: (to: Page, hash?: strin
         />
       )}
       {agentsDialogEl}
+      {addMachineEl}
     </div>
+    </UnseenSession.Provider>
     </FoldersContext.Provider>
   );
 };

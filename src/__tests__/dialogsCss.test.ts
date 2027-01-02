@@ -34,6 +34,8 @@ describe('both dialogs', () => {
     expect(last).toMatch(/font-size:\s*var\(--fs-xs\)/);
     expect(last).toMatch(/font-weight:\s*400/);
     expect(last).toMatch(/color:\s*var\(--ink3\)/);
+    // New session's Folder field is no label, and its line reads the same.
+    expect(rules('.nd-folders > .nd-note').at(-1)!).toBe(last);
   });
 
   it('hang New agent alone from the top of the page, so a taller form grows down', () => {

@@ -2,7 +2,7 @@
 // Steer (DESIGN_steer.md, 0.6.15): a message to the agent of a working turn
 // goes to that turn as a note. The cockpit sends as always. It shows Send
 // rather than Queue where the message steers; a message offered to the turn
-// with a small "sent to the running turn" mark, until the turn that took it
+// with a small line that says the running turn gets it next, until the turn that took it
 // shows it; the steer note inside that turn, where it was given, with its
 // sender and message id; and why a message waits (agy, too long).
 import { act } from 'react';
@@ -150,14 +150,60 @@ describe('steer', () => {
     r.unmount();
   });
 
-  it('a message offered to the working turn shows as the person’s message, marked sent to the running turn', async () => {
+  it('a message offered to the working turn shows as the person’s message, and says the running turn gets it next', async () => {
     const Column = column([turn(1), turn(2, { state: 'working' })], async () => STEERED('offered', 'pending'));
     const r = await render(<Column />);
     await sendText(r, Column, 'also check the tests');
     const row = r.container.querySelector('.tb.pending');
     expect(row?.querySelector('.bubble')?.textContent).toBe('also check the tests');
-    expect(row?.querySelector('.tb-state')?.textContent).toBe('sent to the running turn');
+    expect(row?.querySelector('.tb-state')?.textContent).toBe('waiting · the running turn gets it at its next step');
     r.unmount();
+  });
+
+  // A message offered to the working turn, in a list the test holds.
+  const offeredRow = async (stop: (turn: string) => Promise<'stopping' | 'not-running'>, getMessage?: () => Promise<MessageState>) => {
+    let pending: Pending[] = [{ key: 'k', prompt: 'also check the tests', state: 'pending', message: 'm_abc', turn: 'T3', turnsAtSend: 2 }];
+    const Column = () => (
+      <ConvoColumn session={session([turn(1), turn(2, { state: 'working' })])} selectedTurn={null} onSelectTurn={() => {}} agents={AGENTS} onSend={async () => undefined} onCancelQueued={stop} getMessage={getMessage} onDelivered={async () => false} pending={pending} onPending={(u) => void (pending = u(pending))} keyed />
+    );
+    const r = await render(<Column />);
+    const again = () => act(async () => r.root.render(<Column />));
+    const press = async (cls: string) => {
+      await act(async () => r.container.querySelector<HTMLButtonElement>(`.tb.pending .${cls}`)!.click());
+      await again();
+    };
+    const row = () => r.container.querySelector('.tb.pending');
+    return { r, again, press, row, left: () => pending };
+  };
+
+  it.each([['pend-cancel', ''], ['pend-edit', 'also check the tests']])('until the running turn is given it, %s takes it back', async (button, box) => {
+    const stop = vi.fn(async () => 'stopping' as const);
+    const o = await offeredRow(stop);
+    await o.press(button);
+    expect(stop).toHaveBeenCalledWith('T3');
+    expect(o.left()).toEqual([]);
+    expect(o.r.container.querySelector('textarea')!.value).toBe(box);
+    o.r.unmount();
+  });
+
+  it('one the turn is taking at that moment stays, and says so', async () => {
+    const o = await offeredRow(async () => 'not-running');
+    await o.press('pend-edit');
+    expect(o.row()!.textContent).toContain('The running turn is taking it, so it was not cancelled.');
+    expect(o.left()).toHaveLength(1);
+    expect(o.r.container.querySelector('textarea')!.value).toBe('');
+    o.r.unmount();
+  });
+
+  it('once given to the running turn it says so, with no Edit and no Cancel', async () => {
+    vi.useFakeTimers();
+    const o = await offeredRow(async () => 'stopping', async () => ({ state: 'delivered', deliveredTo: 'T2' }));
+    expect(o.row()!.querySelectorAll('button')).toHaveLength(2);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(QUEUED_POLL_MS)));
+    await o.again();
+    expect(o.row()!.querySelector('.tb-state')!.textContent).toBe('given to the running turn');
+    expect(o.row()!.querySelectorAll('button')).toHaveLength(0);
+    o.r.unmount();
   });
 
   // The event that says a turn was given a message, as the record holds it.
@@ -266,7 +312,7 @@ describe('steer', () => {
   });
 
   it('a message sent again that was delivered already waits for its turn to show it', () => {
-    expect(sentOf({ state: 'delivered', message: 'm_abc', delivered_to: 'T2' })).toEqual({ message: 'm_abc', steer: undefined, pending: true });
+    expect(sentOf({ state: 'delivered', message: 'm_abc', delivered_to: 'T2' })).toEqual({ message: 'm_abc', steer: undefined, pending: true, given: true });
   });
 
   it('the live source reads the send answer and the message route', async () => {

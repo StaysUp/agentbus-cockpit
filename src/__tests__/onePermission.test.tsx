@@ -106,7 +106,7 @@ afterEach(() => {
 });
 
 describe("what a save did to an agent's key", () => {
-  it('a new Copy agent is sent with no policy, and the lines its key got are shown, with a link to it', async () => {
+  it('a new Copy agent is sent with no policy, and no window tells of the lines its key got', async () => {
     const pkg = { kind: 'agent', package: 'worker', title: 'Worker', version: 1, spec: { name: 'Worker', harness: 'claude', access: 'subscription', mode: 'copy' } };
     const s = service((call) => (call === 'GET /packages' ? json({ packages: [CLAUDE, pkg] }) : call === 'GET /packages/agent/worker' ? json(pkg) : undefined));
     const c = await open('/agents');
@@ -116,11 +116,8 @@ describe("what a save did to an agent's key", () => {
     await submit(c);
     const body = sent(s, 'POST /agents')[0].body!;
     expect(body).toEqual({ from: { package: 'worker' } });
-    expect(c.querySelector('.agent-saved .key-policy')!.textContent).toContain('May not change permissions or apply workspace.');
-    await follow(c.querySelector('.agent-saved .key-link'));
-    expect(window.location.pathname + window.location.hash).toBe(`/keys#${OWN.id}`);
-    await back('/agents');
     expect(c.querySelector('[role="dialog"]')).toBeNull();
+    expect(c.querySelector('.ag-warned')).toBeNull();
   });
 
   it('a new Direct agent, whose key lost nothing, just closes the form', async () => {
@@ -137,18 +134,43 @@ describe("what a save did to an agent's key", () => {
     const c = await open('/agents');
     await click(c.querySelector('[data-agent="a_b"] .act-edit'));
     await submit(c);
-    expect(c.querySelector('.agent-saved .form-warn')!.textContent).toBe(words);
-    await click(c.querySelector('.saved-done'));
     expect(c.querySelector('[role="dialog"]')).toBeNull();
+    expect(c.querySelector('.ag-warned')!.textContent).toBe(`${BUILDER.name}: ${words}`);
+  });
+
+  it('a warning is said though the list could not be read again, and goes with its agent', async () => {
+    let down = false;
+    const s = service((call, body) => {
+      if (call === 'GET /agents' && down) return json({ error: 'busy' }, 503);
+      if (call === 'DELETE /agents/a_new') return json(null, 204);
+      if (call !== 'POST /agents') return undefined;
+      down = true;
+      return json({ ...BUILDER, ...body, id: 'a_new', name: 'Late', warnings: ['nothing is named old'] }, 201);
+    });
+    const c = await open('/agents');
+    await click(c.querySelector('.add-agent'));
+    await submit(c);
+    expect(c.querySelector('[data-agent="a_new"]')).toBeNull();
+    expect(c.querySelector('.ag-warned')!.textContent).toBe('Late: nothing is named old');
+    down = false;
+    s.agents = [BUILDER, { ...BUILDER, id: 'a_new', name: 'Late' }];
+    await back('/packages');
+    await back('/agents');
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+    await flushTurns();
+    await click(c.querySelector('[data-agent="a_new"] .act-remove'));
+    await flushTurns();
+    await click(c.querySelector('.confirm-go'));
+    await flushTurns();
+    expect(c.querySelector('.ag-warned')).toBeNull();
   });
 });
 
-describe('running with no box', () => {
-  it('is no choice: a new agent and an edit name no box, and a saved agent says it has none', async () => {
+describe('the box, which is gone', () => {
+  it('is named by no save: the service refuses a request that sends it', async () => {
     const s = service();
-    s.agents = [{ ...BUILDER, box: 'none' }];
+    s.agents = [BUILDER];
     const c = await open('/agents');
-    expect(c.querySelector('[data-agent="a_b"]')!.textContent).toContain('Direct, no box');
     await click(c.querySelector('.add-agent'));
     expect(c.querySelector('[name="box"]')).toBeNull();
     await submit(c);
@@ -261,22 +283,21 @@ describe('nothing typed is lost', () => {
     expect(name().value).toBe('Builder');
   });
 
-  it("a new agent's file, its inputs and its edits stay while another page is open over the form", async () => {
+  it("a new agent's package, its inputs and its edits stay while another page is open over the form", async () => {
     const mine = { ...CLAUDE, package: 'mine', inputs: { properties: { tone: { type: 'string' } } }, spec: { ...CLAUDE.spec, name: 'mine', description: '$inputs.tone' } };
-    const s = service((call) => (call === 'POST /packages/check' ? json({ valid: true, package: mine }) : undefined));
+    const s = service((call) => (call === 'GET /packages' ? json({ packages: [CLAUDE, mine] }) : call === 'GET /packages/agent/mine' ? json(mine) : undefined));
     const c = await open('/agents');
     const field = (name: string) => c.querySelector(`.agent-form [name="${name}"]`) as HTMLInputElement;
     await click(c.querySelector('.add-agent'));
-    await choose(c, 'package', 'file:');
-    await type(field('file'), '{"package": "mine"}');
-    await submit(c);
+    await choose(c, 'package', 'mine');
+    await flushTurns();
     await type(field('input-tone'), 'calm');
     await type(field('name'), 'Mine two');
     await back('/models');
     await back('/agents');
-    expect([field('file').value, field('input-tone').value, field('name').value]).toEqual(['{"package": "mine"}', 'calm', 'Mine two']);
+    expect([field('input-tone').value, field('name').value]).toEqual(['calm', 'Mine two']);
     await submit(c);
-    expect(sent(s, 'POST /agents').map((x) => x.body)).toEqual([{ file: '{"package": "mine"}', with: { tone: 'calm' }, name: 'Mine two' }]);
+    expect(sent(s, 'POST /agents').map((x) => x.body)).toEqual([{ from: { package: 'mine' }, with: { tone: 'calm' }, name: 'Mine two' }]);
   });
 
   const openForm = async (c: HTMLElement) => {
@@ -348,23 +369,34 @@ describe('nothing typed is lost', () => {
 describe('an agent added from a package', () => {
   const PACKED = { kind: 'agent', package: 'builder', title: 'Builder', summary: 'Builds.', version: 1, source: 'builtin', needs: {} };
 
-  it('shows the lines its key got on the Packages page, where the add leaves you', async () => {
-    service((call) => {
+  const WARNED = { ...BUILDER, id: 'a_new', name: 'Builder 2', mode: 'copy' as const, policy: COPY_LINES, warnings: ['nothing is named old'] };
+
+  it('opens no window; the warning is said there and on the Agents page, which links to its key', async () => {
+    const s = service((call) => {
       if (call === 'GET /packages') return json({ packages: [PACKED] });
       if (call === 'GET /integrations') return json({ integrations: [] });
-      if (call === 'POST /agents') return json({ ...BUILDER, id: 'a_new', mode: 'copy', policy: COPY_LINES }, 201);
+      if (call === 'POST /agents') {
+        s.agents = [BUILDER, WARNED];
+        return json(WARNED, 201);
+      }
       return undefined;
     });
     const c = await open('/packages');
     await click(c.querySelector('[data-package="agent/builder"] .pkg-add'));
     await flushTurns();
     expect(window.location.pathname).toBe('/packages');
-    expect(c.querySelector('.agent-saved')!.textContent).toContain('May not change permissions');
+    expect(c.querySelector('[role="dialog"]')).toBeNull();
+    expect(c.querySelector('.ag-warned')!.textContent).toBe('Builder 2: nothing is named old');
+    await back('/agents');
+    expect(c.querySelector('.ag-warned')!.textContent).toBe('Builder 2: nothing is named old');
+    await click(c.querySelector('[data-agent="a_new"] .row-main, [data-agent="a_new"]'));
+    await follow(c.querySelector('.info-panel .key-link'));
+    expect(window.location.pathname + window.location.hash).toBe(`/keys#${WARNED.key_id}`);
   });
 
-  it('shows the lines its key got though its page was left before the answer, and moves nobody', async () => {
+  it('says the warning though its page was left before the answer, and moves nobody', async () => {
     let answer: (r: Response) => void = () => undefined;
-    service((call) => {
+    const s = service((call) => {
       if (call === 'GET /packages') return json({ packages: [PACKED] });
       if (call === 'GET /integrations') return json({ integrations: [] });
       if (call === 'POST /agents') return new Promise<Response>((r) => (answer = r));
@@ -373,11 +405,13 @@ describe('an agent added from a package', () => {
     const c = await open('/packages');
     await click(c.querySelector('[data-package="agent/builder"] .pkg-add'));
     await back('/map');
-    await act(async () => answer(json({ ...BUILDER, id: 'a_new', mode: 'copy', policy: COPY_LINES }, 201)));
+    s.agents = [BUILDER, WARNED];
+    await act(async () => answer(json(WARNED, 201)));
     await flushTurns();
     expect(window.location.pathname).toBe('/map');
     await back('/agents');
-    expect(c.querySelector('.agent-saved')!.textContent).toContain('May not change permissions');
+    expect(c.querySelector('[role="dialog"]')).toBeNull();
+    expect(c.querySelector('.ag-warned')!.textContent).toBe('Builder 2: nothing is named old');
   });
 });
 

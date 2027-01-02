@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { stateTone, stateWord, TurnState } from '../data/turnState';
 import type { Tone } from '../data/tree';
 import {
@@ -120,26 +121,96 @@ export const KeysNavIcon = KeyRound;
 export const PackagesNavIcon = Package;
 export const FeedbackNavIcon = MessageSquare;
 
-export const CopyButton: React.FC<{ text: string; label?: string; copiedLabel?: string }> = ({ text, label, copiedLabel }) => {
-  const [copied, setCopied] = React.useState(false);
+// The one copy button. It says in a bubble beside it that the text was copied, or
+// that it could not be: a browser refuses, and one that opened the page without
+// https from another machine has no clipboard at all. The text is then in the
+// bubble to select, unless it is on screen beside the button (onScreen). The
+// bubble lies over the page, so nothing moves and no box cuts it. label: what it
+// copies, where the place does not say.
+export const COPIED = 'Copied';
+export const NOT_COPIED = 'Could not copy. Select the text and copy it.';
+export const CopyButton: React.FC<{ text: string; label?: string; onScreen?: boolean }> = ({ text, label, onScreen }) => {
+  const [says, setSays] = React.useState<{ copied: boolean } | null>(null);
+  const button = React.useRef<HTMLButtonElement>(null);
+  const close = React.useCallback(() => setSays(null), []);
+  // What it said was of the text before.
+  React.useEffect(close, [text, close]);
 
-  const handleCopy = (e: React.MouseEvent) => {
+  const handleCopy = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard?.writeText(text);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    try {
+      await navigator.clipboard.writeText(text);
+      setSays({ copied: true });
+    } catch {
+      setSays({ copied: false });
+    }
   };
 
   return (
-    <button
-      type="button"
-      className="copy"
-      onClick={handleCopy}
-      title={copied ? (copiedLabel ?? 'Copied!') : (label ?? 'Copy to clipboard')}
-      aria-label={copied ? (copiedLabel ?? 'Copied') : (label ?? 'Copy')}
-    >
-      {copied ? (copiedLabel ? <span className="copy-ok">{copiedLabel}</span> : <TickIcon />) : <CopyIcon />}
-    </button>
+    <>
+      <button ref={button} type="button" className="copy" onClick={handleCopy} title={label ?? 'Copy'} aria-label={label ?? 'Copy'}>
+        {says?.copied ? <TickIcon /> : <CopyIcon />}
+      </button>
+      {says && button.current && <CopySays anchor={button.current} says={says} text={onScreen ? undefined : text} onClose={close} />}
+    </>
+  );
+};
+
+const CopySays: React.FC<{ anchor: HTMLElement; says: { copied: boolean }; text?: string; onClose: () => void }> = ({ anchor, says, text, onClose }) => {
+  const box = React.useRef<HTMLDivElement>(null);
+  const [pos, setPos] = React.useState<React.CSSProperties>({ visibility: 'hidden' });
+  React.useLayoutEffect(() => {
+    // Under the button, or over it where there is more room, and never past the screen.
+    // Text to select that is on the page is beside or under the button: over it, so
+    // the bubble does not lie on that text.
+    const place = () => {
+      const r = anchor.getBoundingClientRect();
+      const { offsetWidth: w = 0, offsetHeight: h = 0 } = box.current ?? {};
+      const clear = !says.copied && text === undefined && r.top > h + 12;
+      const up = clear || (r.bottom + 4 + h > window.innerHeight - 8 && r.top > window.innerHeight - r.bottom);
+      setPos({ left: Math.max(8, Math.min(r.left, window.innerWidth - w - 8)), ...(up ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 }) });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [anchor, says, text]);
+  React.useEffect(() => {
+    if (says.copied) {
+      const t = setTimeout(onClose, 1500);
+      return () => clearTimeout(t);
+    }
+    // It stays until the person is done with it. On window and first, so Esc closes
+    // this alone and not the dialog or the pane it is in.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    };
+    const away = (e: MouseEvent) => {
+      const at = e.target as Node;
+      if (!box.current?.contains(at) && !anchor.contains(at)) onClose();
+    };
+    window.addEventListener('keydown', onKey, true);
+    document.addEventListener('mousedown', away);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('mousedown', away);
+    };
+  }, [says, anchor, onClose]);
+  // A click in it is not one on the row or the turn the button is in.
+  const own = (e: React.SyntheticEvent) => e.stopPropagation();
+  return createPortal(
+    <div ref={box} className={`copy-says${says.copied ? '' : ' failed'}`} role={says.copied ? 'status' : 'alert'} style={pos} onClick={own} onMouseDown={own} onKeyDown={own}>
+      {says.copied ? COPIED : NOT_COPIED}
+      {!says.copied && text !== undefined && <pre tabIndex={0}>{text}</pre>}
+    </div>,
+    // In a dialog, where a screen reader and the Tab key can reach it.
+    anchor.closest('[aria-modal="true"]') ?? document.body,
   );
 };
 
@@ -173,7 +244,8 @@ const STATUS: Record<StatusState, { Icon: Glyph; tone: string; word: string }> =
 export const Status: React.FC<{ state?: StatusState; reason?: string; onOpen?: () => void }> = ({ state, reason, onOpen }) => {
   if (!state) return null;
   const { Icon, tone, word } = STATUS[state];
-  const words = reason || word;
+  // Hover text shows no code, so a command in it stands without its backticks.
+  const words = reason?.replace(/`/g, '') || word;
   const open = (e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();

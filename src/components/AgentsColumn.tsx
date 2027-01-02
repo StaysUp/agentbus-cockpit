@@ -9,15 +9,14 @@ import { EndKeyDialog } from './KeyEnds';
 import { CopyButton } from './Icons';
 import { Facts, InfoPanel, InfoPart, LongText } from './InfoPanel';
 import { HomeLogins } from './HomeLogins';
-import { Notice } from './Notice';
+import { KeyLinks, Notice } from './Notice';
 import { PageFrame } from './PageFrame';
 import { Row, RowAction, Rows } from './Row';
 import { agentHome, loginOfAgent } from '../data/agentHome';
 import type { ApiKeysApi } from '../data/apiKeys';
 import type { ListFeed } from '../data/listEvents';
-import { AGENT_MODE_WORD, agentMode } from '../data/agentMode';
 import { formatWhen } from '../utils/format';
-import { AGENT_HELP, harnessName } from '../words';
+import { harnessName } from '../words';
 
 // The agents, in one list: the Agents column of the cockpit, and the Agents
 // page (/agents), with a column for each value. Both have the same rows, "+ New",
@@ -27,6 +26,8 @@ interface AgentsListProps {
   agents: SavedAgent[];
   // The first read of them has not answered.
   reading?: boolean;
+  // The one saved last, with what the service warned of in its reply.
+  saved?: SavedAgent | null;
   // Picks one, or lets it go when it is the one picked.
   selectedAgentId?: string | null;
   onSelectAgent?: (agentId: string) => void;
@@ -51,9 +52,20 @@ interface AgentsListProps {
   onOpenSignIn?: (agent: SavedAgent) => void;
 }
 
+// SaveWarnings is what the service warned of in its reply to the last save of an
+// agent, above the agents and on the Packages page, where one is made too. It is
+// read from the reply alone: the list may not have the agent yet.
+export const SaveWarnings: React.FC<{ of?: SavedAgent | null }> = ({ of }) =>
+  of?.warnings?.map((w) => (
+    <Notice key={w} kind="warn" className="ag-warned">
+      {`${of.name}: ${w}`}
+    </Notice>
+  ));
+
 const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   agents,
   reading,
+  saved,
   selectedAgentId,
   onSelectAgent,
   onEditAgent,
@@ -71,9 +83,10 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
   const [removing, setRemoving] = useState<SavedAgent | null>(null);
   return (
     <>
+      <SaveWarnings of={saved} />
       {agents.length === 0 && !reading && <p className="empty agents-empty">No agents yet.</p>}
       {agents.length > 0 && (
-        <Rows label="Agents" columns={wide ? ['Mode', 'Access', 'Model', 'Plan'] : undefined}>
+        <Rows label="Agents" columns={wide ? ['Access', 'Model', 'Plan'] : undefined}>
           {agents.map((a) => {
             const usage = usageOf(a, subscriptions, machines);
             const plan = usage?.length ? (
@@ -90,7 +103,7 @@ const AgentsList: React.FC<AgentsListProps & { wide?: boolean }> = ({
                 name={a.name}
                 status={<AgentStatus agent={a} signIn={signInOf(a, secrets, machines)} onOpen={onOpenSignIn && (() => onOpenSignIn(a))} />}
                 line={wide ? roleLine(a) : <span title={roleLine(a) || undefined}>{savedLine(a)}</span>}
-                data={wide ? [modeCell(a), accessWord(a), a.model || undefined, plan] : plan ? [plan] : []}
+                data={wide ? [accessWord(a), a.model || undefined, plan] : plan ? [plan] : []}
                 on={selectedAgentId === a.id}
                 onSelect={onSelectAgent && (() => onSelectAgent(a.id))}
                 actions={
@@ -136,7 +149,7 @@ const RemoveAgentDialog: React.FC<{ agent: SavedAgent; onRemove: (id: string) =>
     onConfirm: () => onRemove(a.id),
     onClose,
   };
-  return made && a.key_id ? <EndKeyDialog {...ask} id={a.key_id} made={made} feed={feed} agent /> : <ConfirmDialog {...ask} />;
+  return made && a.key_id ? <EndKeyDialog {...ask} id={a.key_id} made={made} feed={feed} /> : <ConfirmDialog {...ask} />;
 };
 
 // AgentPane is an agent's detail in the right pane of the Agents page.
@@ -160,19 +173,21 @@ const AgentPane: React.FC<{ agent: SavedAgent; onClose: () => void; unconfirmed?
       <Facts
         of={[
           ['Tool', harnessName(a.harness)],
-          ['Mode', AGENT_MODE_WORD[agentMode(a) ?? '']],
           ['Access', accessWord(a)],
           ['Model', a.model],
           ['Plan', plan.map((p) => <div key={p.window}>{planLine(p, now)}</div>)],
-          ['Setup', setupLine(a)],
           ['Package', a.from && `${a.from.package} v${a.from.version}`],
-          ['Its key', a.key_id && <code>{a.key_id}</code>],
+          ['Its key', a.key_id && (
+            <code>
+              <KeyLinks text={a.key_id} />
+            </code>
+          )],
           ['Made', formatWhen(a.created)],
           ['Changed', formatWhen(a.updated)],
           [
             'Id',
             <>
-              <code>{a.id}</code> <CopyButton text={a.id} />
+              <code>{a.id}</code> <CopyButton text={a.id} onScreen />
             </>,
           ],
         ]}
@@ -257,34 +272,8 @@ function agentMark(a: SavedAgent): string {
 const ACCESS_WORDS: Record<string, string> = { subscription: 'Subscription', openrouter: 'OpenRouter', api: 'API key' };
 const accessWord = (a: SavedAgent) => ACCESS_WORDS[a.access] ?? a.access;
 
-// A saved agent's mode, access and model, such as "Copy · subscription · haiku".
-const savedLine = (a: SavedAgent) => [modeWord(a), accessWord(a), a.model].filter(Boolean).join(' · ');
-
-// Its mode, then its box where that says something: in a copy the box always stays.
-const boxWord = (a: SavedAgent) => (agentMode(a) === 'copy' ? undefined : a.box === 'none' ? 'no box' : a.box === 'asker' ? 'box as whoever asks it' : undefined);
-const modeParts = (a: SavedAgent) => [AGENT_MODE_WORD[agentMode(a) ?? ''], boxWord(a)];
-const modeWord = (a: SavedAgent) => modeParts(a).filter(Boolean).join(', ');
-
-// The same with what its box means on hover. The column would cut a long one off, so
-// the box has its own line there.
-const modeCell = (a: SavedAgent) => {
-  const [mode, box] = modeParts(a);
-  if (!box || (a.mode && a.box === 'none')) return modeWord(a);
-  return (
-    <span title={boxHelp(a)}>
-      {mode},<br />
-      {box}
-    </span>
-  );
-};
-const boxHelp = (a: SavedAgent) => (a.box ? AGENT_HELP.boxes[a.box] : undefined);
-
-// What an agent has that a new one does not get, in one line, for its page: the
-// person's own setup, and its box. Nothing for any other.
-const setupLine = (a: SavedAgent) => {
-  const line = [agentHome(a) === 'person' && 'uses your own setup', boxWord(a)].filter(Boolean).join(', ');
-  return line && <span title={boxWord(a) && boxHelp(a)}>{line[0].toUpperCase() + line.slice(1)}</span>;
-};
+// A saved agent's access and model, such as "Subscription · haiku".
+const savedLine = (a: SavedAgent) => [accessWord(a), a.model].filter(Boolean).join(' · ');
 
 // A saved agent's role in one line: the first of its description, which holds
 // the whole of its instructions.

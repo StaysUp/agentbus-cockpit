@@ -4,7 +4,6 @@ import {
   ApiKey,
   ApiKeysApi,
   CostRow,
-  endsMe,
   FormLines,
   hasSwitches,
   isStale,
@@ -12,7 +11,7 @@ import {
   KeySignIn,
   keyTree,
   MadeKey,
-  mayEnd,
+  mayChange,
   mayDo,
   Narrow,
   NARROWS,
@@ -20,17 +19,19 @@ import {
   policyParts,
   policyText,
   policyWords,
+  samePolicy,
   writtenPolicy,
   KEY_ID,
 } from '../data/apiKeys';
+import { AgentNames, agentNames } from '../data/agentNames';
 import type { ListFeed } from '../data/listEvents';
 import { setLeaveGuard } from '../page';
 import { formatWhen } from '../utils/format';
+import { isHarness } from '../words';
 import type { FootProps } from './ColumnFoot';
 import { Cost } from './Cost';
 import { Button, FieldLabel, NewButton, SaveReset, Seg, Switch } from './Controls';
 import { ConfirmDialog, Dialog, DialogActions } from './Dialog';
-import { EndKeyDialog } from './KeyEnds';
 import { AgentIcon, CopyButton, KeyIcon, SignInIcon, Status } from './Icons';
 import { Facts, InfoPanel } from './InfoPanel';
 import { Loading, Notice, WithCode } from './Notice';
@@ -41,9 +42,8 @@ import { ReadError, statusOf, useFollowedRead } from './SecretField';
 // The API keys page (/keys): AgentBus's own keys, one row each, each under the
 // key that made it. The person's keys and each agent's own key read apart by
 // their icon. The browsers signed in with a key are listed under it. A click shows a key's detail. Its lines change in place (PATCH, with
-// the version read); "+ New" makes a key by name, its lines optional; Remove
-// first shows what a revoke would end. An agent's own key has no Remove, since
-// that ends the agent: the agent is what is removed.
+// the version read); "+ New" makes a key by name, its lines optional. No key can be
+// removed here for now; the API can. An agent's own key ends with its agent.
 
 const WEEK_MS = 7 * 86_400_000;
 
@@ -53,14 +53,19 @@ function kindOf(k: ApiKey): [React.FC, string] {
   return [KeyIcon, k.made_by ? 'An API key' : 'The root key'];
 }
 
-// Agents' names by id: an agent's key is named "agent <id>" by the service.
-export type AgentNames = (id: string) => string | undefined;
-const keyName = (k: ApiKey, agents?: AgentNames) => (k.agent ? `agent ${agents?.(k.agent) ?? k.agent}` : k.name);
+// A key by its name, and an agent's by its agent: the service names that one
+// "agent <id>".
+export const NO_NAMES = agentNames(undefined);
+const keyName = (k: ApiKey, names: AgentNames) => {
+  if (!k.agent) return k.name;
+  const name = names.of(k.agent);
+  return names.known(k.agent) || isHarness(k.agent) ? `agent ${name}` : name;
+};
 
 // A key by its name and id, when the list has it; else its id.
-const named = (id: string, all: ApiKey[]) => {
+export const keyNamed = (id: string, all: ApiKey[], names: AgentNames) => {
   const k = all.find((x) => x.id === id);
-  return k ? `${k.name}, ${k.id}` : id;
+  return k ? `${keyName(k, names)}, ${k.id}` : id;
 };
 
 // Why calls are not counted in full (GET /api/v0/costs, not_counted).
@@ -82,11 +87,11 @@ const WeekCost: React.FC<{ row?: CostRow }> = ({ row }) =>
     <span title={missedWords(row)}>{row.cost_usd === null ? 'not known' : <Cost usd={row.cost_usd} complete={row.cost_complete} />}</span>
   );
 
-// LinesField is the one editor of a key's lines: their JSON, and under it what
-// they come to in words, or why they are no lines yet. The API keys page, the New
-// API key form and the agent form all type lines here; each saves them its way.
-// bare: the field around it has the label. help: what lines are, on hover over
-// the label.
+// LinesField is the one editor of a key's policy: its JSON, and under it what
+// it comes to in words, or why it is no policy yet. The API keys page, the New
+// API key form and the agent form all type one here; each saves it its way.
+// bare: the field around it has the label. help: what a policy does, on hover
+// over the label.
 export const LinesField: React.FC<{ text: string; onText: (text: string) => void; optional?: boolean; bare?: boolean; help?: string; disabled?: boolean }> = ({
   text,
   onText,
@@ -98,8 +103,8 @@ export const LinesField: React.FC<{ text: string; onText: (text: string) => void
   const read = writtenPolicy(text);
   return (
     <label>
-      {!bare && <FieldLabel name="Its own lines" optional={optional} help={help} />}
-      <textarea name="lines" rows={7} aria-label={bare ? 'Its own lines' : undefined} aria-description={help} placeholder="Its lines, as JSON" value={text} onChange={(e) => onText(e.target.value)} spellCheck={false} disabled={disabled} />
+      {!bare && <FieldLabel name="Policy" optional={optional} help={help} />}
+      <textarea name="lines" rows={7} aria-label={bare ? 'Policy' : undefined} aria-description={help} placeholder="Its policy, as JSON" value={text} onChange={(e) => onText(e.target.value)} spellCheck={false} disabled={disabled} />
       <span className="nd-note">{'why' in read ? read.why : policyWords(read.policy).join(' ')}</span>
     </label>
   );
@@ -165,7 +170,7 @@ export const LinesEditor: React.FC<{ k: ApiKey; api: Pick<ApiKeysApi, 'update' |
       )}
       {stale && (
         <Notice kind="warn" className="key-stale">
-          Its lines now, version {stale.version}: {stale.policy ? policyWords(stale.policy).join(' ') : 'not read.'} What you typed is kept. Save sends it in their place.
+          Its policy now, version {stale.version}: {stale.policy ? policyWords(stale.policy).join(' ') : 'not read.'} What you typed is kept. Save sends it in its place.
         </Notice>
       )}
       {warnings.length > 0 && (
@@ -230,21 +235,19 @@ export const ApiKeysPage: React.FC<
     feed?: ListFeed;
     // Whether this service's keys hold lines: undefined until it says, and
     // false shows no list.
-    // Opens a session in the cockpit, where a turn's Stop is.
-    onOpenTurn?: (session: string) => void;
-    agents?: AgentNames;
+    // What to call an agent. Absent: the agents are not known.
+    names?: AgentNames;
     drafts?: LineDrafts;
     // Opens an agent on the Agents page, the one place it is removed.
     onOpenAgent?: (id: string) => void;
   }
-> = ({ api, feed, onOpenTurn, agents, drafts: held, onOpenAgent, ...foot }) => {
+> = ({ api, feed, names = NO_NAMES, drafts: held, onOpenAgent, ...foot }) => {
   const [own] = useState<LineDrafts>(() => new Map());
   const drafts = held ?? own;
   const [list, setList] = useState<ApiKey[] | null>(null);
   const [me, setMe] = useState<ApiKey | null>(null);
   const [costs, setCosts] = useState<Map<string, CostRow>>(() => new Map());
   const [error, setError] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState<ApiKey | null>(null);
   // The keys whose lines are open: one with lines not saved opens with them.
   const [editing, setEditing] = useState<ReadonlySet<string>>(() => new Set(drafts.keys()));
   // The key the address names (/keys#key_…) is shown when the page opens on it.
@@ -301,7 +304,7 @@ export const ApiKeysPage: React.FC<
   // this cockpit's own may end: the service refuses the rest, and records it.
   const meId = me?.id;
   const readSignIns = useCallback(async () => {
-    const mayAsk = (list ?? []).filter((k) => mayEnd(k, meId));
+    const mayAsk = (list ?? []).filter((k) => mayChange(k, meId));
     const got = await Promise.all(
       mayAsk.map((k) =>
         api.signIns(k.id).catch((e: Error) => (statusOf(e) === 404 ? [] : e)), // 404: the key ended since the list was read
@@ -326,7 +329,7 @@ export const ApiKeysPage: React.FC<
         <Rows label="API keys" columns={['May', 'May not', 'Cost, 7 days', 'Calls, 7 days', 'Last used']}>
           {flat(keyTree(list)).map(({ k, depth }) => {
             const [Icon, kind] = kindOf(k);
-            const name = keyName(k, agents);
+            const name = keyName(k, names);
             const lines = policyParts(k.policy);
             const cost = costs.get(k.id);
             const browsers = signIns?.get(k.id);
@@ -344,7 +347,7 @@ export const ApiKeysPage: React.FC<
                 name={name}
                 on={info === k.id}
                 onSelect={() => setInfo((x) => (x === k.id ? null : k.id))}
-                status={!k.policy && <Status state="refused" reason="Its lines cannot be read, so it allows nothing." />}
+                status={!k.policy && <Status state="refused" reason="Its policy cannot be read, so it allows nothing." />}
                 line={me?.id === k.id ? TAG : undefined}
                 data={[
                   k.policy ? lines.allow : 'nothing',
@@ -353,12 +356,8 @@ export const ApiKeysPage: React.FC<
                   cost?.calls || undefined,
                   formatWhen(k.last_used) || undefined,
                 ]}
-                actions={
-                  <>
-                    <RowAction act="edit" name={name} open={editing.has(k.id)} onClick={() => setEditing((x) => (x.has(k.id) ? new Set([...x].filter((id) => id !== k.id)) : new Set([...x, k.id])))} />
-                    {!k.agent && <RowAction act="remove" name={name} onClick={() => setRevoking(k)} />}
-                  </>
-                }
+                // The policy of a key that is not this cockpit's own or below it is not its to change.
+                actions={(!me || mayChange(k, me.id)) && <RowAction act="edit" name={name} open={editing.has(k.id)} onClick={() => setEditing((x) => (x.has(k.id) ? new Set([...x].filter((id) => id !== k.id)) : new Set([...x, k.id])))} />}
               >
                 {(editing.has(k.id) || unread !== null || (Array.isArray(browsers) && browsers.length > 0)) && (
                   <>
@@ -385,15 +384,12 @@ export const ApiKeysPage: React.FC<
         main={main}
         side={
           shown && (
-            <InfoPanel key={shown.id} title={keyName(shown, agents)} onClose={() => setInfo(null)}>
-              <KeyFacts k={shown} all={list!} cost={costs.get(shown.id)} agents={agents} onOpenAgent={onOpenAgent} />
+            <InfoPanel key={shown.id} title={keyName(shown, names)} onClose={() => setInfo(null)}>
+              <KeyFacts k={shown} all={list!} cost={costs.get(shown.id)} names={names} onOpenAgent={onOpenAgent} />
             </InfoPanel>
           )
         }
       />
-      {revoking && list && (
-        <RevokeDialog k={revoking} name={keyName(revoking, agents)} me={me} api={api} feed={feed} onOpenTurn={onOpenTurn} onDone={reload} onClose={() => setRevoking(null)} />
-      )}
       {signingOut && (
         <SignOutDialog
           s={signingOut}
@@ -409,27 +405,41 @@ export const ApiKeysPage: React.FC<
   );
 };
 
-// A key's detail: its lines in words, what it made, its dates and its cost.
-const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow; agents?: AgentNames; onOpenAgent?: (id: string) => void }> = ({ k, all, cost, agents, onOpenAgent }) => {
+// A key's own policy, as AgentBus stores it, to read and to copy. One that takes
+// nothing away, or that cannot be read, says so in words.
+const PolicyJson: React.FC<{ k: ApiKey }> = ({ k }) => {
+  if (!k.policy) return <>{policyWords(undefined)}</>;
+  if (samePolicy(k.policy, {})) return <>{k.made_by ? 'Empty: it may do all that the key above it may.' : 'Empty: it may do everything.'}</>;
+  const text = policyText(k.policy);
+  return (
+    <div className="key-json">
+      <pre>{text}</pre>
+      <CopyButton text={text} label="Copy the policy" onScreen />
+    </div>
+  );
+};
+
+// A key's detail: its policy, what it made, its dates and its cost.
+const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow; names: AgentNames; onOpenAgent?: (id: string) => void }> = ({ k, all, cost, names, onOpenAgent }) => {
   const up = k.inherits ?? (k.made_by ? [k.made_by] : []);
   const made = all.filter((x) => x.made_by === k.id);
   return (
     <Facts
       of={[
         ['Is', k.agent ? `${kindOf(k)[1]}. It has no value to copy.` : kindOf(k)[1]],
-        ['Its lines', policyWords(k.policy).map((w) => <div key={w}>{w}</div>)],
-        ['Under', up.map((id) => <div key={id}>{named(id, all)}</div>)],
-        ['It made', made.map((x) => <div key={x.id}>{x.agent ? keyName(x, agents) : `${x.name}, ${x.id}`}</div>)],
+        ['Policy', <PolicyJson k={k} />],
+        ['Under', up.map((id) => <div key={id}>{keyNamed(id, all, names)}</div>)],
+        ['It made', made.map((x) => <div key={x.id}>{x.agent ? keyName(x, names) : `${x.name}, ${x.id}`}</div>)],
         ['Made', formatWhen(k.created)],
         ['Last used', formatWhen(k.last_used)],
         ['Cost, 7 days', cost && <WeekCost row={cost} />],
         ['Calls, 7 days', cost?.calls],
         ['Its calls', cost && cost.calls > 0 && missedWords(cost)],
-        ['Ends', k.agent && <EndsWith agent={k.agent} name={agents?.(k.agent)} onOpen={onOpenAgent} />],
+        ['Ends', k.agent && <EndsWith agent={k.agent} names={names} onOpen={onOpenAgent} />],
         [
           'Id',
           <>
-            <code>{k.id}</code> <CopyButton text={k.id} />
+            <code>{k.id}</code> <CopyButton text={k.id} onScreen />
           </>,
         ],
       ]}
@@ -440,63 +450,20 @@ const KeyFacts: React.FC<{ k: ApiKey; all: ApiKey[]; cost?: CostRow; agents?: Ag
 // An agent's key has no value, so it cannot leak: it ends with its agent, and
 // the agent is removed on the Agents page alone. A tool's own key, such as
 // claude's, is for turns that name the tool and no saved agent.
-const EndsWith: React.FC<{ agent: string; name?: string; onOpen?: (id: string) => void }> = ({ agent, name, onOpen }) =>
-  !name && !agent.startsWith('a_') ? (
-    <>With the key above it. Turns that name {agent} and no saved agent use it.</>
-  ) : onOpen ? (
+const EndsWith: React.FC<{ agent: string; names: AgentNames; onOpen?: (id: string) => void }> = ({ agent, names, onOpen }) => {
+  const name = names.known(agent);
+  if (!name) return isHarness(agent) ? <>With the key above it. Turns that name {agent} and no saved agent use it.</> : <>With its agent.</>;
+  // One that is not in the list has no page to open.
+  if (!onOpen || names.unlisted(agent)) return <>With its agent, {name}.</>;
+  return (
     <>
       With its agent:{' '}
       <Button kind="link" className="key-open-agent" onClick={() => onOpen(agent)}>
-        {name ?? agent}
+        {name}
       </Button>
     </>
-  ) : (
-    <>With its agent, {name ?? agent}.</>
   );
-
-// Remove asks once, after it has said what ends with the key (EndKeyDialog).
-const RevokeDialog: React.FC<{
-  k: ApiKey;
-  // What the key is called on screen.
-  name: string;
-  me: ApiKey | null;
-  api: Pick<ApiKeysApi, 'made' | 'revoke'>;
-  feed?: ListFeed;
-  onOpenTurn?: (session: string) => void;
-  onDone: () => void;
-  onClose: () => void;
-}> = ({ k, name, me, api, feed, onOpenTurn, onDone, onClose }) => (
-  <EndKeyDialog
-    id={k.id}
-    made={api.made}
-    feed={feed}
-    onOpenTurn={onOpenTurn}
-    className="key-revoke-ask"
-    title={`Remove ${name}?`}
-    line={
-      <>
-        {endsMe(k, me) && (
-          <Notice kind="warn" className="key-signs-out">
-            <WithCode text={`This browser is signed in with ${me?.id === k.id ? 'this key' : 'a key below it'}, so you are signed out here. Run \`agentbus open\` for a new sign-in link.`} />
-          </Notice>
-        )}
-        <p>It stops working now, with every key below it.</p>
-        <p>This cannot be undone: make a new key instead.</p>
-      </>
-    }
-    action="Remove"
-    busyAction="Removing…"
-    onConfirm={async () => {
-      try {
-        await api.revoke(k.id);
-      } finally {
-        // Read after a failure too: another may have revoked it first.
-        onDone();
-      }
-    }}
-    onClose={onClose}
-  />
-);
+};
 
 // Ends one sign-in, after it has said what that does.
 const SignOutDialog: React.FC<{
@@ -620,7 +587,7 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
         <div className="nd-field">
           <FieldLabel name={made.name} />
           <div>
-            <code className="cs-code key-value">{made.key}</code> <CopyButton text={made.key} />
+            <code className="cs-code key-value">{made.key}</code> <CopyButton text={made.key} onScreen />
           </div>
           <span className="nd-note">Copy it now. It is shown this once, and AgentBus keeps no copy.</span>
         </div>
@@ -660,11 +627,11 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
         )}
       </div>
       {withLines ? (
-        <LinesField text={text} onText={setText} optional help="Lines only take away: allow keeps only what it names, an empty allow keeps nothing, and forbid wins." disabled={busy} />
+        <LinesField text={text} onText={setText} optional help="A policy only takes away: allow keeps only what it names, an empty allow keeps nothing, and forbid wins." disabled={busy} />
       ) : (
         <div className="nd-field">
-          <Button kind="link" className="key-add-lines" title="Lines take away some of what it inherits." onClick={() => setWithLines(true)} disabled={busy}>
-            Add lines
+          <Button kind="link" className="key-add-lines" title="A policy takes away some of what it inherits." onClick={() => setWithLines(true)} disabled={busy}>
+            Add a policy
           </Button>
         </div>
       )}
@@ -675,7 +642,7 @@ export const NewKeyDialog: React.FC<{ api: ApiKeysApi; onSent: () => void; onClo
       )}
       {slow && (
         <Notice kind="warn" className="key-slow">
-          AgentBus has not answered. A key may have been made. You can leave: the list shows it if so. Its value cannot be shown again, so revoke it and make another.
+          AgentBus has not answered. A key may have been made. You can leave: the list shows it if so. Its value cannot be shown again, so make another. The first stays in the list, unused.
         </Notice>
       )}
       {held && !slow && (
@@ -739,7 +706,7 @@ export function useAgentKey(api: ApiKeysApi | undefined, keyId: string | undefin
 }
 
 // An agent's key in its form: four switches with, in words, each line they do not
-// stand for, or the lines themselves. Both are views of one value the form works
+// stand for, or the policy itself as JSON. Both are views of one value the form works
 // out and saves. A key with an allow list has its lines alone. What it costs is on
 // the API keys page.
 export const AgentKey: React.FC<{
@@ -773,7 +740,7 @@ export const AgentKey: React.FC<{
             value={view}
             options={[
               { value: 'switches', label: 'Switches', title: 'One switch for each thing it may do.' },
-              { value: 'lines', label: 'Lines', title: 'The same as JSON.' },
+              { value: 'lines', label: 'JSON', title: 'Its policy, as AgentBus stores it.' },
             ]}
             onChange={setView}
           />
@@ -784,7 +751,7 @@ export const AgentKey: React.FC<{
           <Loading />
         ) : (
           <Notice kind="warn" className="key-unread">
-            {!missing ? policyWords(undefined).join(' ') : at.read ? notListed(keyId) : 'Its lines could not be read.'}
+            {!missing ? policyWords(undefined).join(' ') : at.read ? notListed(keyId) : 'Its policy could not be read.'}
           </Notice>
         )
       ) : switches && view === 'switches' ? (

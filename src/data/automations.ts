@@ -315,9 +315,11 @@ export function cronWords(cron: string): string {
 
 const zoneWords = (zone?: string) => (zone ? `, ${zone.split('/').pop()!.replaceAll('_', ' ')}` : '');
 
+const same = (agent: string) => agent;
+
 // What starts an automation, in words, with the inputs given as it was added
 // filled in. One not known is no name to show. undefined when nothing says.
-export function startsWords(on: Starts | null | undefined, given: Record<string, unknown>, titleOf: (automation: string) => string, sessionOf: (id: string) => string | undefined): string | undefined {
+export function startsWords(on: Starts | null | undefined, given: Record<string, unknown>, titleOf: (automation: string) => string, sessionOf: (id: string) => string | undefined, agentOf: (agent: string) => string = same): string | undefined {
   const out: string[] = [];
   const s = on?.schedule;
   if (s?.cron) out.push(cronWords(s.cron) + zoneWords(s.timezone));
@@ -331,7 +333,7 @@ export function startsWords(on: Starts | null | undefined, given: Record<string,
     const from = f?.origin?.automation && (known(fill(f.origin.automation)) ?? '');
     const title = session && sessionOf(session);
     out.push(
-      `When ${agent ?? (f?.agent || from !== undefined ? 'an agent' : 'a turn')} finishes${from === undefined ? '' : ` a step of ${from ? titleOf(from) : 'another automation'}`}${session ? (title ? ` in “${title}”` : ' in one session') : ''}`,
+      `When ${(agent && agentOf(agent)) ?? (f?.agent || from !== undefined ? 'an agent' : 'a turn')} finishes${from === undefined ? '' : ` a step of ${from ? titleOf(from) : 'another automation'}`}${session ? (title ? ` in “${title}”` : ' in one session') : ''}`,
     );
   }
   if (on?.call) out.push('When called');
@@ -397,7 +399,7 @@ function plain(v: unknown, given: Record<string, unknown>): string {
 }
 
 // What a step does, on one line.
-export function stepWords(s: AutomationStep, given: Record<string, unknown>, titleOf: (automation: string) => string = nameWords): string {
+export function stepWords(s: AutomationStep, given: Record<string, unknown>, titleOf: (automation: string) => string = nameWords, agentOf: (agent: string) => string = same): string {
   const w = s.with ?? {};
   const service = /^([a-z]+)\/(.+)$/.exec(s.uses);
   if (service) return `Uses ${service[2]} of ${service[1]}`;
@@ -405,7 +407,7 @@ export function stepWords(s: AutomationStep, given: Record<string, unknown>, tit
     // A session it is given is one it goes on in, in every run.
     const on = plain(w.session ?? '', given);
     const where = on && ` in ${on.startsWith('[') ? on : `session ${on}`}`;
-    return clip(`Asks ${plain(w.agent, given)}${where}: ${plain(w.prompt ?? '', given)}`, 400);
+    return clip(`Asks ${agentOf(plain(w.agent, given))}${where}: ${plain(w.prompt ?? '', given)}`, 400);
   }
   if (s.uses === 'run_automation' && w.name) {
     const name = plain(w.name, given);

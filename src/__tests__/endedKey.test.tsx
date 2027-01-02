@@ -188,14 +188,15 @@ describe('a key that stops working in an open tab', () => {
     expect(sessionStorage.getItem('agentbus.token')).toBe(OLD);
   });
 
-  it("revoking this cockpit's own key ends in the connect screen, with no Read again", async () => {
+  it('a write refused as the key has ended goes to the connect screen, with no Read again', async () => {
     const s = service();
     let gone = false;
     s.on = (p, m) => {
       if (gone) return refused(401, DENIED);
-      if (m !== 'DELETE' || p !== `/api/v0/keys/${ROOT.id}`) return undefined;
+      // Ended elsewhere: this save is the first to hear of it.
+      if (m !== 'PATCH' || p !== `/api/v0/keys/${ROOT.id}`) return undefined;
       gone = true;
-      return new Response(null, { status: 204 });
+      return refused(401, DENIED);
     };
     sessionStorage.setItem('agentbus.mode', 'live');
     sessionStorage.setItem('agentbus.address', ADDR);
@@ -203,14 +204,19 @@ describe('a key that stops working in an open tab', () => {
     window.history.replaceState(null, '', '/keys');
     const { container: c } = await render(<Cockpit />);
     await flushTurns();
-    await click(c.querySelector(`[data-key="${ROOT.id}"] .act-remove`));
-    expect(c.querySelector('.key-revoke-ask .nd-note')?.firstElementChild?.textContent).toBe('This browser is signed in with this key, so you are signed out here. Run agentbus open for a new sign-in link.');
+    await click(c.querySelector(`[data-key="${ROOT.id}"] .act-edit`));
+    const text = c.querySelector<HTMLTextAreaElement>('.key-edit textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, '{"forbid": [{"action": "send"}]}');
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     // Watched all the way: once the connect screen is up, the view is gone.
     let readAgain = false;
     const watch = new MutationObserver(() => (readAgain ||= !!c.textContent?.includes('Read again')));
     watch.observe(c, { childList: true, subtree: true, characterData: true });
-    await click(c.querySelector('.confirm-go'));
+    await click(c.querySelector('.key-save'));
     await flushTurns();
+    expect(gone).toBe(true);
     watch.disconnect();
     expect(readAgain).toBe(false);
     expect(c.querySelectorAll('form.connect')).toHaveLength(1);
@@ -282,12 +288,12 @@ describe('one sign-in shared by the data source and the turn queue', () => {
     const auth = createAuthSession(ended);
     const data = new LiveDataSource({ baseUrl: ADDR, token: OLD, auth });
     const queue = new TurnsClient(ADDR, OLD, auth);
-    const got = await Promise.all([queue.listTurns(), data.listSecrets(), data.revokeApiKey(ROOT.id)].map((p) => p.then(() => null, (e: unknown) => e)));
+    const got = await Promise.all([queue.listTurns(), data.listSecrets(), data.updateApiKey(ROOT.id, 1, {})].map((p) => p.then(() => null, (e: unknown) => e)));
     expect(got.every(isUnauthorized)).toBe(true);
     expect(ended).toHaveBeenCalledTimes(1);
     expect(ended.mock.calls[0][0]).toContain('holds no policy');
     const asked = s.calls.length;
-    const later = await Promise.all([queue.listTurns(), data.revokeApiKey(ROOT.id), data.listApiKeys(), data.getSessions()].map((p) => p.then(() => null, (e: unknown) => e)));
+    const later = await Promise.all([queue.listTurns(), data.updateApiKey(ROOT.id, 1, {}), data.listApiKeys(), data.getSessions()].map((p) => p.then(() => null, (e: unknown) => e)));
     expect(later.every(isUnauthorized)).toBe(true);
     expect(s.calls.length).toBe(asked);
     expect(ended).toHaveBeenCalledTimes(1);

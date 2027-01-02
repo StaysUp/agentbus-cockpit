@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // An agent's mode. The agent form does not ask for it: a new agent has its package's,
-// and is sent as Direct where that has none; an edit sends none. The form says where the agent
-// works. What the service refuses is shown in its words.
+// and is sent as Direct where that has none; an edit sends none. What the service refuses is shown in its words.
 import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AgentsDialog } from '../components/AgentsDialog';
@@ -10,7 +9,7 @@ import { LiveDataSource } from '../data/LiveDataSource';
 import { AgentCreate, AgentPackage } from '../data/packages';
 import { createEmptyUsage } from '../data/turns';
 import { AgentFields, Harness, SavedAgent, SessionDetail } from '../types';
-import { flush, flushTurns, packagesFor, render, unmountAll } from './helpers';
+import { fieldNames, flush, flushTurns, packagesFor, render, unmountAll } from './helpers';
 
 const HARNESSES: Harness[] = [
   { name: 'claude', label: 'Claude Code', found: true, runners: [], access: [{ kind: 'subscription', label: 'Claude subscription', models: ['opus'], any_model: true }] } as Harness,
@@ -43,7 +42,7 @@ const PACKAGE = (mode?: string): AgentPackage => ({ kind: 'agent', package: 'wor
 const noMode = () => {
   const form = document.querySelector('.agent-form')!;
   expect(form.querySelector('[data-mode], [aria-label="Mode"]')).toBeNull();
-  expect([...form.querySelectorAll('.ad-setup *')].map((x) => x.textContent)).not.toContain('Mode');
+  expect(fieldNames()).not.toContain('Mode');
 };
 
 describe('the agent form asks for no mode', () => {
@@ -53,8 +52,6 @@ describe('the agent form asks for no mode', () => {
     await dialog({ createAgent, pkg: PACKAGE(mode) });
     await flushTurns(4);
     noMode();
-    // Only one that works in the folder itself has a line to say so.
-    expect(!!document.querySelector('.agent-form .ad-setup')).toBe((mode ?? 'direct') === 'direct');
     await submit();
     expect(createAgent.mock.calls[0][0]).toEqual({ from: { package: 'worker' }, ...(sent && { mode: sent }) });
   });
@@ -70,29 +67,12 @@ describe('the agent form asks for no mode', () => {
   });
 });
 
-describe('the form says where the agent works', () => {
-  const said = () => document.querySelector('.ad-setup .ad-mode')?.textContent;
-  const HERE = 'It works in the folder itself, so its edits land there at once.';
-
-  it('a new agent, and a saved Direct one: in the folder itself', async () => {
-    await dialog({});
-    await flushTurns(4);
-    expect(said()).toBe(HERE);
-    unmountAll();
-    await dialog({ edit: { ...AGENT, mode: 'direct' } });
-    await flushTurns(4);
-    expect(said()).toBe(HERE);
-  });
-
-  it('one that is not Direct: nothing, and a refusal of its package is the service’s own', async () => {
-    await dialog({ edit: AGENT });
-    await flushTurns(4);
-    expect(said()).toBeUndefined();
-    unmountAll();
+describe('the package’s mode is refused', () => {
+  it('the refusal is the service’s own', async () => {
     const words = 'Copy is retired, so no agent is made or changed to mode copy, and nothing was saved.';
     await dialog({ pkg: PACKAGE('copy'), createAgent: async () => Promise.reject(Object.assign(new Error(words), { status: 400 })) });
     await flushTurns(4);
-    expect(document.querySelector('.ad-setup .notice, .ad-setup .form-warn')).toBeNull();
+    expect(document.querySelector('.agent-form .notice, .agent-form .form-warn')).toBeNull();
     await submit();
     expect(document.querySelector('.agent-form .form-error')?.textContent).toContain(words);
   });

@@ -316,8 +316,8 @@ export const factsOf = (pane: Element) =>
   new Map([...pane.querySelectorAll('.kvs > span:nth-child(odd)')].map((n) => [n.textContent!, n.nextElementSibling!] as const));
 
 // New session's folder field: its box, a click that opens its dropdown, and the
-// folders the dropdown shows.
+// folders the dropdown shows, without its first row, which is no folder.
 export const folderInput = (dialog: ParentNode, name = 'folder') => dialog.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
 export const openFolders = (dialog: ParentNode, name = 'folder') => click(folderInput(dialog, name));
-export const folderRows = () => [...document.querySelectorAll<HTMLButtonElement>('.ctl-menu [role="option"]')];
+export const folderRows = () => [...document.querySelectorAll<HTMLButtonElement>('.ctl-menu [role="option"]:not([data-value="scratch"])')];
 export const folderNames = () => folderRows().map((o) => o.querySelector('.mi-l')!.textContent);

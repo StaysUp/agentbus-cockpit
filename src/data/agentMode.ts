@@ -1,15 +1,8 @@
-// An agent's mode: where its edits land, in the person's folder (Direct) or in
-// a copy (Copy). What it may do is its key's lines' to say (data/apiKeys.ts).
+// An agent's mode, which AgentBus asks for and no screen shows: every agent works
+// in the folder itself. What it may do is its key's to say (data/apiKeys.ts).
 import { SavedAgent, WorkspaceMode } from '../types';
 
-// Each mode's name on screen.
-export const MODE_WORD: Record<WorkspaceMode, string> = { direct: 'Direct', copy: 'Copy' };
-
-// The same for an agent, which may have none: it works in its workspace's mode.
-export const AGENT_MODE_WORD: Record<WorkspaceMode | '', string> = { ...MODE_WORD, '': 'Follows the workspace' };
-
-// A new agent's mode. People make the first agents, the chiefs, and those
-// run Direct; contained agents are mostly made by other agents.
+// A new agent's mode.
 export const DEFAULT_AGENT_MODE: WorkspaceMode = 'direct';
 
 // The mode a saved agent names, if it names one.

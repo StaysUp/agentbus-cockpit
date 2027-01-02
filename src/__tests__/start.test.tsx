@@ -243,9 +243,9 @@ function fakeService(opts: {
       return json({ workspace: 'ws_new1', folder: b.folder, folder_ref: b.folder_ref, machine: b.machine, mode: b.mode, sandbox: false }, 201);
     }
     if (p === '/api/v0/sessions' && method === 'POST') {
-      const b = body as { workspace?: string; title?: string; agent?: string };
-      // Only a Direct agent opens on a folder by itself.
-      if (!b.workspace && state.saved.find((a) => a.id === b.agent)?.mode !== 'direct') return json({ error: 'nothing was made and nothing ran' }, 410);
+      const b = body as { workspace?: string; title?: string; agent?: string; scratch?: string };
+      // Only a Direct agent opens on a folder by itself; any opens in a scratch one.
+      if (!b.workspace && !b.scratch && state.saved.find((a) => a.id === b.agent)?.mode !== 'direct') return json({ error: 'nothing was made and nothing ran' }, 410);
       return opts.makeSession ? opts.makeSession(b) : json({ session: 'new1', workspace: b.workspace, title: b.title }, 201);
     }
     const stopAt = /^\/api\/v0\/turns\/([^/]+)\/stop$/.exec(p);
@@ -528,6 +528,25 @@ describe('New session', () => {
     r.unmount();
   });
 
+  it('with only the agent, Start and a message open a session in a scratch folder, for an agent with or without a mode', async () => {
+    for (const saved of [SAVED, SAVED.map((a) => ({ ...a, mode: 'direct' }))]) {
+      const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, saved });
+      const r = await mount(svc);
+      await click(r.container.querySelector('#sessions button.new-session'));
+      await settle();
+      await submitForm(r.container.querySelector('.new-dialog'));
+      // The empty conversation says where it will work, as the session will.
+      expect(r.container.querySelector('#c-head .c-where')!.textContent).toBe('Scratch folder');
+      await setValue(r.container.querySelector('#c-reply textarea'), 'what is a monad');
+      await submitForm(r.container.querySelector('#c-reply form'));
+      await settle();
+      expect(svc.reqs.some((q) => q.method === 'POST' && q.path === '/api/v0/workspaces')).toBe(false);
+      expect(sessionBody(svc)).toEqual({ agent: 'claude', scratch: 'own', idempotency_key: expect.any(String) });
+      expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'what is a monad', idempotency_key: expect.any(String) });
+      r.unmount();
+    }
+  });
+
   it('on a service that lists folders, none is picked for the person; the one picked goes by folder_ref and connector', async () => {
     const folders = [
       { ref: 'fld_00000000000000a1', name: 'app', machine: 'con_1', runner: 'run_1' },
@@ -541,14 +560,9 @@ describe('New session', () => {
     await openFolders(dialog);
     // The listed folders, and none from a session's own path.
     expect(folderNames()).toEqual(['app', 'site']);
-    // Nothing is picked until the person picks. Start with no folder says
-    // which field is missing, and starts nothing.
-    expect(document.querySelector('.ctl-menu [aria-selected="true"]')).toBeNull();
+    // No folder is picked until the person picks: what stands is the scratch folder.
+    expect(document.querySelector('.ctl-menu [aria-selected="true"]')!.getAttribute('data-value')).toBe('scratch');
     expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).value).toBe('');
-    expect(dialog.textContent).not.toContain('Pick a folder to start.');
-    await click(dialog.querySelector('button[type="submit"]') as HTMLButtonElement);
-    expect(dialog.querySelector('.nd-missing')?.textContent).toBe('Pick a folder to start.');
-    expect((dialog.querySelector('input[name="folder"]') as HTMLInputElement).getAttribute('aria-invalid')).toBe('true');
     await setValue(dialog.querySelector('input[name="folder"]'), 'site');
     expect(folderNames()).toEqual(['site']);
     await click(folderRows()[0]);
@@ -602,11 +616,35 @@ describe('New session', () => {
   it('with no sessions, the column shows a short line and New; the chat says the first step', async () => {
     const svc = fakeService({ sessions: [], agents: AGENTS });
     const r = await mount(svc);
-    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Press New and pick a folder to start one.');
+    expect(r.container.querySelector('#sessions .empty')?.textContent).toBe('No sessions yet. Press New to start one.');
     // The line names the button as it reads on screen.
     expect(r.container.querySelector('#sessions .colhead button.new-session')?.textContent).toBe('New');
     expect(r.container.querySelector('#sessions .colhead button.new-session')).not.toBeNull();
-    expect(r.container.querySelector('#convo .form-hint')?.textContent).toContain('Start a session: pick a folder and send a first message.');
+    expect(r.container.querySelector('#convo .form-hint')?.textContent).toContain('Start a session: pick an agent and send a first message.');
+    r.unmount();
+  });
+
+  it('the Map icon comes with the first session to map, and no filter of the list takes it away', async () => {
+    const svc = fakeService({ sessions: [], agents: AGENTS });
+    const r = await mount(svc);
+    const map = () => r.container.querySelector('#sessions .list-map');
+    expect(map()).toBeNull();
+    svc.state.sessions = [row('s1', { agent_id: 'claude' })];
+    await svc.push(ev({ session: 's1', kind: 'session.registered', agent: 'claude' }));
+    await settle();
+    expect(map()).not.toBeNull();
+    await chooseOpt(r.container.querySelector('#sessions')!, 'list_agent', 'codex');
+    expect(r.container.querySelector('#sessions .sess')).toBeNull();
+    expect(map()).not.toBeNull();
+    r.unmount();
+  });
+
+  it('with archived sessions alone, the Map icon comes when they are shown, as the map leaves them out too', async () => {
+    const r = await mount(fakeService({ sessions: [row('old', { archived: true })], agents: AGENTS }));
+    const map = () => r.container.querySelector('#sessions .list-map');
+    expect(map()).toBeNull();
+    await click(r.container.querySelector('#sessions .show-archived'));
+    expect(map()).not.toBeNull();
     r.unmount();
   });
 
@@ -1866,7 +1904,7 @@ describe('Agents', () => {
     const r = await mount(svc);
     await click(r.container.querySelector('#agents button.add-agent'));
     await settle();
-    expect(fieldNames()).toEqual(['Package', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Setup', 'Its key may']);
+    expect(fieldNames()).toEqual(['Package', 'Name', 'Access', 'Model (optional)', 'Description (optional)', 'Its key may']);
     const form = r.container.querySelector('.agent-form')!;
     // An access the service marks not available is left out, not shown disabled.
     expect(form.querySelector('[data-access="api"]')).toBeNull();
@@ -2661,11 +2699,16 @@ describe('New session: the machine, then a folder on it', () => {
     const { r, dialog } = await openDialog(svc);
     const options = await optionsOf(dialog, 'machine');
     expect(options).toEqual([
+      ['', 'Any machine that can run it', false],
       ['con_a', 'mac', false],
       ['con_c', 'vm', false],
       ['con_b', 'box', true],
     ]);
-    expect(selectIn(dialog, 'machine')!.value).toBe('con_a');
+    // With none picked, the folders of each one online, each with its machine.
+    await openFolders(dialog);
+    expect(folderRows().map((o) => o.textContent)).toEqual(['appmac', 'infravm']);
+    await key(folderInput(dialog), 'Escape');
+    await choose(dialog, 'con_a');
     await openFolders(dialog);
     expect(folderNames()).toEqual(['app']);
     // A folder picked on one machine is dropped when the machine changes.
@@ -2729,13 +2772,16 @@ describe('New session: the machine, then a folder on it', () => {
     expect(dialog.querySelector('.nd-machines')?.textContent).toBe('The machines could not be read, so no folder is listed. the store is busy. Try again');
     expect((dialog.querySelector('.nd-browse') as HTMLButtonElement).disabled).toBe(true);
     await openFolders(dialog);
-    expect(document.querySelector('.ctl-menu')).toBeNull();
+    expect(folderNames()).toEqual([]);
     await setValue(dialog.querySelector('input[name="folder"]'), '/work/new');
     expect((dialog.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(false);
     answers = true;
     await click(dialog.querySelector('.nd-retry'));
     await settle();
     expect(dialog.querySelector('.nd-machines')).toBeNull();
+    // Two are online, so the path needs the one it is on. It stays meanwhile.
+    expect((dialog.querySelector('.nd-browse') as HTMLButtonElement).disabled).toBe(true);
+    await choose(dialog, 'con_a');
     expect((dialog.querySelector('.nd-browse') as HTMLButtonElement).disabled).toBe(false);
     expect(folderInput(dialog).value).toBe('/work/new');
     await setValue(folderInput(dialog), '');
@@ -2771,7 +2817,7 @@ describe('New session: the machine, then a folder on it', () => {
     const seen = drawings();
     open();
     await settle();
-    expect(seen).toEqual(['Loading', 'app']);
+    expect(seen).toEqual(['Loading', 'app,infra']);
     r.unmount();
     spy.mockRestore();
   });
@@ -2793,7 +2839,7 @@ describe('New session: the machine, then a folder on it', () => {
     await settle();
     open();
     await settle();
-    expect(seen).toEqual(['Loading', 'app']);
+    expect(seen).toEqual(['Loading', 'app,infra']);
     r.unmount();
     spy.mockRestore();
   });
@@ -2813,7 +2859,7 @@ describe('New session: the machine, then a folder on it', () => {
     r.unmount();
   });
 
-  it('a typed path goes with the machine picked, and that machine is remembered', async () => {
+  it('a typed path goes with the machine picked, and the browser keeps nothing', async () => {
     const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: FOLDERS, runners: MACHINES });
     const { r, dialog } = await openDialog(svc);
     await choose(dialog, 'con_c');
@@ -2822,16 +2868,7 @@ describe('New session: the machine, then a folder on it', () => {
     // The folder and the machine go on the workspace; the turn names only the session.
     expect(workspaceBody(svc)).toEqual({ folder: '/work/new', machine: 'con_c', mode: 'direct' });
     expect(sentBody(svc)).toEqual({ session: 'new1', agent: 'claude', prompt: 'x', idempotency_key: expect.any(String) });
-    expect(Object.keys(localStorage)).toEqual(['agentbus.machine']);
-    expect(localStorage.getItem('agentbus.machine')).toBe('con_c');
-    r.unmount();
-  });
-
-  it('offers the machine used last first, while it is online', async () => {
-    localStorage.setItem('agentbus.machine', 'con_c');
-    const svc = fakeService({ sessions: [row('s1')], events: { s1: oneTurn('s1', 'hi') }, agents: AGENTS, folders: FOLDERS, runners: MACHINES });
-    const { r, dialog } = await openDialog(svc);
-    expect(selectIn(dialog, 'machine')!.value).toBe('con_c');
+    expect(Object.keys(localStorage)).toEqual([]);
     r.unmount();
   });
 
@@ -2880,6 +2917,7 @@ describe('New session: the machine, then a folder on it', () => {
       workspaces: () => json({ error: 'machine con_a is offline; start agentbus runner there, or name another' }, 503),
     });
     const { r, dialog } = await openDialog(svc);
+    await choose(dialog, 'con_a');
     await setValue(dialog.querySelector('input[name="folder"]'), '/x');
     await startWith(r, dialog, 'x');
     await settle();
@@ -3144,6 +3182,8 @@ describe('The folder picker: the folders used last first, the rest by typing', (
     const { r, dialog } = await open();
     const input = folderInput(dialog);
     await act(async () => input.focus());
+    await key(input, 'ArrowDown');
+    expect(document.querySelector('.ctl-menu .act .mi-l')?.textContent).toBe('A fresh scratch folder');
     await key(input, 'ArrowDown');
     expect(document.querySelector('.ctl-menu .act')?.textContent).toBe(LEAD[0]);
     await key(input, 'ArrowDown');
