@@ -344,6 +344,8 @@ tr.ev-open > td { background: var(--bg); border-bottom: 1px solid var(--line); p
 .unsent-offer { display: flex; flex-direction: column; gap: 0.375rem; max-height: 40vh; overflow-y: auto; margin-bottom: 0.5rem; }
 .unsent-offer .ctx-text { max-height: 6rem; margin: 0; }
 .unsent .ctx-text { max-height: 12rem; margin: 0; }
+/* Each line finds its own direction, as in the box it was typed in. */
+:is(.unsent, .unsent-offer) .ctx-text { unicode-bidi: plaintext; }
 .connect { width: 22rem; display: flex; flex-direction: column; gap: 0.75rem; }
 .connect-lockup { display: block; width: 12rem; height: auto; margin: 0 auto 0.5rem; }
 .connect label { display: flex; flex-direction: column; gap: 0.1875rem; }
@@ -1462,6 +1464,8 @@ button.row-name:focus-visible { outline: none; }
 .map-page #right { flex: 36 1 0; }
 .info-panel .kvs > span { min-width: 0; overflow-wrap: anywhere; }
 .info-text { margin: 0 0 0.8rem; font-size: var(--fs-m); line-height: 1.5; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Each line finds its own direction: an English line under an Arabic one. */
+.info-text { unicode-bidi: plaintext; }
 
 /* An agent's mark, and what is left of its plan. */
 .row-plan { display: block; min-width: 6rem; }

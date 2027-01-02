@@ -69,7 +69,7 @@ export const InfoPanel: React.FC<{ title: string; sub?: string; status?: React.R
 // broken for a file, so a broken line runs on; an empty line, a list item and
 // an indented line keep their own.
 export const LongText: React.FC<{ text: string }> = ({ text }) => (
-  <p className="info-text">{text.trim().replace(/([^\n])\n(?![\n\s]|[-*] |\d+\. )/g, '$1 ')}</p>
+  <p dir="auto" className="info-text">{text.trim().replace(/([^\n])\n(?![\n\s]|[-*] |\d+\. )/g, '$1 ')}</p>
 );
 
 // A titled part of a panel, such as a need's how-to under a package's text.

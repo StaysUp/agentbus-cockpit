@@ -1895,7 +1895,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
               shownAskers(crumbs).map((c, i) => (
                 <React.Fragment key={c ? c.id : `gap-${i}`}>
                   {c ? (
-                    <span className="c-crumb" title={c.label}>
+                    <span dir="auto" className="c-crumb" title={c.label}>
                       <OpenSessionLink session={c.id} onOpen={onOpenSession}>
                         {c.label}
                       </OpenSessionLink>
@@ -1909,6 +1909,7 @@ export const ConvoColumn: React.FC<ConvoColumnProps> = ({
                 </React.Fragment>
               ))}
             <div
+              dir="auto"
               className={`colhead-title ${onRename ? 'c-title-edit' : ''}`}
               title={onRename ? 'Rename' : undefined}
               onClick={onRename ? () => setRenaming(true) : undefined}
