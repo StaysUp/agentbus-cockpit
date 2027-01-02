@@ -34,6 +34,13 @@ afterEach(() => {
 
 const box = () => document.querySelector('.add-machine')!;
 const lines = () => [...box().querySelectorAll('.am-line code')].map((c) => c.textContent);
+const nameField = () => box().querySelector<HTMLInputElement>('input[name="name"]');
+const typeName = (value: string) =>
+  act(async () => {
+    const input = nameField()!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 const state = () => box().querySelector('[role="status"]')!.textContent;
 const button = (words: string, within: ParentNode = box()) => [...within.querySelectorAll('button')].find((b) => b.textContent === words);
 
@@ -60,6 +67,29 @@ describe('the window', () => {
     expect(state()).toBe('Waiting for the machine…');
     // The line is ready to copy from the keyboard.
     expect(document.activeElement).toBe(box().querySelector('.am-line .copy'));
+  });
+
+  it('names the machine in the line, keeping the same code and falling back to the host name when cleared', async () => {
+    const { makeCode } = await open();
+    const original = lines()[0];
+    await typeName('  Build  Mac  ');
+    expect(lines()).toEqual([`${original} -name='Build  Mac'`, INSTALL]);
+    await typeName('   ');
+    expect(lines()[0]).toBe(original);
+    expect(makeCode).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the name for a new code but clears it for another machine', async () => {
+    const { now } = await open();
+    await typeName('box');
+    await click(button('Make a new code'));
+    await flush();
+    expect(lines()[0]).toBe(`AGENTBUS_JOIN_CODE=${code(2)} agentbus join ${FAR} -name=box`);
+    await now([MAC, BOX]);
+    await click(button('Add another'));
+    await flush();
+    expect(nameField()!.value).toBe('');
+    expect(lines()[0]).toBe(`AGENTBUS_JOIN_CODE=${code(3)} agentbus join ${FAR}`);
   });
 
   it('a new code is one press away', async () => {
@@ -177,6 +207,7 @@ describe('the window', () => {
     const { now, makeCode } = await open({ machine: gone, runners: [MAC, gone] });
     expect(makeCode).toHaveBeenCalledExactlyOnceWith(BOX.id);
     expect(box().querySelector('.nd-title')!.textContent).toBe('Add box again');
+    expect(nameField()).toBeNull();
     await now([MAC, gone, machine('con_00000000000000cc', 'third')]);
     expect(state()).toBe('Waiting for the machine…');
     await now([MAC, { ...gone, enrolled: '2026-12-30T10:00:00Z' }]);
@@ -194,6 +225,13 @@ describe('the window', () => {
 });
 
 describe('the line', () => {
+  it.each([
+    ["Pat's $HOME", `'Pat'\\''s $HOME'`],
+    ['-add-only', '-add-only'],
+  ])('keeps %s in the name flag as one shell argument', (name, word) => {
+    expect(joinLine(FAR, 'c', name)).toBe(`AGENTBUS_JOIN_CODE=c agentbus join ${FAR} -name=${word}`);
+  });
+
   it.each([
     ['http://192.168.1.10:8787', 'http://192.168.1.10:8787'],
     ['https://bus.example.com/team', 'https://bus.example.com/team'],
