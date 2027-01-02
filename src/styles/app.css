@@ -1464,6 +1464,8 @@ button.row-name:focus-visible { outline: none; }
 .map-page #right { flex: 36 1 0; }
 .info-panel .kvs > span { min-width: 0; overflow-wrap: anywhere; }
 .info-text { margin: 0 0 0.8rem; font-size: var(--fs-m); line-height: 1.5; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Each line finds its own direction: an English line under an Arabic one. */
+.info-text { unicode-bidi: plaintext; }
 
 /* An agent's mark, and what is left of its plan. */
 .row-plan { display: block; min-width: 6rem; }

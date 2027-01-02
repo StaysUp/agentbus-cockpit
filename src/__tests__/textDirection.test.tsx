@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Text a person wrote takes its direction from itself wherever it is shown or
 // typed, so a name in Arabic that holds English words keeps its words in order.
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LongText } from '../components/InfoPanel';
 import { ConvoColumn } from '../components/ConvoColumn';
@@ -56,5 +57,10 @@ describe('text takes its direction from itself', () => {
   it("an agent's instructions", async () => {
     const r = await render(<LongText text={TITLE} />);
     expect(dirOf(r.container.querySelector('p'))).toBe('auto');
+  });
+
+  it('each line of long text finds its own direction', () => {
+    const css = readFileSync('src/styles/app.css', 'utf8');
+    expect(css).toMatch(/\.info-text \{ unicode-bidi: plaintext; \}/);
   });
 });
