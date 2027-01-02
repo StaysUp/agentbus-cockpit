@@ -485,4 +485,15 @@ describe('Markdown in the chat and raw in the turn panel', () => {
     r.unmount();
   });
 
+  it('the model call panel\'s header takes its direction from the prompt', async () => {
+    const s = await session();
+    const turn = s.turnsList[0];
+    const r = await render(
+      <RightPanel turn={turn} totalTurns={1} selection={null} onSelectEvent={() => {}} level="call" callId={turn.detail!.modelCalls[0].requested.id} />,
+    );
+    expect(r.container.querySelector('.ph-n')!.textContent).toContain('Call 1');
+    expect(r.container.querySelector('.ph-t')!.getAttribute('dir')).toBe('auto');
+    r.unmount();
+  });
+
 });
