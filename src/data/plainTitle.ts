@@ -152,22 +152,22 @@ const isSpace = (c: string) => c === ' ' || c === '\t';
 // destination (<...>, or bare with balanced parentheses and no spaces; a
 // backslash escapes the next character) and an optional quoted or (bracketed)
 // title, as CommonMark does.
-function linkEnd(text: string, open: number): number {
-  // Read each destination to the end of the line; stripLinks only calls this
-  // after a `](` match, so work stays linear in the line's length.
+function linkEnd(text: string, open: number, nextGt: number[]): number {
   const limit = text.length;
   let i = open + 1;
   while (i < limit && isSpace(text[i])) i++;
+  if (i >= limit) return -1;
 
   if (text[i] === '<') {
+    const close = nextGt[i + 1];
+    if (close < 0) return -1;
     i++;
-    for (;;) {
-      if (i >= limit || text[i] === '<') return -1;
+    while (i < close) {
+      if (text[i] === '<') return -1;
       if (text[i] === '\\') i += 2;
-      else if (text[i] === '>') break;
       else i++;
     }
-    i++;
+    i = close + 1;
   } else {
     let depth = 0;
     while (i < limit) {
@@ -177,6 +177,7 @@ function linkEnd(text: string, open: number): number {
         continue;
       }
       if (isSpace(c)) break;
+      if (depth === 0 && c === '[') return -1;
       if (c === '(') depth++;
       else if (c === ')') {
         if (depth === 0) break;
@@ -210,12 +211,15 @@ function linkEnd(text: string, open: number): number {
 function stripLinks(text: string): string {
   if (!text.includes('](')) return text;
 
-  // First ')' at or after each index; lets linkEnd bail out without scanning
-  // the suffix when no close exists (e.g. repeated "[a](" with no ')'.
   const nextClose: number[] = new Array(text.length + 1);
   nextClose[text.length] = -1;
   for (let j = text.length - 1; j >= 0; j--) {
     nextClose[j] = text[j] === ')' ? j : nextClose[j + 1];
+  }
+  const nextGt: number[] = new Array(text.length + 1);
+  nextGt[text.length] = -1;
+  for (let j = text.length - 1; j >= 0; j--) {
+    nextGt[j] = text[j] === '>' ? j : nextGt[j + 1];
   }
 
   const frames: { isImage: boolean; parts: Chunk[] }[] = [{ isImage: false, parts: [] }];
@@ -246,7 +250,7 @@ function stripLinks(text: string): string {
       const parenOpen = i + 1;
       const parenClose =
         parenOpen < text.length && text[parenOpen] === '(' && nextClose[parenOpen + 1] >= 0
-          ? linkEnd(text, parenOpen)
+          ? linkEnd(text, parenOpen, nextGt)
           : -1;
       if (parenClose >= 0) {
         parent.push(frame.parts);

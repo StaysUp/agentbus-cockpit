@@ -85,7 +85,21 @@ describe('plainSessionTitle', () => {
     expect(plainSessionTitle(`${brackets}a](x)`)).toBe(`${'['.repeat(31999)}a`);
     const unclosed = '[a](b '.repeat(5000).trim();
     expect(plainSessionTitle(unclosed)).toBe(unclosed);
-    expect(plainSessionTitle('[a]('.repeat(16_000)).length).toBeGreaterThan(0);
+    const nestedOpen = '[a]('.repeat(20) + ')';
+    expect(plainSessionTitle(nestedOpen)).toBe(
+      '[a]([a]([a]([a]([a]([a]([a]([a]([a]([a]([a]([a]([a]([a]([a]([a]([a]([a]([a](a',
+    );
+    const nestedBare = '[a](b'.repeat(20) + ')';
+    expect(plainSessionTitle(nestedBare)).toBe(
+      '[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](b[a](ba',
+    );
+    expect(plainSessionTitle(`[x](${'<'.repeat(8000)}`)).toBe('[x](' + '<'.repeat(8000));
+    expect(plainSessionTitle('[doc](url "'.repeat(500) + 'tail')).toBe('[doc](url "'.repeat(500) + 'tail');
+  });
+
+  it('finishes pathological link markup without hanging', () => {
+    expect(plainSessionTitle('[a]('.repeat(16_000) + ')')).toContain('(a');
+    expect(plainSessionTitle('[a](b'.repeat(16_000) + ')')).toContain('(ba');
   });
 
   it('strips a link whose destination is longer than the old scan cap', () => {
